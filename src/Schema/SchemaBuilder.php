@@ -25,8 +25,10 @@ use KayedSpace\McpBridge\Query\QuerySchema;
  * every layer it touches leaves its mark in the field's origin trail, which is
  * what makes --explain and the divergence lint possible.
  *
- * Order: route parameters, then validation rules, then the API documentation
- * a package like Scramble or Scribe already declares, then the allowed query
+ * Order: route parameters, then validation rules (or, when there are none,
+ * the operation in the OpenAPI document `schema.openapi` names), then the API
+ * documentation a package like Scramble or Scribe already declares, then the
+ * allowed query
  * of a list endpoint, then #[McpParam], then the fields the application fills
  * from the authenticated user.
  */
@@ -40,6 +42,7 @@ class SchemaBuilder
         protected ReadsQueryDefinitions $queries,
         protected QuerySchema $querySchema,
         protected ReadsDocumentation $documentation,
+        protected OpenApiFallback $openapi,
         protected Repository $config,
     ) {}
 
@@ -52,13 +55,21 @@ class SchemaBuilder
         $declarations = $this->declarations($candidate);
 
         $schema = $this->params->map($route);
+        $rules = $this->rulesFor($route, $declarations);
 
-        foreach ($this->rulesFor($route, $declarations) as $path => $rules) {
-            $schema = $schema->with($this->rules->map($path, $rules, $in));
+        foreach ($rules as $path => $rule) {
+            $schema = $schema->with($this->rules->map($path, $rule, $in));
 
-            if ($this->isConfirmed($rules)) {
+            if ($this->isConfirmed($rule)) {
                 $schema = $schema->with($this->confirmationTwin($path, $in));
             }
+        }
+
+        // No rules, whether the route has none or they could not be read,
+        // is where the API document stands in for them. Never on top of
+        // rules that were read: those are what will validate the call.
+        if ($rules === []) {
+            $schema = $this->fallback($schema, $method, $route->uri());
         }
 
         $documented = $this->documented($candidate);
@@ -109,6 +120,21 @@ class SchemaBuilder
             wire: new Wire(in: $in, name: $twin),
             origin: ['rules:confirmed'],
         ))->hidden('rules:confirmed', 'confirmation');
+    }
+
+    /**
+     * The document's fields for a field the route does not already have. A
+     * route parameter keeps its own type and constraint, which came from
+     * the route itself.
+     */
+    protected function fallback(InputSchema $schema, string $method, string $uri): InputSchema
+    {
+        $documented = array_filter(
+            $this->openapi->forRoute($method, $uri)->fields,
+            fn (Field $field): bool => $schema->get($field->path) === null,
+        );
+
+        return $schema->with(...array_values($documented));
     }
 
     /**

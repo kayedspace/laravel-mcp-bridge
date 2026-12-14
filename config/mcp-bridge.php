@@ -177,6 +177,7 @@ return [
     'schema' => [
         'rule_mappers' => [],  // KayedSpace\McpBridge\Contracts\MapsRules classes, asked before the built-in mapping
         'context' => null,     // a KayedSpace\McpBridge\Contracts\ProvidesSchemaContext class run around reading rules, e.g. to start a stand-in tenant
+        'openapi' => null,     // 'scramble', or an OpenAPI file path: a route with no readable rules takes its inputs from its operation there
     ],
 
     'naming' => [

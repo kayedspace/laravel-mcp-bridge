@@ -130,7 +130,7 @@ class ToolsCommand extends Command
      *
      * A tool is assembled in layers, and when the answer surprises someone
      * the question is always which layer won. Every field records the layers
-     * that touched it, by name: `route-param`, `rules`, `scramble:query`,
+     * that touched it, by name: `route-param`, `rules`, `openapi:scramble`, `scramble:query`,
      * `query:filter`, `attribute:McpParam` and the rest. This is a view of
      * what the compiler wrote down rather than a second guess at it, which is
      * why it cannot disagree with the manifest a client is served.

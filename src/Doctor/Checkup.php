@@ -17,6 +17,7 @@ use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Models\McpKill;
 use KayedSpace\McpBridge\Models\McpToken;
+use KayedSpace\McpBridge\Schema\OpenApiFallback;
 use KayedSpace\McpBridge\Security\ActorResolver;
 use KayedSpace\McpBridge\Security\KillSwitch;
 use KayedSpace\McpBridge\Server\GeneratedServer;
@@ -42,6 +43,7 @@ class Checkup
         protected ManifestRepository $manifest,
         protected KillSwitch $kill,
         protected ActorResolver $actors,
+        protected OpenApiFallback $openapi,
     ) {}
 
     /** @return list<Check> */
@@ -54,6 +56,7 @@ class Checkup
             ...$this->limiters(),
             $this->localActor(),
             $this->filament(),
+            $this->schemaFallback(),
             $this->cache(),
             ...$this->middleware(),
             $this->manifest(),
@@ -202,6 +205,24 @@ class Checkup
         }
 
         return new Check('Filament source', true, is_string($panel) && $panel !== '' ? "the [{$panel}] panel" : 'the default panel');
+    }
+
+    /**
+     * A document that cannot be read gives every route without rules no
+     * fields, which looks exactly like routes that take no input. Null while
+     * nothing is configured.
+     */
+    public function schemaFallback(): ?Check
+    {
+        $setting = $this->openapi->setting();
+
+        if ($setting === null) {
+            return null;
+        }
+
+        $problem = $this->openapi->problem();
+
+        return new Check('OpenAPI schema fallback', $problem === null, $problem ?? "reads [{$setting}]");
     }
 
     /**

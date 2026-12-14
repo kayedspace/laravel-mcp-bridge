@@ -1,0 +1,73 @@
+{
+  "openapi": "3.1.0",
+  "info": { "title": "Routes", "version": "1.0.0" },
+  "servers": [{ "url": "https://app.test/api/v1" }],
+  "paths": {
+    "/courses/{courseId}/lessons": {
+      "parameters": [{ "name": "courseId", "in": "path", "required": true, "schema": { "type": "string" } }],
+      "post": {
+        "operationId": "addLesson",
+        "parameters": [
+          { "name": "notify", "in": "query", "description": "Tell enrolled students.", "schema": { "type": "boolean" } }
+        ],
+        "requestBody": {
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LessonInput" } } }
+        }
+      }
+    },
+    "/catalog/{section}": {
+      "get": {
+        "operationId": "browseCatalog",
+        "parameters": [
+          { "name": "section", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "q", "in": "query", "description": "Search the titles.", "schema": { "type": "string" } }
+        ]
+      }
+    },
+    "/bookings": {
+      "post": {
+        "operationId": "book",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["practitioner_id"],
+                "properties": {
+                  "practitioner_id": { "type": "string", "format": "uuid" },
+                  "slot": { "type": "string", "format": "date-time" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/edits/{course}": {
+      "put": {
+        "operationId": "editCourse",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": { "type": "object", "properties": { "title": { "type": "string" }, "documented_only": { "type": "string" } } }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "LessonInput": {
+        "type": "object",
+        "required": ["title"],
+        "properties": {
+          "title": { "type": "string", "maxLength": 120, "description": "What the lesson is called." },
+          "position": { "type": "integer", "minimum": 1 },
+          "tags": { "type": "array", "items": { "type": "string" } },
+          "meta": { "type": "object", "properties": { "level": { "type": "string", "enum": ["intro", "advanced"] } } }
+        }
+      }
+    }
+  }
+}

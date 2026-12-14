@@ -20,6 +20,9 @@ final class OpenApiDocument
     /** Deep enough for any real schema, shallow enough to stop a cycle. */
     protected const MAX_DEPTH = 32;
 
+    /** @var list<array{method: string, path: string, operation: array<string, mixed>}>|null */
+    protected ?array $operations = null;
+
     /** @param array<string, mixed> $document */
     public function __construct(protected array $document) {}
 
@@ -34,6 +37,63 @@ final class OpenApiDocument
     }
 
     /**
+     * The operation a Laravel route serves, or null when the document does
+     * not describe it.
+     *
+     * A document lists its paths below its first server, so `/courses` under
+     * `https://example.test/api` is the route `api/courses`; a path that
+     * already carries the prefix still matches. Placeholders match by
+     * position, not by name, because `{course}` in the route and `{id}` in
+     * the document are the same hole in the URL, and `{lesson?}` is still a
+     * placeholder.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function operationFor(string $method, string $uri): ?array
+    {
+        $method = strtoupper($method);
+        $route = $this->shape($uri);
+        $base = $this->shape($this->basePath());
+
+        foreach ($this->operations() as $operation) {
+            if ($operation['method'] !== $method) {
+                continue;
+            }
+
+            $path = $this->shape($operation['path']);
+
+            if ($route === $path || $route === $this->shape($base.'/'.$path)) {
+                return $operation['operation'];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The path of the first server's URL. A URL with variables in it says
+     * nothing certain about its path, so it is treated as none.
+     */
+    protected function basePath(): string
+    {
+        $url = $this->baseUrl();
+
+        if ($url === null || str_contains($url, '{')) {
+            return '';
+        }
+
+        $path = parse_url($url, PHP_URL_PATH);
+
+        return is_string($path) ? $path : '';
+    }
+
+    /** A path with its slashes trimmed and every placeholder reduced to `{}`. */
+    protected function shape(string $path): string
+    {
+        return (string) preg_replace('/\{[^}]*\}/', '{}', trim($path, '/'));
+    }
+
+    /**
      * Every operation, with the path item's shared parameters folded into
      * each and every reference resolved, sorted so a document always reads
      * the same way.
@@ -42,10 +102,16 @@ final class OpenApiDocument
      */
     public function operations(): array
     {
+        // Kept, because a route fallback asks once per route and resolving
+        // every reference again each time is the whole cost of a lookup.
+        if ($this->operations !== null) {
+            return $this->operations;
+        }
+
         $paths = $this->document['paths'] ?? null;
 
         if (! is_array($paths)) {
-            return [];
+            return $this->operations = [];
         }
 
         $operations = [];
@@ -79,7 +145,7 @@ final class OpenApiDocument
 
         ksort($operations);
 
-        return array_values($operations);
+        return $this->operations = array_values($operations);
     }
 
     /**

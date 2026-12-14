@@ -21,7 +21,7 @@ use Throwable;
  */
 class OpenApiDocuments
 {
-    /** @var array<string, OpenApiDocument|null> */
+    /** @var array<string, OpenApiDocument|null> by spec */
     protected array $loaded = [];
 
     public function __construct(
@@ -57,14 +57,20 @@ class OpenApiDocuments
 
     public function load(string $key): ?OpenApiDocument
     {
-        if (array_key_exists($key, $this->loaded)) {
-            return $this->loaded[$key];
-        }
-
         $spec = $this->settings($key)['spec'] ?? null;
 
-        if (! is_string($spec) || $spec === '') {
-            return $this->loaded[$key] = null;
+        return is_string($spec) ? $this->fromSpec($spec) : null;
+    }
+
+    /** A document by its file path or URL, read once however many ask. */
+    public function fromSpec(string $spec): ?OpenApiDocument
+    {
+        if (array_key_exists($spec, $this->loaded)) {
+            return $this->loaded[$spec];
+        }
+
+        if ($spec === '') {
+            return $this->loaded[$spec] = null;
         }
 
         try {
@@ -73,7 +79,7 @@ class OpenApiDocuments
             $parsed = null;
         }
 
-        return $this->loaded[$key] = $parsed === null ? null : new OpenApiDocument($parsed);
+        return $this->loaded[$spec] = $parsed === null ? null : new OpenApiDocument($parsed);
     }
 
     protected function contents(string $spec): string

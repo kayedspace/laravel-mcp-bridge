@@ -60,6 +60,7 @@ use KayedSpace\McpBridge\Http\Controllers\PanelActivityController;
 use KayedSpace\McpBridge\Http\Controllers\PanelTokensController;
 use KayedSpace\McpBridge\Http\Middleware\Authorize;
 use KayedSpace\McpBridge\Integrations\DocumentationReader;
+use KayedSpace\McpBridge\Integrations\ScrambleDocument;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Modules\DirectoryLocator;
 use KayedSpace\McpBridge\Modules\ModuleRegistry;
@@ -105,6 +106,10 @@ class McpBridgeServiceProvider extends ServiceProvider
         // One reader, so the lint can ask the instance every schema builder
         // reads through which rules it could not read.
         $this->app->singleton(FormRequestReader::class);
+
+        // One document, because generating it is seconds of Scramble's
+        // inference and both response typing and the schema fallback read it.
+        $this->app->singleton(ScrambleDocument::class);
 
         $this->app->singleton(ModuleRegistry::class, fn (): ModuleRegistry => new ModuleRegistry(
             locators: [
