@@ -12,7 +12,9 @@ use KayedSpace\McpBridge\Execution\ReauthorizesJob;
 use KayedSpace\McpBridge\Execution\TracksJobStatus;
 use KayedSpace\McpBridge\Manifest\CompileResult;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
+use KayedSpace\McpBridge\Models\McpToken;
 use KayedSpace\McpBridge\Server\JobStatusTool;
+use KayedSpace\McpBridge\Tests\Fixtures\AgentUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Course;
 use KayedSpace\McpBridge\Tests\Fixtures\Jobs\ImportWithCallback;
 use KayedSpace\McpBridge\Tests\Fixtures\Jobs\RecalculateCourse;
@@ -198,6 +200,54 @@ describe('authority at run time', function (): void {
 
         expect(fn () => $middleware->handle(new stdClass, fn (): null => null))
             ->toThrow(JobNoLongerAuthorized::class, 'can no longer [run-reports]');
+    });
+
+    it('will not run the job once the token that queued it is revoked', function (): void {
+        createTokensTable();
+        config()->set('auth.providers.users.model', AgentUser::class);
+        $issued = McpToken::issue(AgentUser::query()->findOrFail(7), 'agent', ['ops:write']);
+        app(Gate::class)->define('run-reports', fn (): bool => true);
+
+        $actor = AgentUser::query()->findOrFail(7)->withMcpToken($issued->accessToken);
+        Queue::fake();
+
+        app(JobExecutor::class)->execute(callTool(
+            toolNamed('recalculate_course', compileJobs()),
+            ['course' => 4, 'status' => 'published'],
+            $actor,
+        ));
+
+        $middleware = null;
+        Queue::assertPushed(RecalculateCourse::class, function (RecalculateCourse $job) use (&$middleware): bool {
+            $middleware = collect($job->middleware)->first(fn (object $m): bool => $m instanceof ReauthorizesJob);
+
+            return $middleware !== null;
+        });
+
+        // Through the queue's own serialisation, as a worker would get it.
+        $middleware = unserialize(serialize($middleware));
+        $middleware->handle(new stdClass, fn (): null => null);
+
+        $issued->accessToken->revoke();
+
+        expect(fn () => $middleware->handle(new stdClass, fn (): null => null))
+            ->toThrow(JobNoLongerAuthorized::class, 'revoked or has expired');
+    });
+
+    it('still runs a job queued before the token was carried', function (): void {
+        app(Gate::class)->define('run-reports', fn (): bool => true);
+
+        // What a v0.1 payload unserialises to: the token properties never set.
+        $current = serialize(new ReauthorizesJob('recalculate_course', TestUser::class, 7, ['run-reports']));
+        $old = str_replace(':6:{', ':4:{', preg_replace('/s:9:"tokenType";N;s:7:"tokenId";N;/', '', $current));
+
+        $ran = false;
+        unserialize($old)->handle(new stdClass, function () use (&$ran): void {
+            $ran = true;
+        });
+
+        expect($old)->not->toContain('tokenType')
+            ->and($ran)->toBeTrue();
     });
 
     it('will not run the job once the actor is gone', function (): void {

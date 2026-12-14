@@ -6,6 +6,7 @@ namespace KayedSpace\McpBridge\Execution;
 
 use BackedEnum;
 use Illuminate\Config\Repository;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -229,6 +230,22 @@ class JobExecutor implements ExecutesTools
      * Only queued dispatch needs it. A sync job has already run by the time
      * the gate's answer could change.
      */
+    /**
+     * The token the job is queued with, so revoking it stops the job: the
+     * package's own, else a Sanctum access token, as the audit names it.
+     */
+    protected function token(Authenticatable $actor): ?Model
+    {
+        $mcp = method_exists($actor, 'currentMcpToken') ? $actor->currentMcpToken() : null;
+        $sanctum = method_exists($actor, 'currentAccessToken') ? $actor->currentAccessToken() : null;
+
+        return match (true) {
+            $mcp instanceof Model => $mcp,
+            $sanctum instanceof Model => $sanctum,
+            default => null,
+        };
+    }
+
     protected function reauthorizes(object $job, ToolCall $call): bool
     {
         $abilities = $call->definition->authority->abilities;
@@ -243,11 +260,16 @@ class JobExecutor implements ExecutesTools
             return false;
         }
 
+        $token = $this->token($call->actor);
+        $tokenId = $token?->getKey();
+
         $middleware = new ReauthorizesJob(
             tool: $call->definition->name,
             actorType: $call->actor::class,
             actorId: is_int($identifier) ? $identifier : (string) $identifier,
             abilities: $abilities,
+            tokenType: $token?->getMorphClass(),
+            tokenId: is_int($tokenId) || is_string($tokenId) ? $tokenId : null,
         );
 
         // Illuminate\Bus\Queueable declares `$middleware`, so a standard job

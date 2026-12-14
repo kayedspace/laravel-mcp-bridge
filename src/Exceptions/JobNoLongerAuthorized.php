@@ -22,6 +22,13 @@ class JobNoLongerAuthorized extends RuntimeException
         );
     }
 
+    public static function tokenRevoked(string $tool): self
+    {
+        return new self(
+            "[{$tool}] was queued with a token that has since been revoked or has expired, so it was not run.",
+        );
+    }
+
     public static function abilityLost(string $tool, string $ability): self
     {
         return new self(

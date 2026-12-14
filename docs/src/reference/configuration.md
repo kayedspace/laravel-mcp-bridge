@@ -94,7 +94,7 @@ Each source has an `enabled` flag, read at compile time. See [the sources](/sour
 
 ### sources.job
 
-`reauthorize` asks the Gate again when a queued job runs, so revoking authority stops queued work. `paths` globs are expanded.
+`reauthorize` asks the Gate again, and checks the token the job was queued with, when a queued job runs, so revoking either stops queued work. `paths` globs are expanded.
 
 | Key | Default | Effect |
 | --- | --- | --- |
