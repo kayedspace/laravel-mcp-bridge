@@ -87,6 +87,25 @@ describe('issuing', function (): void {
     });
 });
 
+describe('tokens.max_lifetime', function (): void {
+    it('caps every token, including one asked for with no expiry or a later one', function (): void {
+        config()->set('mcp-bridge.tokens.max_lifetime', '30d');
+        Date::setTestNow('2026-12-14 12:00:00');
+
+        $forever = actor()->createMcpToken('Claude', ['*'])->accessToken;
+        $tooLong = McpToken::issue(actor(2), 'n8n', ['*'], Date::now()->addYear())->accessToken;
+        $short = McpToken::issue(actor(3), 'cron', ['*'], Date::now()->addDay())->accessToken;
+
+        expect($forever->expires_at?->toDateTimeString())->toBe('2027-01-13 12:00:00')
+            ->and($tooLong->expires_at?->toDateTimeString())->toBe('2027-01-13 12:00:00')
+            ->and($short->expires_at?->toDateTimeString())->toBe('2026-12-15 12:00:00');
+    });
+
+    it('leaves expiry as asked when no maximum is set', function (): void {
+        expect(actor()->createMcpToken('Claude', ['*'])->accessToken->expires_at)->toBeNull();
+    });
+});
+
 describe('owners keyed by UUID', function (): void {
     beforeEach(function (): void {
         Schema::drop('mcp_bridge_tokens');

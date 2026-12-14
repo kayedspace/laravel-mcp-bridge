@@ -230,7 +230,11 @@ return [
         'scribe' => ['enabled' => true],
     ],
 
-    'tokens' => ['prefix' => 'mcpb_', 'default_expiry' => '90d'],
+    'tokens' => [
+        'prefix' => 'mcpb_',
+        'default_expiry' => '90d',
+        'max_lifetime' => null,  // e.g. '90d': every token expires, and no later than this
+    ],
 
     // Open in the local environment, elsewhere to users the `viewMcpBridge`
     // gate allows. Off answers 404.

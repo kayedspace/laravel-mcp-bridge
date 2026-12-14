@@ -8,6 +8,7 @@ use Closure;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Config\Repository;
 use Illuminate\Contracts\Auth\Access\Gate;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -39,16 +40,22 @@ final class Authorize
             throw new NotFoundHttpException;
         }
 
-        $user = $request->user();
-
-        $allowed = $user !== null && ($this->gate->has(self::GATE)
-            ? $this->gate->forUser($user)->allows(self::GATE)
-            : $this->app->environment('local'));
-
-        if (! $allowed) {
+        if (! $this->allows($request->user())) {
             throw new AuthorizationException('The MCP token panel is open to the local environment and to users the [viewMcpBridge] gate allows.');
         }
 
         return $next($request);
+    }
+
+    /**
+     * The one rule for every screen where people manage their own tokens:
+     * this panel and the Filament page ask the same question, so they cannot
+     * drift apart.
+     */
+    public function allows(?Authenticatable $user): bool
+    {
+        return $user !== null && ($this->gate->has(self::GATE)
+            ? $this->gate->forUser($user)->allows(self::GATE)
+            : $this->app->environment('local'));
     }
 }

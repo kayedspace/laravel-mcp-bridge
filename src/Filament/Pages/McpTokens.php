@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace KayedSpace\McpBridge\Filament\Pages;
 
 use BackedEnum;
+use DateTimeInterface;
 use Filament\Actions\Action;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\DateTimePicker;
@@ -17,9 +18,13 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Concerns\InteractsWithTable;
 use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Table;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\App;
+use KayedSpace\McpBridge\Http\Middleware\Authorize;
+use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Models\McpToken;
 use RuntimeException;
 
@@ -44,6 +49,14 @@ class McpTokens extends Page implements HasTable
     protected static ?string $slug = 'mcp-tokens';
 
     protected string $view = 'mcp-bridge::filament.pages.mcp-tokens';
+
+    /** The token panel's own rule, `viewMcpBridge`, so the two screens agree on who manages tokens. */
+    public static function canAccess(): bool
+    {
+        $user = Filament::auth()->user();
+
+        return App::make(Authorize::class)->allows($user instanceof Authenticatable ? $user : null);
+    }
 
     public function table(Table $table): Table
     {
@@ -81,16 +94,22 @@ class McpTokens extends Page implements HasTable
                         ->required()
                         ->placeholder('Claude')
                         ->helperText('What this token is for, so it can be told apart later.'),
+                    // No default: a token starts holding nothing, and every
+                    // scope it holds was picked by the person handing it out.
                     TagsInput::make('scopes')
-                        ->default(['*'])
+                        ->suggestions(fn (): array => App::make(ManifestRepository::class)->scopes())
                         ->placeholder('courses:read')
-                        ->helperText('* holds every scope. An empty list holds nothing. Give the agent only what it needs.'),
+                        ->helperText('Give the agent only what it needs. * holds every scope; an empty list holds none, which is enough for tools that declare no scope.'),
                     TextInput::make('client')
                         ->placeholder('claude-code')
                         ->helperText('Which agent this is for, recorded in the audit trail.'),
                     DateTimePicker::make('expires_at')
-                        ->default(Carbon::now()->addDays(90))
-                        ->helperText('Leave empty for a token that never expires, which is a decision rather than a default.'),
+                        ->default(fn (): DateTimeInterface => McpToken::capped(Carbon::now()->addDays(90)) ?? Carbon::now()->addDays(90))
+                        ->required(fn (): bool => McpToken::capped(null) !== null)
+                        ->maxDate(fn (): ?DateTimeInterface => McpToken::capped(null))
+                        ->helperText(fn (): string => McpToken::capped(null) === null
+                            ? 'Leave empty for a token that never expires, which is a decision rather than a default.'
+                            : 'Required: tokens here expire, and no later than the maximum this application allows.'),
                 ])
                 ->action(function (array $data): void {
                     $plain = McpToken::issue(
@@ -117,7 +136,7 @@ class McpTokens extends Page implements HasTable
     protected function scopes(mixed $scopes): array
     {
         if (! is_array($scopes)) {
-            return ['*'];
+            return [];
         }
 
         return array_values(array_filter(array_map(

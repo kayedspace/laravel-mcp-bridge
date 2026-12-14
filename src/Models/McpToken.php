@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
 use KayedSpace\McpBridge\Data\NewMcpToken;
 use KayedSpace\McpBridge\Models\Concerns\OnBridgeConnection;
+use KayedSpace\McpBridge\Support\Duration;
 
 /**
  * A token an agent connects with.
@@ -92,11 +93,30 @@ class McpToken extends Model
             'token' => hash('sha256', $plain),
             'scopes' => $scopes,
             'client' => $client,
-            'expires_at' => $expiresAt,
+            'expires_at' => self::capped($expiresAt),
         ]);
         $token->save();
 
         return new NewMcpToken($token, $plain);
+    }
+
+    /**
+     * The expiry `tokens.max_lifetime` allows. Applied here, where every token
+     * is made, so the panel, the Filament page, the command and an
+     * application's own screen cannot each forget it: a token asked for with
+     * no expiry, or a later one, gets the cap.
+     */
+    public static function capped(?DateTimeInterface $expiresAt): ?DateTimeInterface
+    {
+        $max = Duration::seconds(config('mcp-bridge.tokens.max_lifetime'), 0);
+
+        if ($max <= 0) {
+            return $expiresAt;
+        }
+
+        $cap = Date::now()->addSeconds($max);
+
+        return $expiresAt === null || $expiresAt > $cap ? $cap : $expiresAt;
     }
 
     /** The one row a presented token could be, or none. */

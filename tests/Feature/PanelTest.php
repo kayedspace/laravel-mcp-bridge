@@ -113,6 +113,21 @@ it('collapses a ticked star to every scope, and nothing ticked to nothing', func
         ->and(McpToken::query()->where('name', 'None')->sole()->expires_at)->toBeNull();
 });
 
+it('requires an expiry within tokens.max_lifetime when one is set', function (): void {
+    opened();
+    config()->set('mcp-bridge.tokens.max_lifetime', '30d');
+
+    $this->actingAs($this->member)->from('/mcp-bridge')
+        ->post('/mcp-bridge/tokens', ['name' => 'Claude', 'expires_in_days' => 60])
+        ->assertSessionHasErrors(['expires_in_days']);
+
+    $this->actingAs($this->member)->from('/mcp-bridge')
+        ->post('/mcp-bridge/tokens', ['name' => 'Claude'])
+        ->assertSessionHasErrors(['expires_in_days']);
+
+    expect(McpToken::query()->count())->toBe(0);
+});
+
 it('validates the form and keeps the input', function (): void {
     opened();
 

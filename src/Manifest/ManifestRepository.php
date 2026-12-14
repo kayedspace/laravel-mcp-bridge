@@ -84,6 +84,27 @@ class ManifestRepository
         return $this->byServer[$server] ??= array_filter($this->all(), fn (ToolDefinition $tool): bool => $tool->server === $server);
     }
 
+    /**
+     * Every scope a tool asks for, sorted, so a screen that issues tokens
+     * offers real names to pick instead of a free-text field to misspell into.
+     *
+     * @return list<string>
+     */
+    public function scopes(): array
+    {
+        $scopes = [];
+
+        foreach ($this->all() as $definition) {
+            foreach ($definition->authority->scopes as $scope) {
+                $scopes[$scope] = true;
+            }
+        }
+
+        ksort($scopes);
+
+        return array_keys($scopes);
+    }
+
     /** @param iterable<ToolDefinition> $definitions */
     public function write(iterable $definitions): void
     {

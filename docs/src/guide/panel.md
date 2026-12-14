@@ -54,7 +54,7 @@ The tokens page lists the user's tokens with their scopes, client and expiry. Be
 | Scopes | One checkbox per scope a tool on the manifest declares, plus `*` for every scope. Nothing ticked is a token that holds nothing |
 | Other scopes | Scopes no tool declares yet, comma separated |
 | Client | Which agent the token is for, recorded in the audit trail |
-| Expires in days | Defaults to `tokens.default_expiry`. Empty means the token never expires |
+| Expires in days | Defaults to `tokens.default_expiry`. Empty means the token never expires, unless [`tokens.max_lifetime`](/reference/configuration#tokens) is set, which makes it required and caps it |
 
 <img class="screenshot light-only" src="/screenshots/panel-issue-light.png" alt="The issue dialog: name, scope checkboxes, other scopes, client and expiry in days.">
 <img class="screenshot dark-only" src="/screenshots/panel-issue-dark.png" alt="The issue dialog: name, scope checkboxes, other scopes, client and expiry in days.">

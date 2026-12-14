@@ -44,6 +44,9 @@ final class PanelTokensController
         $usage = $this->usage($user);
         $recent = $this->recent($user);
 
+        $max = Duration::seconds($this->config->get('mcp-bridge.tokens.max_lifetime'), 0);
+        $maxDays = $max > 0 ? max(1, intdiv($max, 86400)) : null;
+
         /** @var view-string $view */
         $view = 'mcp-bridge::panel.tokens';
 
@@ -56,9 +59,10 @@ final class PanelTokensController
                 'refused' => $recent['refused'],
                 'lastUsed' => $recent['last'] ?? $this->tokensOf($user)->max('last_used_at'),
             ],
-            'known' => $this->knownScopes(),
+            'known' => $this->manifest->scopes(),
             'holdsTokens' => $this->holdsTokens($user),
-            'defaultDays' => max(1, (int) round(Duration::seconds($this->config->get('mcp-bridge.tokens.default_expiry'), 90 * 86400) / 86400)),
+            'defaultDays' => min($maxDays ?? PHP_INT_MAX, max(1, (int) round(Duration::seconds($this->config->get('mcp-bridge.tokens.default_expiry'), 90 * 86400) / 86400))),
+            'maxDays' => $maxDays,
         ]);
     }
 
@@ -100,27 +104,6 @@ final class PanelTokensController
 
         return $this->redirect->route('mcp-bridge.panel.tokens.index')
             ->with('mcp-bridge.status', 'Token revoked. An agent connected with it stops at its next request.');
-    }
-
-    /**
-     * Every scope a tool on the manifest asks for, so the form offers real
-     * names to tick instead of a free-text field to misspell into.
-     *
-     * @return list<string>
-     */
-    protected function knownScopes(): array
-    {
-        $scopes = [];
-
-        foreach ($this->manifest->all() as $definition) {
-            foreach ($definition->authority->scopes as $scope) {
-                $scopes[$scope] = true;
-            }
-        }
-
-        ksort($scopes);
-
-        return array_keys($scopes);
     }
 
     /**
