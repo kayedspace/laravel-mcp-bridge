@@ -24,11 +24,14 @@ final class StateSnapshot
         private readonly Application $app,
         private readonly ?Request $request,
         private readonly ?Authenticatable $user,
+        private readonly ?string $guard,
     ) {}
 
     public static function capture(Application $app): self
     {
-        return new self($app, self::currentRequest($app), self::currentUser($app));
+        $guard = $app->bound('config') ? $app->make('config')->get('auth.defaults.guard') : null;
+
+        return new self($app, self::currentRequest($app), self::currentUser($app), is_string($guard) ? $guard : null);
     }
 
     public function restore(): void
@@ -46,7 +49,15 @@ final class StateSnapshot
         Facade::clearResolvedInstance('request');
 
         try {
-            $guard = $this->app->make('auth')->guard();
+            $auth = $this->app->make('auth');
+
+            // A route's `auth:` middleware makes its guard the default for
+            // the rest of the process, so the default is put back first.
+            if ($this->guard !== null) {
+                $auth->shouldUse($this->guard);
+            }
+
+            $guard = $auth->guard();
 
             $this->user instanceof Authenticatable
                 ? $guard->setUser($this->user)

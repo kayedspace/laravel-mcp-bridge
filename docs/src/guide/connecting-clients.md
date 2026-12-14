@@ -99,7 +99,7 @@ The scope check asks the package's own token first, through `currentMcpToken()`,
 
 `HasMcpTokens` and Sanctum's `HasApiTokens` sit on one model without conflict, because nothing in this package's trait is called `tokenCan()`.
 
-When a route tool runs, the package hands the already-authenticated user to each guard in `security.guards` (`mcp-bridge` and `sanctum` by default), so the route's own `auth:` middleware passes without authenticating a second time. The route's other middleware still runs and still decides.
+When a route tool runs, the package hands the already-authenticated user to each guard in `security.guards` (`mcp-bridge` and `sanctum` by default), so the route's own `auth:` middleware passes without authenticating a second time. The route's other middleware still runs and still decides. When the call returns, each of those guards holds whoever it held before, and the default guard is the one it was.
 
 A route behind a guard of its own, `auth:staff-session` say, answers 401 until that guard is listed. Turn on `security.route_guards` and the guards a route's `auth:` middleware names receive the user as well, directly or through a middleware group, whenever the guard's provider model is the user's model. It is off by default because for some guards being signed in is the privilege: with it on, an `auth:admin` guard over the same users table lets every caller through, so list the guards you mean instead when any route uses one like that.
 

@@ -61,11 +61,12 @@ class RouteExecutor implements ExecutesTools
         }
 
         $snapshot = StateSnapshot::capture($this->app);
+        $previous = [];
 
         try {
             $request = $this->request($call, $target);
 
-            $this->handoff($call, $request);
+            $previous = $this->handoff($call, $request);
 
             return $this->result($this->kernel->handle($request));
         } catch (Throwable $exception) {
@@ -73,6 +74,7 @@ class RouteExecutor implements ExecutesTools
             // here left the kernel itself.
             return SourceResult::failed(500, null, $exception);
         } finally {
+            $this->handBack($previous);
             $snapshot->restore();
         }
     }
@@ -176,19 +178,52 @@ class RouteExecutor implements ExecutesTools
      * The caller was already authenticated by the server's own middleware, so
      * the sub-request hands the resolved user over rather than authenticating
      * a second time. The route's middleware still runs and still decides.
+     *
+     * @return array<string, Authenticatable|null> who each named guard held before, for handBack()
      */
-    protected function handoff(ToolCall $call, Request $request): void
+    protected function handoff(ToolCall $call, Request $request): array
     {
         $guards = array_values(array_filter(
             $this->config->array('mcp-bridge.security.guards', []),
             'is_string',
         ));
 
-        foreach ([...$guards, ...$this->routeGuards($request, $call->actor), null] as $guard) {
+        $previous = [];
+
+        foreach ([...array_unique([...$guards, ...$this->routeGuards($request, $call->actor)]), null] as $name) {
             try {
-                $this->app->make('auth')->guard($guard)->setUser($call->actor);
+                $guard = $this->app->make('auth')->guard($name);
+
+                // The default guard is the snapshot's to put back.
+                if ($name !== null) {
+                    $previous[$name] = $guard->hasUser() ? $guard->user() : null;
+                }
+
+                $guard->setUser($call->actor);
             } catch (Throwable) {
                 // A guard named in config but not defined by the application.
+            }
+        }
+
+        return $previous;
+    }
+
+    /**
+     * Signs the caller out of every guard handoff() signed them into, so the
+     * rest of the process, the next call in a long-lived worker included,
+     * never finds them still signed in there.
+     *
+     * @param  array<string, Authenticatable|null>  $previous
+     */
+    protected function handBack(array $previous): void
+    {
+        foreach ($previous as $name => $user) {
+            $guard = $this->app->make('auth')->guard($name);
+
+            if ($user !== null) {
+                $guard->setUser($user);
+            } elseif (method_exists($guard, 'forgetUser')) {
+                $guard->forgetUser();
             }
         }
     }
