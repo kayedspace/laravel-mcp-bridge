@@ -12,10 +12,12 @@ use Filament\PanelRegistry;
 use Filament\Schemas\Concerns\InteractsWithSchemas;
 use Filament\Schemas\Schema;
 use Filament\Tables\Concerns\InteractsWithTable;
+use Illuminate\Support\Facades\Auth;
 use KayedSpace\McpBridge\Execution\FilamentActionRunner;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Order;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\EditOrder;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\PanelUser;
 use Livewire\LivewireManager;
 use Livewire\Mechanisms\DataStore;
 
@@ -126,6 +128,10 @@ it('lets a mailbox subclass take every notification through push()', function ()
 it('resolves an appended entry into the action, with its form under mountedActions.N.data', function (): void {
     app(PanelRegistry::class)->register(Panel::make()->id('desk')->path('desk')->resources([OrderResource::class]));
     Filament::setCurrentPanel('desk');
+
+    // `publish` is authorized through a policy, and from 5.12 Filament will not
+    // mount an action the signed-in user may not run, so one who may is signed in.
+    Auth::setUser((new PanelUser)->forceFill(['id' => 1, 'is_admin' => true]));
 
     /** @var EditOrder $page */
     $page = app(LivewireManager::class)->new(EditOrder::class);
