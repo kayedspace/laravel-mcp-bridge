@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
+use KayedSpace\McpBridge\Contracts\AuthorizesTools;
 use KayedSpace\McpBridge\Data\ToolDefinition;
 use KayedSpace\McpBridge\Data\ToolResult;
 use KayedSpace\McpBridge\Execution\FilamentActionRunner;
@@ -197,6 +198,7 @@ describe('discovery', function (): void {
         'a URL' => ['edit:visit', 'opens a URL'],
         'a wizard' => ['edit:onboard', 'is a wizard'],
         'a file upload' => ['edit:attach', 'asks for a file in [receipt]'],
+        'a file upload inside a repeater' => ['edit:receipts', 'asks for a file in [lines'],
         'a form built per record' => ['edit:perRecord', 'built per record'],
         'further modal actions' => ['edit:chain', 'offers further actions'],
         'a nested modal action' => ['edit:next', 'has no [next] header action'],
@@ -205,6 +207,20 @@ describe('discovery', function (): void {
         'a page that is not edit or view' => ['index:touch', 'has no [index] edit or view page'],
         'no page at all' => ['publish', 'is not <page>:<action>'],
     ]);
+
+    it('serves one of two actions that want the same name, and refuses the other as taken', function (): void {
+        configureOrderActions(['edit:delete' => ORDER_AUTHORITY, 'table:delete' => ORDER_AUTHORITY]);
+
+        $this->assertToolExists('filament_delete_order');
+
+        $refused = array_values(array_intersect(
+            array_keys($this->mcpTools()->refusals),
+            ['filament:'.OrderResource::class.':edit:delete', 'filament:'.OrderResource::class.':table:delete'],
+        ));
+
+        expect($refused)->toHaveCount(1);
+        $this->assertToolRefused($refused[0], 'MCP_BRIDGE_NAME_TAKEN');
+    });
 
     it('refuses actions on a panel that scopes to a tenant', function (): void {
         app(PanelRegistry::class)->register(
@@ -245,6 +261,24 @@ describe('calling', function (): void {
 
         $this->owner = orderAgent();
         $this->order = order($this->owner);
+    });
+
+    it('is hidden from and refused to a caller without the action\'s own scope or ability, whatever it may read', function (): void {
+        config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => ['scopes' => ['orders:read'], 'abilities' => ['change-orders']]]);
+        $reader = orderAgent(scopes: ['orders:read']);
+
+        $gate = app(AuthorizesTools::class);
+
+        expect($gate->visible($this->mcpTool('filament_get_order'), $reader))->toBeTrue()
+            ->and($gate->visible($this->mcpTool('filament_flag_order'), $reader))->toBeFalse()
+            ->and($this->callMcpTool('filament_flag_order', ['id' => $this->order->id], $reader)->isError)->toBeTrue()
+            ->and($this->order->fresh()?->status)->toBe('draft');
+
+        Gate::define('change-orders', fn (Authenticatable $user): bool => false);
+
+        expect($gate->visible($this->mcpTool('filament_flag_order'), $this->owner))->toBeFalse()
+            ->and($this->callMcpTool('filament_flag_order', ['id' => $this->order->id], $this->owner)->isError)->toBeTrue()
+            ->and($this->order->fresh()?->status)->toBe('draft');
     });
 
     it('runs an action with its form: hooks in order, the data, its notification and its redirect', function (): void {

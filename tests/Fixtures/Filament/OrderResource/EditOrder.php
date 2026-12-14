@@ -112,6 +112,10 @@ class EditOrder extends EditRecord
                 ->schema([FileUpload::make('receipt')])
                 ->action(fn () => null),
 
+            Action::make('receipts')
+                ->schema([Repeater::make('lines')->schema([TextInput::make('label'), FileUpload::make('scan')])])
+                ->action(fn () => null),
+
             Action::make('perRecord')
                 ->schema(fn (Order $record): array => [TextInput::make($record->status === 'live' ? 'live_only' : 'draft_only')])
                 ->action(fn () => null),

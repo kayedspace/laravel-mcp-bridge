@@ -75,6 +75,10 @@ class FilamentActionRunner
         Schema::class => ['fill', 'getRawState', 'getComponents', 'getValidationRules', 'getFlatFields'],
         ActionCalled::class => [],
         ActionStatus::class => [],
+        // Caught by name: a class that no longer exists never matches, and a
+        // halt would then answer as a server error after its writes.
+        Halt::class => [],
+        Cancel::class => [],
     ];
 
     /** The Livewire functions a run calls, beside the members above. */

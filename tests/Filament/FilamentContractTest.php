@@ -46,12 +46,23 @@ beforeEach(function (): void {
     }
 });
 
+it('finds every class the runner lists', function (string $class): void {
+    expect(class_exists($class) || trait_exists($class) || enum_exists($class))
+        ->toBeTrue("{$class} is gone. FilamentActionRunner::CONTRACT relies on it.");
+})->with(array_keys(FilamentActionRunner::CONTRACT));
+
 it('finds every member the runner lists', function (string $class, string $member): void {
     $found = str_starts_with($member, '$')
         ? property_exists($class, substr($member, 1))
         : method_exists($class, $member);
 
     expect($found)->toBeTrue("{$class}::{$member} is gone. FilamentActionRunner::CONTRACT relies on it.");
+
+    // Properties are read by reflection whatever their visibility; methods
+    // are called directly, so all but one must stay public.
+    if (! str_starts_with($member, '$') && $member !== 'getMountedActionSchema') {
+        expect((new ReflectionMethod($class, $member))->isPublic())->toBeTrue("{$class}::{$member}() is no longer public, and the runner calls it from outside.");
+    }
 })->with(contractMembers());
 
 it('finds no member missing, so nothing is refused for that reason', function (): void {
