@@ -31,7 +31,7 @@ beforeEach(function (): void {
         $table->timestamps();
     });
 
-    (require __DIR__.'/../../database/migrations/2026_01_01_000000_create_mcp_bridge_tokens_table.php')->up();
+    createTokensTable();
 
     config()->set('auth.providers.users.model', AgentUser::class);
 });

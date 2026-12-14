@@ -13,7 +13,17 @@ composer require kayedspace/laravel-mcp-bridge
 php artisan mcp-bridge:install
 ```
 
-`mcp-bridge:install` publishes `config/mcp-bridge.php`, runs `migrate` and, in production, compiles a first [manifest](/concepts/how-it-works#glossary). The service provider is discovered automatically. The migrations create three tables, prefixed `mcp_bridge_`: tokens, audit and uploads.
+`mcp-bridge:install` publishes `config/mcp-bridge.php`, runs `migrate` and, in production, compiles a first [manifest](/concepts/how-it-works#glossary). The service provider is discovered automatically. The migrations create four tables, prefixed `mcp_bridge_`: tokens, audit, uploads and kills.
+
+::: tip Users with UUID or ULID keys
+A token and an upload record who owns them, and the owner column is an integer unless you say otherwise. If your user model uses `HasUuids` or `HasUlids` and you have not called `Schema::morphUsingUuids()` or `morphUsingUlids()`, set `MCP_BRIDGE_MORPH_KEY_TYPE=uuid` (or `ulid`) in `.env` **before** the first `migrate`, because a migration reads it once. It changes the owner column of the tokens and uploads tables while they are still empty, and leaves a table that already holds rows alone.
+
+Set it after installing, run that one migration again:
+
+```bash
+php artisan migrate:refresh --path=vendor/kayedspace/laravel-mcp-bridge/database/migrations/2026_12_14_000000_set_mcp_bridge_owner_key_type.php
+```
+:::
 
 If you would rather do each step yourself:
 

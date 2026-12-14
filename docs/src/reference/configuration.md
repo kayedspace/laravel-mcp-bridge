@@ -312,6 +312,7 @@ See [audit and events](/guide/audit-and-events).
 | --- | --- | --- |
 | `database.connection` | `null` | Connection for the package's tables, where `null` is the default. Read by the migrations and on every query. |
 | `database.table_prefix` | `mcp_bridge_` | Prefix for `tokens`, `audit`, `uploads` and `kills`. Read by the migrations and on every query. |
+| `database.morph_key_type` | `null` (`MCP_BRIDGE_MORPH_KEY_TYPE`) | The key type of the models that own tokens and uploads: `int`, `uuid` or `ulid`. `null` follows Laravel's default, which `Schema::morphUsingUuids()` and `morphUsingUlids()` change. Read once, by a migration that changes the column only while the table is empty, so set it before the first `migrate`; [getting started](/guide/getting-started) shows how to run it again. |
 
 ## routes
 

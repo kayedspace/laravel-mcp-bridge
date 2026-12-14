@@ -10,7 +10,7 @@ use KayedSpace\McpBridge\Tests\Fixtures\Member;
 use KayedSpace\McpBridge\Tests\Fixtures\TestUser;
 
 beforeEach(function (): void {
-    (require __DIR__.'/../../database/migrations/2026_01_01_000000_create_mcp_bridge_tokens_table.php')->up();
+    createTokensTable();
 
     Schema::create('members', function ($table): void {
         $table->id();

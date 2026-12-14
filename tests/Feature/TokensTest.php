@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\Schema\Builder;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Schema;
@@ -12,6 +13,7 @@ use KayedSpace\McpBridge\Security\TokenScopes;
 use KayedSpace\McpBridge\Tests\Fixtures\AgentUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Member;
 use KayedSpace\McpBridge\Tests\Fixtures\SanctumAgentUser;
+use KayedSpace\McpBridge\Tests\Fixtures\UuidAgentUser;
 
 function actor(int $id = 1): AgentUser
 {
@@ -43,18 +45,7 @@ beforeEach(function (): void {
         $table->timestamps();
     });
 
-    Schema::create('mcp_bridge_tokens', function ($table): void {
-        $table->id();
-        $table->morphs('tokenable');
-        $table->string('name');
-        $table->string('token', 64)->unique();
-        $table->json('scopes');
-        $table->string('client')->nullable();
-        $table->timestamp('last_used_at')->nullable();
-        $table->timestamp('expires_at')->nullable();
-        $table->timestamp('revoked_at')->nullable();
-        $table->timestamps();
-    });
+    createTokensTable();
 
     config()->set('auth.providers.users.model', AgentUser::class);
 });
@@ -93,6 +84,60 @@ describe('issuing', function (): void {
 
         expect($token->holdsEveryScope())->toBeFalse()
             ->and($token->can('anything'))->toBeFalse();
+    });
+});
+
+describe('owners keyed by UUID', function (): void {
+    beforeEach(function (): void {
+        Schema::drop('mcp_bridge_tokens');
+        Schema::create('uuid_users', function ($table): void {
+            $table->uuid('id')->primary();
+            $table->string('name');
+            $table->string('email');
+            $table->string('password');
+            $table->timestamps();
+        });
+
+        config()->set('auth.providers.users.model', UuidAgentUser::class);
+    });
+
+    afterEach(fn () => Builder::defaultMorphKeyType('int'));
+
+    it('issues and authenticates a token when the setting names uuid', function (): void {
+        config()->set('mcp-bridge.database.morph_key_type', 'uuid');
+        createTokensTable();
+
+        $owner = UuidAgentUser::query()->create(['name' => 'Huda', 'email' => 'huda@example.com', 'password' => 'x']);
+        $plain = $owner->createMcpToken('Claude', ['courses:read'])->plainText;
+
+        expect(Schema::getColumnType('mcp_bridge_tokens', 'tokenable_id'))->not->toBe('integer')
+            ->and(authenticate($plain)?->getAuthIdentifier())->toBe($owner->id);
+    });
+
+    it('follows Laravel\'s own morph key type when the setting is empty', function (): void {
+        Schema::morphUsingUuids();
+        createTokensTable();
+        createUploadsTable();
+
+        expect(Schema::getColumnType('mcp_bridge_tokens', 'tokenable_id'))->not->toBe('integer')
+            ->and(Schema::getColumnType('mcp_bridge_uploads', 'uploader_id'))->not->toBe('integer');
+    });
+
+    it('keeps an integer owner by default', function (): void {
+        createTokensTable();
+
+        expect(Schema::getColumnType('mcp_bridge_tokens', 'tokenable_id'))->toBe('integer');
+    });
+
+    it('leaves a table that already holds tokens alone', function (): void {
+        createTokensTable();
+        McpToken::issue(actor(), 'Claude', ['*']);
+
+        config()->set('mcp-bridge.database.morph_key_type', 'uuid');
+        (require __DIR__.'/../../database/migrations/2026_12_14_000000_set_mcp_bridge_owner_key_type.php')->up();
+
+        expect(Schema::getColumnType('mcp_bridge_tokens', 'tokenable_id'))->toBe('integer')
+            ->and(McpToken::query()->count())->toBe(1);
     });
 });
 

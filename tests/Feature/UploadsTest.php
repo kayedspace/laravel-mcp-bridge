@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 use Illuminate\Support\Defer\DeferredCallbackCollection;
 use Illuminate\Support\Facades\Date;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Models\McpUpload;
@@ -21,18 +20,7 @@ function stage(string $name = 'cover.txt', string $contents = 'a cover', ?TestUs
 beforeEach(function (): void {
     Storage::fake('local');
 
-    Schema::create('mcp_bridge_uploads', function ($table): void {
-        $table->uuid('id')->primary();
-        $table->nullableMorphs('uploader');
-        $table->string('disk');
-        $table->string('path');
-        $table->string('name');
-        $table->string('mime_type')->nullable();
-        $table->unsignedBigInteger('size')->default(0);
-        $table->timestamp('claimed_at')->nullable();
-        $table->timestamp('expires_at')->nullable();
-        $table->timestamps();
-    });
+    createUploadsTable();
 
     defineApiRoutes();
 });

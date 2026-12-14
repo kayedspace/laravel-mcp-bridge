@@ -252,7 +252,14 @@ return [
         'retention_days' => 90,
     ],
 
-    'database' => ['connection' => null, 'table_prefix' => 'mcp_bridge_'],
+    'database' => [
+        'connection' => null,
+        'table_prefix' => 'mcp_bridge_',
+        // int | uuid | ulid: the key type of the models that own tokens and
+        // uploads. Null follows Laravel's default, which Schema::morphUsingUuids()
+        // changes. Read once by a migration: set it before the first migrate.
+        'morph_key_type' => env('MCP_BRIDGE_MORPH_KEY_TYPE'),
+    ],
 
     // Per-route overrides, keyed by route name.
     'routes' => [
