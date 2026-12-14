@@ -42,6 +42,12 @@ class DatabaseAuditLogger implements StoresAudit
         // happened, not when the row was flushed.
         $row = [...$entry->toArray(), 'created_at' => Date::now()];
 
+        // Written only when there is some, so a table that predates the
+        // column, published and not yet republished, still gets every row.
+        if ($row['context'] === null) {
+            unset($row['context']);
+        }
+
         // A stdio server is one long-lived process for the whole session, so
         // there is no response to defer past: deferred rows would queue until
         // the process ended, be lost the moment a client disconnected and it
@@ -65,6 +71,15 @@ class DatabaseAuditLogger implements StoresAudit
         try {
             McpAuditEntry::query()->create($row);
         } catch (Throwable $exception) {
+            // Most likely a table with no context column yet: the row
+            // matters more than the application's additions to it.
+            if (array_key_exists('context', $row)) {
+                unset($row['context']);
+                $this->write($entry, $row);
+
+                return;
+            }
+
             $this->logger->warning('mcp-bridge could not write an audit entry.', [
                 'tool' => $entry->tool,
                 'outcome' => $entry->outcome->value,

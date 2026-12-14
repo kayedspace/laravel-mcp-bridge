@@ -14,6 +14,7 @@ use KayedSpace\McpBridge\Contracts\AddsAuditContext;
 use KayedSpace\McpBridge\Contracts\StoresAudit;
 use KayedSpace\McpBridge\Data\AuditEntry;
 use KayedSpace\McpBridge\Data\ToolResult;
+use KayedSpace\McpBridge\Doctor\Checkup;
 use KayedSpace\McpBridge\Enums\Outcome;
 use KayedSpace\McpBridge\Events\ToolCalled;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
@@ -195,6 +196,31 @@ it('adds what the application knows about a call to its row', function (): void 
     callOverProtocol('list_courses', ['per_page' => 1]);
 
     expect(McpAuditEntry::query()->first()?->getAttribute('context'))->toBe(['tenant' => 'localhost', 'tool' => 'list_courses']);
+});
+
+it('still writes every row to a table that predates the context column', function (): void {
+    // A published migration not yet republished: the original table only.
+    Schema::drop('mcp_bridge_audit');
+    (require __DIR__.'/../../database/migrations/2026_01_01_000001_create_mcp_bridge_audit_table.php')->up();
+
+    callOverProtocol('list_courses', ['per_page' => 1]);
+
+    expect(McpAuditEntry::query()->count())->toBe(1)
+        ->and(app(Checkup::class)->auditContext())->toBeNull();
+
+    app()->bind(AddsAuditContext::class, fn () => new class implements AddsAuditContext
+    {
+        public function for(AuditEntry $entry): array
+        {
+            return ['tenant' => 'a'];
+        }
+    });
+
+    // Bound, and still no column: the row is kept without its context.
+    callOverProtocol('list_courses', ['per_page' => 1]);
+
+    expect(McpAuditEntry::query()->count())->toBe(2)
+        ->and(app(Checkup::class)->auditContext()?->ok)->toBeFalse();
 });
 
 it('writes the row without context when the hook throws, and the call still succeeds', function (): void {

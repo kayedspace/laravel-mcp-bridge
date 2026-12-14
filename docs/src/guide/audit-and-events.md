@@ -110,7 +110,7 @@ It is asked while the request is still running, though the row is written after 
 McpAuditEntry::query()->where('context->tenant', $tenant->getKey())->latest()->get();
 ```
 
-The column comes from a migration added in v0.2. An application that published the migrations and calls `McpBridgeManager::ignoreMigrations()` publishes again with `php artisan vendor:publish --tag=mcp-bridge-migrations` to get it.
+The column comes from a migration added in v0.2. An application that published the migrations and calls `McpBridgeManager::ignoreMigrations()` publishes again with `php artisan vendor:publish --tag=mcp-bridge-migrations` to get it. Until the column exists every row is still written, without its context, and `mcp-bridge:doctor` reports the missing column while `AddsAuditContext` is bound.
 
 Put the tables on another database with `database.connection`, and rename them with `database.table_prefix` (default `mcp_bridge_`). Both are read by the package's models, so you say it once.
 

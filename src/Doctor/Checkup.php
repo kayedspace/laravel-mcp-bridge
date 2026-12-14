@@ -10,6 +10,7 @@ use Illuminate\Config\Repository;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Routing\Route;
 use Illuminate\Routing\Router;
+use KayedSpace\McpBridge\Contracts\AddsAuditContext;
 use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
@@ -258,9 +259,31 @@ class Checkup
             }
         }
 
-        $binding = $this->tokenBinding();
+        return array_values(array_filter([...$checks, $this->tokenBinding(), $this->auditContext()]));
+    }
 
-        return $binding === null ? $checks : [...$checks, $binding];
+    /**
+     * A context hook and no column to keep its answer in: every row is still
+     * written, without the context. Null while nothing is bound.
+     */
+    public function auditContext(): ?Check
+    {
+        if (! $this->app->bound(AddsAuditContext::class)) {
+            return null;
+        }
+
+        try {
+            $entry = new McpAuditEntry;
+            $present = $entry->getConnection()->getSchemaBuilder()->hasColumn($entry->getTable(), 'context');
+        } catch (Throwable) {
+            $present = false;
+        }
+
+        return new Check(
+            'Audit context column',
+            $present,
+            $present ? '' : 'run migrate, or republish the migrations: AddsAuditContext is bound, and audit rows have no context column, so its answers are dropped',
+        );
     }
 
     /**
