@@ -221,7 +221,7 @@ Add a custom connector with the address `https://your-app.com/mcp`. With OAuth s
 ## What users can see and stop
 
 - **Activity.** The panel's activity page shows every call an agent made as the user, allowed or refused, with secrets redacted. See [activity](/guide/panel#activity).
-- **Revoking.** Revoking a token stops the agent at its next request, and jobs it already queued stop too.
+- **Revoking.** Revoking a token stops the agent at its next request. Revoking a package or Sanctum token also stops the jobs it already queued; a job queued with a Passport token is checked on the account and its abilities only.
 - **Kill switch.** You, as the operator, can switch off one tool or everything with `php artisan mcp-bridge:kill`, without a deploy.
 
 ## Before you invite users

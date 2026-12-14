@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Contracts\Auth\Access\Gate;
+use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 use KayedSpace\McpBridge\Exceptions\JobNoLongerAuthorized;
@@ -21,6 +22,7 @@ use KayedSpace\McpBridge\Tests\Fixtures\Jobs\RecalculateCourse;
 use KayedSpace\McpBridge\Tests\Fixtures\Jobs\RemindAuthor;
 use KayedSpace\McpBridge\Tests\Fixtures\Jobs\RemindMember;
 use KayedSpace\McpBridge\Tests\Fixtures\Jobs\SendDigestNow;
+use KayedSpace\McpBridge\Tests\Fixtures\SanctumAgentUser;
 use KayedSpace\McpBridge\Tests\Fixtures\TestUser;
 use KayedSpace\McpBridge\Tests\Fixtures\TokenUser;
 use Laravel\Mcp\Request as McpRequest;
@@ -288,6 +290,23 @@ describe('authority at run time', function (): void {
         $middleware->handle(new stdClass, fn (): null => null);
 
         $issued->accessToken->revoke();
+
+        expect(fn () => $middleware->handle(new stdClass, fn (): null => null))
+            ->toThrow(JobNoLongerAuthorized::class, 'revoked or has expired');
+    });
+
+    it('will not run the job once its Sanctum token is older than sanctum.expiration', function (): void {
+        (require __DIR__.'/../../vendor/laravel/sanctum/database/migrations/2019_12_14_000001_create_personal_access_tokens_table.php')->up();
+        app(Gate::class)->define('run-reports', fn (): bool => true);
+
+        $token = SanctumAgentUser::query()->findOrFail(7)->createToken('agent')->accessToken;
+        $middleware = new ReauthorizesJob('recalculate_course', TestUser::class, 7, ['run-reports'], $token->getMorphClass(), $token->getKey());
+
+        config(['sanctum.expiration' => 60]);
+        $middleware->handle(new stdClass, fn (): null => null);
+
+        // The token has no expires_at of its own; Sanctum's guard would still refuse it now.
+        Date::setTestNow(Date::now()->addMinutes(61));
 
         expect(fn () => $middleware->handle(new stdClass, fn (): null => null))
             ->toThrow(JobNoLongerAuthorized::class, 'revoked or has expired');

@@ -100,9 +100,30 @@ final readonly class ReauthorizesJob
         return match (true) {
             $token === null => false,
             $token instanceof McpToken => $token->isUsable(),
-            default => ! ($token->getAttribute('expires_at') instanceof DateTimeInterface
-                && $token->getAttribute('expires_at') <= Date::now()),
+            default => ! $this->expired($token->getAttribute('expires_at'))
+                && ! $this->expired($this->sanctumExpiry($token)),
         };
+    }
+
+    protected function expired(mixed $at): bool
+    {
+        return $at instanceof DateTimeInterface && $at <= Date::now();
+    }
+
+    /**
+     * Sanctum's guard also refuses a token older than `sanctum.expiration`
+     * minutes, whatever its own `expires_at` says, so the job does too.
+     */
+    protected function sanctumExpiry(Model $token): ?DateTimeInterface
+    {
+        $minutes = config('sanctum.expiration');
+        $created = $token->getAttribute('created_at');
+
+        if (! is_a($token, 'Laravel\Sanctum\PersonalAccessToken') || ! is_numeric($minutes) || ! $created instanceof DateTimeInterface) {
+            return null;
+        }
+
+        return Date::instance($created)->addMinutes((int) $minutes);
     }
 
     protected function gate(): Gate
