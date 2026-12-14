@@ -12,6 +12,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Redirector;
 use Illuminate\Support\Carbon;
+use KayedSpace\McpBridge\Attributes\McpIgnore;
 use KayedSpace\McpBridge\Http\Concerns\ResolvesPanelUser;
 use KayedSpace\McpBridge\Http\Requests\IssueTokenRequest;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
@@ -24,7 +25,11 @@ use KayedSpace\McpBridge\Support\Duration;
  * them. The same page the Filament plugin adds, for an application without
  * Filament, which is why it is three routes and one view and nothing that
  * needs building.
+ *
+ * Never a tool, whatever the mode and the discovery prefixes: an agent that
+ * could reach this could mint itself a wider token.
  */
+#[McpIgnore]
 final class PanelTokensController
 {
     use ResolvesPanelUser;

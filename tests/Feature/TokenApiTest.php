@@ -275,3 +275,15 @@ it('keeps its endpoints out of discovery in every mode, so an agent cannot mint 
         ->and($result->refusals['route:mcp-bridge.api.tokens.store:POST'][0]->code ?? null)->toBe('MCP_BRIDGE_IGNORED')
         ->and($result->refusals['route:mcp-bridge.api.activity:GET'][0]->code ?? null)->toBe('MCP_BRIDGE_IGNORED');
 });
+
+it('keeps the panel out of discovery too, even under a discovered prefix', function (): void {
+    config(['mcp-bridge.panel.path' => 'api/mcp-bridge-panel', 'mcp-bridge.mode' => 'opt-out']);
+    app()->register(McpBridgeServiceProvider::class, force: true);
+
+    $result = app(ManifestCompiler::class)->compile();
+
+    expect(array_filter($result->definitions, fn (ToolDefinition $definition): bool => $definition->target instanceof RouteTarget
+        && str_starts_with((string) $definition->target->routeName, 'mcp-bridge.panel.')))->toBe([])
+        ->and($result->refusals['route:mcp-bridge.panel.tokens.store:POST'][0]->code ?? null)->toBe('MCP_BRIDGE_IGNORED')
+        ->and($result->refusals['route:mcp-bridge.panel.activity:GET'][0]->code ?? null)->toBe('MCP_BRIDGE_IGNORED');
+});

@@ -7,6 +7,7 @@ namespace KayedSpace\McpBridge\Http\Controllers;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
+use KayedSpace\McpBridge\Attributes\McpIgnore;
 use KayedSpace\McpBridge\Http\Concerns\ResolvesPanelUser;
 use KayedSpace\McpBridge\Models\McpToken;
 
@@ -15,7 +16,10 @@ use KayedSpace\McpBridge\Models\McpToken;
  * was asked, whether it was allowed, how long it took. The same rows an
  * operator reads from the table, scoped to one person and filterable by the
  * token that made them.
+ *
+ * Never a tool, like the rest of the panel: it is a person's own screen.
  */
+#[McpIgnore]
 final class PanelActivityController
 {
     use ResolvesPanelUser;
