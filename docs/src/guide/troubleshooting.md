@@ -72,6 +72,8 @@ The agent reads the message. The code is in `mcp-bridge:call`, the audit trail a
 | `MCP_BRIDGE_DISABLED` | "is switched off." | The kill switch. `mcp-bridge:kill --revive`. |
 | `MCP_BRIDGE_CONFIRMATION_REQUIRED` | The preview text. | Not a failure. Call again with the `confirm` handle. |
 | `MCP_BRIDGE_CONFIRMATION_EXPIRED` | "That confirmation is no longer valid ..." | Used, expired, forged or arguments changed. Call again without the handle for a fresh preview. |
+| `MCP_BRIDGE_FILAMENT_STOPPED` | "The action stopped before it finished." | A Filament action called `halt()` or `cancel()` before it finished. What it wrote earlier stays written unless it runs in a database transaction. See [Filament actions](/sources/filament#actions). |
+| `MCP_BRIDGE_FILAMENT_FAILED` | "The action reported that it failed." | A Filament action called `failure()`. The message carries its failure notification. |
 | `MCP_BRIDGE_VALIDATION` | Field-by-field messages. | The route's rules rejected the input. Check the schema with `mcp-bridge:export`. |
 | `MCP_BRIDGE_UNKNOWN_ARGUMENT` | "Unknown argument [x]." | A field the FormRequest validates is missing from the tool: its `rules()` threw when read, so the tool has none of its fields. `mcp-bridge:lint` reports it as `MCP_BRIDGE_LINT_RULES_UNREADABLE` with the exception. Rules are read with a blank route model and a blank user; start anything else they need, such as a tenant, in [`schema.context`](/concepts/schema#rules-that-need-request-state), then `mcp-bridge:cache`. |
 | `MCP_BRIDGE_SERVER_ERROR` | Names a class in `execution.middleware`. | The class does not exist, so every call stops. Fix the configuration; `mcp-bridge:doctor` reports it under "Call middleware". |

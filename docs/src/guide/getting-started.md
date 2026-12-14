@@ -76,7 +76,7 @@ The mode applies to routes only. Commands, jobs, actions and models stay opt-in 
 
 ## Two servers
 
-The package serves two endpoints. `/mcp` carries your routes and resources, for agents acting as your users. `/mcp/ops` carries commands, jobs, actions, models, Filament resources, remote servers and OpenAPI documents, for operators. Each has its own rate limiter, so an operator's tools never appear in a product agent's catalog. See [servers and modules](/guide/servers-and-modules).
+The package serves two endpoints. `/mcp` carries your routes and resources, for agents acting as your users. `/mcp/ops` carries commands, jobs, actions, models, Filament resources and actions, remote servers and OpenAPI documents, for operators. Each has its own rate limiter, so an operator's tools never appear in a product agent's catalog. See [servers and modules](/guide/servers-and-modules).
 
 ## See what became a tool
 

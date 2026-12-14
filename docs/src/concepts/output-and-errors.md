@@ -82,6 +82,8 @@ A failure is mapped to a message the agent can act on. The agent receives the me
 
 Executors that already know the code say so rather than having it guessed back from a status. Command, job and remote failures use `MCP_BRIDGE_COMMAND_FAILED`, `MCP_BRIDGE_JOB_FAILED`, `MCP_BRIDGE_REMOTE_ERROR` and `MCP_BRIDGE_REMOTE_UNAVAILABLE`. The gate adds `MCP_BRIDGE_SCOPE`, `MCP_BRIDGE_FORBIDDEN`, `MCP_BRIDGE_DISABLED`, `MCP_BRIDGE_RATE_LIMITED` and the confirmation codes, an argument no field declares is refused with `MCP_BRIDGE_UNKNOWN_ARGUMENT` and the names the tool accepts, and an idempotency key still in use answers `MCP_BRIDGE_IN_FLIGHT`. The full list is in the [error codes reference](/reference/error-codes).
 
+A call to a tool the caller cannot see is a tool error, not a protocol error, with no code and no audit row, in the same words as a name that does not exist. See [the security model](/guide/security#the-rules).
+
 `security.expose_error_details` is for local debugging; leave it off elsewhere.
 
 An exception thrown inside the call pipeline, by an [`execution.middleware`](/reference/php-api#middleware-around-a-call) class, the source or the shaping, never escapes to the client:

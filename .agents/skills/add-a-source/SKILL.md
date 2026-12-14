@@ -12,7 +12,7 @@ license: MIT
 
 A source finds things that could become tools and runs one when asked. It
 never decides whether a call is allowed, never writes audit entries and never
-shapes its own output. That is what keeps seven sources from becoming seven
+shapes its own output. That is what keeps nine sources from becoming nine
 security models, and it is the first thing to get right.
 
 ## Before writing anything

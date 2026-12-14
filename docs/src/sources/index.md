@@ -41,8 +41,8 @@ Most [attributes](/reference/attributes) work on every source, because authority
 | `#[McpTool]` name, title, description | Yes | Yes | Yes | Yes | Opt-in only; the name and description are generated |
 | `#[McpScope]`, `#[McpAbility]` | Optional | Required | Required | Required | Required |
 | `#[McpConfirm]`, `#[McpRateLimit]`, `#[McpTimeout]`, `#[McpDeprecated]`, `#[McpExample]`, `#[McpOutput]`, `#[McpGroup]`, `#[McpIgnore]` | Yes | Yes | Yes | Yes | Yes |
-| `#[McpParam]` | Yes | No | No | No | No |
-| `#[McpInput]` | Yes | No | No | No | Yes, for create and update |
+| `#[McpParam]` | Yes, and it can add a field | Yes | Yes | Yes | Yes |
+| `#[McpInput]` | Yes | No | No | Yes | Yes, for create and update |
 | `#[McpQueue]` | No | No | Yes | No | No |
 | Query attributes (`#[QueryModel]`, `#[AllowFilter]`, ...) and `#[Paginate]` | Yes | No | No | No | No |
 
