@@ -92,7 +92,7 @@ The relations the fields walk through are eager loaded with the page, so a list 
 
 ## How it runs
 
-A call runs as the token's owner, with the panel made current (`Filament::setCurrentPanel()`) and the actor set on the panel's own guard as well as the default one. Filament asks its questions of the panel's guard, and inside an MCP request the default guard is the package's token guard, so without this every check would see nobody and deny. Both guards and the current panel are put back when the call ends, whatever it answered.
+A call runs as the token's owner, with the panel made current (`Filament::setCurrentPanel()`), the actor set on the panel's own guard as well as the token guard, and the panel's guard made the default guard for the length of the call. Filament asks its questions of the panel's guard, and inside an MCP request the default guard is the package's token guard, so without this every check would see nobody and deny; a resource's code that asks `auth()` or `Gate` sees the actor too. Both guards, the default guard and the current panel are put back when the call ends, whatever it answered.
 
 Before anything is read, the actor must be let into the panel, as Filament's own `Authenticate` middleware asks, which a tool call never passes through. The panel's other middleware does not run either: email verification, multi-factor authentication and anything added with `authMiddleware()` are not asked, so a person a panel would stop at one of those still gets an answer here if the checks below pass.
 
@@ -137,11 +137,11 @@ Nothing is served unless you list it. Each action is opted in by resource, page 
 
 The page is `edit` or `view` for a header action on that page, or `table` for a record action in the list page's table. An action's authority is never the resource's: a resource listed under `resources` for reading gives none of its actions anything, and an entry without both `scopes` and `abilities` is refused like any other non-HTTP candidate. The resource needs no entry under `resources` for its actions to be served.
 
-The tool is `filament_<action>_<model>`: `filament_refund_order`. It takes the record's key, by the same name `get` takes it, and one argument per field of the action's form. Two entries with the same action name on one resource, such as `edit:archive` and `table:archive`, want the same name, and the second is refused as taken; list the one you mean.
+The tool is `filament_<action>_<model>`: `filament_refund_order`. It takes the record's key, by the same name `get` takes it, and one argument per field of the action's form. Two entries with the same action name on one resource, such as `edit:archive` and `table:archive`, want the same name: one is served and the other refused as `MCP_BRIDGE_NAME_TAKEN`, so list the one you mean.
 
 ### What a call checks
 
-A call runs as the token's owner on the panel's guard, as a read does, and it also makes the panel's guard the default one for the length of the call, because an action's `authorize()` goes through `Gate`, and its `visible()` and `hidden()` closures usually read `auth()`, both of which ask the default guard. Both guards, the default guard and the current panel are put back when the call ends, whatever it answered.
+A call runs as a read does: as the token's owner, on the panel's guard, with that guard the default one for the call. That matters more here, because an action's `authorize()` goes through `Gate` and its `visible()` and `hidden()` closures usually read `auth()`, both of which ask the default guard.
 
 In order, a call:
 

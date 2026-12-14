@@ -9,7 +9,7 @@ A [source](/concepts/how-it-works#glossary) finds things your application alread
 | [`job`](/sources/job) | Queueable job classes | No | `#[McpTool]`, every mode | `#[McpScope]` and `#[McpAbility]` | `ops` |
 | [`action`](/sources/action) | Action classes | No | `#[McpTool]`, every mode | `#[McpScope]` and `#[McpAbility]` | `ops` |
 | [`model`](/sources/model) | Eloquent models, per operation | No | `#[McpTool]`, every mode, plus a policy | `#[McpScope]` and `#[McpAbility]` | `ops` |
-| [`filament`](/sources/filament) | Filament resources, as a list and a get tool each | No | Configuration, per resource | `scopes` and `abilities` in config, then the resource's own query and policy | `ops` |
+| [`filament`](/sources/filament) | Filament resources, as a list and a get tool each, and the actions you list, as a change tool each | No | Configuration, per resource and per action | `scopes` and `abilities` in config, then the resource's own query and policy, and an action's own `authorize()` | `ops` |
 | [`resource`](/sources/resource) | Read-only facts about the application | Yes | `sources.resource.expose` | `sources.resource.scopes`, behind the server's middleware | Servers listing `resource` (`default`); the `records` template on servers with a model `get` tool (`ops`) |
 | [`remote`](/sources/remote) | Tools from another MCP server | No | Configuration | `scopes` and `abilities` in config | `ops` |
 | [`openapi`](/sources/openapi) | Operations of an OpenAPI document, for an API this application calls | No | Configuration | `scopes` and `abilities` in config | `ops` |
