@@ -4,14 +4,19 @@ declare(strict_types=1);
 
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
+use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Schema;
 use KayedSpace\McpBridge\Contracts\ExecutesTools;
+use KayedSpace\McpBridge\Data\Field;
+use KayedSpace\McpBridge\Data\InputSchema;
 use KayedSpace\McpBridge\Data\Output;
 use KayedSpace\McpBridge\Data\SourceResult;
 use KayedSpace\McpBridge\Data\ToolDefinition;
+use KayedSpace\McpBridge\Enums\FieldType;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Output\OutputShaper;
+use KayedSpace\McpBridge\Server\GeneratedTool;
 use KayedSpace\McpBridge\Tests\Fixtures\Course;
 use KayedSpace\McpBridge\Tests\Fixtures\CourseJsonApiResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Lesson;
@@ -214,6 +219,23 @@ describe('a JSON:API document', function (): void {
         $shaped = app(OutputShaper::class)->shape(new SourceResult(200, $document), $definition);
 
         expect($shaped->structured['data'])->toBe(['id' => '1', 'title' => 'Course 1']);
+    });
+
+    it('advertises no inferred JSON:API record shape once it sends records flattened', function (): void {
+        $inferred = new InputSchema([
+            'type' => new Field('type', FieldType::String),
+            'attributes.title' => new Field('attributes.title', FieldType::String),
+        ]);
+        $definition = definition(name: 'get_course');
+        $definition = new ToolDefinition(...[...get_object_vars($definition), 'output' => new Output(schema: $inferred)]);
+        $advertised = fn (): array => app(GeneratedTool::class, ['definition' => $definition])->outputSchema(new JsonSchemaTypeFactory);
+
+        expect($advertised()['data']->toArray()['properties'])->toHaveKeys(['type', 'attributes']);
+
+        config(['mcp-bridge.output.jsonapi' => true]);
+
+        // Nothing certain is left to promise, so nothing is.
+        expect($advertised())->toBe([]);
     });
 
     it('keeps the paging and the related records of a paginated list', function (): void {

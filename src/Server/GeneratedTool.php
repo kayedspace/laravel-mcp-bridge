@@ -93,7 +93,7 @@ class GeneratedTool extends Tool
     public function outputSchema(JsonSchema $schema): array
     {
         $fields = $this->definition->output->fields ?? [];
-        $typed = $this->definition->output?->schema;
+        $typed = $this->jsonApiFlattened($this->definition->output?->schema) ? null : $this->definition->output?->schema;
         $paginates = $this->paginates();
 
         if ($fields === [] && $typed === null && ! $paginates) {
@@ -125,6 +125,26 @@ class GeneratedTool extends Tool
         }
 
         return $properties;
+    }
+
+    /**
+     * A record inferred as a JSON:API resource, which `output.jsonapi` sends
+     * flattened: advertising `type` and `attributes` would describe a shape
+     * the client never receives, and a validating client rejects the answer.
+     */
+    protected function jsonApiFlattened(?InputSchema $typed): bool
+    {
+        if ($typed === null || ! $this->config->boolean('mcp-bridge.output.jsonapi', false)) {
+            return false;
+        }
+
+        foreach (array_keys($typed->fields) as $path) {
+            if (Str::before($path, '.') === 'attributes') {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
