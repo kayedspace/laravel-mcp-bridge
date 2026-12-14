@@ -100,6 +100,8 @@ class GeneratedServer extends Server
 
         $this->tools = $this->searchable($config, $this->tools);
 
+        $this->addMethod('tools/call', CallTool::class);
+
         $this->cacheHints = $this->hints($config, array_values($manifest->forServer($key)));
     }
 

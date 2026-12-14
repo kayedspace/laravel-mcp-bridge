@@ -6,7 +6,7 @@ Every tool is something an agent can reach into your application with. So exposu
 
 1. **Only HTTP routes follow the configured `mode`.** A route arrives wrapped in middleware, a guard and usually a policy, and a tool call inherits all of it.
 2. **Every other source is opt-in per item, in every mode**, and must declare both `#[McpScope]` and `#[McpAbility]`. Model tools additionally need a policy with a method for the operation.
-3. **Scopes and abilities are checked when listing and again when calling**, because hiding a tool is not enforcement.
+3. **Scopes and abilities are checked when listing and again when calling**, because hiding a tool is not enforcement. A call to a tool the caller cannot see is answered as a tool error, "No tool named [...] is available to you", in the same words as a name that does not exist, so the answer never says which names are worth asking for.
 4. **A guard that cannot report token abilities fails closed.**
 5. **Confirmation handles are single use**, bound to the tool, the actor and the exact arguments.
 

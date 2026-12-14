@@ -36,7 +36,7 @@ Typical `MCP_BRIDGE_SOURCE_REFUSED` messages:
 
 **4. The tool is on another server.** With the shipped configuration only route tools are on `/mcp`; command, job, action, model, remote and OpenAPI tools are on `/mcp/ops`, behind `auth:mcp-bridge`. A group or a per-module server can move a tool too. The `Server` column of `mcp-bridge:tools` says where each one is, and [where a tool lands](/guide/servers-and-modules#where-a-tool-lands) says why.
 
-**5. It is hidden from this actor.** A tool is not listed to an actor who lacks a [scope](/concepts/how-it-works#glossary) or ability it declares. Try `mcp-bridge:tools` for what exists, then check the token's scopes with `mcp-bridge:tokens`, and call it with those scopes: `mcp-bridge:call <tool> --as=<user> --scopes=courses:read`.
+**5. It is hidden from this actor.** A tool is not listed to an actor who lacks a [scope](/concepts/how-it-works#glossary) or ability it declares, and a call to it is answered "No tool named [...] is available to you", exactly as for a name that does not exist. Try `mcp-bridge:tools` for what exists, then check the token's scopes with `mcp-bridge:tokens`, and call it with those scopes: `mcp-bridge:call <tool> --as=<user> --scopes=courses:read`.
 
 **6. It is switched off.** `mcp-bridge:kill --list`.
 

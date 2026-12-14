@@ -73,6 +73,21 @@ it('requires authentication, because the endpoint carries the configured middlew
     ])->assertUnauthorized();
 });
 
+it('answers a hidden tool exactly as it answers one that does not exist', function () {
+    app(Gate::class)->define('run-reports', fn (): bool => true);
+    test()->actingAs(new TestUser, 'mcp-bridge');
+
+    // Scoped, and this user holds no token, so it is hidden from them.
+    expect(array_column(rpc('tools/list')['result']['tools'], 'name'))->not->toContain('list_reports');
+
+    $hidden = rpc('tools/call', ['name' => 'list_reports', 'arguments' => []], 'list_reports');
+    $missing = rpc('tools/call', ['name' => 'no_such_tool', 'arguments' => []], 'no_such_tool');
+
+    expect($hidden['result']['isError'])->toBeTrue()
+        ->and($hidden['result']['content'][0]['text'])->toBe('No tool named [list_reports] is available to you. List the tools to see what you can call.')
+        ->and(str_replace('no_such_tool', 'list_reports', json_encode($missing)))->toBe(json_encode($hidden));
+});
+
 it('lists the compiled tools over the protocol', function () {
     test()->actingAs(new TestUser, 'mcp-bridge');
 
