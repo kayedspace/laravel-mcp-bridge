@@ -28,8 +28,8 @@ Other sources start from a different first layer:
 | Source | Schema comes from |
 | --- | --- |
 | Command | The signature: arguments, options, flags and `*` lists, with their descriptions and defaults. Global console options are left out. |
-| Job | The constructor's typed parameters. |
-| Action | `rules()` when the action has them, otherwise `handle()` or `__invoke()` parameters. |
+| Job | The constructor's typed parameters. A user parameter is the caller or an agent's choice, as the code declares. |
+| Action | The request named by `#[McpInput]`, or `rules()` when the action has them, plus the records and users of its signature; otherwise `handle()` or `__invoke()` parameters. |
 | Model | `$fillable` and casts for writes, the key for `get` and `delete`, and the query layer for `list`. |
 | Remote | The remote tool's own `inputSchema`, as it stands. |
 | OpenAPI | The operation's `path` and `query` parameters and its `application/json` request body, with references resolved. See [OpenAPI documents](/sources/openapi#the-schema-comes-from-the-document). |

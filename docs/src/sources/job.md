@@ -14,6 +14,8 @@ On the job class: `#[McpTool]`, `#[McpScope]` and `#[McpAbility]`. A job without
 
 The job must also be buildable from an agent's arguments. Its constructor is the schema, and a parameter that cannot be filled from JSON (untyped, a closure, an interface that is not a model) refuses the whole candidate with the parameter named, rather than exposing a tool that fails on its first call.
 
+A user parameter has to say whose user it is. A parameter typed as the `Authenticatable` interface is the caller. One typed as a user model is refused until it carries `#[McpParam('<name>', fromAuth: true)]`, which passes the caller itself and refuses a caller of another type, or `fromAuth: false`, which makes it an id the agent sends; a name in `security.fill_from_auth` counts as `true`. The job receives the caller's own instance, never a user looked up by the caller's id, which would be someone else when two user models share ids. The rule is the one [actions](/sources/action#user-parameters) follow.
+
 ## Example
 
 ```php
@@ -46,7 +48,7 @@ class RecalculateCourse implements ShouldQueue
 
 This compiles to `recalculate_course` on the `ops` server, with these inputs:
 
-- `course`, an integer, required: "The id of the Course to use." The job receives the `Course` record, found by its key, not the id. A missing record answers a not-found error.
+- `course`, an integer, required: "The id of the Course to use." The job receives the `Course` record, found by its key, not the id. A record that does not exist answers a not-found error, and a call without the id a validation error, never a blank `Course`.
 - `status`, an enum of the backed enum's values, defaulting to `draft`. The job receives the enum case.
 - `reason`, an optional nullable string.
 - `force`, a boolean.

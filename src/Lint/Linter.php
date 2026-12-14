@@ -234,7 +234,7 @@ class Linter
      * worse than none, because the developer believes it took effect.
      */
     protected const READ_BY = [
-        McpInput::class => ['route', 'model'],
+        McpInput::class => ['route', 'model', 'action'],
         McpQueue::class => ['job'],
         QueryModel::class => ['route', 'model'],
         AllowFilter::class => ['route', 'model'],

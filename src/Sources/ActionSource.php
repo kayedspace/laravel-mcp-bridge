@@ -20,8 +20,11 @@ use KayedSpace\McpBridge\Enums\WireIn;
 use KayedSpace\McpBridge\Execution\ActionExecutor;
 use KayedSpace\McpBridge\Schema\FormRequestReader;
 use KayedSpace\McpBridge\Schema\ParameterMapper;
+use KayedSpace\McpBridge\Schema\ParameterSchema;
 use KayedSpace\McpBridge\Schema\RuleMapper;
 use KayedSpace\McpBridge\Sources\Concerns\RefusesCandidates;
+use ReflectionMethod;
+use Throwable;
 
 /**
  * Action classes as tools: one use case per class, which is the shape a lot of
@@ -30,7 +33,11 @@ use KayedSpace\McpBridge\Sources\Concerns\RefusesCandidates;
  * An action that declares `rules()` is read from those rules, which is what
  * makes `lorisleiva/laravel-actions` work without this package depending on
  * it: the rules are the declaration, wherever they came from. An action
- * without them is read from its own signature.
+ * without them is read from its own signature. #[McpInput] names a
+ * FormRequest or data object instead, for the common
+ * `handle(Model $record, array $data, User $actor)` shape: its fields are the
+ * input, the record is looked up by the id the agent sends, and the user is
+ * whoever the code says it is.
  *
  * The same holds for `authorize()`. It is called at run time rather than
  * reimplemented, so an action behaves for an agent exactly as it does over
@@ -88,22 +95,33 @@ class ActionSource implements Source
             return InputSchema::empty();
         }
 
-        $rules = $this->rulesOf($target->class);
+        $signature = $this->parameters->forMethod($target->class, $target->method);
+        $rules = $this->rulesOf($target->class, $target->method, $signature);
+
+        if ($rules === []) {
+            return $signature->input;
+        }
 
         // Rules describe the input an action validates, which is a better
         // description of what it accepts than its signature: the signature
-        // says what it needs, the rules say what is allowed.
-        if ($rules !== []) {
-            $schema = InputSchema::empty();
+        // says what it needs, the rules say what is allowed. The records and
+        // users the signature asks for are not input the rules describe, so
+        // they come from the signature either way.
+        $schema = InputSchema::empty();
 
-            foreach ($rules as $path => $rule) {
-                $schema = $schema->with($this->rules->map((string) $path, $rule, WireIn::Constructor));
+        foreach (array_keys($signature->models) as $name) {
+            $field = $signature->input->get($name);
+
+            if ($field !== null) {
+                $schema = $schema->with($field);
             }
-
-            return $schema->sorted();
         }
 
-        return $this->parameters->forMethod($target->class, $target->method)->input;
+        foreach ($rules as $path => $rule) {
+            $schema = $schema->with($this->rules->map((string) $path, $rule, WireIn::Constructor));
+        }
+
+        return $schema->sorted();
     }
 
     public function validate(ToolCandidate $candidate): array
@@ -137,12 +155,14 @@ class ActionSource implements Source
     protected function candidate(string $class, string $method): ToolCandidate
     {
         $declarations = $this->attributes->read($class, $method);
+        $signature = $this->parameters->forMethod($class, $method);
 
-        // An action read from its rules is buildable by definition: the rules
-        // describe JSON. Only a signature can be unreadable.
-        $unsupported = $this->rulesOf($class) === []
-            ? $this->parameters->forMethod($class, $method)->unsupported
-            : [];
+        // The signature is read whatever describes the input, because a user
+        // parameter is a question about who acts, and rules cannot answer it.
+        $unsupported = [
+            ...$this->undeclaredUsers($signature->users, $declarations->params),
+            ...$this->inputRefusals($class, $method, $signature, $declarations->input?->request),
+        ];
 
         return new ToolCandidate(
             source: $this->key(),
@@ -166,16 +186,77 @@ class ActionSource implements Source
     }
 
     /**
-     * The action's own validation rules, if it declares any.
+     * Why the input of this action cannot be served, if it cannot.
+     *
+     * Rules that cannot be read refuse the action, rather than degrading to
+     * its signature: the executor validates with those same rules, and an
+     * action served on the promise of validation it cannot run would run
+     * unvalidated. An action read from its rules is otherwise buildable, as
+     * the rules describe JSON and the container supplies its services; only
+     * a signature read as the input has to be buildable from JSON throughout.
      *
      * @param  class-string  $class
-     * @return array<array-key, string|array<int, mixed>>
+     * @param  class-string|null  $request
+     * @return list<string>
      */
-    protected function rulesOf(string $class): array
+    protected function inputRefusals(string $class, string $method, ParameterSchema $signature, ?string $request): array
     {
-        return method_exists($class, 'rules')
-            ? $this->requests->rulesFor($class)
-            : [];
+        if ($request === null) {
+            try {
+                $rules = method_exists($class, 'rules') ? $this->requests->read($class) : [];
+            } catch (Throwable $exception) {
+                return ['rules: they cannot be read, '.$exception::class.': '.$exception->getMessage()];
+            }
+
+            return $rules === [] ? $signature->unsupported : [];
+        }
+
+        $name = class_basename($request);
+
+        try {
+            $rules = $this->requests->read($request, $signature->models);
+        } catch (Throwable $exception) {
+            return ["#[McpInput({$name})]: its rules cannot be read, ".$exception::class.': '.$exception->getMessage()];
+        }
+
+        if ($rules === []) {
+            return ["#[McpInput({$name})]: it reads as no rules, so nothing would be validated"];
+        }
+
+        $reasons = [];
+
+        if (count($signature->arrays) !== 1) {
+            $reasons[] = "#[McpInput({$name})]: {$method}() needs exactly one array parameter to receive the validated input, and has ".count($signature->arrays);
+        }
+
+        $parameters = array_map(fn ($parameter): string => $parameter->getName(), (new ReflectionMethod($class, $method))->getParameters());
+
+        foreach (array_unique(array_map(fn (string $path): string => explode('.', $path, 2)[0], array_keys($rules))) as $field) {
+            if (in_array($field, $parameters, true)) {
+                $reasons[] = "#[McpInput({$name})]: its field [{$field}] is also a parameter of {$method}(), so one name would mean two things";
+            }
+        }
+
+        return $reasons;
+    }
+
+    /**
+     * The rules that describe the action's input: the class #[McpInput]
+     * names, read against the records the signature binds, or the action's
+     * own `rules()`. Empty when it has neither, and the signature describes it.
+     *
+     * @param  class-string  $class
+     * @return array<string, string|array<int, mixed>>
+     */
+    protected function rulesOf(string $class, string $method, ParameterSchema $signature): array
+    {
+        $request = $this->attributes->read($class, $method)->input?->request;
+
+        if ($request !== null) {
+            return $this->requests->rulesFor($request, $signature->models);
+        }
+
+        return method_exists($class, 'rules') ? $this->requests->rulesFor($class) : [];
     }
 
     /** @param class-string $class */

@@ -77,7 +77,7 @@ Returned after a source ran, mapped by `ErrorMapper`.
 | `MCP_BRIDGE_LINT_NO_RULES` | warning | A model `create` or `update` tool with no `#[McpInput]` rules, so the database is its only validator. |
 | `MCP_BRIDGE_LINT_HIDDEN_DOC` | note | A documented parameter the agent never sees. |
 | `MCP_BRIDGE_LINT_TIMEOUT_ADVISORY` | note | A `#[McpTimeout]` on a source that runs in-process, where it tells the agent what to expect and interrupts nothing. |
-| `MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE` | warning | An attribute on a source that does not read it: `#[McpQueue]` off a job, `#[McpInput]` or a query attribute on a job, action or command, `#[McpTool(operations:)]` off a model, `#[McpTool(description:)]` on a model, or a `#[McpParam]` naming a field the tool does not have. It changes nothing where it sits. |
+| `MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE` | warning | An attribute on a source that does not read it: `#[McpQueue]` off a job, `#[McpInput]` on a job or command, a query attribute on a job, action or command, `#[McpTool(operations:)]` off a model, `#[McpTool(description:)]` on a model, or a `#[McpParam]` naming a field the tool does not have. It changes nothing where it sits. |
 | `MCP_BRIDGE_NOT_EXPOSED`, `MCP_BRIDGE_IGNORED` | note | Deliberate choices, shown only with `--all`. |
 
 ## Exceptions

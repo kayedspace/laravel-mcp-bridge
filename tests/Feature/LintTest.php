@@ -231,6 +231,18 @@ it('warns about an attribute nothing on that source reads', function (): void {
         ->and(implode(' ', $messages))->toContain("#[McpParam('nothing_here')] names a field this tool does not have");
 });
 
+it('reads #[McpInput] on an action, so says nothing about it', function (): void {
+    config()->set('mcp-bridge.sources.action.enabled', true);
+    config()->set('mcp-bridge.sources.action.paths', [__DIR__.'/../Fixtures/Actions']);
+
+    $subjects = array_map(
+        fn (Finding $finding): string => $finding->subject,
+        findingsOf(lint(), 'MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE'),
+    );
+
+    expect($subjects)->not->toContain('action:KayedSpace\McpBridge\Tests\Fixtures\Actions\RenameCourse');
+});
+
 describe('rules that cannot be read', function (): void {
     beforeEach(function (): void {
         Tenancy::$current = null;

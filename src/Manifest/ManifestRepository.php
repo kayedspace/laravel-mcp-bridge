@@ -26,7 +26,7 @@ use KayedSpace\McpBridge\Data\ToolDefinition;
 class ManifestRepository
 {
     /** Bumped whenever the stored shape changes, so an old file is ignored rather than misread. */
-    public const VERSION = 2;
+    public const VERSION = 3;
 
     /** @var array<string, ToolDefinition>|null */
     protected ?array $definitions = null;

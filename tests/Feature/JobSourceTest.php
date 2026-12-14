@@ -18,6 +18,8 @@ use KayedSpace\McpBridge\Tests\Fixtures\AgentUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Course;
 use KayedSpace\McpBridge\Tests\Fixtures\Jobs\ImportWithCallback;
 use KayedSpace\McpBridge\Tests\Fixtures\Jobs\RecalculateCourse;
+use KayedSpace\McpBridge\Tests\Fixtures\Jobs\RemindAuthor;
+use KayedSpace\McpBridge\Tests\Fixtures\Jobs\RemindMember;
 use KayedSpace\McpBridge\Tests\Fixtures\Jobs\SendDigestNow;
 use KayedSpace\McpBridge\Tests\Fixtures\TestUser;
 use KayedSpace\McpBridge\Tests\Fixtures\TokenUser;
@@ -150,6 +152,63 @@ describe('dispatch', function (): void {
         expect($result->payload['queue'])->toBe('agents');
 
         Queue::assertPushedOn('agents', RecalculateCourse::class);
+    });
+
+    it('refuses a missing required record instead of building a blank one', function (): void {
+        Queue::fake();
+
+        $result = app(JobExecutor::class)->execute(callTool(
+            toolNamed('recalculate_course', compileJobs()),
+            ['status' => 'published'],
+            new TokenUser(['ops:write'], 7),
+        ));
+
+        expect($result->status)->toBe(422)
+            ->and($result->payload['errors'])->toHaveKey('course');
+
+        Queue::assertNothingPushed();
+    });
+});
+
+describe('users', function (): void {
+    it('refuses a user parameter that does not say whose it is', function (): void {
+        $result = compileJobs();
+
+        expect($result->names())->not->toContain('remind_member')
+            ->and($result->refusals['job:'.RemindMember::class][0]->message)
+            ->toContain('member: ['.TestUser::class.'] is a user');
+    });
+
+    it('hands the job the caller itself, never a user looked up by the caller id', function (): void {
+        Queue::fake();
+        $actor = new TokenUser(['ops:write'], 7);
+
+        $definition = toolNamed('remind_author', compileJobs());
+
+        expect($definition->input->get('author')?->hidden)->toBeTrue()
+            ->and($definition->input->get('requestedBy'))->toBeNull();
+
+        // No users table: a lookup by id would fail, and with two user
+        // models sharing ids it would find someone else.
+        $result = app(JobExecutor::class)->execute(callTool($definition, ['message' => 'Soon', 'author' => 1], $actor));
+
+        expect($result->successful())->toBeTrue();
+
+        Queue::assertPushed(RemindAuthor::class, fn (RemindAuthor $job): bool => $job->author === $actor && $job->requestedBy === $actor);
+    });
+
+    it('refuses the call when the caller is not the user type the job declares', function (): void {
+        Queue::fake();
+
+        $result = app(JobExecutor::class)->execute(callTool(
+            toolNamed('remind_author', compileJobs()),
+            ['message' => 'Soon'],
+            new AgentUser,
+        ));
+
+        expect($result->status)->toBe(403);
+
+        Queue::assertNothingPushed();
     });
 });
 
