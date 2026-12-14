@@ -289,7 +289,7 @@ Durations are written `30s`, `5m`, `2h` or `90d`. On the command line, `0` or `n
 | --- | --- | --- |
 | `tokens.prefix` | `mcpb_` | Prepended to every token and checked by the guard before lookup. Call time. |
 | `tokens.default_expiry` | `90d` | Lifetime of a new token when `--expires` is not given. Command (`mcp-bridge:token`). |
-| `tokens.max_lifetime` | `null` | The longest a token may live, for example `90d`. Set, every token expires: one asked for with no expiry, or a later one, gets the cap, from the command, both token screens and `createMcpToken()` alike, and the screens require an expiry within it. `null` sets no cap. Issue time. |
+| `tokens.max_lifetime` | `null` | The longest a token may live, for example `90d`. Set, every token expires: one asked for with no expiry, or a later one, gets the cap, from the command, both token screens, the token API and `createMcpToken()` alike, and the screens and the API require an expiry within it. `null` sets no cap. Issue time. |
 
 ## panel
 
@@ -300,6 +300,16 @@ See [the token panel](/guide/panel).
 | `panel.enabled` | `true` | Serves the panel. `false` answers `404`. Read on each request, so it holds with a cached route table. |
 | `panel.path` | `mcp-bridge` | Where the page lives. Boot. |
 | `panel.middleware` | `['web', Authorize::class]` | The session stack and the check that opens the panel to the local environment or to users the `viewMcpBridge` gate allows. Add an `auth:<guard>` entry before `Authorize` to take the user from another guard. Boot. |
+
+## api
+
+See [a JSON API for your own screen](/guide/panel#a-json-api-for-your-own-screen).
+
+| Key | Default | Effect |
+| --- | --- | --- |
+| `api.enabled` (`MCP_BRIDGE_API`) | `false` | Registers the token API's routes; off, they do not exist. Boot: with a cached route table, run `route:cache` after changing it. |
+| `api.prefix` (`MCP_BRIDGE_API_PREFIX`) | `mcp-bridge/api` | Where the endpoints live. Boot. |
+| `api.middleware` | `['api', 'auth:sanctum']` | The stack and guard the endpoints run under: set the one your front end signs in on. Who may use them is decided by `McpTokenPolicy`, which asks the `viewMcpBridge` rule whatever this holds. Boot. |
 
 ## uploads
 

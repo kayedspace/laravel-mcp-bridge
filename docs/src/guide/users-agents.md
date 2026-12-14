@@ -38,7 +38,7 @@ Scopes matter only for tools that declare one with `#[McpScope]`. A route tool w
 
 The package's own token type. The user model needs the `HasMcpTokens` trait, and the `/mcp` server already authenticates with it (`auth:mcp-bridge`).
 
-There are three ways to let users issue their own:
+There are four ways to let users issue their own:
 
 - **The token panel.** Open it to every signed-in user by defining the gate in a service provider:
 
@@ -50,6 +50,8 @@ There are three ways to let users issue their own:
 
   Users then issue, revoke and inspect their tokens at `/mcp-bridge`. See [the token panel](/guide/panel).
 
+- **The token API,** if your front end draws its own screen: JSON endpoints for the same tokens and activity, under the same gate, switched on with `api.enabled`. See [a JSON API for your own screen](/guide/panel#a-json-api-for-your-own-screen).
+
 - **The Filament page,** if your users already work in a Filament panel. See [Filament](/guide/filament).
 
 - **Your own screen.** Issue the token in your own controller and show the plain value once:
@@ -60,7 +62,7 @@ There are three ways to let users issue their own:
   return view('tokens.created', ['plainText' => $token->plainText]);
   ```
 
-  Validate requested scopes against the scopes your tools declare, so a user cannot grant themselves one your screen never offered. See [four ways to issue one](/guide/connecting-clients#four-ways-to-issue-one).
+  Validate requested scopes against the scopes your tools declare, so a user cannot grant themselves one your screen never offered. See [five ways to issue one](/guide/connecting-clients#five-ways-to-issue-one).
 
 ## Sanctum tokens
 

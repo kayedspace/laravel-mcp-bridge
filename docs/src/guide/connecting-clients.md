@@ -25,16 +25,17 @@ php artisan mcp-bridge:token you@example.com \
 
 The plain token is printed once. Only a SHA-256 hash is stored, so a leaked database row is not a credential. Tokens start with `tokens.prefix` (`mcpb_`), which lets the guard ignore a token that belongs to another guard in the stack.
 
-### Four ways to issue one
+### Five ways to issue one
 
 | Who issues it | How | Scopes |
 | --- | --- | --- |
 | An operator, for anyone | `mcp-bridge:token`, above. | `--scopes` |
 | A signed-in user, for themselves | The [token panel](/guide/panel) the package serves, open to the local environment and to users the `viewMcpBridge` gate allows. | A checkbox per scope the manifest declares, plus `*` and a field for others. |
+| A signed-in user, from your own front end | The [token API](/guide/panel#a-json-api-for-your-own-screen): JSON endpoints, off until `api.enabled`, under the guard you name and the panel's `viewMcpBridge` rule. | `*` or a scope the manifest declares, and nothing else. |
 | A signed-in Filament user, for themselves | The [Filament page](/guide/filament), which lists their tokens, issues one with a name, scopes, client and expiry, and revokes one. | A tag per scope in the form. |
 | Your own endpoint or screen | `$user->createMcpToken($name, $scopes)` returns a `NewMcpToken`: `->plainText` is the token to hand over, and `->accessToken` is the stored record. `McpToken::issue($model, ...)` does the same for any model carrying the trait. | Whatever your code passes; `['*']` is every scope, `[]` is none, and there is no default. |
 
-The panel and the Filament page are screens for a person. The package ships no JSON API for issuing tokens on purpose: which programs may issue one, under which guard and with which scopes is the application's decision, and a controller for it is a few lines:
+The panel, the token API and the Filament page issue a token for the person signed in, and for nobody else. Any other rule, about which programs may issue one, under which guard and with which scopes, is the application's decision, and a controller for it is a few lines:
 
 ```php
 use Illuminate\Http\Request;

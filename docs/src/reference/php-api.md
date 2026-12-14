@@ -59,6 +59,8 @@ The trait declares no `tokenCan()`, so it sits beside Sanctum's `HasApiTokens` o
 
 `KayedSpace\McpBridge\Models\McpToken` also offers `McpToken::issue(Model $tokenable, string $name, array $scopes, ?DateTimeInterface $expiresAt = null, ?string $client = null, int|string|null $binding = null)`, which returns the same `NewMcpToken` and requires scopes in the same way. With [`ResolvesTenant`](#contracts-you-can-replace) bound, the token is bound to the current tenant, or to `$binding` when given, which is for console code with no tenant to ask; it throws `KayedSpace\McpBridge\Exceptions\TokenCannotBeBound` when there is no tenant to bind to, or when `$binding` is given while nothing is bound. It also offers `McpToken::findByPlainText()`, `can()`, `holdsEveryScope()`, `isUsable()`, `hasExpired()`, `markUsed()` and `revoke()`.
 
+The model names its policy with `#[UsePolicy]`: `KayedSpace\McpBridge\Policies\McpTokenPolicy`, whose `viewAny` and `create` ask the [token panel's rule](/guide/panel#reaching-it) and whose `delete` also requires the token to be the user's own. The [token API](/guide/panel#a-json-api-for-your-own-screen) asks it on every endpoint. A policy you register for `McpToken` with `Gate::policy()` takes its place.
+
 ## Writing list queries
 
 `KayedSpace\McpBridge\Query\ApiQuery::fromAttributes(?string $model = null)` builds the query a list endpoint declares, with Spatie when installed and plain Eloquent otherwise. See [list endpoints](/guide/list-endpoints#applying-the-declaration-so-it-cannot-drift). `KayedSpace\McpBridge\Query\QueryDefinition` is what a controller's static `mcpQuery()` returns.

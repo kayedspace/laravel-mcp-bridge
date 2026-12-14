@@ -6,6 +6,7 @@ namespace KayedSpace\McpBridge\Models;
 
 use DateTimeInterface;
 use Illuminate\Database\Eloquent\Attributes\Scope;
+use Illuminate\Database\Eloquent\Attributes\UsePolicy;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
@@ -17,6 +18,7 @@ use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Data\NewMcpToken;
 use KayedSpace\McpBridge\Exceptions\TokenCannotBeBound;
 use KayedSpace\McpBridge\Models\Concerns\OnBridgeConnection;
+use KayedSpace\McpBridge\Policies\McpTokenPolicy;
 use KayedSpace\McpBridge\Support\Duration;
 
 /**
@@ -36,6 +38,7 @@ use KayedSpace\McpBridge\Support\Duration;
  * @property Carbon|null $expires_at
  * @property Carbon|null $revoked_at
  */
+#[UsePolicy(McpTokenPolicy::class)]
 class McpToken extends Model
 {
     use OnBridgeConnection;

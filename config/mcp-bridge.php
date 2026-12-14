@@ -270,6 +270,17 @@ return [
         'middleware' => ['web', Authorize::class],
     ],
 
+    // JSON endpoints for a front end that builds its own token screen: the
+    // signed-in user's tokens and the calls made as them, under the panel's
+    // `viewMcpBridge` rule. Off unless asked for. Read at boot, so a cached
+    // route table is rebuilt after changing it. The middleware is the
+    // application's own stack, and names the guard its front end signs in on.
+    'api' => [
+        'enabled' => env('MCP_BRIDGE_API', false),
+        'prefix' => env('MCP_BRIDGE_API_PREFIX', 'mcp-bridge/api'),
+        'middleware' => ['api', 'auth:sanctum'],
+    ],
+
     'uploads' => [
         'enabled' => true,
         'disk' => 'local',

@@ -10,15 +10,13 @@ use KayedSpace\McpBridge\Support\Duration;
 
 /**
  * What the panel's issue form sends. Authorisation is the panel middleware's,
- * which ran before this request was built.
+ * which ran before this request was built, so there is no authorize() and
+ * the request passes as Laravel passes one without it. Open to extension for
+ * the token API's request, which narrows these rules rather than restating
+ * them.
  */
-final class IssueTokenRequest extends FormRequest
+class IssueTokenRequest extends FormRequest
 {
-    public function authorize(): bool
-    {
-        return true;
-    }
-
     /** @return array<string, list<string>> */
     public function rules(Repository $config): array
     {

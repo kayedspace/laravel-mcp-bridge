@@ -54,6 +54,8 @@ use KayedSpace\McpBridge\Doctor\Diagnostics\ServersAreRouted;
 use KayedSpace\McpBridge\Doctor\Diagnostics\StdioActorResolves;
 use KayedSpace\McpBridge\Doctor\Diagnostics\TablesExist;
 use KayedSpace\McpBridge\Execution\RouteExecutor;
+use KayedSpace\McpBridge\Http\Controllers\ApiActivityController;
+use KayedSpace\McpBridge\Http\Controllers\ApiTokensController;
 use KayedSpace\McpBridge\Http\Controllers\PanelActivityController;
 use KayedSpace\McpBridge\Http\Controllers\PanelTokensController;
 use KayedSpace\McpBridge\Http\Middleware\Authorize;
@@ -161,6 +163,7 @@ class McpBridgeServiceProvider extends ServiceProvider
         // namespace costs nothing when nothing renders it.
         $this->loadViewsFrom(__DIR__.'/../resources/views', 'mcp-bridge');
         $this->registerPanel();
+        $this->registerTokenApi();
         $this->registerDiagnostics();
 
         if ($this->app->runningInConsole()) {
@@ -220,6 +223,30 @@ class McpBridgeServiceProvider extends ServiceProvider
                 Route::post('tokens', [PanelTokensController::class, 'store'])->name('tokens.store');
                 Route::delete('tokens/{token}', [PanelTokensController::class, 'destroy'])->name('tokens.destroy');
                 Route::get('activity', [PanelActivityController::class, 'index'])->name('activity');
+            });
+    }
+
+    /**
+     * The token API's four routes. Unlike the panel's, registered only when
+     * switched on: an endpoint that mints credentials is one an application
+     * should not have to secure until it asked for it.
+     */
+    protected function registerTokenApi(): void
+    {
+        $config = $this->app->make(Repository::class);
+
+        if (! $config->boolean('mcp-bridge.api.enabled', false)) {
+            return;
+        }
+
+        Route::middleware($config->array('mcp-bridge.api.middleware', ['api', 'auth:sanctum']))
+            ->prefix($config->string('mcp-bridge.api.prefix', 'mcp-bridge/api'))
+            ->name('mcp-bridge.api.')
+            ->group(function (): void {
+                Route::get('tokens', [ApiTokensController::class, 'index'])->name('tokens.index');
+                Route::post('tokens', [ApiTokensController::class, 'store'])->name('tokens.store');
+                Route::delete('tokens/{token}', [ApiTokensController::class, 'destroy'])->name('tokens.destroy')->whereNumber('token');
+                Route::get('activity', [ApiActivityController::class, 'index'])->name('activity');
             });
     }
 
