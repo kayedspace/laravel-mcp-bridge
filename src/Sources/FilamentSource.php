@@ -22,6 +22,7 @@ use KayedSpace\McpBridge\Attributes\Paginate;
 use KayedSpace\McpBridge\Contracts\Source;
 use KayedSpace\McpBridge\Data\Declared;
 use KayedSpace\McpBridge\Data\Field;
+use KayedSpace\McpBridge\Data\FilamentActionTarget;
 use KayedSpace\McpBridge\Data\FilamentTarget;
 use KayedSpace\McpBridge\Data\InputSchema;
 use KayedSpace\McpBridge\Data\Refusal;
@@ -30,6 +31,7 @@ use KayedSpace\McpBridge\Data\SourceResult;
 use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\Data\ToolCandidate;
 use KayedSpace\McpBridge\Data\Wire;
+use KayedSpace\McpBridge\Discovery\FilamentActionReader;
 use KayedSpace\McpBridge\Discovery\ToolNamer;
 use KayedSpace\McpBridge\Enums\FieldType;
 use KayedSpace\McpBridge\Enums\WireIn;
@@ -42,7 +44,8 @@ use Throwable;
 /**
  * Filament resources as read tools: a list and a get per configured
  * resource, answering what the resource's table and infolist show to the
- * same person in the panel.
+ * same person in the panel. Beside them, the resource's actions as change
+ * tools, one per action listed, run through the page that offers it.
  *
  * A resource carries no declaration of this package's, so like an OpenAPI
  * document its exposure and authority are written in configuration, one
@@ -53,6 +56,8 @@ use Throwable;
  * infolist's entries, and stored as names. Anything whose presence or value
  * Filament decides with a closure is left out rather than guessed: a closure
  * is asked about a person and a record, and neither exists at build time.
+ *
+ * @phpstan-import-type FieldArray from Field
  */
 class FilamentSource implements Source
 {
@@ -71,6 +76,7 @@ class FilamentSource implements Source
         protected QuerySchema $queries,
         protected FilamentExecutor $executor,
         protected Repository $config,
+        protected FilamentActionReader $actions,
     ) {}
 
     public function key(): string
@@ -90,6 +96,14 @@ class FilamentSource implements Source
             }
         }
 
+        foreach ($this->configuredActions() as $resource => $entries) {
+            foreach ($entries as $entry => $settings) {
+                $candidate = $this->actionCandidate($resource, $entry, $settings);
+
+                $candidates[$candidate->id] = $candidate;
+            }
+        }
+
         ksort($candidates);
 
         return array_values($candidates);
@@ -97,7 +111,9 @@ class FilamentSource implements Source
 
     public function schema(ToolCandidate $candidate): InputSchema
     {
-        if (($candidate->meta['operation'] ?? null) === 'list') {
+        $operation = $candidate->meta['operation'] ?? null;
+
+        if ($operation === 'list') {
             $max = $this->config->integer('mcp-bridge.output.max_items', 25);
 
             // The same paging a model list offers, so `page` and `per_page`
@@ -116,14 +132,23 @@ class FilamentSource implements Source
 
         $label = $candidate->meta['label'] ?? 'record';
 
-        return InputSchema::empty()->with(new Field(
+        $schema = InputSchema::empty()->with(new Field(
             path: $key,
             type: ($candidate->meta['key_type'] ?? null) === 'int' ? FieldType::Integer : FieldType::String,
             required: true,
-            description: 'Which '.(is_string($label) ? $label : 'record').' to read.',
+            description: 'Which '.(is_string($label) ? $label : 'record').($operation === 'action' ? ' to run the action on.' : ' to read.'),
             wire: new Wire(in: WireIn::Body, name: $key),
             origin: ['filament:key'],
         ));
+
+        $fields = $operation === 'action' ? ($candidate->meta['fields'] ?? []) : [];
+
+        foreach (is_array($fields) ? $fields : [] as $field) {
+            /** @var FieldArray $field written by the action reader, and only ever read back here */
+            $schema = $schema->with(Field::fromArray($field));
+        }
+
+        return $schema;
     }
 
     public function validate(ToolCandidate $candidate): array
@@ -160,6 +185,98 @@ class FilamentSource implements Source
         }
 
         return $resources;
+    }
+
+    /**
+     * `actions` lists, per resource class, the actions that are tools, each
+     * as `<page>:<action>` with its own authority. A resource's read
+     * authority is never an action's: a token that may read tickets has not
+     * been given leave to close them.
+     *
+     * @return array<string, array<string, array<array-key, mixed>>>
+     */
+    protected function configuredActions(): array
+    {
+        $actions = [];
+
+        foreach ($this->config->array('mcp-bridge.sources.filament.actions', []) as $resource => $entries) {
+            if (! is_string($resource) || $resource === '' || ! is_array($entries)) {
+                continue;
+            }
+
+            foreach ($entries as $key => $value) {
+                [$entry, $settings] = is_int($key) ? [$value, []] : [$key, $value];
+
+                if (is_string($entry) && $entry !== '') {
+                    $actions[$resource][$entry] = is_array($settings) ? $settings : [];
+                }
+            }
+        }
+
+        return $actions;
+    }
+
+    /** @param array<array-key, mixed> $settings */
+    protected function actionCandidate(string $resource, string $entry, array $settings): ToolCandidate
+    {
+        // The panel a resource is read through is the panel its actions run
+        // in, so the two cannot drift apart.
+        $panel = $this->panel($this->configured()[$resource] ?? []);
+        $problems = $this->problems($resource, $panel, $this->configured()[$resource] ?? []);
+        [$page, $action] = array_pad(explode(':', $entry, 2), 2, '');
+        $read = ['fields' => [], 'destructive' => true, 'label' => null, 'description' => null];
+        $model = null;
+        $key = null;
+
+        if ($page === '' || $action === '') {
+            $problems[] = "lists [{$entry}], which is not <page>:<action>, such as edit:close or table:close";
+        }
+
+        if ($problems === [] && is_subclass_of($resource, Resource::class)) {
+            try {
+                $model = new ($resource::getModel());
+                $key = FilamentExecutor::keyName($resource);
+                $read = $this->actions->read($resource, $page, $action);
+                $problems = $read['problems'];
+            } catch (Throwable $exception) {
+                $problems[] = 'cannot be read without a request: '.$exception->getMessage();
+            }
+        }
+
+        $label = $model === null ? 'record' : Str::lower(Str::headline(class_basename($model)));
+        $where = $panel === null ? 'its panel' : "the [{$panel->getId()}] panel";
+        $shown = $read['label'] ?? Str::headline($action);
+        $description = "Run the \"{$shown}\" action on one {$label}, as ".($page === 'table' ? "the {$label} table" : "the {$page} page")." in {$where} offers it."
+            .($read['description'] === null ? '' : ' '.rtrim($read['description'], '. ').'.');
+
+        /** @var class-string $resource a missing class is refused by validate(), and the target is only ever read back */
+        return new ToolCandidate(
+            source: $this->key(),
+            id: "filament:{$resource}:{$entry}",
+            target: new FilamentActionTarget($resource, $panel?->getId() ?? '', $page, $action),
+            suggestedName: $model === null ? null : $this->namer->forModel($model::class, $action),
+            description: $description,
+            // Destructive unless the action was read and shown not to be.
+            safety: $read['destructive'] ? Safety::destructive() : new Safety(readOnly: false, destructive: false, idempotent: false, openWorld: false),
+            meta: [
+                'opted_in' => true,
+                'ignored' => false,
+                'class' => $resource,
+                'operation' => 'action',
+                'page' => $page,
+                'action' => $action,
+                'panel' => $panel?->getId(),
+                'key' => $key,
+                'key_type' => $model !== null && $key === $model->getKeyName() ? $model->getKeyType() : 'string',
+                'label' => $label,
+                'fields' => $read['fields'],
+                'problems' => $problems,
+            ],
+            declared: new Declared(
+                scopes: $this->strings($settings['scopes'] ?? null),
+                abilities: $this->strings($settings['abilities'] ?? null),
+            ),
+        );
     }
 
     /** @param array<array-key, mixed> $settings */

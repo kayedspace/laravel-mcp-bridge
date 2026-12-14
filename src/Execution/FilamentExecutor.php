@@ -11,6 +11,7 @@ use Filament\Panel;
 use Filament\Resources\Resource;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\EloquentUserProvider;
+use Illuminate\Config\Repository;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\Factory as AuthFactory;
 use Illuminate\Contracts\Auth\Guard;
@@ -22,6 +23,7 @@ use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Collection;
 use JsonSerializable;
 use KayedSpace\McpBridge\Contracts\ExecutesTools;
+use KayedSpace\McpBridge\Data\FilamentActionTarget;
 use KayedSpace\McpBridge\Data\FilamentTarget;
 use KayedSpace\McpBridge\Data\SourceResult;
 use KayedSpace\McpBridge\Data\ToolCall;
@@ -29,13 +31,15 @@ use KayedSpace\McpBridge\McpBridgeManager;
 use Throwable;
 
 /**
- * Reads a Filament resource the way its panel would for the same person.
+ * Reads a Filament resource, or runs one of its actions, the way its panel
+ * would for the same person.
  *
  * Filament asks its questions of the panel's own guard, not the default one,
  * and inside an MCP request the default is this package's token guard, so
- * every check would see nobody and deny. The actor is set on both for the
- * length of the call, the panel is made current so the resource's own code
- * reads the panel it expects, and both are put back afterwards.
+ * every check would see nobody and deny. The actor is set on both, and the
+ * panel's guard is made the default, for the length of the call; the panel
+ * is made current so the resource's own code reads the panel it expects;
+ * and all of it is put back afterwards.
  */
 class FilamentExecutor implements ExecutesTools
 {
@@ -43,6 +47,8 @@ class FilamentExecutor implements ExecutesTools
         protected Application $app,
         protected AuthFactory $auth,
         protected McpBridgeManager $bridge,
+        protected Repository $config,
+        protected FilamentActionRunner $actions,
     ) {}
 
     /**
@@ -62,7 +68,7 @@ class FilamentExecutor implements ExecutesTools
     {
         $target = $call->definition->target;
 
-        if (! $target instanceof FilamentTarget || ! is_subclass_of($target->resource, Resource::class)) {
+        if ((! $target instanceof FilamentTarget && ! $target instanceof FilamentActionTarget) || ! is_subclass_of($target->resource, Resource::class)) {
             return SourceResult::failed(500, ['message' => 'This tool is not backed by a Filament resource.']);
         }
 
@@ -84,16 +90,32 @@ class FilamentExecutor implements ExecutesTools
             Filament::setCurrentPanel($panel);
             $guard->setUser($call->actor);
 
-            return $this->bridge->actingAs($call->actor, function () use ($target, $call): SourceResult {
-                // What every page of the resource asks on mount, before its
-                // own check. It is canViewAny() unless the resource says otherwise.
-                if (! $target->resource::canAccess()) {
-                    throw new AuthorizationException;
-                }
+            return $this->bridge->actingAs($call->actor, function () use ($target, $panel, $call): SourceResult {
+                // The panel guard as the default too, for the call: an
+                // action's authorize() and the closures that decide what it
+                // shows ask Gate and auth(), which read the default guard,
+                // while resource policies read the panel's. With the actor on
+                // one and not the other the two would disagree.
+                $previousDefault = $this->config->get('auth.defaults.guard');
+                $this->auth->shouldUse($panel->getAuthGuard());
 
-                return $target->operation === 'get'
-                    ? $this->get($target->resource, $call)
-                    : $this->list($target->resource, $call);
+                try {
+                    // What every page of the resource asks on mount, before its
+                    // own check. It is canViewAny() unless the resource says otherwise.
+                    if (! $target->resource::canAccess()) {
+                        throw new AuthorizationException;
+                    }
+
+                    if ($target instanceof FilamentActionTarget) {
+                        return $this->actions->run($target, $target->resource, $call);
+                    }
+
+                    return $target->operation === 'get'
+                        ? $this->get($target->resource, $call)
+                        : $this->list($target->resource, $call);
+                } finally {
+                    $this->auth->shouldUse(is_string($previousDefault) ? $previousDefault : null);
+                }
             });
         } catch (AuthorizationException $exception) {
             return SourceResult::failed(403, [

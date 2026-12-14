@@ -1,0 +1,54 @@
+<?php
+
+declare(strict_types=1);
+
+namespace KayedSpace\McpBridge\Data;
+
+/**
+ * One Filament action on one record, run through the page that shows it.
+ *
+ * Apart from the resource's read target because an action lives on a page,
+ * not on the resource: the page decides how the record is found and who may
+ * open it, and `table` names the record actions of the resource's index
+ * table rather than a page of its own.
+ *
+ * @phpstan-type FilamentActionTargetArray array{type: 'filament_action', resource: class-string, panel: string, page: string, action: string}
+ */
+final readonly class FilamentActionTarget implements Target
+{
+    /** @param class-string $resource */
+    public function __construct(
+        public string $resource,
+        public string $panel,
+        public string $page,
+        public string $action,
+    ) {}
+
+    public function type(): string
+    {
+        return 'filament_action';
+    }
+
+    public function describe(): string
+    {
+        return "the [{$this->action}] action on {$this->resource}'s [{$this->page}] page in the [{$this->panel}] panel";
+    }
+
+    /** @return FilamentActionTargetArray */
+    public function toArray(): array
+    {
+        return [
+            'type' => 'filament_action',
+            'resource' => $this->resource,
+            'panel' => $this->panel,
+            'page' => $this->page,
+            'action' => $this->action,
+        ];
+    }
+
+    /** @param FilamentActionTargetArray $data */
+    public static function fromArray(array $data): self
+    {
+        return new self(resource: $data['resource'], panel: $data['panel'], page: $data['page'], action: $data['action']);
+    }
+}

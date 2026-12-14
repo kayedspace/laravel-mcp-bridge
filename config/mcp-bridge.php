@@ -106,6 +106,15 @@ return [
                 //     'panel' => 'admin', // overrides sources.filament.panel for this resource
                 // ],
             ],
+            // Actions as change tools, each `<page>:<action>`: the header action of an
+            // edit or view page, or `table:<action>` for a record action of the index table.
+            // Each needs its own scopes and abilities; a resource's read authority is not theirs.
+            'actions' => [
+                // App\Filament\Resources\OrderResource::class => [
+                //     'edit:refund' => ['scopes' => ['orders:write'], 'abilities' => ['refund-orders']],
+                //     'table:archive' => ['scopes' => ['orders:write'], 'abilities' => ['archive-orders']],
+                // ],
+            ],
         ],
         'resource' => [
             'enabled' => true,

@@ -149,6 +149,20 @@ class Linter
             // anyone opted it in, so without this check an application with
             // the command source on failed its own lint over every Artisan
             // command the framework ships.
+            // A Filament resource or action is a candidate only because the
+            // configuration lists it, one at a time, so its refusal is
+            // always one somebody did not mean.
+            if ($refusal->code === 'MCP_BRIDGE_SOURCE_REFUSED' && $candidate->source === 'filament') {
+                $findings[] = Finding::error(
+                    $refusal->code,
+                    $candidate->id,
+                    $refusal->message,
+                    'It is listed under sources.filament, so something has to change: the configuration or the resource.',
+                );
+
+                continue;
+            }
+
             if ($refusal->code === 'MCP_BRIDGE_SOURCE_REFUSED' && $this->optedIn($candidate)) {
                 $findings[] = Finding::error(
                     $refusal->code,
