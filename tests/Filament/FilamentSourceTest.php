@@ -125,7 +125,7 @@ describe('discovery', function (): void {
 
     it('reads one record from the infolist, through its layout and into repeated entries', function (): void {
         expect($this->mcpTool('filament_get_ticket')->output?->fields)
-            ->toBe(['id', 'title', 'notes', 'author.name', 'replies.body'])
+            ->toBe(['id', 'title', 'notes', 'author.name', 'author', 'replies.body'])
             ->and(array_keys($this->mcpTool('filament_get_ticket')->input->fields))->toBe(['id']);
     });
 
@@ -177,8 +177,12 @@ describe('discovery', function (): void {
             ->toContain('notes: it is hidden')
             ->toContain('internal_code: its visibility is decided per request')
             ->toContain('summary: its value is computed by a closure')
+            ->toContain('replies_count: its value is an aggregate')
+            ->toContain('internal_note: its visibility is decided per request')
             ->and($notes['filament:'.TicketResource::class.':get']->message)
-            ->toContain('internal_code: its visibility is decided per request');
+            ->toContain('internal_code: its visibility is decided per request')
+            ->toContain('reply_summary: its value is computed by a closure')
+            ->toContain('email: it sits in a layout component that reads another record');
     });
 
     it('tells the doctor which panel it reads through, and when that panel is missing', function (): void {
@@ -250,7 +254,9 @@ describe('calling', function (): void {
                 'notes' => 'Tray 2',
                 'author.name' => 'Admin',
                 'replies.body' => ['Cleared it.', 'Jammed again.'],
-            ]);
+            ])
+            // A field naming the relation itself would be the whole related record.
+            ->and($result->structured['data'] ?? [])->not->toHaveKey('author');
     });
 
     it('answers a record the resource query hides exactly as one that does not exist', function (): void {

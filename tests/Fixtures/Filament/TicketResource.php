@@ -7,8 +7,10 @@ namespace KayedSpace\McpBridge\Tests\Fixtures\Filament;
 use Filament\Infolists\Components\RepeatableEntry;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Resources\Resource;
+use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
+use Filament\Tables\Columns\Layout\Stack;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
@@ -17,7 +19,8 @@ use KayedSpace\McpBridge\Tests\Fixtures\Filament\TicketResource\ListTickets;
 /**
  * A resource whose query hides archived tickets, with the column and entry
  * shapes the source has to tell apart: plain, related, hidden outright,
- * hidden by a closure, and computed by a closure.
+ * hidden by a closure or with its layout, computed by a closure, an
+ * aggregate, a relation itself, and entries under another record.
  */
 class TicketResource extends Resource
 {
@@ -39,6 +42,8 @@ class TicketResource extends Resource
             TextColumn::make('internal_code')->visible(fn (): bool => true),
             TextColumn::make('summary')->state(fn (Ticket $record): string => "#{$record->id}"),
             TextColumn::make('created_at')->toggleable(isToggledHiddenByDefault: true),
+            TextColumn::make('replies_count')->counts('replies'),
+            Stack::make([TextColumn::make('internal_note')])->visible(fn (): bool => true),
         ]);
     }
 
@@ -49,7 +54,12 @@ class TicketResource extends Resource
                 TextEntry::make('title'),
                 TextEntry::make('notes'),
                 TextEntry::make('author.name'),
+                TextEntry::make('author'),
                 TextEntry::make('internal_code')->hidden(fn (): bool => false),
+                TextEntry::make('reply_summary')->state(fn (Ticket $record): string => 'replies'),
+            ]),
+            Group::make()->relationship('author')->schema([
+                TextEntry::make('email'),
             ]),
             RepeatableEntry::make('replies')->schema([
                 TextEntry::make('body'),

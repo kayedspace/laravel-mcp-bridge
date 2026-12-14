@@ -84,9 +84,17 @@ class FilamentExecutor implements ExecutesTools
             Filament::setCurrentPanel($panel);
             $guard->setUser($call->actor);
 
-            return $this->bridge->actingAs($call->actor, fn (): SourceResult => $target->operation === 'get'
-                ? $this->get($target->resource, $call)
-                : $this->list($target->resource, $call));
+            return $this->bridge->actingAs($call->actor, function () use ($target, $call): SourceResult {
+                // What every page of the resource asks on mount, before its
+                // own check. It is canViewAny() unless the resource says otherwise.
+                if (! $target->resource::canAccess()) {
+                    throw new AuthorizationException;
+                }
+
+                return $target->operation === 'get'
+                    ? $this->get($target->resource, $call)
+                    : $this->list($target->resource, $call);
+            });
         } catch (AuthorizationException $exception) {
             return SourceResult::failed(403, [
                 'message' => $exception->getMessage() === ''
@@ -132,6 +140,12 @@ class FilamentExecutor implements ExecutesTools
         $fields = $this->fields($call);
         $query = $resource::getEloquentQuery();
         $query->with($this->relations($query->getModel(), $fields));
+
+        // A page needs an order to be a page: without one, a database may
+        // hand the same row to two pages and another to none.
+        if ($query->getQuery()->orders === null || $query->getQuery()->orders === []) {
+            $query->orderBy($query->getModel()->getQualifiedKeyName());
+        }
 
         // Bounded by what the compiled schema offered, as a model list is:
         // the agent's context is the real limit, and the schema already
@@ -271,6 +285,16 @@ class FilamentExecutor implements ExecutesTools
             }
 
             $value = is_array($value) ? ($value[$segment] ?? null) : null;
+        }
+
+        // A name that ends on a relation would send whole related records,
+        // every attribute the table never showed, so it sends nothing.
+        if ($value instanceof Model) {
+            return null;
+        }
+
+        if ($value instanceof Collection) {
+            return $value->map(fn (mixed $item): mixed => $this->value($item, []))->values()->all();
         }
 
         return match (true) {

@@ -12,9 +12,11 @@ use Filament\Resources\Pages\ListRecords;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Component;
 use Filament\Schemas\Schema;
+use Filament\Tables\Columns\Column;
+use Filament\Tables\Columns\ColumnGroup;
+use Filament\Tables\Columns\Layout\Component as ColumnLayout;
 use Filament\Tables\Table;
 use Illuminate\Config\Repository;
-use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
 use KayedSpace\McpBridge\Attributes\Paginate;
 use KayedSpace\McpBridge\Contracts\Source;
@@ -34,7 +36,7 @@ use KayedSpace\McpBridge\Enums\WireIn;
 use KayedSpace\McpBridge\Execution\FilamentExecutor;
 use KayedSpace\McpBridge\Query\QueryDefinition;
 use KayedSpace\McpBridge\Query\QuerySchema;
-use ReflectionObject;
+use ReflectionProperty;
 use Throwable;
 
 /**
@@ -170,10 +172,11 @@ class FilamentSource implements Source
         $key = null;
 
         if ($problems === [] && is_subclass_of($resource, Resource::class)) {
-            $model = new ($resource::getModel());
-            $key = FilamentExecutor::keyName($resource);
-
+            // One resource that cannot be read costs its own tools, visibly,
+            // and not the build.
             try {
+                $model = new ($resource::getModel());
+                $key = FilamentExecutor::keyName($resource);
                 $read = $this->read($resource, $operation);
             } catch (Throwable $exception) {
                 $problems[] = 'cannot be read without a request: '.$exception->getMessage();
@@ -296,8 +299,13 @@ class FilamentSource implements Source
 
         $read = ['fields' => [], 'omitted' => []];
 
+        // The table flattens a split or a stack into its columns and keeps
+        // the layout apart, so a layout's own visibility is read from there.
+        $collapsible = $table->getCollapsibleColumnsLayout();
+        $blocked = $this->blockedColumns([...$table->getColumnsLayout(), ...($collapsible === null ? [] : [$collapsible])]);
+
         foreach ($table->getColumns() as $name => $column) {
-            $reason = $this->unreadable($column);
+            $reason = $blocked[$name] ?? $this->unreadable($column);
 
             if ($reason === null) {
                 $read['fields'][] = $name;
@@ -324,9 +332,36 @@ class FilamentSource implements Source
     }
 
     /**
+     * The columns a table layout component hides with itself, by name.
+     *
+     * @param  array<mixed>  $components
+     * @return array<string, string>
+     */
+    protected function blockedColumns(array $components, ?string $reason = null): array
+    {
+        $blocked = [];
+
+        foreach ($components as $component) {
+            if ($component instanceof Column) {
+                if ($reason !== null) {
+                    $blocked[$component->getName()] = $reason;
+                }
+            } elseif ($component instanceof ColumnGroup) {
+                $blocked = [...$blocked, ...$this->blockedColumns($component->getColumns(), $reason)];
+            } elseif ($component instanceof ColumnLayout) {
+                $blocked = [...$blocked, ...$this->blockedColumns($component->getComponents(), $reason ?? $this->visibility($component))];
+            }
+        }
+
+        return $blocked;
+    }
+
+    /**
      * Entries, walked through the layout around them. A repeatable entry's
      * children are paths under it; a layout component's visibility applies
-     * to everything inside it.
+     * to everything inside it, and a layout component that reads another
+     * record or another state path takes its entries with it, because their
+     * names are no longer paths on this record.
      *
      * @param  array<mixed>  $components
      * @return array{fields: list<string>, omitted: array<string, string>}
@@ -340,7 +375,9 @@ class FilamentSource implements Source
                 continue;
             }
 
-            $reason = $blocked ?? $this->unreadable($component);
+            $reason = $blocked ?? ($component instanceof Entry
+                ? $this->unreadable($component)
+                : $this->visibility($component) ?? $this->elsewhere($component));
             $children = $this->children($component);
 
             if ($component instanceof Entry && $children === []) {
@@ -383,22 +420,21 @@ class FilamentSource implements Source
 
     /**
      * Why a column or entry cannot be read without a request, or null when
-     * it can. Read from the component's own settings rather than by asking
-     * isHidden(), which would evaluate a closure with nobody signed in and
-     * store that answer for everyone.
+     * it can.
      */
     protected function unreadable(object $component): ?string
     {
-        $hidden = $this->setting($component, 'isHidden');
-        $visible = $this->setting($component, 'isVisible');
+        $reason = $this->visibility($component);
 
-        if ($hidden instanceof Closure || $visible instanceof Closure
-            || $this->setting($component, 'hiddenJs') !== null || $this->setting($component, 'visibleJs') !== null) {
-            return 'its visibility is decided per request';
+        if ($reason !== null) {
+            return $reason;
         }
 
-        if ($hidden === true || $visible === false) {
-            return 'it is hidden';
+        // Columns keep a state callback and entries a constant-state flag.
+        // A release with neither is one this cannot vouch for, so the field
+        // is left out rather than read by a name it may not mean.
+        if (! property_exists($component, 'getStateUsing') && ! property_exists($component, 'hasConstantState')) {
+            return 'whether its value is computed cannot be read in this Filament release';
         }
 
         if ($this->setting($component, 'getStateUsing') !== null || $this->setting($component, 'hasConstantState') === true) {
@@ -415,14 +451,43 @@ class FilamentSource implements Source
     }
 
     /**
+     * Why a component is not shown to everyone, or null when it is. Read
+     * from its settings rather than by asking isHidden(), which would
+     * evaluate a closure with nobody signed in and store that answer for
+     * everyone.
+     */
+    protected function visibility(object $component): ?string
+    {
+        if (! property_exists($component, 'isHidden') || ! property_exists($component, 'isVisible')) {
+            return 'its visibility cannot be read in this Filament release';
+        }
+
+        $hidden = $this->setting($component, 'isHidden');
+        $visible = $this->setting($component, 'isVisible');
+
+        if ($hidden instanceof Closure || $visible instanceof Closure
+            || $this->setting($component, 'hiddenJs') !== null || $this->setting($component, 'visibleJs') !== null) {
+            return 'its visibility is decided per request';
+        }
+
+        return $hidden === true || $visible === false ? 'it is hidden' : null;
+    }
+
+    /** A layout component that points its entries at a relation or another state path. */
+    protected function elsewhere(object $component): ?string
+    {
+        return $this->setting($component, 'relationship') !== null || $this->setting($component, 'statePath') !== null
+            ? 'it sits in a layout component that reads another record'
+            : null;
+    }
+
+    /**
      * A protected setting on a Filament component. Filament offers getters
      * that evaluate these, and the point is not to evaluate them.
      */
     protected function setting(object $component, string $name): mixed
     {
-        $reflection = new ReflectionObject($component);
-
-        return $reflection->hasProperty($name) ? $reflection->getProperty($name)->getValue($component) : null;
+        return property_exists($component, $name) ? (new ReflectionProperty($component, $name))->getValue($component) : null;
     }
 
     protected function describe(string $label, string $operation, ?Panel $panel, ?string $key): string

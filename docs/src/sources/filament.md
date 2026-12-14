@@ -72,11 +72,17 @@ The fields are read once, when the manifest compiles, and stored as names: no Fi
 | Plain: `TextColumn::make('title')`, `TextEntry::make('author.name')` | A field, read by name |
 | Hidden outright: `->hidden()`, `->visible(false)` | Left out |
 | Shown or hidden per request: `->hidden(fn () => ...)`, `->visible(fn () => ...)`, `hiddenOn()`, `visibleOn()`, `hiddenJs()`, `visibleJs()` | Left out |
-| Inside a layout component that is hidden, or hidden per request | Left out with it |
+| Inside a layout component that is hidden, or hidden per request, in the table (`Split`, `Stack`, `Panel`) or the infolist (`Section`, `Grid`, `Tabs`, ...) | Left out with it |
+| Inside an infolist layout component that reads another record or state path: `Group::make()->relationship('author')`, `->statePath(...)` | Left out, since its names are no longer paths on this record |
 | Computed by a closure: `->state(fn () => ...)`, `->getStateUsing(...)` | Left out |
 | An aggregate the table adds to its own query: `->counts()`, `->exists()`, `->avg()`, `->max()`, `->min()`, `->sum()` | Left out |
 | Toggled hidden by default: `->toggleable(isToggledHiddenByDefault: true)` | A field, since the person can show it |
 | A repeatable entry: `RepeatableEntry::make('replies')->schema([TextEntry::make('body')])` | The field `replies.body`, a list with one value per related record |
+| Named after a relation itself: `TextEntry::make('author')` | A field that is always empty, because its value would be the whole related record |
+
+::: warning A boolean decided while the table is built is decided once, for everyone
+`->hidden(auth()->user()?->is_intern ?? false)` passes Filament a plain boolean, worked out when `table()` runs. The source reads the table when the manifest compiles, with nobody signed in, so it sees whatever that expression gave for nobody and keeps it for every caller. It cannot tell such a boolean from a fixed one. Write a visibility that depends on the person as a closure, `->hidden(fn (): bool => auth()->user()?->is_intern ?? false)`, and the field is left out of the tool instead.
+:::
 
 The record's key is always the first field, so every row of a list carries what `get` takes. `mcp-bridge:lint` names every field it left out, and why, as `MCP_BRIDGE_LINT_FIELDS_OMITTED`. To expose a field that was left out, give it a fixed visibility and a plain attribute.
 
@@ -88,14 +94,14 @@ The relations the fields walk through are eager loaded with the page, so a list 
 
 A call runs as the token's owner, with the panel made current (`Filament::setCurrentPanel()`) and the actor set on the panel's own guard as well as the default one. Filament asks its questions of the panel's guard, and inside an MCP request the default guard is the package's token guard, so without this every check would see nobody and deny. Both guards and the current panel are put back when the call ends, whatever it answered.
 
-Before anything is read, the actor must be let into the panel, as Filament's own `Authenticate` middleware asks, which a tool call never passes through:
+Before anything is read, the actor must be let into the panel, as Filament's own `Authenticate` middleware asks, which a tool call never passes through. The panel's other middleware does not run either: email verification, multi-factor authentication and anything added with `authMiddleware()` are not asked, so a person a panel would stop at one of those still gets an answer here if the checks below pass.
 
 - The actor must be an instance of the model the panel guard's user provider signs in. A token owner from another table is refused, rather than having the panel's policies asked about someone who happens to share an id.
 - A `FilamentUser` must pass `canAccessPanel($panel)`. Any other user is let in only in the `local` environment, as Filament does.
 
-Then `list` asks `canViewAny()` and `get` asks `canView($record)`, and a denial answers `MCP_BRIDGE_FORBIDDEN`. A resource with no policy for the operation is allowed, because that is what Filament does; write the policy method if the panel should refuse.
+Then, as every page of a resource does on mount, the call asks `Resource::canAccess()`, which is `canViewAny()` unless the resource overrides it. After that `list` asks `canViewAny()` and `get` asks `canView($record)`, and a denial answers `MCP_BRIDGE_FORBIDDEN`. A resource with no policy for the operation is allowed, because that is what Filament does; write the policy method if the panel should refuse.
 
-`list` takes `page` and `per_page`, as a [model list](/sources/model) does: `per_page` is capped at `output.max_items` (`25`) and defaults to `15`. The answer carries `current_page`, `per_page` and `total` under `pagination`. `get` takes the resource's record route key, which is the model's route key unless the resource sets `$recordRouteKeyName`.
+`list` returns the records in the resource query's own order, or by key when the query sets none, so that pages do not overlap. It takes `page` and `per_page`, as a [model list](/sources/model) does: `per_page` is capped at `output.max_items` (`25`) and defaults to `15`. The answer carries `current_page`, `per_page` and `total` under `pagination`. `get` takes the resource's record route key, which is the model's route key unless the resource sets `$recordRouteKeyName`.
 
 ## Configuration
 
