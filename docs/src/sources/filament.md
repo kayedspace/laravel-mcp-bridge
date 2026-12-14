@@ -10,12 +10,12 @@ For each configured resource, two tools:
 
 | Tool | Reads | Fields | Authorised by |
 | --- | --- | --- | --- |
-| `list` | `Resource::getEloquentQuery()`, a page at a time | The table's columns | `Resource::canViewAny()` |
-| `get` | `Resource::resolveRecordRouteBinding()`, which goes through the same query | The infolist's entries, or the table's columns when the resource has no infolist | `Resource::canView($record)` |
+| `list` | The query the list page's table runs for this person, a page at a time: the page's `getTableQuery()`, which it may override, with every `modifyQueryUsing()` scope and the default tab applied | The table's columns | `Resource::canViewAny()` |
+| `get` | `Resource::resolveRecordRouteBinding()`, which goes through `getEloquentQuery()` as the record's own page does; for a resource with no view or edit page, also the table's query, since its table is the only place the panel shows a record | The infolist's entries, or the table's columns when the resource has no infolist | `Resource::canView($record)` |
 
 Both are read-only. Nothing creates, edits or deletes a record through them; what changes a record is an [action](#actions), and only one you list.
 
-A record the resource's query does not return is not found, with the same answer as a record that does not exist: an agent cannot tell an archived or out-of-scope record from a missing one.
+A record the query does not return is not found, with the same answer as a record that does not exist: an agent cannot tell an archived or out-of-scope record from a missing one.
 
 ## What it needs to be opted in
 
@@ -32,6 +32,7 @@ A resource is also refused when:
 | The resource is not registered on that panel | A resource the panel does not serve is not the panel's to show. |
 | The panel has tenancy | Filament scopes a tenant's records with a global scope that only filters once a request has named the tenant. A tool call names none, so served it would list every tenant's records. |
 | No field can be read without a request | A tool with no fields would answer nothing. The refusal lists what was left out and why. |
+| No list page, for `list`, or for `get` on a resource with no view or edit page | The list page's table decides which records the panel shows, so without it there is nothing to answer through. |
 
 `mcp-bridge:tools --refused` lists these with their reasons.
 
@@ -94,14 +95,15 @@ The relations the fields walk through are eager loaded with the page, so a list 
 
 A call runs as the token's owner, with the panel made current (`Filament::setCurrentPanel()`), the actor set on the panel's own guard as well as the token guard, and the panel's guard made the default guard for the length of the call. Filament asks its questions of the panel's guard, and inside an MCP request the default guard is the package's token guard, so without this every check would see nobody and deny; a resource's code that asks `auth()` or `Gate` sees the actor too. Both guards, the default guard and the current panel are put back when the call ends, whatever it answered.
 
-Before anything is read, the actor must be let into the panel, as Filament's own `Authenticate` middleware asks, which a tool call never passes through. The panel's other middleware does not run either: email verification, multi-factor authentication and anything added with `authMiddleware()` are not asked, so a person a panel would stop at one of those still gets an answer here if the checks below pass.
+Before anything is read, the actor must be let into the panel, as Filament's own `Authenticate` middleware asks, which a tool call never passes through. The panel's other middleware does not run either: anything added with `authMiddleware()` is not asked, so a person a panel would stop there still gets an answer here if the checks below pass. Multi-factor authentication is not asked: a token is its own credential.
 
 - The actor must be an instance of the model the panel guard's user provider signs in. A token owner from another table is refused, rather than having the panel's policies asked about someone who happens to share an id.
 - A `FilamentUser` must pass `canAccessPanel($panel)`. Any other user is let in only in the `local` environment, as Filament does.
+- When the panel requires email verification, a user that implements `MustVerifyEmail` must have verified one.
 
 Then, as every page of a resource does on mount, the call asks `Resource::canAccess()`, which is `canViewAny()` unless the resource overrides it. After that `list` asks `canViewAny()` and `get` asks `canView($record)`, and a denial answers `MCP_BRIDGE_FORBIDDEN`. A resource with no policy for the operation is allowed, because that is what Filament does; write the policy method if the panel should refuse.
 
-`list` returns the records in the resource query's own order, or by key when the query sets none, so that pages do not overlap. It takes `page` and `per_page`, as a [model list](/sources/model) does: `per_page` is capped at `output.max_items` (`25`) and defaults to `15`. The answer carries `current_page`, `per_page` and `total` under `pagination`. `get` takes the resource's record route key, which is the model's route key unless the resource sets `$recordRouteKeyName`.
+`list` returns the records in the table query's own order, or by key when the query sets none, so that pages do not overlap. It takes `page` and `per_page`, as a [model list](/sources/model) does: `per_page` is capped at `output.max_items` (`25`) and defaults to `15`. The answer carries `current_page`, `per_page` and `total` under `pagination`. `get` takes the resource's record route key, which is the model's route key unless the resource sets `$recordRouteKeyName`.
 
 ## Configuration
 
@@ -172,6 +174,7 @@ Filament's `requiresConfirmation()` is a modal in the browser and never reaches 
 
 - asks for confirmation, with `requiresConfirmation()`;
 - is coloured `danger`;
+- decides either of those with a closure, such as `requiresConfirmation(fn (Order $record) => $record->total > 100)`, because the settings are read as given when the manifest compiles, with no record to ask the closure about;
 - is a `DeleteAction`, `ForceDeleteAction`, `DetachAction` or `DissociateAction`;
 - or cannot be read at all, in which case it is refused anyway.
 
@@ -206,4 +209,4 @@ Tested against Filament 5.11.0 with Livewire 4.4.8.
 
 ### What a call does not do
 
-The panel's middleware does not run, as for a read: email verification, multi-factor authentication and `authMiddleware()` are not asked. An action that reads its `$arguments`, which only the browser passes when it opens one, gets none.
+The panel's middleware does not run, as for a read: multi-factor authentication and `authMiddleware()` are not asked, and email verification is checked as described under [how it runs](#how-it-runs). An action that reads its `$arguments`, which only the browser passes when it opens one, gets none.
