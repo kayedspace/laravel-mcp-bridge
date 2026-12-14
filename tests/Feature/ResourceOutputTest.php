@@ -2,11 +2,17 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Schema;
 use KayedSpace\McpBridge\Contracts\ExecutesTools;
+use KayedSpace\McpBridge\Data\SourceResult;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Output\OutputShaper;
 use KayedSpace\McpBridge\Tests\Fixtures\Course;
+use KayedSpace\McpBridge\Tests\Fixtures\CourseJsonApiResource;
+use KayedSpace\McpBridge\Tests\Fixtures\Lesson;
 
 /**
  * What a controller returns is the framework's business, not this package's:
@@ -119,4 +125,62 @@ it('keeps metadata a resource attached on purpose', function (): void {
 
     expect($shaped->structured['data']['title'])->toBe('Cardiology')
         ->and($shaped->structured['meta'])->toBe(['generated_by' => 'the catalogue team']);
+});
+
+describe('a JSON:API document', function (): void {
+    /** Laravel's own JsonApiResource output, since an imitation proves the imitation. */
+    function jsonApiDocument(mixed $resource): array
+    {
+        $request = Request::create('/api/courses');
+        app()->instance('request', $request);
+
+        return $resource->response($request)->getData(true);
+    }
+
+    function jsonApiCourse(int $id): Course
+    {
+        return (new Course)->forceFill(['id' => $id, 'title' => "Course {$id}", 'status' => 'published'])
+            ->setRelation('lessons', new Collection([
+                (new Lesson)->forceFill(['id' => $id * 10, 'title' => "Lesson {$id}", 'password' => 'secret']),
+            ]));
+    }
+
+    it('is shaped as rows, with the related records those rows point at', function (): void {
+        config(['mcp-bridge.output.max_items' => 2]);
+
+        $document = jsonApiDocument(CourseJsonApiResource::collection(
+            new Collection(array_map(jsonApiCourse(...), [1, 2, 3])),
+        ));
+
+        // No meta: this used to stay wrapped and come back as one record.
+        expect(array_keys($document))->toBe(['data', 'included']);
+
+        $shaped = app(OutputShaper::class)->shape(new SourceResult(200, $document), definition(name: 'list_courses'));
+
+        expect($shaped->text)->toStartWith('Returned 2 of 3 items.')
+            ->and($shaped->structured['data'])->toHaveCount(2)
+            // Only the lessons of the two rows shown, redacted like the rows.
+            ->and(array_column($shaped->structured['included'], 'id'))->toBe(['10', '20'])
+            ->and(json_encode($shaped->structured))->not->toContain('secret');
+    });
+
+    it('keeps the related records of a single resource', function (): void {
+        $document = jsonApiDocument(new CourseJsonApiResource(jsonApiCourse(1)));
+
+        $shaped = app(OutputShaper::class)->shape(new SourceResult(200, $document), definition(name: 'get_course'));
+
+        expect($shaped->structured['data']['attributes']['title'])->toBe('Course 1')
+            ->and($shaped->structured['included'][0]['attributes']['title'])->toBe('Lesson 1');
+    });
+
+    it('keeps the paging and the related records of a paginated list', function (): void {
+        $document = jsonApiDocument(CourseJsonApiResource::collection(new LengthAwarePaginator(
+            new Collection(array_map(jsonApiCourse(...), [1, 2])), 40, 2, 1, ['path' => 'http://localhost/api/courses'],
+        )));
+
+        $shaped = app(OutputShaper::class)->shape(new SourceResult(200, $document), definition(name: 'list_courses'));
+
+        expect($shaped->structured['pagination']['total'] ?? null)->toBe(40)
+            ->and($shaped->structured['included'])->toHaveCount(2);
+    });
 });

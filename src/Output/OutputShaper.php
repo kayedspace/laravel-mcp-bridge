@@ -45,6 +45,12 @@ class OutputShaper
 
         $structured = ['data' => $trimmed['value']];
 
+        $included = $this->included($result->payload, $trimmed['value']);
+
+        if ($included !== []) {
+            $structured['included'] = $included;
+        }
+
         if ($pagination !== []) {
             $structured['pagination'] = $pagination;
         }
@@ -91,11 +97,66 @@ class OutputShaper
             $payload = $payload['data'];
         }
 
-        if (isset($payload['meta'], $payload['data']) && is_array($payload['data'])) {
+        // A document whose other members are only paging, links, related
+        // records or a version: the rows are in `data`, and the rest is read
+        // out separately. A JSON:API list with `included` and no `meta` used
+        // to stay wrapped and be shaped as one record, out of reach of the
+        // row limit and the token budget.
+        if (is_array($payload['data'] ?? null)
+            && array_diff(array_keys($payload), ['data', 'included', 'meta', 'links', 'jsonapi']) === []) {
             $payload = $payload['data'];
         }
 
         return $payload;
+    }
+
+    /**
+     * The related records a JSON:API document sends beside its rows, kept
+     * for the rows still shown. Unwrapping to `data` used to drop them, so a
+     * row's relationships pointed at records the agent never received. Only
+     * the referenced ones, so `included` shrinks with the rows the item limit
+     * and the token budget leave, and is redacted like the rows.
+     *
+     * @param  array<array-key, mixed>  $payload
+     * @return list<mixed>
+     */
+    protected function included(array $payload, mixed $shown): array
+    {
+        $included = $payload['included'] ?? null;
+
+        if (! is_array($included) || ! is_array($shown)) {
+            return [];
+        }
+
+        $wanted = [];
+
+        foreach (array_is_list($shown) ? $shown : [$shown] as $record) {
+            $relationships = is_array($record) && is_array($record['relationships'] ?? null) ? $record['relationships'] : [];
+
+            foreach ($relationships as $relationship) {
+                $data = is_array($relationship) ? ($relationship['data'] ?? null) : null;
+
+                foreach (is_array($data) && array_is_list($data) ? $data : [$data] as $reference) {
+                    if (($key = $this->reference($reference)) !== null) {
+                        $wanted[$key] = true;
+                    }
+                }
+            }
+        }
+
+        return array_values($this->redactor->remove(array_values(array_filter(
+            $included,
+            fn (mixed $resource): bool => isset($wanted[$this->reference($resource) ?? '']),
+        ))));
+    }
+
+    /** `type:id` of a JSON:API resource or resource identifier. */
+    protected function reference(mixed $resource): ?string
+    {
+        $type = is_array($resource) ? ($resource['type'] ?? null) : null;
+        $id = is_array($resource) ? ($resource['id'] ?? null) : null;
+
+        return is_string($type) && (is_string($id) || is_int($id)) ? "{$type}:{$id}" : null;
     }
 
     /**
