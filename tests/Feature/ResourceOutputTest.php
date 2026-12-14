@@ -171,6 +171,25 @@ describe('a JSON:API document', function (): void {
             ->and(json_encode($shaped->structured))->not->toContain('secret');
     });
 
+    it('counts the related records against the token budget with their rows', function (): void {
+        // The rows alone fit easily; their lessons do not.
+        config(['mcp-bridge.output.token_budget' => 200]);
+
+        $courses = array_map(function (int $id): Course {
+            $course = jsonApiCourse($id);
+            $course->lessons->first()?->forceFill(['title' => str_repeat('x', 400)]);
+
+            return $course;
+        }, [1, 2, 3]);
+
+        $document = jsonApiDocument(CourseJsonApiResource::collection(new Collection($courses)));
+        $shaped = app(OutputShaper::class)->shape(new SourceResult(200, $document), definition(name: 'list_courses'));
+
+        expect($shaped->structured['data'])->toHaveCount(1)
+            ->and($shaped->structured['included'])->toHaveCount(1)
+            ->and($shaped->meta)->toBe(['truncated' => true]);
+    });
+
     it('keeps the related records of a single resource', function (): void {
         $document = jsonApiDocument(new CourseJsonApiResource(jsonApiCourse(1)));
 

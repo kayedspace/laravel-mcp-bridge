@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KayedSpace\McpBridge\Output;
 
+use Closure;
 use Illuminate\Config\Repository;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
@@ -39,14 +40,19 @@ class OutputShaper
         $pagination = $this->pagination($result->payload);
         $payload = $this->flatten($result->payload);
 
+        $maxItems = $definition->output->maxItems ?? $this->config->integer('mcp-bridge.output.max_items', 25);
+        // A row's related records cost what the row costs, so they count
+        // against the budget with it and are compacted like it.
+        $related = fn (mixed $rows): mixed => $this->compact($this->included($payload, $rows), $maxItems);
+
         $trimmed = $this->fit($this->trim(
             $this->select($this->redactor->remove($this->unwrap($payload)), $definition),
-            $definition->output->maxItems ?? $this->config->integer('mcp-bridge.output.max_items', 25),
-        ));
+            $maxItems,
+        ), $related);
 
         $structured = ['data' => $trimmed['value']];
 
-        $included = $this->included($payload, $trimmed['value']);
+        $included = $related($trimmed['value']);
 
         if ($included !== []) {
             $structured['included'] = $included;
@@ -332,9 +338,10 @@ class OutputShaper
      * capped by `max_string`.
      *
      * @param  array{value: mixed, count: int|null, truncated: bool}  $trimmed
+     * @param  Closure(mixed): mixed  $beside  what is sent beside the rows shown, counted with them
      * @return array{value: mixed, count: int|null, truncated: bool}
      */
-    protected function fit(array $trimmed): array
+    protected function fit(array $trimmed, Closure $beside): array
     {
         $budget = $this->config->integer('mcp-bridge.output.token_budget', 8000);
         $value = $trimmed['value'];
@@ -350,7 +357,7 @@ class OutputShaper
         // ponytail: re-encodes per dropped row, which is fine while max_items
         // keeps the list short. Measure the encoded size once per row if that
         // limit is ever raised past a few hundred.
-        while (count($value) > 1 && $this->tokens($value) > $budget) {
+        while (count($value) > 1 && $this->tokens([$value, $beside($value)]) > $budget) {
             array_pop($value);
             $trimmed['truncated'] = true;
         }
