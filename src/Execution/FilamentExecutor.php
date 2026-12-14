@@ -69,7 +69,14 @@ class FilamentExecutor implements ExecutesTools
     {
         $target = $call->definition->target;
 
-        if ((! $target instanceof FilamentTarget && ! $target instanceof FilamentActionTarget) || ! is_subclass_of($target->resource, Resource::class)) {
+        if (! $target instanceof FilamentTarget && ! $target instanceof FilamentActionTarget) {
+            return SourceResult::failed(500, ['message' => 'This tool is not backed by a Filament resource.']);
+        }
+
+        // A local, so the check holds inside the closure below as well.
+        $resource = $target->resource;
+
+        if (! is_subclass_of($resource, Resource::class)) {
             return SourceResult::failed(500, ['message' => 'This tool is not backed by a Filament resource.']);
         }
 
@@ -84,14 +91,14 @@ class FilamentExecutor implements ExecutesTools
         $previousUser = $guard->hasUser() ? $guard->user() : null;
 
         try {
-            if (! $this->mayEnter($call->actor, $panel, $guard, $target->resource)) {
+            if (! $this->mayEnter($call->actor, $panel, $guard, $resource)) {
                 return SourceResult::failed(403, ['message' => 'This user may not use this panel. Do not retry.']);
             }
 
             Filament::setCurrentPanel($panel);
             $guard->setUser($call->actor);
 
-            return $this->bridge->actingAs($call->actor, function () use ($target, $panel, $call): SourceResult {
+            return $this->bridge->actingAs($call->actor, function () use ($target, $resource, $panel, $call): SourceResult {
                 // The panel guard as the default too, for the call: an
                 // action's authorize() and the closures that decide what it
                 // shows ask Gate and auth(), which read the default guard,
@@ -103,17 +110,17 @@ class FilamentExecutor implements ExecutesTools
                 try {
                     // What every page of the resource asks on mount, before its
                     // own check. It is canViewAny() unless the resource says otherwise.
-                    if (! $target->resource::canAccess()) {
+                    if (! $resource::canAccess()) {
                         throw new AuthorizationException;
                     }
 
                     if ($target instanceof FilamentActionTarget) {
-                        return $this->actions->run($target, $target->resource, $call);
+                        return $this->actions->run($target, $resource, $call);
                     }
 
                     return $target->operation === 'get'
-                        ? $this->get($target->resource, $call)
-                        : $this->list($target->resource, $call);
+                        ? $this->get($resource, $call)
+                        : $this->list($resource, $call);
                 } finally {
                     $this->auth->shouldUse(is_string($previousDefault) ? $previousDefault : null);
                 }
