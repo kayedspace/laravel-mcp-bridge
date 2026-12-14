@@ -133,6 +133,7 @@ See [Filament resources](/sources/filament). Each resource entry takes `scopes`,
 | `enabled` | `false` | Turns the Filament source on. Needs `filament/filament`. Compile time. |
 | `panel` | `null` | The panel resources are read through unless an entry names its own; `null` is Filament's default panel. Resolved at compile time and stored with each tool. |
 | `resources` | `[]` | Resource classes, each keyed to its `scopes`, `abilities` and optional `panel`. A resource without both `scopes` and `abilities` is refused. Compile time. |
+| `actions` | `[]` | Resource classes, each keyed to `'<page>:<action>' => ['scopes' => [...], 'abilities' => [...]]`, where `<page>` is `edit`, `view` or `table`. Only the actions listed become tools, each with its own authority, never the resource's. An entry without both `scopes` and `abilities` is refused. See [actions](/sources/filament#actions). Compile time. |
 
 ### sources.resource
 
