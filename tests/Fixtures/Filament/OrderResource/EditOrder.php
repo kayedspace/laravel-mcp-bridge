@@ -72,6 +72,16 @@ class EditOrder extends EditRecord
 
             // Shown to an admin, and only while the panel's guard is the
             // default one, as it is in a browser on the panel.
+            // Asks, or turns danger, only for some records: what a blank
+            // record says at compile time is no answer.
+            Action::make('reopen')
+                ->requiresConfirmation(fn (Order $record): bool => $record->status === 'live')
+                ->action(fn (Order $record) => $record->update(['status' => 'draft'])),
+
+            Action::make('void')
+                ->color(fn (Order $record): string => $record->status === 'live' ? 'danger' : 'gray')
+                ->action(fn (Order $record) => $record->update(['status' => 'void'])),
+
             Action::make('secret')
                 ->visible(fn (): bool => auth()->guard() === Filament::auth() && (bool) auth()->user()?->getAttribute('is_admin'))
                 ->action(fn (Order $record) => $record->update(['status' => 'secret'])),

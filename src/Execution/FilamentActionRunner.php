@@ -21,9 +21,11 @@ use Filament\Support\Exceptions\Cancel;
 use Filament\Support\Exceptions\Halt;
 use Filament\Tables\Concerns\InteractsWithTable;
 use Filament\Tables\Contracts\HasTable;
+use Filament\Tables\Table;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Contracts\Support\Arrayable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Validation\ValidationException;
@@ -68,8 +70,11 @@ class FilamentActionRunner
         DataStore::class => ['get'],
         InteractsWithActions::class => ['$mountedActions', 'bootedInteractsWithActions', 'getAction', 'getMountedAction', 'getMountedActionSchema', 'callMountedAction'],
         InteractsWithTable::class => ['bootedInteractsWithTable', 'getTableRecord', 'getTable'],
+        // What a list or a get answers from: the query the list page's table
+        // runs, its page's override and every modifyQueryUsing() included.
+        Table::class => ['getQuery'],
         InteractsWithSchemas::class => ['updatedInteractsWithSchemas'],
-        Action::class => ['mount', 'isDisabled', 'isAuthorized', 'getStatus', 'callBeforeFormFilled', 'callAfterFormFilled', 'isConfirmationRequired', 'getColor', 'isWizard', 'getLabel', 'getModalDescription', '$url', '$extraModalFooterActions', '$schema'],
+        Action::class => ['mount', 'isDisabled', 'isAuthorized', 'getStatus', 'callBeforeFormFilled', 'callAfterFormFilled', 'isWizard', 'getLabel', 'getModalDescription', '$url', '$extraModalFooterActions', '$schema', '$isConfirmationRequired', '$color', '$defaultColor'],
         Component::class => ['getStatePath', 'getContainer', '$isHidden', '$isVisible'],
         Select::class => ['$isMultiple', '$relationship', '$options'],
         Schema::class => ['fill', 'getRawState', 'getComponents', 'getValidationRules', 'getFlatFields'],
@@ -184,24 +189,10 @@ class FilamentActionRunner
     protected function onPage(FilamentActionTarget $target, string $class, Model $record, int|string $key, ToolCall $call): SourceResult
     {
         $table = $target->page === 'table';
-        $page = $this->livewire->new($class);
+        $page = $this->mount($class, $table ? [] : ['record' => $key]);
 
-        if (! $page instanceof Page) {
-            return SourceResult::failed(500, ['message' => "[{$class}] is not a resource page."]);
-        }
-
-        try {
-            // What Livewire does to a component it mounts, short of
-            // rendering it: boot, mount(), the page's own access check.
-            trigger('mount', $page, $table ? [] : ['record' => $key], null, null, []);
-        } catch (ModelNotFoundException) {
-            return self::notFound();
-        } catch (HttpExceptionInterface $exception) {
-            return match ($exception->getStatusCode()) {
-                403 => SourceResult::failed(403, ['message' => 'This user may not open the page this action is on. Do not retry.']),
-                404 => self::notFound(),
-                default => throw $exception,
-            };
+        if ($page instanceof SourceResult) {
+            return $page;
         }
 
         $context = [];
@@ -448,6 +439,73 @@ class FilamentActionRunner
             if ($kept !== $listener && (is_string($kept) || is_array($kept) || $kept instanceof Closure)) {
                 $this->events->listen(ActionCalled::class, $kept);
             }
+        }
+    }
+
+    /**
+     * What Livewire does to a component it mounts, short of rendering it:
+     * boot, mount(), the page's own access check.
+     *
+     * @param  class-string<Page>  $class
+     * @param  array<string, mixed>  $parameters
+     */
+    protected function mount(string $class, array $parameters): Page|SourceResult
+    {
+        $page = $this->livewire->new($class);
+
+        if (! $page instanceof Page) {
+            return SourceResult::failed(500, ['message' => "[{$class}] is not a resource page."]);
+        }
+
+        try {
+            trigger('mount', $page, $parameters, null, null, []);
+        } catch (ModelNotFoundException) {
+            return self::notFound();
+        } catch (HttpExceptionInterface $exception) {
+            return match ($exception->getStatusCode()) {
+                403 => SourceResult::failed(403, ['message' => 'This user may not open this page of the resource. Do not retry.']),
+                404 => self::notFound(),
+                default => throw $exception,
+            };
+        }
+
+        return $page;
+    }
+
+    /**
+     * The query the resource's list page runs for its table, mounted for the
+     * actor: the page's own getTableQuery(), which it may override, with
+     * every modifyQueryUsing() scope and the default tab applied. That is
+     * what decides which records the panel shows this person, and the
+     * resource's getEloquentQuery() alone is only where it starts.
+     *
+     * @param  class-string<resource>  $resource
+     * @return Builder<Model>|SourceResult
+     */
+    public function tableQuery(string $resource): Builder|SourceResult
+    {
+        $class = self::pageClass($resource, 'table');
+
+        if ($class === null) {
+            return SourceResult::failed(500, ['message' => 'The resource no longer has the list page whose table decides which records it shows.']);
+        }
+
+        $previousRedirector = $this->container->make('redirect');
+
+        try {
+            $page = $this->mount($class, []);
+
+            if ($page instanceof SourceResult) {
+                return $page;
+            }
+
+            $query = $page instanceof HasTable ? $page->getTable()->getQuery() : null;
+
+            return $query instanceof Builder
+                ? $query
+                : SourceResult::failed(500, ['message' => 'The resource\'s list page has no table query to read records through.']);
+        } finally {
+            $this->container->instance('redirect', $previousRedirector);
         }
     }
 

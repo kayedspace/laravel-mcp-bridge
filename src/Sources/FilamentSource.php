@@ -35,6 +35,7 @@ use KayedSpace\McpBridge\Discovery\FilamentActionReader;
 use KayedSpace\McpBridge\Discovery\ToolNamer;
 use KayedSpace\McpBridge\Enums\FieldType;
 use KayedSpace\McpBridge\Enums\WireIn;
+use KayedSpace\McpBridge\Execution\FilamentActionRunner;
 use KayedSpace\McpBridge\Execution\FilamentExecutor;
 use KayedSpace\McpBridge\Query\QueryDefinition;
 use KayedSpace\McpBridge\Query\QuerySchema;
@@ -297,6 +298,15 @@ class FilamentSource implements Source
                 $read = $this->read($resource, $operation);
             } catch (Throwable $exception) {
                 $problems[] = 'cannot be read without a request: '.$exception->getMessage();
+            }
+
+            // A list, and a get on a resource that shows records nowhere
+            // but its table, answer through the list page's table query,
+            // so without that page there is nothing to answer through.
+            $pages = $resource::getPages();
+
+            if ($problems === [] && ($operation === 'list' || (! isset($pages['view']) && ! isset($pages['edit']))) && FilamentActionRunner::pageClass($resource, 'table') === null) {
+                $problems[] = 'has no list page, whose table decides which records the panel shows';
             }
 
             if ($problems === [] && $read['fields'] === []) {

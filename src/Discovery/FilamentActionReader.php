@@ -439,9 +439,12 @@ class FilamentActionReader
     /**
      * Destructive unless it can be shown not to be. Filament's own
      * confirmation never reaches the server, so the package's confirmation
-     * handle, which this decides, is the only one an agent meets. A colour
-     * or a confirmation that cannot be read without a request counts as
-     * one that says yes.
+     * handle, which this decides, is the only one an agent meets.
+     *
+     * The settings are read as they were given, never evaluated: a closure
+     * asked here would answer for a blank record and nobody signed in, and
+     * `requiresConfirmation(fn (Order $record) => $record->total > 100)`
+     * would compile as never asking. A closure counts as one that says yes.
      */
     protected function destructive(Action $action): bool
     {
@@ -451,11 +454,13 @@ class FilamentActionReader
             }
         }
 
-        try {
-            return $action->isConfirmationRequired() || $action->getColor() === 'danger';
-        } catch (Throwable) {
-            return true;
-        }
+        $confirmation = $this->setting($action, 'isConfirmationRequired');
+        $color = $this->setting($action, 'color') ?? $this->setting($action, 'defaultColor');
+
+        return $confirmation instanceof Closure
+            || $confirmation === true
+            || $color instanceof Closure
+            || $color === 'danger';
     }
 
     /** A label or description as plain text, or null when it cannot be read without a request. */

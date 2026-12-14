@@ -23,10 +23,12 @@ use KayedSpace\McpBridge\Lint\Linter;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Sources\SourceRegistry;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\LedgerResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Order;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\EditOrder;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\PanelUser;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\UnverifiedPanelUser;
 use Livewire\LivewireManager;
 use Livewire\Mechanisms\DataStore;
 
@@ -41,7 +43,7 @@ const ORDER_AUTHORITY = ['scopes' => ['orders:write'], 'abilities' => ['change-o
 function registerDeskPanel(): void
 {
     app(PanelRegistry::class)->register(
-        Panel::make()->id('desk')->path('desk')->resources([OrderResource::class]),
+        Panel::make()->id('desk')->path('desk')->resources([OrderResource::class, LedgerResource::class]),
     );
 
     require dirname(__DIR__, 2).'/vendor/filament/filament/routes/web.php';
@@ -99,6 +101,7 @@ beforeEach(function (): void {
         $table->string('email')->unique();
         $table->string('password');
         $table->boolean('is_admin')->default(false);
+        $table->timestamp('email_verified_at')->nullable();
         $table->boolean('panel_access')->default(true);
         $table->rememberToken();
         $table->timestamps();
@@ -188,6 +191,13 @@ describe('discovery', function (): void {
             ->and($this->mcpTool('filament_archive_order')->authority->confirm)->toBeTrue()
             ->and($this->mcpTool('filament_delete_order')->safety->destructive)->toBeTrue()
             ->and($this->mcpTool('filament_touch_order')->safety->destructive)->toBeFalse();
+    });
+
+    it('marks an action destructive when whether it confirms, or its colour, is decided per record', function (): void {
+        configureOrderActions(['edit:reopen' => ORDER_AUTHORITY, 'edit:void' => ORDER_AUTHORITY]);
+
+        expect($this->mcpTool('filament_reopen_order')->safety->destructive)->toBeTrue()
+            ->and($this->mcpTool('filament_void_order')->safety->destructive)->toBeTrue();
     });
 
     it('refuses, with the reason, every shape an agent\'s arguments cannot drive', function (string $entry, string $reason): void {
@@ -479,6 +489,78 @@ describe('calling', function (): void {
 
         expect($response->json('result.isError'))->toBeFalse()
             ->and(DB::table('orders')->where('id', $this->order->id)->value('status'))->toBe('flagged');
+    });
+});
+
+describe('reading through the table the panel shows', function (): void {
+    beforeEach(function (): void {
+        Auth::shouldUse('mcp-bridge');
+
+        $this->admin = orderAgent();
+        $this->clerk = orderAgent(admin: false);
+        $this->theirs = order($this->admin, ['title' => 'Theirs']);
+        $this->mine = order($this->clerk, ['title' => 'Mine']);
+        $this->private = order($this->admin, ['title' => 'Private']);
+    });
+
+    /** @param class-string $resource */
+    function readable(string $resource): void
+    {
+        config()->set('mcp-bridge.sources.filament.resources', [$resource => ORDER_AUTHORITY]);
+        config()->set('mcp-bridge.sources.filament.actions', []);
+    }
+
+    /** @return list<mixed> */
+    function titles(ToolResult $result): array
+    {
+        $rows = $result->structured['data'] ?? [];
+
+        return collect(is_array($rows) ? $rows : [])->pluck('title')->sort()->values()->all();
+    }
+
+    it('lists what the table\'s modifyQueryUsing() and the page\'s getTableQuery() leave this person, not the whole resource query', function (): void {
+        readable(OrderResource::class);
+
+        expect(titles($this->callMcpTool('filament_list_orders', [], $this->clerk)))->toBe(['Mine'])
+            ->and(titles($this->callMcpTool('filament_list_orders', [], $this->admin)))->toBe(['Mine', 'Theirs']);
+    });
+
+    it('gets a record no table shows this person as missing when the resource shows records nowhere else', function (): void {
+        readable(LedgerResource::class);
+
+        $hidden = $this->callMcpTool('filament_get_order', ['id' => $this->theirs->id], $this->clerk);
+
+        expect($hidden->errorCode)->toBe('MCP_BRIDGE_NOT_FOUND')
+            ->and($hidden->text)->toBe($this->callMcpTool('filament_get_order', ['id' => 999], $this->clerk)->text)
+            ->and(answered($this->callMcpTool('filament_get_order', ['id' => $this->mine->id], $this->clerk))['title'] ?? null)->toBe('Mine');
+    });
+
+    it('gets a record its own page would show, whatever the table narrows', function (): void {
+        readable(OrderResource::class);
+
+        expect(answered($this->callMcpTool('filament_get_order', ['id' => $this->theirs->id], $this->clerk))['title'] ?? null)->toBe('Theirs');
+    });
+});
+
+describe('entering a panel that requires a verified email', function (): void {
+    it('keeps out a user who has not verified one, as the panel would, and lets them in once they have', function (): void {
+        Auth::shouldUse('mcp-bridge');
+        Filament::getPanel('desk')->emailVerification();
+
+        $user = UnverifiedPanelUser::query()->create(['name' => 'New', 'email' => 'new@example.com', 'password' => 'x', 'is_admin' => true, 'panel_access' => true]);
+        $user = $user->withMcpToken($user->createMcpToken('agent', ['orders:write'])->accessToken);
+        $order = order($user);
+
+        $refused = $this->callMcpTool('filament_flag_order', ['id' => $order->id], $user);
+
+        expect($refused->errorCode)->toBe('MCP_BRIDGE_FORBIDDEN')
+            ->and($refused->text)->toContain('may not use this panel')
+            ->and($order->fresh()?->status)->toBe('draft');
+
+        $user->markEmailAsVerified();
+
+        expect($this->callMcpTool('filament_flag_order', ['id' => $order->id], $user)->isError)->toBeFalse()
+            ->and($order->fresh()?->status)->toBe('flagged');
     });
 });
 

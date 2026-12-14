@@ -15,6 +15,7 @@ use Illuminate\Config\Repository;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\Factory as AuthFactory;
 use Illuminate\Contracts\Auth\Guard;
+use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Database\Eloquent\Builder;
@@ -83,7 +84,7 @@ class FilamentExecutor implements ExecutesTools
         $previousUser = $guard->hasUser() ? $guard->user() : null;
 
         try {
-            if (! $this->mayEnter($call->actor, $panel, $guard)) {
+            if (! $this->mayEnter($call->actor, $panel, $guard, $target->resource)) {
                 return SourceResult::failed(403, ['message' => 'This user may not use this panel. Do not retry.']);
             }
 
@@ -140,12 +141,23 @@ class FilamentExecutor implements ExecutesTools
      * only in a local environment. The actor must also be a user the panel's
      * guard could have signed in, or the panel's policies are asked about
      * someone from another table who happens to share an id.
+     *
+     * A panel that requires a verified email keeps out a user who has not
+     * verified one, as its EnsureEmailIsVerified middleware would. Its
+     * multi-factor challenge is not asked: that guards signing in to the
+     * browser, and the token is a credential of its own.
+     *
+     * @param  class-string<resource>  $resource
      */
-    protected function mayEnter(Authenticatable $actor, Panel $panel, Guard $guard): bool
+    protected function mayEnter(Authenticatable $actor, Panel $panel, Guard $guard, string $resource): bool
     {
         $provider = method_exists($guard, 'getProvider') ? $guard->getProvider() : null;
 
         if ($provider instanceof EloquentUserProvider && ! $actor instanceof ($provider->getModel())) {
+            return false;
+        }
+
+        if ($resource::isEmailVerificationRequired($panel) && $actor instanceof MustVerifyEmail && ! $actor->hasVerifiedEmail()) {
             return false;
         }
 
@@ -160,7 +172,12 @@ class FilamentExecutor implements ExecutesTools
         $resource::authorizeViewAny();
 
         $fields = $this->fields($call);
-        $query = $resource::getEloquentQuery();
+        $query = $this->actions->tableQuery($resource);
+
+        if ($query instanceof SourceResult) {
+            return $query;
+        }
+
         $query->with($this->relations($query->getModel(), $fields));
 
         // A page needs an order to be a page: without one, a database may
@@ -206,7 +223,25 @@ class FilamentExecutor implements ExecutesTools
             : null;
 
         if ($record === null) {
-            return SourceResult::failed(404, ['message' => 'No such record.'], null, ['code' => 'MCP_BRIDGE_NOT_FOUND']);
+            return FilamentActionRunner::notFound();
+        }
+
+        // A resource with a view or edit page shows a record at its URL,
+        // through the query above. One without either shows it only as a
+        // row of its table, so a record the table's query hides from this
+        // person is one the panel never shows them.
+        $pages = $resource::getPages();
+
+        if (! isset($pages['view']) && ! isset($pages['edit'])) {
+            $query = $this->actions->tableQuery($resource);
+
+            if ($query instanceof SourceResult) {
+                return $query;
+            }
+
+            if (! $query->whereKey($record->getKey())->exists()) {
+                return FilamentActionRunner::notFound();
+            }
         }
 
         $resource::authorizeView($record);

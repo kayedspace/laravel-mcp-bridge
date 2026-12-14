@@ -19,8 +19,9 @@ use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\ViewOrder;
 
 /**
  * A resource whose query hides hidden orders, so an action on one has to
- * answer as if it did not exist, with record actions on its table: one the
- * policy guards, one nothing guards but the query, and a bulk one.
+ * answer as if it did not exist, whose table narrows that further per
+ * person, with record actions on its table: one the policy guards, one
+ * nothing guards but the query, and a bulk one.
  */
 class OrderResource extends Resource
 {
@@ -42,6 +43,9 @@ class OrderResource extends Resource
     {
         return $table
             ->columns([TextColumn::make('title')])
+            // A clerk sees their own orders and an admin every one: a scope
+            // only the table applies, beyond the resource's query.
+            ->modifyQueryUsing(fn (Builder $query): Builder => auth()->user()?->getAttribute('is_admin') ? $query : $query->where('user_id', auth()->id()))
             ->recordActions([
                 Action::make('rename')
                     ->schema([TextInput::make('title')->required()->maxLength(10)])
