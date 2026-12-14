@@ -50,7 +50,7 @@ It lists every token with its owner, revokes any of them, and issues a token for
 
 With [token binding](/guide/multi-tenancy#binding-tokens-to-a-tenant) on, the page lists only the current tenant's tokens, and a token issued from either page is bound to the current tenant. A panel that serves no tenant lists every token and cannot issue one.
 
-A level is made of scopes, so it can only hold back a tool that asks for one. A route tool that declares no scope is open to any token, *View* included, write routes among them; [`security.default_scopes`](/reference/configuration#security) gives every such tool a read or write scope so the levels cover them too. And whoever passes `manageMcpTokens` can mint a token that acts as any user, so grant that gate as you would grant impersonation.
+A level is made of scopes, so it can only hold back a tool that asks for one. A route tool that declares no scope is open to any token, *View* included, write routes among them; [`security.default_scopes`](/reference/configuration#security) gives every such tool a read or write scope so the levels cover them too. And whoever passes `manageMcpTokens` can mint a token that acts as any user, so grant that gate as you would grant impersonation. In a tenant panel the list shows the current tenant's tokens, but the user is looked up through the panel guard's provider, outside any tenant: where users are shared across tenants, whoever holds the gate in one tenant can issue a token, bound to that tenant, for a user of another.
 
 Nothing else is added to the panel: no resources, no widgets and no call log. Read the audit trail from the database or through [`ToolCalled`](/guide/audit-and-events#the-event).
 

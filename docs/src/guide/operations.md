@@ -89,7 +89,7 @@ A killed tool is neither listed nor callable (`MCP_BRIDGE_DISABLED`, "Do not ret
 
 The table comes from the package's migrations. Until it exists nothing is switched off, rather than every call failing for want of the switch's storage, and `mcp-bridge:doctor` reports the missing table. `mcp-bridge:doctor` also shows what is switched off.
 
-To stop one agent rather than a tool, revoke its token: `php artisan mcp-bridge:tokens --revoke=<id>`. For queued jobs, revoking the token or the ability stops work already queued as well, because [the job asks again](/sources/job#authority-outlives-dispatch).
+To stop one agent rather than a tool, revoke its token: `php artisan mcp-bridge:tokens --revoke=<id>`. For queued jobs, revoking a package or Sanctum token, or the ability, stops work already queued as well, because [the job asks again](/sources/job#authority-outlives-dispatch).
 
 ## Watching
 
