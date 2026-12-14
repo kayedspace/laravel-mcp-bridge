@@ -313,6 +313,23 @@ describe('security.route_guards', function () {
             // A guard whose users are another model never receives this one.
             ->and(callRoute('api/v1/staff')->status)->toBe(401);
     });
+
+    it('signs the caller out of a guard it handed them to, and leaves the default guard as it was', function () {
+        config(['mcp-bridge.security.route_guards' => true]);
+        $default = config('auth.defaults.guard');
+
+        expect(callRoute('api/v1/admin')->status)->toBe(200)
+            ->and(auth()->guard('admin')->hasUser())->toBeFalse()
+            ->and(config('auth.defaults.guard'))->toBe($default);
+    });
+
+    it('puts back whoever a listed guard held before the call', function () {
+        config(['mcp-bridge.security.guards' => ['admin']]);
+        auth()->guard('admin')->setUser(new TestUser(99));
+
+        expect(callRoute('api/v1/admin')->payload['data']['id'])->toBe(1)
+            ->and(auth()->guard('admin')->id())->toBe(99);
+    });
 });
 
 describe('through the kernel', function () {
