@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace KayedSpace\McpBridge\Doctor;
 
 use Closure;
+use Filament\Facades\Filament;
 use Illuminate\Cache\RateLimiter;
 use Illuminate\Config\Repository;
 use Illuminate\Contracts\Foundation\Application;
@@ -52,6 +53,7 @@ class Checkup
             ...$this->guards(),
             ...$this->limiters(),
             $this->localActor(),
+            $this->filament(),
             $this->cache(),
             ...$this->middleware(),
             $this->manifest(),
@@ -175,6 +177,31 @@ class Checkup
             $problem === null,
             $problem === null ? 'security.local_actor' : 'set security.local_actor to a user that exists',
         );
+    }
+
+    /**
+     * The Filament source switched on with nothing to read through. Without
+     * Filament it is never registered, and a panel that is not there refuses
+     * every resource, and both compile to no tools rather than failing, so
+     * the silence is broken here. Null when the source is off.
+     */
+    public function filament(): ?Check
+    {
+        if (! $this->config->boolean('mcp-bridge.sources.filament.enabled', false)) {
+            return null;
+        }
+
+        if (! class_exists(Filament::class)) {
+            return new Check('Filament source', false, 'install filament/filament, or turn sources.filament off');
+        }
+
+        $panel = $this->config->get('mcp-bridge.sources.filament.panel');
+
+        if (is_string($panel) && $panel !== '' && ! array_key_exists($panel, Filament::getPanels())) {
+            return new Check('Filament source', false, "register the [{$panel}] panel that sources.filament.panel names");
+        }
+
+        return new Check('Filament source', true, is_string($panel) && $panel !== '' ? "the [{$panel}] panel" : 'the default panel');
     }
 
     /**

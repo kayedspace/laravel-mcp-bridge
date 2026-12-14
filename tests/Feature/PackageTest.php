@@ -28,7 +28,7 @@ it('serves every source that is not an http route from their own server', functi
     // A source listed nowhere falls through to `default`, the application's
     // own API surface, so every one of them is written down.
     expect(config('mcp-bridge.servers.ops.sources'))
-        ->toBe(['command', 'job', 'action', 'model', 'remote', 'openapi'])
+        ->toBe(['command', 'job', 'action', 'model', 'filament', 'remote', 'openapi'])
         ->and(config('mcp-bridge.servers.default.sources'))->toBe(['route', 'resource']);
 });
 

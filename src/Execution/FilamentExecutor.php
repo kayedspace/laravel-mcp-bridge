@@ -1,0 +1,296 @@
+<?php
+
+declare(strict_types=1);
+
+namespace KayedSpace\McpBridge\Execution;
+
+use BackedEnum;
+use Filament\Facades\Filament;
+use Filament\Models\Contracts\FilamentUser;
+use Filament\Panel;
+use Filament\Resources\Resource;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Auth\EloquentUserProvider;
+use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Auth\Factory as AuthFactory;
+use Illuminate\Contracts\Auth\Guard;
+use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Contracts\Support\Arrayable;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Support\Collection;
+use JsonSerializable;
+use KayedSpace\McpBridge\Contracts\ExecutesTools;
+use KayedSpace\McpBridge\Data\FilamentTarget;
+use KayedSpace\McpBridge\Data\SourceResult;
+use KayedSpace\McpBridge\Data\ToolCall;
+use KayedSpace\McpBridge\McpBridgeManager;
+use Throwable;
+
+/**
+ * Reads a Filament resource the way its panel would for the same person.
+ *
+ * Filament asks its questions of the panel's own guard, not the default one,
+ * and inside an MCP request the default is this package's token guard, so
+ * every check would see nobody and deny. The actor is set on both for the
+ * length of the call, the panel is made current so the resource's own code
+ * reads the panel it expects, and both are put back afterwards.
+ */
+class FilamentExecutor implements ExecutesTools
+{
+    public function __construct(
+        protected Application $app,
+        protected AuthFactory $auth,
+        protected McpBridgeManager $bridge,
+    ) {}
+
+    /**
+     * What a record is found by: the resource's own route key, as its pages
+     * resolve one, so the agent asks for a record the way a URL does.
+     *
+     * @param  class-string<resource>  $resource
+     */
+    public static function keyName(string $resource): string
+    {
+        $model = $resource::getModel();
+
+        return $resource::getRecordRouteKeyName() ?? (new $model)->getRouteKeyName();
+    }
+
+    public function execute(ToolCall $call): SourceResult
+    {
+        $target = $call->definition->target;
+
+        if (! $target instanceof FilamentTarget || ! is_subclass_of($target->resource, Resource::class)) {
+            return SourceResult::failed(500, ['message' => 'This tool is not backed by a Filament resource.']);
+        }
+
+        $panel = Filament::getPanels()[$target->panel] ?? null;
+
+        if ($panel === null) {
+            return SourceResult::failed(500, ['message' => "The [{$target->panel}] panel is no longer registered."]);
+        }
+
+        $guard = $this->auth->guard($panel->getAuthGuard());
+        $previousPanel = Filament::getCurrentPanel();
+        $previousUser = $guard->hasUser() ? $guard->user() : null;
+
+        try {
+            if (! $this->mayEnter($call->actor, $panel, $guard)) {
+                return SourceResult::failed(403, ['message' => 'This user may not use this panel. Do not retry.']);
+            }
+
+            Filament::setCurrentPanel($panel);
+            $guard->setUser($call->actor);
+
+            return $this->bridge->actingAs($call->actor, fn (): SourceResult => $target->operation === 'get'
+                ? $this->get($target->resource, $call)
+                : $this->list($target->resource, $call));
+        } catch (AuthorizationException $exception) {
+            return SourceResult::failed(403, [
+                'message' => $exception->getMessage() === ''
+                    ? 'Not allowed for this user. Do not retry.'
+                    : $exception->getMessage(),
+            ], $exception);
+        } catch (Throwable $exception) {
+            return SourceResult::failed(500, null, $exception);
+        } finally {
+            // After the bridge put the default guard back, because the panel
+            // guard may be that same guard, and what it held before this
+            // call is what it must hold after.
+            $this->restore($guard, $previousUser);
+            Filament::setCurrentPanel($previousPanel);
+        }
+    }
+
+    /**
+     * Filament's own Authenticate middleware, which a tool call never passes
+     * through: a FilamentUser must be let into the panel, and any other user
+     * only in a local environment. The actor must also be a user the panel's
+     * guard could have signed in, or the panel's policies are asked about
+     * someone from another table who happens to share an id.
+     */
+    protected function mayEnter(Authenticatable $actor, Panel $panel, Guard $guard): bool
+    {
+        $provider = method_exists($guard, 'getProvider') ? $guard->getProvider() : null;
+
+        if ($provider instanceof EloquentUserProvider && ! $actor instanceof ($provider->getModel())) {
+            return false;
+        }
+
+        return $actor instanceof FilamentUser
+            ? $actor->canAccessPanel($panel)
+            : $this->app->environment('local');
+    }
+
+    /** @param class-string<resource> $resource */
+    protected function list(string $resource, ToolCall $call): SourceResult
+    {
+        $resource::authorizeViewAny();
+
+        $fields = $this->fields($call);
+        $query = $resource::getEloquentQuery();
+        $query->with($this->relations($query->getModel(), $fields));
+
+        // Bounded by what the compiled schema offered, as a model list is:
+        // the agent's context is the real limit, and the schema already
+        // holds the number.
+        $perPage = $call->definition->input->get('per_page');
+        $max = is_int($perPage?->max) ? $perPage->max : 15;
+        $default = is_int($perPage?->default) ? $perPage->default : min(15, $max);
+        $requested = $call->argument('per_page');
+        $page = $call->argument('page');
+
+        $paginator = $query->paginate(
+            perPage: is_numeric($requested) && (int) $requested >= 1 ? min((int) $requested, $max) : $default,
+            page: is_numeric($page) ? max((int) $page, 1) : 1,
+        );
+
+        return SourceResult::ok([
+            'data' => array_map(fn (Model $record): array => $this->row($record, $fields), $paginator->items()),
+            'meta' => [
+                'current_page' => $paginator->currentPage(),
+                'per_page' => $paginator->perPage(),
+                'total' => $paginator->total(),
+            ],
+        ]);
+    }
+
+    /** @param class-string<resource> $resource */
+    protected function get(string $resource, ToolCall $call): SourceResult
+    {
+        $fields = $this->fields($call);
+        $key = $call->argument(self::keyName($resource));
+
+        // Through the resource's own query, so a record it does not show is
+        // not found, the same answer as one that does not exist.
+        $record = is_int($key) || is_string($key)
+            ? $resource::resolveRecordRouteBinding($key, fn (Builder $query): Builder => $query->with($this->relations($query->getModel(), $fields)))
+            : null;
+
+        if ($record === null) {
+            return SourceResult::failed(404, ['message' => 'No such record.'], null, ['code' => 'MCP_BRIDGE_NOT_FOUND']);
+        }
+
+        $resource::authorizeView($record);
+
+        return SourceResult::ok(['data' => $this->row($record, $fields)]);
+    }
+
+    /** @return list<string> */
+    protected function fields(ToolCall $call): array
+    {
+        return $call->definition->output->fields ?? [];
+    }
+
+    /**
+     * The relations the fields walk through, loaded with the page rather
+     * than once per row, and so that an application that forbids lazy
+     * loading still answers.
+     *
+     * @param  list<string>  $fields
+     * @return list<string>
+     */
+    protected function relations(Model $model, array $fields): array
+    {
+        $relations = [];
+
+        foreach ($fields as $field) {
+            $segments = explode('.', $field);
+            array_pop($segments);
+
+            $path = [];
+            $current = $model;
+
+            foreach ($segments as $segment) {
+                if (! $current->isRelation($segment)) {
+                    break;
+                }
+
+                $relation = $current->{$segment}();
+
+                if (! $relation instanceof Relation) {
+                    break;
+                }
+
+                $path[] = $segment;
+                $current = $relation->getRelated();
+            }
+
+            if ($path !== []) {
+                $relations[] = implode('.', $path);
+            }
+        }
+
+        return array_values(array_unique($relations));
+    }
+
+    /**
+     * @param  list<string>  $fields
+     * @return array<string, mixed>
+     */
+    protected function row(Model $record, array $fields): array
+    {
+        $row = [];
+
+        foreach ($fields as $field) {
+            $row[$field] = $this->value($record, explode('.', $field));
+        }
+
+        return $row;
+    }
+
+    /**
+     * One dotted field, walked the way Filament walks a column name: through
+     * relations, across every record of a to-many one, and into an array
+     * cast. A model's `$hidden` is its word that an attribute is not for
+     * output, and a column does not overrule it.
+     *
+     * @param  list<string>  $segments
+     */
+    protected function value(mixed $value, array $segments): mixed
+    {
+        foreach ($segments as $index => $segment) {
+            if ($value instanceof Collection) {
+                $rest = array_slice($segments, $index);
+
+                return $value->map(fn (mixed $item): mixed => $this->value($item, $rest))->values()->all();
+            }
+
+            if ($value instanceof Model) {
+                $visible = $value->getVisible();
+
+                if (in_array($segment, $value->getHidden(), true) || ($visible !== [] && ! in_array($segment, $visible, true))) {
+                    return null;
+                }
+
+                $value = $value->getAttribute($segment);
+
+                continue;
+            }
+
+            $value = is_array($value) ? ($value[$segment] ?? null) : null;
+        }
+
+        return match (true) {
+            $value instanceof BackedEnum => $value->value,
+            $value instanceof JsonSerializable => $value->jsonSerialize(),
+            $value instanceof Arrayable => $value->toArray(),
+            default => $value,
+        };
+    }
+
+    protected function restore(Guard $guard, ?Authenticatable $previous): void
+    {
+        if ($previous !== null) {
+            $guard->setUser($previous);
+
+            return;
+        }
+
+        if (method_exists($guard, 'forgetUser')) {
+            $guard->forgetUser();
+        }
+    }
+}

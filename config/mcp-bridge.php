@@ -36,7 +36,7 @@ return [
             'instructions' => null, // null generates them from what the server serves; false sends none
             'middleware' => ['auth:mcp-bridge', 'throttle:mcp-ops'],
             'groups' => ['ops'],
-            'sources' => ['command', 'job', 'action', 'model', 'remote', 'openapi'], // a source on no server lands on default
+            'sources' => ['command', 'job', 'action', 'model', 'filament', 'remote', 'openapi'], // a source on no server lands on default
         ],
     ],
 
@@ -92,6 +92,20 @@ return [
             'operations' => ['list', 'get'],  // create, update and delete are opt-in on top of a policy
             'require_policy' => true,         // no policy, no tools; `security.require_policy` is about route writes
             'paths' => ['app/Models'],
+        ],
+        // Filament resources as list and get tools, read through a panel's
+        // own query, policies and guard. Each resource is opted in here, with
+        // the authority a caller needs, as for an OpenAPI document.
+        'filament' => [
+            'enabled' => false,
+            'panel' => null, // the panel resources are read through; null is Filament's default panel
+            'resources' => [
+                // App\Filament\Resources\OrderResource::class => [
+                //     'scopes' => ['orders:read'],
+                //     'abilities' => ['view-orders'],
+                //     'panel' => 'admin', // overrides sources.filament.panel for this resource
+                // ],
+            ],
         ],
         'resource' => [
             'enabled' => true,
@@ -178,7 +192,7 @@ return [
 
         // Prefix per source. Model tools mirror resource routes, so
         // `get_course` from both would collide. #[McpTool(name:)] is never prefixed.
-        'source_prefixes' => ['model' => 'model'],
+        'source_prefixes' => ['model' => 'model', 'filament' => 'filament'],
     ],
 
     'query' => [

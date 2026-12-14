@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KayedSpace\McpBridge;
 
+use Filament\Facades\Filament;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Config\Repository;
 use Illuminate\Console\Events\CommandStarting;
@@ -43,6 +44,7 @@ use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Contracts\StoresAudit;
 use KayedSpace\McpBridge\Doctor\Diagnostics\CacheStoreIsShared;
 use KayedSpace\McpBridge\Doctor\Diagnostics\CallMiddlewareExists;
+use KayedSpace\McpBridge\Doctor\Diagnostics\FilamentSourceIsReady;
 use KayedSpace\McpBridge\Doctor\Diagnostics\GuardsAreDefined;
 use KayedSpace\McpBridge\Doctor\Diagnostics\KillSwitchIsClear;
 use KayedSpace\McpBridge\Doctor\Diagnostics\ManifestIsCurrent;
@@ -70,6 +72,7 @@ use KayedSpace\McpBridge\Server\GeneratedServer;
 use KayedSpace\McpBridge\Server\ServerKeyResolver;
 use KayedSpace\McpBridge\Sources\ActionSource;
 use KayedSpace\McpBridge\Sources\CommandSource;
+use KayedSpace\McpBridge\Sources\FilamentSource;
 use KayedSpace\McpBridge\Sources\JobSource;
 use KayedSpace\McpBridge\Sources\ModelSource;
 use KayedSpace\McpBridge\Sources\OpenApiSource;
@@ -134,6 +137,11 @@ class McpBridgeServiceProvider extends ServiceProvider
             $registry->register($this->app->make(ModelSource::class));
             $registry->register($this->app->make(RemoteSource::class));
             $registry->register($this->app->make(OpenApiSource::class));
+
+            // Filament is optional; without it there are no resources to read.
+            if (class_exists(Filament::class)) {
+                $registry->register($this->app->make(FilamentSource::class));
+            }
         });
     }
 
@@ -233,6 +241,7 @@ class McpBridgeServiceProvider extends ServiceProvider
             GuardsAreDefined::class,
             RateLimitersAreDefined::class,
             StdioActorResolves::class,
+            FilamentSourceIsReady::class,
             CacheStoreIsShared::class,
             CallMiddlewareExists::class,
             ManifestIsCurrent::class,

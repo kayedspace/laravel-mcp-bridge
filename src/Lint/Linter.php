@@ -226,7 +226,37 @@ class Linter
             ...$this->advisoryTimeout($source, $candidate),
             ...$this->unvalidatedWrite($source, $candidate),
             ...$this->unreadAttributes($source, $candidate),
+            ...$this->omittedFields($candidate),
         ];
+    }
+
+    /**
+     * Fields a Filament tool leaves out because only a request could decide
+     * them. The tool works and the agent never sees the field, so nothing
+     * else would say so.
+     *
+     * @return list<Finding>
+     */
+    protected function omittedFields(ToolCandidate $candidate): array
+    {
+        $omitted = $candidate->meta['omitted'] ?? [];
+
+        if (! is_array($omitted) || $omitted === []) {
+            return [];
+        }
+
+        $listed = [];
+
+        foreach ($omitted as $name => $reason) {
+            $listed[] = $name.': '.(is_string($reason) ? $reason : 'unreadable');
+        }
+
+        return [Finding::note(
+            'MCP_BRIDGE_LINT_FIELDS_OMITTED',
+            $candidate->id,
+            'Left out of what the agent is given: '.implode('; ', $listed).'.',
+            'A field shown or hidden per person, or computed by a closure, is not decided once for everyone. Give it a fixed visibility and a plain attribute to expose it.',
+        )];
     }
 
     /**
