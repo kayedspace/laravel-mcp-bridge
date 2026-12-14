@@ -93,6 +93,7 @@ function defineResourceRoutes(): void
 function createAuditTable(): void
 {
     (require __DIR__.'/../database/migrations/2026_01_01_000001_create_mcp_bridge_audit_table.php')->up();
+    (require __DIR__.'/../database/migrations/2026_12_14_000002_add_context_to_mcp_bridge_audit_table.php')->up();
 }
 
 function createKillsTable(): void

@@ -37,6 +37,7 @@ class McpAuditEntry extends Model
     {
         return [
             'arguments' => 'array',
+            'context' => 'array',
             'confirmed' => 'boolean',
             'created_at' => 'datetime',
         ];

@@ -98,6 +98,7 @@ Bind your own implementation in a service provider. Defaults are bound by the pa
 | `Contracts\StoresAudit` | Database, log or null logger, by `audit.driver` | Send the audit trail somewhere else. One method: `record(AuditEntry $entry)`. |
 | `Contracts\ReadsDocumentation` | `Integrations\DocumentationReader` (Scribe, then Scramble) | Support another documentation vocabulary. One method: `read(string $class, ?string $method = null): ?Documented`. |
 | `Contracts\ReadsQueryDefinitions` | `Query\QueryReader` | Read allowed queries from somewhere else. |
+| `Contracts\AddsAuditContext` | Not bound | Add what the application knows about a call to its audit row: a tenant, the OAuth client. One method: `for(AuditEntry $entry): array`. See [adding your own context](/guide/audit-and-events#adding-your-own-context). |
 | `Contracts\GrantsMcpScopes` | Not bound | Say what scopes a person holds right now, so lowering their level narrows their live tokens and an OAuth token can be used. One method: `for(Authenticatable $user, string $server): ?array`. See [scope levels](/guide/security#scope-levels). |
 | `Contracts\ConnectsRemoteServers` | `Remote\RemoteServers` | Reach remote MCP servers another way, or fake them in tests. |
 | `Contracts\LocatesModules` | Not bound: the provider builds `ModuleRegistry` with `NwidartLocator`, `PathRepositoryLocator` and `DirectoryLocator` | Add a locator for an in-house module layout, by rebinding `ModuleRegistry`. See [adding a module locator](#adding-a-module-locator). |

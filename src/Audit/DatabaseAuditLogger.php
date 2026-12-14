@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace KayedSpace\McpBridge\Audit;
 
+use Illuminate\Contracts\Container\Container;
 use Illuminate\Support\Facades\Date;
+use KayedSpace\McpBridge\Audit\Concerns\AddsContext;
 use KayedSpace\McpBridge\Contracts\StoresAudit;
 use KayedSpace\McpBridge\Data\AuditEntry;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
@@ -28,10 +30,14 @@ use Throwable;
  */
 class DatabaseAuditLogger implements StoresAudit
 {
-    public function __construct(protected LoggerInterface $logger) {}
+    use AddsContext;
+
+    public function __construct(protected LoggerInterface $logger, protected Container $container) {}
 
     public function record(AuditEntry $entry): void
     {
+        $entry = $this->withContext($entry);
+
         // Captured now, written later: `created_at` is when the call
         // happened, not when the row was flushed.
         $row = [...$entry->toArray(), 'created_at' => Date::now()];

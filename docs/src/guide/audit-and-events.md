@@ -56,6 +56,7 @@ A database entry has these columns:
 | `duration_ms` | How long the call took. |
 | `confirmed` | Whether a confirmation handle accompanied the call. |
 | `status` | The HTTP status the source returned, where it returned one. Null for a refusal, since the gate answered and nothing ran to have a status. |
+| `context` | What your [`AddsAuditContext`](#adding-your-own-context) added, such as a tenant or the OAuth client. Null when nothing is bound. |
 | `created_at` | When. |
 
 The table is indexed for the questions the trail is for:
@@ -78,6 +79,38 @@ Keep the table small:
 php artisan mcp-bridge:prune-audit                    # audit.retention_days, default 90
 php artisan mcp-bridge:prune-audit --older-than=30d   # whole days
 ```
+
+### Adding your own context
+
+The package records what it knows. Your application knows more: which tenant the call was in, which OAuth client made it, which support ticket an operator was working. Bind `AddsAuditContext` and its answer lands in the `context` column, and in the log line with the `log` driver:
+
+```php
+use KayedSpace\McpBridge\Contracts\AddsAuditContext;
+use KayedSpace\McpBridge\Data\AuditEntry;
+
+class AuditContext implements AddsAuditContext
+{
+    public function for(AuditEntry $entry): array
+    {
+        return [
+            'tenant' => tenant()?->getKey(),
+            // The Passport client the person approved, for OAuth calls.
+            'assistant' => request()->user()?->token()?->client?->name,
+        ];
+    }
+}
+
+// AppServiceProvider::register()
+$this->app->bind(AddsAuditContext::class, AuditContext::class);
+```
+
+It is asked while the request is still running, though the row is written after the response, so it can read the request, the guard and the tenant you resolved. The entry it receives says which tool, server and actor the call was. A hook that throws costs the row its context and is logged; the row is still written and the call is unaffected. Filter by it like any JSON column:
+
+```php
+McpAuditEntry::query()->where('context->tenant', $tenant->getKey())->latest()->get();
+```
+
+The column comes from a migration added in v0.2. An application that published the migrations and calls `McpBridgeManager::ignoreMigrations()` publishes again with `php artisan vendor:publish --tag=mcp-bridge-migrations` to get it.
 
 Put the tables on another database with `database.connection`, and rename them with `database.table_prefix` (default `mcp_bridge_`). Both are read by the package's models, so you say it once.
 
