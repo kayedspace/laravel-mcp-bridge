@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace KayedSpace\McpBridge\Tests;
 
 use Dedoc\Scramble\ScrambleServiceProvider;
+use Dedoc\Scramble\Support\InferExtensions\ModelExtension;
+use Dedoc\Scramble\Support\ResponseExtractor\ModelInfo;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
@@ -17,6 +19,7 @@ use KayedSpace\McpBridge\Tests\Fixtures\Tenancy\Tenancy;
 use KayedSpace\McpBridge\Tests\Fixtures\Tenancy\TenantResolver;
 use Laravel\Doctor\DoctorServiceProvider;
 use Orchestra\Testbench\TestCase as Orchestra;
+use ReflectionProperty;
 use Spatie\LaravelData\LaravelDataServiceProvider;
 
 abstract class TestCase extends Orchestra
@@ -68,6 +71,17 @@ abstract class TestCase extends Orchestra
         CoursePolicy::$allows = true;
         Tenancy::$current = null;
         TenantResolver::$answer = null;
+
+        // Scramble caches what it read of a model, its columns included, in
+        // statics: a test that generated the document before `courses`
+        // existed would leave every later one reading a Course with none.
+        foreach ([ModelExtension::class, ModelInfo::class] as $class) {
+            $cache = property_exists($class, 'cache') ? new ReflectionProperty($class, 'cache') : null;
+
+            if ($cache?->isStatic() === true) {
+                $cache->setValue(null, []);
+            }
+        }
 
         parent::tearDown();
     }
