@@ -15,13 +15,13 @@ final class StandInTenant implements ProvidesSchemaContext
     public function __invoke(Closure $read): mixed
     {
         self::$calls++;
-        $previous = Tenancy::$current;
-        Tenancy::$current = 'stand-in';
+        $previous = RulesTenant::$current;
+        RulesTenant::$current = 'stand-in';
 
         try {
             return $read();
         } finally {
-            Tenancy::$current = $previous;
+            RulesTenant::$current = $previous;
         }
     }
 }

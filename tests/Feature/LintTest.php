@@ -8,8 +8,8 @@ use KayedSpace\McpBridge\Lint\Finding;
 use KayedSpace\McpBridge\Lint\Linter;
 use KayedSpace\McpBridge\Tests\Fixtures\BookingRequest;
 use KayedSpace\McpBridge\Tests\Fixtures\RequestStateController;
+use KayedSpace\McpBridge\Tests\Fixtures\RulesTenant;
 use KayedSpace\McpBridge\Tests\Fixtures\StandInTenant;
-use KayedSpace\McpBridge\Tests\Fixtures\Tenancy;
 
 /**
  * @param  list<Finding>  $findings
@@ -245,7 +245,7 @@ it('reads #[McpInput] on an action, so says nothing about it', function (): void
 
 describe('rules that cannot be read', function (): void {
     beforeEach(function (): void {
-        Tenancy::$current = null;
+        RulesTenant::$current = null;
         Route::post('api/v1/bookings', [RequestStateController::class, 'book'])->name('api.v1.bookings.store');
     });
 

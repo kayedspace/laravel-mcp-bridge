@@ -13,7 +13,7 @@ class BookingRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'practitioner_id' => ['required', 'uuid', Tenancy::current()->exists('practitioners', 'id')],
+            'practitioner_id' => ['required', 'uuid', RulesTenant::current()->exists('practitioners', 'id')],
             'note' => ['nullable', 'string', 'max:200'],
         ];
     }

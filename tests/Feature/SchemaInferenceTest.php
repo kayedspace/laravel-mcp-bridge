@@ -20,8 +20,8 @@ use KayedSpace\McpBridge\Tests\Fixtures\CourseUpdateRequest;
 use KayedSpace\McpBridge\Tests\Fixtures\PostcodeMapper;
 use KayedSpace\McpBridge\Tests\Fixtures\PostcodeRule;
 use KayedSpace\McpBridge\Tests\Fixtures\RequestStateController;
+use KayedSpace\McpBridge\Tests\Fixtures\RulesTenant;
 use KayedSpace\McpBridge\Tests\Fixtures\StandInTenant;
-use KayedSpace\McpBridge\Tests\Fixtures\Tenancy;
 use KayedSpace\McpBridge\Tests\Fixtures\TokenUser;
 
 beforeEach(fn () => config(['mcp-bridge.mode' => 'opt-in']));
@@ -203,7 +203,7 @@ describe('custom rule mappers', function () {
 
 describe('rules that need request state', function () {
     beforeEach(function () {
-        Tenancy::$current = null;
+        RulesTenant::$current = null;
         StandInTenant::$calls = 0;
     });
 
@@ -252,7 +252,7 @@ describe('rules that need request state', function () {
 
         expect(array_keys(requestStateTool('bookings.store', 'POST')->input->fields))->toContain('practitioner_id', 'note')
             ->and(StandInTenant::$calls)->toBeGreaterThan(0)
-            ->and(Tenancy::$current)->toBeNull();
+            ->and(RulesTenant::$current)->toBeNull();
     });
 
     it('records what was thrown for a request it cannot read, for the lint', function () {

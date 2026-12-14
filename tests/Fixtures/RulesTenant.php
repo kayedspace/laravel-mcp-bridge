@@ -12,7 +12,7 @@ use Illuminate\Validation\Rules\Exists;
  * started, the way stancl/tenancy's `tenant()` is, so a rule that calls it
  * outside a tenant fails.
  */
-final class Tenancy
+final class RulesTenant
 {
     public static ?string $current = null;
 
