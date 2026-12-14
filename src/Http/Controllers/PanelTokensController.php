@@ -13,6 +13,7 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Redirector;
 use Illuminate\Support\Carbon;
 use Illuminate\Validation\ValidationException;
+use KayedSpace\McpBridge\Exceptions\TokenCannotBeBound;
 use KayedSpace\McpBridge\Http\Concerns\ResolvesPanelUser;
 use KayedSpace\McpBridge\Http\Requests\IssueTokenRequest;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
@@ -80,13 +81,19 @@ final class PanelTokensController
         $days = $request->validated('expires_in_days');
         $client = $request->validated('client');
 
-        $plain = McpToken::issue(
-            tokenable: $this->user($request),
-            name: is_string($name) ? $name : 'Agent token',
-            scopes: $request->scopes(),
-            expiresAt: is_numeric($days) ? Carbon::now()->addDays((int) $days) : null,
-            client: is_string($client) && $client !== '' ? $client : null,
-        )->plainText;
+        // The binding is the current tenant's, never a field: a form that
+        // named one would let a user choose where their token works.
+        try {
+            $plain = McpToken::issue(
+                tokenable: $this->user($request),
+                name: is_string($name) ? $name : 'Agent token',
+                scopes: $request->scopes(),
+                expiresAt: is_numeric($days) ? Carbon::now()->addDays((int) $days) : null,
+                client: is_string($client) && $client !== '' ? $client : null,
+            )->plainText;
+        } catch (TokenCannotBeBound $refused) {
+            throw ValidationException::withMessages(['name' => $refused->getMessage()]);
+        }
 
         // The only moment the plain token exists: flashed to the one page
         // that follows, and gone with it.

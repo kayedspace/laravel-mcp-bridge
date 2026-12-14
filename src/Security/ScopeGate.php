@@ -190,7 +190,9 @@ class ScopeGate implements AuthorizesTools
         }
 
         $identifier = $call->actor->getAuthIdentifier();
-        $key = 'mcp-bridge:'.$call->definition->name.':'.(is_scalar($identifier) ? $identifier : 'unknown');
+        // The actor's class beside its id, so two user models sharing an id
+        // do not share one allowance.
+        $key = 'mcp-bridge:'.$call->definition->name.':'.$call->actor::class.':'.(is_scalar($identifier) ? $identifier : 'unknown');
 
         if ($this->limiter->tooManyAttempts($key, $limit->maxAttempts)) {
             return $this->limiter->availableIn($key);

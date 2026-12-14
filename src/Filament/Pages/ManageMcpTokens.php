@@ -16,6 +16,7 @@ use Illuminate\Contracts\Auth\UserProvider;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\App;
+use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Http\Middleware\Authorize;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Models\McpToken;
@@ -48,7 +49,12 @@ class ManageMcpTokens extends McpTokens
     public function table(Table $table): Table
     {
         return parent::table($table)
-            ->query(fn (): Builder => McpToken::query()->with('tokenable')->latest())
+            ->query(function (): Builder {
+                $query = McpToken::query()->with('tokenable')->latest();
+                $tenant = $this->tenant();
+
+                return $tenant === null ? $query : $query->where('binding', $tenant);
+            })
             ->pushColumns([
                 TextColumn::make('owner')->state(fn (McpToken $record): string => $this->label($record->tokenable)),
             ])
@@ -140,6 +146,23 @@ class ManageMcpTokens extends McpTokens
             : $provider->retrieveById($identifier);
 
         return $user instanceof Model ? $user : null;
+    }
+
+    /**
+     * The tenant this panel is serving, when tokens are bound to tenants.
+     * The tokens table belongs to no tenant, so without this an
+     * administrator of one would see and revoke every other's tokens. A
+     * panel that serves no tenant is the application's own, and sees all.
+     */
+    protected function tenant(): ?string
+    {
+        if (! App::bound(ResolvesTenant::class)) {
+            return null;
+        }
+
+        $tenant = App::make(ResolvesTenant::class)->current();
+
+        return $tenant === null || $tenant === '' ? null : (string) $tenant;
     }
 
     protected function label(mixed $owner): string

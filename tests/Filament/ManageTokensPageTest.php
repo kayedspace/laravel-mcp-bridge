@@ -5,11 +5,13 @@ declare(strict_types=1);
 use Filament\Panel;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
+use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Data\ToolDefinition;
 use KayedSpace\McpBridge\Filament\Pages\ManageMcpTokens;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Models\McpToken;
 use KayedSpace\McpBridge\Tests\Fixtures\AgentUser;
+use KayedSpace\McpBridge\Tests\Fixtures\Tenancy\TenantResolver;
 use Livewire\Livewire;
 
 $installed = class_exists(Panel::class);
@@ -75,6 +77,25 @@ it('issues a token for another user at a level, and shows it once', function (st
     'view' => ['view', ['ops:read']],
     'view and change' => ['change', ['ops:read', 'ops:write']],
 ])->skip(! $installed, 'filament/filament is not installed');
+
+it('shows a tenant administrator only that tenant\'s tokens, and binds what they issue to it', function (): void {
+    $admin = person(1);
+    $other = person(2);
+    app()->bind(ResolvesTenant::class, TenantResolver::class);
+
+    $ours = McpToken::issue($other, 'ours', ['ops:read'], binding: 'a');
+    $theirs = McpToken::issue($other, 'theirs', ['ops:read'], binding: 'b');
+    TenantResolver::$answer = 'a';
+
+    Livewire::actingAs($admin)
+        ->test(ManageMcpTokens::class)
+        ->assertCanSeeTableRecords([$ours->accessToken])
+        ->assertCanNotSeeTableRecords([$theirs->accessToken])
+        ->callAction('issue', data: ['user' => 'person2@example.com', 'name' => 'Claude', 'level' => 'view', 'binding' => 'b'])
+        ->assertHasNoActionErrors();
+
+    expect(McpToken::query()->latest('id')->first()?->binding)->toBe('a');
+})->skip(! $installed, 'filament/filament is not installed');
 
 it('refuses a user who does not exist', function (): void {
     Livewire::actingAs(person(1))

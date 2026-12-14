@@ -105,6 +105,7 @@ function createTokensTable(): void
 {
     (require __DIR__.'/../database/migrations/2026_01_01_000000_create_mcp_bridge_tokens_table.php')->up();
     (require __DIR__.'/../database/migrations/2026_12_14_000000_set_mcp_bridge_owner_key_type.php')->up();
+    (require __DIR__.'/../database/migrations/2026_12_14_000001_add_binding_to_mcp_bridge_tokens_table.php')->up();
 }
 
 function createUploadsTable(): void

@@ -39,6 +39,7 @@ use KayedSpace\McpBridge\Contracts\ConnectsRemoteServers;
 use KayedSpace\McpBridge\Contracts\ExecutesTools;
 use KayedSpace\McpBridge\Contracts\ReadsDocumentation;
 use KayedSpace\McpBridge\Contracts\ReadsQueryDefinitions;
+use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Contracts\StoresAudit;
 use KayedSpace\McpBridge\Doctor\Diagnostics\CacheStoreIsShared;
 use KayedSpace\McpBridge\Doctor\Diagnostics\CallMiddlewareExists;
@@ -284,6 +285,7 @@ class McpBridgeServiceProvider extends ServiceProvider
                 provider: $provider,
                 request: $app->make('request'),
                 prefix: $app->make(Repository::class)->string('mcp-bridge.tokens.prefix', 'mcpb_'),
+                tenant: $app->bound(ResolvesTenant::class) ? $app->make(ResolvesTenant::class) : null,
             );
         });
 

@@ -10,6 +10,7 @@ use Illuminate\Config\Repository;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Routing\Route;
 use Illuminate\Routing\Router;
+use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Models\McpKill;
@@ -257,7 +258,34 @@ class Checkup
             }
         }
 
-        return $checks;
+        $binding = $this->tokenBinding();
+
+        return $binding === null ? $checks : [...$checks, $binding];
+    }
+
+    /**
+     * Binding on and no column to keep it in means every token is refused,
+     * since each one reads back as bound to no tenant. Null while binding is
+     * off, when the column is not needed.
+     */
+    public function tokenBinding(): ?Check
+    {
+        if (! $this->app->bound(ResolvesTenant::class)) {
+            return null;
+        }
+
+        try {
+            $token = new McpToken;
+            $present = $token->getConnection()->getSchemaBuilder()->hasColumn($token->getTable(), 'binding');
+        } catch (Throwable) {
+            $present = false;
+        }
+
+        return new Check(
+            'Token binding column',
+            $present,
+            $present ? '' : 'run migrate: tenants are resolved, and tokens have no binding column, so every token is refused',
+        );
     }
 
     public function killSwitch(): Check

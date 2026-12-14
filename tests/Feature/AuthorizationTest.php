@@ -125,6 +125,19 @@ it('counts the rate limit per actor, not globally', function () {
     expect($gate->check(callTool($definition, actor: new TokenUser(['reports:read'], 202))))->toBeNull();
 });
 
+it('counts the rate limit per user model, so two that share an id do not share an allowance', function () {
+    $gate = app(AuthorizesTools::class);
+    $definition = toolNamed('list_reports');
+
+    foreach (range(1, 3) as $attempt) {
+        $gate->check(callTool($definition, actor: new TokenUser(['reports:read'], 301)));
+    }
+
+    $other = new class(['reports:read'], 301) extends TokenUser {};
+
+    expect($gate->check(callTool($definition, actor: $other)))->toBeNull();
+});
+
 describe('a rate limit that cannot be read', function () {
     it('refuses the tool rather than serving it with no limit', function () {
         config(['mcp-bridge.routes' => ['api.v1.reports.index' => ['rate_limit' => '1000/day']]]);
@@ -225,6 +238,16 @@ describe('confirmation', function () {
         $handle = $gate->check(callTool($definition))->structured['confirmation']['handle'];
 
         expect($gate->check(callTool($definition, confirm: $handle))->errorCode)
+            ->toBe('MCP_BRIDGE_CONFIRMATION_EXPIRED');
+    });
+
+    it('rejects a handle presented by another user model with the same id', function () {
+        $gate = app(AuthorizesTools::class);
+        $definition = toolNamed('purge_course');
+
+        $handle = $gate->check(callTool($definition, actor: new TestUser(1)))->structured['confirmation']['handle'];
+
+        expect($gate->check(callTool($definition, actor: new TokenUser(['*'], 1), confirm: $handle))->errorCode)
             ->toBe('MCP_BRIDGE_CONFIRMATION_EXPIRED');
     });
 

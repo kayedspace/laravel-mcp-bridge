@@ -24,6 +24,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\App;
+use KayedSpace\McpBridge\Exceptions\TokenCannotBeBound;
 use KayedSpace\McpBridge\Http\Middleware\Authorize;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Models\McpToken;
@@ -93,13 +94,22 @@ class McpTokens extends Page implements HasTable
                 ->schema($this->issueFields())
                 ->action(
                     function (array $data): void {
-                        $plain = McpToken::issue(
-                            tokenable: $this->owner($data),
-                            name: is_string($data['name'] ?? null) ? $data['name'] : 'Agent token',
-                            scopes: $this->scopes($data),
-                            expiresAt: $this->expiry($data['expires_at'] ?? null),
-                            client: is_string($data['client'] ?? null) && $data['client'] !== '' ? $data['client'] : null,
-                        )->plainText;
+                        // The binding is the current tenant's, never a field:
+                        // a form that named one would let a person choose
+                        // where the token works.
+                        try {
+                            $plain = McpToken::issue(
+                                tokenable: $this->owner($data),
+                                name: is_string($data['name'] ?? null) ? $data['name'] : 'Agent token',
+                                scopes: $this->scopes($data),
+                                expiresAt: $this->expiry($data['expires_at'] ?? null),
+                                client: is_string($data['client'] ?? null) && $data['client'] !== '' ? $data['client'] : null,
+                            )->plainText;
+                        } catch (TokenCannotBeBound $refused) {
+                            Notification::make()->title('No token issued')->body($refused->getMessage())->danger()->send();
+
+                            return;
+                        }
 
                         // The only moment the plain token exists. Persistent, so it
                         // is not gone before it was copied.

@@ -13,6 +13,8 @@ use KayedSpace\McpBridge\Server\ServerKeyResolver;
 use KayedSpace\McpBridge\Testing\InteractsWithMcp;
 use KayedSpace\McpBridge\Tests\Fixtures\ParallelManifestRepository;
 use KayedSpace\McpBridge\Tests\Fixtures\Policies\CoursePolicy;
+use KayedSpace\McpBridge\Tests\Fixtures\Tenancy\Tenancy;
+use KayedSpace\McpBridge\Tests\Fixtures\Tenancy\TenantResolver;
 use Laravel\Doctor\DoctorServiceProvider;
 use Orchestra\Testbench\TestCase as Orchestra;
 use Spatie\LaravelData\LaravelDataServiceProvider;
@@ -64,6 +66,8 @@ abstract class TestCase extends Orchestra
         // switch is static for the same reason and leaks the same way.
         ServerKeyResolver::serving(null);
         CoursePolicy::$allows = true;
+        Tenancy::$current = null;
+        TenantResolver::$answer = null;
 
         parent::tearDown();
     }

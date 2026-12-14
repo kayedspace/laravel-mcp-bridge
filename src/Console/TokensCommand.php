@@ -37,14 +37,19 @@ class TokensCommand extends Command
             return self::SUCCESS;
         }
 
+        // A column only where binding is in use, so a single-tenant
+        // application's list is not padded with an empty one.
+        $bound = $tokens->contains(fn (McpToken $token): bool => $token->binding !== null);
+
         $this->table(
-            ['Id', 'Name', 'User', 'Scopes', 'Client', 'Last used', 'State'],
+            ['Id', 'Name', 'User', 'Scopes', 'Client', ...($bound ? ['Binding'] : []), 'Last used', 'State'],
             $tokens->map(fn (McpToken $token): array => [
                 $token->id,
                 $token->name,
                 $this->owner($token),
                 $token->holdsEveryScope() ? 'every scope (*)' : implode(', ', $token->scopes),
                 $token->client ?? '',
+                ...($bound ? [$token->binding ?? 'none'] : []),
                 $token->last_used_at?->diffForHumans() ?? 'never',
                 $this->state($token),
             ])->all(),

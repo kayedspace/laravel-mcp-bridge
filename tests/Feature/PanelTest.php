@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
+use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Models\McpToken;
 use KayedSpace\McpBridge\Tests\Fixtures\Member;
+use KayedSpace\McpBridge\Tests\Fixtures\Tenancy\TenantResolver;
 use KayedSpace\McpBridge\Tests\Fixtures\TestUser;
 
 beforeEach(function (): void {
@@ -162,6 +164,30 @@ it('refuses to issue a token for a user model without the trait, the way the CLI
     $this->actingAs(new TestUser(5))->get('/mcp-bridge')->assertOk()->assertSee('cannot hold a token yet');
 
     expect(McpToken::query()->count())->toBe(0);
+});
+
+it('binds a token to the current tenant, whatever the form sends', function (): void {
+    opened();
+    app()->bind(ResolvesTenant::class, TenantResolver::class);
+    TenantResolver::$answer = 'a';
+
+    $this->actingAs($this->member)->post('/mcp-bridge/tokens', ['name' => 'Claude', 'binding' => 'b']);
+
+    expect(McpToken::query()->sole()->binding)->toBe('a');
+});
+
+it('refuses to issue a token where no tenant is current, under the name field', function (): void {
+    opened();
+    app()->bind(ResolvesTenant::class, TenantResolver::class);
+    TenantResolver::$answer = null;
+
+    $this->actingAs($this->member)->from('/mcp-bridge')
+        ->post('/mcp-bridge/tokens', ['name' => 'Claude'])
+        ->assertRedirect('/mcp-bridge')
+        ->assertSessionHasErrors(['name']);
+
+    expect(session('errors')->first('name'))->toContain('identifies no tenant')
+        ->and(McpToken::query()->count())->toBe(0);
 });
 
 it('pages through many tokens, and counts only the usable ones as active', function (): void {

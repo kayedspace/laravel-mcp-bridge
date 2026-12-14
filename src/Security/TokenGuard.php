@@ -8,6 +8,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\Guard;
 use Illuminate\Contracts\Auth\UserProvider;
 use Illuminate\Http\Request;
+use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Models\McpToken;
 
 /**
@@ -28,10 +29,15 @@ class TokenGuard implements Guard
 
     protected bool $resolved = false;
 
+    /**
+     * `$tenant` is null while token binding is off, which is the application
+     * having bound nothing to `ResolvesTenant`.
+     */
     public function __construct(
         protected UserProvider $provider,
         protected Request $request,
         protected string $prefix = 'mcpb_',
+        protected ?ResolvesTenant $tenant = null,
     ) {}
 
     public function check(): bool
@@ -110,7 +116,7 @@ class TokenGuard implements Guard
 
         $token = McpToken::findByPlainText($plain);
 
-        if ($token === null || ! $token->isUsable()) {
+        if ($token === null || ! $token->isUsable() || ! $this->boundHere($token)) {
             return null;
         }
 
@@ -133,6 +139,27 @@ class TokenGuard implements Guard
         }
 
         return $user;
+    }
+
+    /**
+     * Whether the token was issued in the tenant this request belongs to.
+     *
+     * Asked before the owner is loaded and before the token is marked used,
+     * so a token presented in the wrong tenant reaches no tenant's data and
+     * leaves no trace. Every way of not knowing refuses: a token issued
+     * before binding was on, a request that names no tenant, and a token
+     * with a binding once nothing resolves tenants, because removing the
+     * binding must not quietly turn the check off.
+     */
+    protected function boundHere(McpToken $token): bool
+    {
+        if ($this->tenant === null) {
+            return $token->binding === null;
+        }
+
+        $current = $this->tenant->current();
+
+        return $token->binding !== null && $current !== null && $token->binding === (string) $current;
     }
 
     protected function presented(): ?string

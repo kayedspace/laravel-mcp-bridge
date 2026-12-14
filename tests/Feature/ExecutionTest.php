@@ -530,6 +530,20 @@ describe('idempotency keys', function () {
             ->and($second->structured)->toBe($first->structured);
     });
 
+    it('does not replay one user model\'s result to another that shares its id', function () {
+        $call = fn (TestUser $actor): ToolResult => app(ToolRunner::class)->run(new ToolCall(
+            definition: toolNamed('create_course'),
+            arguments: ['title' => 'Shared', 'status' => 'draft'],
+            actor: $actor,
+            requestId: 'shared',
+            idempotencyKey: 'same-key',
+        ));
+
+        $call(new TestUser(1));
+
+        expect($call(new TokenUser(['*'], 1))->meta['replayed'] ?? false)->toBeFalse();
+    });
+
     it('reads the same arguments in another key order as the same call', function () {
         $definition = toolNamed('create_course');
         $call = fn (array $arguments): ToolResult => app(ToolRunner::class)->run(new ToolCall(

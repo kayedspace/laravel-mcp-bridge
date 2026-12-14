@@ -146,8 +146,11 @@ class IdempotencyKeys
 
         $actor = $call->actor->getAuthIdentifier();
 
+        // The actor's class beside its id: two user models share ids, and
+        // one's key must not replay the other's result.
         return self::PREFIX.hash('sha256', implode('|', [
             $call->definition->name,
+            $call->actor::class,
             is_scalar($actor) ? (string) $actor : '',
             $supplied,
             $this->fingerprint($call),
