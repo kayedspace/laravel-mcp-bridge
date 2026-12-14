@@ -21,10 +21,7 @@ use KayedSpace\McpBridge\Tests\Fixtures\TokenUser;
 use Laravel\Mcp\Request as McpRequest;
 
 beforeEach(function () {
-    config(['mcp-bridge.mode' => 'opi want also better statistics in the home page ( with filter ability ) and the appointemnts page and my cases page and clinical tasks page and so on
-  Alomst every page should hold statistics and chart as it seems to be logical with filtering and periods and so on
-
-  and enrich the home statistics alsot-in']);
+    config(['mcp-bridge.mode' => 'opt-in']);
 
     Gate::define('run-reports', fn ($user): bool => true);
 });
