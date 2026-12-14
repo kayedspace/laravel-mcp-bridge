@@ -21,19 +21,21 @@ php artisan mcp-bridge:token you@example.com \
 | `--scopes` | Comma-separated scopes. Omit for every scope, recorded as `*`, which the command warns about. An empty value (`--scopes=`) holds no scope. |
 | `--client` | Which agent this is for, recorded in the audit trail. |
 | `--expires` | `30s`, `5m`, `2h`, `90d`, or `never`. Defaults to `tokens.default_expiry` (`90d`). |
+| `--binding` | The tenant the token works in, when [tokens are bound to tenants](/guide/multi-tenancy#binding-tokens-to-a-tenant). Defaults to the current one. |
 
 The plain token is printed once. Only a SHA-256 hash is stored, so a leaked database row is not a credential. Tokens start with `tokens.prefix` (`mcpb_`), which lets the guard ignore a token that belongs to another guard in the stack.
 
-### Four ways to issue one
+### Five ways to issue one
 
 | Who issues it | How | Scopes |
 | --- | --- | --- |
 | An operator, for anyone | `mcp-bridge:token`, above. | `--scopes` |
 | A signed-in user, for themselves | The [token panel](/guide/panel) the package serves, open to the local environment and to users the `viewMcpBridge` gate allows. | A checkbox per scope the manifest declares, plus `*` and a field for others. |
+| A signed-in user, from your own front end | The [token API](/guide/panel#a-json-api-for-your-own-screen): JSON endpoints, off until `api.enabled`, under the guard you name and the panel's `viewMcpBridge` rule. | `*` or a scope the manifest declares, and nothing else. |
 | A signed-in Filament user, for themselves | The [Filament page](/guide/filament), which lists their tokens, issues one with a name, scopes, client and expiry, and revokes one. | A tag per scope in the form. |
 | Your own endpoint or screen | `$user->createMcpToken($name, $scopes)` returns a `NewMcpToken`: `->plainText` is the token to hand over, and `->accessToken` is the stored record. `McpToken::issue($model, ...)` does the same for any model carrying the trait. | Whatever your code passes; `['*']` is every scope, `[]` is none, and there is no default. |
 
-The panel and the Filament page are screens for a person. The package ships no JSON API for issuing tokens on purpose: which programs may issue one, under which guard and with which scopes is the application's decision, and a controller for it is a few lines:
+The panel, the token API and the Filament page issue a token for the person signed in, and for nobody else. Any other rule, about which programs may issue one, under which guard and with which scopes, is the application's decision, and a controller for it is a few lines:
 
 ```php
 use Illuminate\Http\Request;
@@ -97,7 +99,9 @@ The scope check asks the package's own token first, through `currentMcpToken()`,
 
 `HasMcpTokens` and Sanctum's `HasApiTokens` sit on one model without conflict, because nothing in this package's trait is called `tokenCan()`.
 
-Keep `security.guards` listing the guards your route middleware uses (`mcp-bridge` and `sanctum` by default). When a route tool runs, the package hands the already-authenticated user to each of those guards so the route's own `auth:` middleware passes without authenticating a second time. The route's other middleware still runs and still decides.
+When a route tool runs, the package hands the already-authenticated user to each guard in `security.guards` (`mcp-bridge` and `sanctum` by default), so the route's own `auth:` middleware passes without authenticating a second time. The route's other middleware still runs and still decides.
+
+A route behind a guard of its own, `auth:staff-session` say, answers 401 until that guard is listed. Turn on `security.route_guards` and the guards a route's `auth:` middleware names receive the user as well, directly or through a middleware group, whenever the guard's provider model is the user's model. It is off by default because for some guards being signed in is the privilege: with it on, an `auth:admin` guard over the same users table lets every caller through, so list the guards you mean instead when any route uses one like that.
 
 ## Clients
 

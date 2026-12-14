@@ -51,7 +51,7 @@ An agent chooses a tool and fills its arguments from text, so most of the qualit
 
 ```bash
 php artisan mcp-bridge:export --format=markdown   # every tool, as the agent reads it
-php artisan mcp-bridge:call list_courses --arg=per_page=2
+php artisan mcp-bridge:call list_courses --arg=per_page=2 --as=you@example.com
 ```
 
 If an answer reads badly in that output, it reads badly to the agent. Change the description or the inputs, not the agent.

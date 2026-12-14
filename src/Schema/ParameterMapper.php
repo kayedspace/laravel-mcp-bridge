@@ -6,6 +6,7 @@ namespace KayedSpace\McpBridge\Schema;
 
 use BackedEnum;
 use DateTimeInterface;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
 use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\InputSchema;
@@ -34,6 +35,10 @@ use Throwable;
  * A parameter typed as a spatie/laravel-data object is the exception that
  * proves it: the object declares its own rules, so its fields become the
  * tool's inputs, flat, and the executor builds the object from them.
+ *
+ * A user is classified here and decided by the source: the `Authenticatable`
+ * interface can only mean the caller, while a user model could be the caller
+ * or someone the agent names, and only the code can say which.
  */
 class ParameterMapper
 {
@@ -75,6 +80,8 @@ class ParameterMapper
         $models = [];
         $coerce = [];
         $data = [];
+        $users = [];
+        $arrays = [];
         $position = 0;
 
         foreach ($function->getParameters() as $parameter) {
@@ -84,6 +91,19 @@ class ParameterMapper
                 $unsupported[] = "{$parameter->getName()}: {$reason}";
 
                 continue;
+            }
+
+            // The interface says "whoever is calling", which only the caller
+            // can be, so it is never an input.
+            if ($this->typeName($parameter) === Authenticatable::class) {
+                $users[$parameter->getName()] = Authenticatable::class;
+                $position++;
+
+                continue;
+            }
+
+            if ($this->typeName($parameter) === 'array') {
+                $arrays[] = $parameter->getName();
             }
 
             $object = $this->dataClass($parameter);
@@ -100,6 +120,10 @@ class ParameterMapper
 
             if ($model !== null) {
                 $models[$parameter->getName()] = $model;
+
+                if (is_subclass_of($model, Authenticatable::class)) {
+                    $users[$parameter->getName()] = $model;
+                }
             }
 
             $object = $model === null ? $this->objectClass($parameter) : null;
@@ -111,7 +135,14 @@ class ParameterMapper
             $schema = $schema->with(...$this->field($parameter, $position++, $model));
         }
 
-        return new ParameterSchema($schema->sorted(), $unsupported, $models, $coerce, $data);
+        return new ParameterSchema($schema->sorted(), $unsupported, $models, $coerce, $data, $users, $arrays);
+    }
+
+    protected function typeName(ReflectionParameter $parameter): ?string
+    {
+        $type = $parameter->getType();
+
+        return $type instanceof ReflectionNamedType ? $type->getName() : null;
     }
 
     /**
@@ -234,6 +265,10 @@ class ParameterMapper
         }
 
         if (is_subclass_of($name, Model::class) || is_subclass_of($name, DateTimeInterface::class)) {
+            return null;
+        }
+
+        if ($name === Authenticatable::class) {
             return null;
         }
 

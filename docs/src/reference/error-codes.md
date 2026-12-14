@@ -12,8 +12,9 @@ These explain why a candidate was found and not exposed. They show in `mcp-bridg
 | --- | --- |
 | `MCP_BRIDGE_NOT_EXPOSED` | Not opted in. "Add #[McpTool] to opt it in." Deliberate, and only shown by the lint with `--all`. |
 | `MCP_BRIDGE_IGNORED` | The candidate carries `#[McpIgnore]`, or your documentation excludes it. |
-| `MCP_BRIDGE_SOURCE_REFUSED` | A source or the authority rule refused it. The message names the cause: a missing scope or ability, a denied command, a command outside the allowed namespaces, a model with no policy or a silent policy, or a signature that cannot be built from JSON. The lint reports it as an error. |
+| `MCP_BRIDGE_SOURCE_REFUSED` | A source or the authority rule refused it. The message names the cause: a missing scope or ability, a denied command, a command outside the allowed namespaces, a model with no policy or a silent policy, a signature that cannot be built from JSON, or a Filament action whose shape an agent cannot drive or whose Filament lacks a member running it relies on. The lint reports it as an error. |
 | `MCP_BRIDGE_NAME_TAKEN` | An earlier candidate already holds the tool name this one compiles to. The message names the holder and the fix: give it `#[McpTool(name: ...)]`, or a route override. The build succeeds and every other tool is served. The lint reports the collision as `MCP_BRIDGE_LINT_COLLISION`. See [collisions](/concepts/naming#collisions). |
+| `MCP_BRIDGE_INVALID_DEFAULT_SCOPES` | The tool declares no scope and `security.default_scopes`, which would give it one, is set without a non-empty `read` and `write`. Not served, because served it would ask for no scope at all. The lint reports it as an error. |
 | `MCP_BRIDGE_INVALID_RATE_LIMIT` | The rate limit the tool would run with cannot be read, so the tool is not served rather than served with no limit. The message names the value and where it was set: `routes.<name>.rate_limit`, `#[McpRateLimit]` or `sources.<key>.rate_limit`. Asked only of a candidate nothing else refused. The lint reports it as an error. |
 
 ## Refusals at call time
@@ -55,6 +56,8 @@ Returned after a source ran, mapped by `ErrorMapper`.
 | `MCP_BRIDGE_SERVER_ERROR` | A 5xx, or an unclassified failure. Never carries internals unless `security.expose_error_details` is on. Also an exception thrown by a call middleware, the source or the shaping (recorded as `failed`, and the idempotency key released), a class in `execution.middleware` that does not exist (named in the message), a source that is not registered, or a job that cannot carry the re-authorisation check. |
 | `MCP_BRIDGE_COMMAND_FAILED` | A command could not run, or exited non-zero. Carries the exit code and the output tail. |
 | `MCP_BRIDGE_JOB_FAILED` | A job could not be dispatched. |
+| `MCP_BRIDGE_FILAMENT_STOPPED` | A Filament action halted or cancelled before it finished (409). Anything it wrote before stopping stays written unless it runs in a database transaction. Carries the notifications it sent. See [Filament actions](/sources/filament#actions). |
+| `MCP_BRIDGE_FILAMENT_FAILED` | A Filament action ran and reported failure with `failure()` (409). Carries the notifications it sent. |
 | `MCP_BRIDGE_REMOTE_ERROR` | A remote tool reported an error. Carries the remote's message. |
 | `MCP_BRIDGE_REMOTE_UNAVAILABLE` | A remote server or an OpenAPI document's API could not be reached (HTTP 502). |
 
@@ -64,17 +67,20 @@ Returned after a source ran, mapped by `ErrorMapper`.
 
 | Code | Level | Meaning |
 | --- | --- | --- |
-| `MCP_BRIDGE_SOURCE_REFUSED` | error | Something that is meant to be exposed will not be. |
+| `MCP_BRIDGE_SOURCE_REFUSED` | error | Something that is meant to be exposed will not be. Every refused Filament resource or action is reported, because listing it in `sources.filament` is what asked for it. |
 | `MCP_BRIDGE_LINT_COLLISION` | error | Two candidates compile to one tool name. |
 | `MCP_BRIDGE_INVALID_RATE_LIMIT` | error | A rate limit that cannot be read, so the tool is not served. |
+| `MCP_BRIDGE_INVALID_DEFAULT_SCOPES` | error | `security.default_scopes` cannot be read, so the tools it would scope are not served. |
 | `MCP_BRIDGE_LINT_INTERACTIVE` | error | A command calls a prompt, and an agent cannot answer one. |
+| `MCP_BRIDGE_LINT_RULES_UNREADABLE` | error, or warning | The rules of a FormRequest or data object threw when read, so the tool has none of the fields they describe. A warning instead when the document `schema.openapi` names described the inputs (see [the OpenAPI fallback](/concepts/schema#the-openapi-fallback)). The message names the class, the exception and its message; the hint points at `schema.context`. See [rules that need request state](/concepts/schema#rules-that-need-request-state). |
 | `MCP_BRIDGE_LINT_NO_DESCRIPTION` | warning | A description will be generated. |
 | `MCP_BRIDGE_LINT_DIVERGENCE` | warning | A documentation attribute and an MCP attribute describe the same field differently. |
 | `MCP_BRIDGE_LINT_EMPTY` | warning | The application exposes no tools. The hint: "Add #[McpTool] to an action. mcp-bridge:tools --refused lists what was found and why it is not exposed." |
 | `MCP_BRIDGE_LINT_NO_RULES` | warning | A model `create` or `update` tool with no `#[McpInput]` rules, so the database is its only validator. |
 | `MCP_BRIDGE_LINT_HIDDEN_DOC` | note | A documented parameter the agent never sees. |
+| `MCP_BRIDGE_LINT_FIELDS_OMITTED` | note | A Filament tool left out a column or entry whose visibility or value only a request can decide, or that is hidden, or an aggregate the table adds to its own query. The tool works without it. See [the fields come from the resource](/sources/filament#the-fields-come-from-the-resource). |
 | `MCP_BRIDGE_LINT_TIMEOUT_ADVISORY` | note | A `#[McpTimeout]` on a source that runs in-process, where it tells the agent what to expect and interrupts nothing. |
-| `MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE` | warning | An attribute on a source that does not read it: `#[McpQueue]` off a job, `#[McpInput]` or a query attribute on a job, action or command, `#[McpTool(operations:)]` off a model, `#[McpTool(description:)]` on a model, or a `#[McpParam]` naming a field the tool does not have. It changes nothing where it sits. |
+| `MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE` | warning | An attribute on a source that does not read it: `#[McpQueue]` off a job, `#[McpInput]` on a job or command, a query attribute on a job, action or command, `#[McpTool(operations:)]` off a model, `#[McpTool(description:)]` on a model, or a `#[McpParam]` naming a field the tool does not have. It changes nothing where it sits. |
 | `MCP_BRIDGE_NOT_EXPOSED`, `MCP_BRIDGE_IGNORED` | note | Deliberate choices, shown only with `--all`. |
 
 ## Exceptions

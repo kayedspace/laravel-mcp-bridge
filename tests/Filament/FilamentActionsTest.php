@@ -1,0 +1,609 @@
+<?php
+
+declare(strict_types=1);
+
+use Filament\Actions\Concerns\InteractsWithActions;
+use Filament\Actions\Events\ActionCalled;
+use Filament\Facades\Filament;
+use Filament\Notifications\NotificationMailbox;
+use Filament\Panel;
+use Filament\PanelRegistry;
+use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Schema;
+use KayedSpace\McpBridge\Contracts\AuthorizesTools;
+use KayedSpace\McpBridge\Data\ToolDefinition;
+use KayedSpace\McpBridge\Data\ToolResult;
+use KayedSpace\McpBridge\Execution\FilamentActionRunner;
+use KayedSpace\McpBridge\Lint\Linter;
+use KayedSpace\McpBridge\Manifest\ManifestCompiler;
+use KayedSpace\McpBridge\Manifest\ManifestRepository;
+use KayedSpace\McpBridge\Sources\SourceRegistry;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\LedgerResource;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\Order;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\EditOrder;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\PanelUser;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\UnverifiedPanelUser;
+use Livewire\LivewireManager;
+use Livewire\Mechanisms\DataStore;
+
+/** The authority every served action gets here, apart from the resource's read authority. */
+const ORDER_AUTHORITY = ['scopes' => ['orders:write'], 'abilities' => ['change-orders']];
+
+/**
+ * A panel the order resource belongs to, with its routes, because an action
+ * may redirect to one of the resource's pages, and a panel registered after
+ * boot has none until they are loaded the way the provider would load them.
+ */
+function registerDeskPanel(): void
+{
+    app(PanelRegistry::class)->register(
+        Panel::make()->id('desk')->path('desk')->resources([OrderResource::class, LedgerResource::class]),
+    );
+
+    require dirname(__DIR__, 2).'/vendor/filament/filament/routes/web.php';
+    app('router')->getRoutes()->refreshNameLookups();
+}
+
+/** @param array<string, mixed>|null $actions */
+function configureOrderActions(?array $actions = null): void
+{
+    $served = ['edit:publish', 'edit:archive', 'edit:secret', 'edit:halts', 'edit:cancels', 'edit:fails', 'edit:throws', 'edit:slugify', 'view:flag', 'table:rename', 'table:touch', 'table:delete'];
+
+    config()->set('mcp-bridge.sources.filament.enabled', true);
+    config()->set('mcp-bridge.sources.filament.panel', 'desk');
+    config()->set('mcp-bridge.sources.filament.actions', [
+        OrderResource::class => $actions ?? array_fill_keys($served, ORDER_AUTHORITY),
+    ]);
+}
+
+/** @param list<string> $scopes */
+function orderAgent(bool $admin = true, array $scopes = ['orders:write']): PanelUser
+{
+    $user = PanelUser::query()->create([
+        'name' => $admin ? 'Admin' : 'Clerk',
+        'email' => uniqid('agent').'@example.com',
+        'password' => 'x',
+        'is_admin' => $admin,
+        'panel_access' => true,
+    ]);
+
+    return $user->withMcpToken($user->createMcpToken('agent', $scopes)->accessToken);
+}
+
+/** @param array<string, mixed> $attributes */
+function order(PanelUser $owner, array $attributes = []): Order
+{
+    return Order::query()->create([...['user_id' => $owner->id, 'title' => 'Order', 'status' => 'draft'], ...$attributes]);
+}
+
+/** @return array<string, mixed> */
+function answered(ToolResult $result): array
+{
+    $data = $result->structured['data'] ?? [];
+
+    return is_array($data) ? $data : [];
+}
+
+beforeEach(function (): void {
+    if (! class_exists(Panel::class)) {
+        $this->markTestSkipped('filament/filament is not installed');
+    }
+
+    Schema::create('users', function (Blueprint $table): void {
+        $table->id();
+        $table->string('name');
+        $table->string('email')->unique();
+        $table->string('password');
+        $table->boolean('is_admin')->default(false);
+        $table->timestamp('email_verified_at')->nullable();
+        $table->boolean('panel_access')->default(true);
+        $table->rememberToken();
+        $table->timestamps();
+    });
+    Schema::create('orders', function (Blueprint $table): void {
+        $table->id();
+        $table->foreignId('user_id');
+        $table->string('title');
+        $table->string('status')->default('draft');
+        $table->string('headline')->nullable();
+        $table->boolean('hidden')->default(false);
+        $table->timestamps();
+    });
+
+    createTokensTable();
+    createAuditTable();
+
+    config()->set('auth.providers.users.model', PanelUser::class);
+    Gate::define('change-orders', fn (Authenticatable $user): bool => true);
+
+    registerDeskPanel();
+    configureOrderActions();
+    EditOrder::$log = [];
+});
+
+describe('discovery', function (): void {
+    it('compiles each listed action as a change tool with its own authority, and nothing it does not list', function (): void {
+        config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => ['scopes' => ['orders:read'], 'abilities' => ['view-orders']]]);
+
+        $publish = $this->mcpTool('filament_publish_order');
+
+        expect($publish->server)->toBe('ops')
+            ->and($publish->safety->readOnly)->toBeFalse()
+            ->and($publish->safety->destructive)->toBeFalse()
+            ->and($publish->authority->scopes)->toBe(['orders:write'])
+            ->and($publish->authority->abilities)->toBe(['change-orders'])
+            ->and($publish->target->toArray())->toBe([
+                'type' => 'filament_action',
+                'resource' => OrderResource::class,
+                'panel' => 'desk',
+                'page' => 'edit',
+                'action' => 'publish',
+            ])
+            ->and($publish->description)->toContain('Run the "Publish" action on one order, as the edit page in the [desk] panel offers it.')
+            ->and($this->mcpTool('filament_rename_order')->target->toArray()['page'])->toBe('table')
+            ->and($this->mcpTool('filament_flag_order')->target->toArray()['page'])->toBe('view');
+
+        // On the edit page and in the table, never listed.
+        $this->assertToolMissing('filament_visit_order')
+            ->assertToolMissing('filament_purge_order');
+    });
+
+    it('is refused without both a scope and an ability, and never borrows the resource\'s read authority', function (): void {
+        config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => ['scopes' => ['orders:read'], 'abilities' => ['view-orders']]]);
+        configureOrderActions(['edit:publish' => ['scopes' => ['orders:write']], 'view:flag' => []]);
+
+        $this->assertToolMissing('filament_publish_order')
+            ->assertToolMissing('filament_flag_order')
+            ->assertToolRefused('filament:'.OrderResource::class.':edit:publish', 'MCP_BRIDGE_SOURCE_REFUSED');
+    });
+
+    it('describes the form from its fields, hidden and conditional ones included, and never a Hidden one', function (): void {
+        $input = $this->mcpTool('filament_publish_order')->input->fields;
+
+        expect(array_keys($input))->toEqualCanonicalizing(['id', 'headline', 'contact', 'status', 'publish_on', 'notify', 'reason', 'tags', 'tags.*.name', 'idempotency_key'])
+            ->and($input['id']->required)->toBeTrue()
+            ->and($input['headline']->required)->toBeTrue()
+            ->and($input['headline']->max)->toBe(20)
+            ->and($input['contact']->format)->toBe('email')
+            ->and($input['status']->enum)->toBe(['draft', 'live'])
+            ->and($input['status']->required)->toBeTrue()
+            ->and($input['publish_on']->format)->toBe('date')
+            ->and($input['notify']->type->value)->toBe('boolean')
+            // Required when shown, and shown only for some answers.
+            ->and($input['reason']->required)->toBeFalse()
+            ->and($input['reason']->description)->toContain('only under some conditions')
+            ->and($input['tags']->type->value)->toBe('array');
+    });
+
+    it('reads each action\'s own form, not the one read before it from the same page', function (): void {
+        expect(array_keys($this->mcpTool('filament_slugify_order')->input->fields))->toEqualCanonicalizing(['id', 'name', 'slug', 'idempotency_key'])
+            ->and(array_keys($this->mcpTool('filament_rename_order')->input->fields))->toEqualCanonicalizing(['id', 'title', 'idempotency_key']);
+    });
+
+    it('marks an action destructive when it asks for confirmation, is painted danger, or deletes', function (): void {
+        expect($this->mcpTool('filament_archive_order')->safety->destructive)->toBeTrue()
+            ->and($this->mcpTool('filament_archive_order')->authority->confirm)->toBeTrue()
+            ->and($this->mcpTool('filament_delete_order')->safety->destructive)->toBeTrue()
+            ->and($this->mcpTool('filament_touch_order')->safety->destructive)->toBeFalse();
+    });
+
+    it('marks an action destructive when whether it confirms, or its colour, is decided per record', function (): void {
+        configureOrderActions(['edit:reopen' => ORDER_AUTHORITY, 'edit:void' => ORDER_AUTHORITY]);
+
+        expect($this->mcpTool('filament_reopen_order')->safety->destructive)->toBeTrue()
+            ->and($this->mcpTool('filament_void_order')->safety->destructive)->toBeTrue();
+    });
+
+    it('refuses, with the reason, every shape an agent\'s arguments cannot drive', function (string $entry, string $reason): void {
+        configureOrderActions([$entry => ORDER_AUTHORITY]);
+
+        expect(app(ManifestCompiler::class)->compile()->refusals['filament:'.OrderResource::class.':'.$entry][0]->message)->toContain($reason);
+    })->with([
+        'a URL' => ['edit:visit', 'opens a URL'],
+        'a wizard' => ['edit:onboard', 'is a wizard'],
+        'a file upload' => ['edit:attach', 'asks for a file in [receipt]'],
+        'a file upload inside a repeater' => ['edit:receipts', 'asks for a file in [lines'],
+        'a form built per record' => ['edit:perRecord', 'built per record'],
+        'further modal actions' => ['edit:chain', 'offers further actions'],
+        'a nested modal action' => ['edit:next', 'has no [next] header action'],
+        'a field named as the key' => ['edit:clash', 'a field named [id]'],
+        'a bulk action' => ['table:purge', 'is a bulk action'],
+        'a page that is not edit or view' => ['index:touch', 'has no [index] edit or view page'],
+        'no page at all' => ['publish', 'is not <page>:<action>'],
+    ]);
+
+    it('serves one of two actions that want the same name, and refuses the other as taken', function (): void {
+        configureOrderActions(['edit:delete' => ORDER_AUTHORITY, 'table:delete' => ORDER_AUTHORITY]);
+
+        $this->assertToolExists('filament_delete_order');
+
+        $refused = array_values(array_intersect(
+            array_keys($this->mcpTools()->refusals),
+            ['filament:'.OrderResource::class.':edit:delete', 'filament:'.OrderResource::class.':table:delete'],
+        ));
+
+        expect($refused)->toHaveCount(1);
+        $this->assertToolRefused($refused[0], 'MCP_BRIDGE_NAME_TAKEN');
+    });
+
+    it('refuses actions on a panel that scopes to a tenant', function (): void {
+        app(PanelRegistry::class)->register(
+            Panel::make()->id('tenanted')->path('tenanted')->tenant(PanelUser::class)->resources([OrderResource::class]),
+        );
+        config()->set('mcp-bridge.sources.filament.panel', 'tenanted');
+
+        expect(app(ManifestCompiler::class)->compile()->refusals['filament:'.OrderResource::class.':edit:publish'][0]->message)
+            ->toContain('scopes records to a tenant');
+    });
+
+    it('has the lint report a refused action as an error, since the configuration asked for it', function (): void {
+        configureOrderActions(['edit:visit' => ORDER_AUTHORITY]);
+
+        $finding = collect(app(Linter::class)->lint(only: 'filament'))
+            ->firstWhere('subject', 'filament:'.OrderResource::class.':edit:visit');
+
+        expect($finding?->code)->toBe('MCP_BRIDGE_SOURCE_REFUSED')
+            ->and($finding?->level)->toBe('error');
+    });
+
+    it('compiles to the same plain array every time, which survives var_export', function (): void {
+        $first = array_map(fn (ToolDefinition $definition): array => $definition->toArray(), app(ManifestCompiler::class)->compile()->definitions);
+        $second = array_map(fn (ToolDefinition $definition): array => $definition->toArray(), app(ManifestCompiler::class)->compile()->definitions);
+
+        /** @var list<array<string, mixed>> $exported */
+        $exported = eval('return '.var_export($first, true).';');
+
+        expect($second)->toBe($first)
+            ->and(array_map(fn (array $definition): array => ToolDefinition::fromArray($definition)->toArray(), $exported))->toBe($first);
+    });
+});
+
+describe('calling', function (): void {
+    beforeEach(function (): void {
+        // What `auth:mcp-bridge` does to an MCP request.
+        Auth::shouldUse('mcp-bridge');
+
+        $this->owner = orderAgent();
+        $this->order = order($this->owner);
+    });
+
+    it('is hidden from and refused to a caller without the action\'s own scope or ability, whatever it may read', function (): void {
+        config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => ['scopes' => ['orders:read'], 'abilities' => ['change-orders']]]);
+        $reader = orderAgent(scopes: ['orders:read']);
+
+        $gate = app(AuthorizesTools::class);
+
+        expect($gate->visible($this->mcpTool('filament_get_order'), $reader))->toBeTrue()
+            ->and($gate->visible($this->mcpTool('filament_flag_order'), $reader))->toBeFalse()
+            ->and($this->callMcpTool('filament_flag_order', ['id' => $this->order->id], $reader)->isError)->toBeTrue()
+            ->and($this->order->fresh()?->status)->toBe('draft');
+
+        Gate::define('change-orders', fn (Authenticatable $user): bool => false);
+
+        expect($gate->visible($this->mcpTool('filament_flag_order'), $this->owner))->toBeFalse()
+            ->and($this->callMcpTool('filament_flag_order', ['id' => $this->order->id], $this->owner)->isError)->toBeTrue()
+            ->and($this->order->fresh()?->status)->toBe('draft');
+    });
+
+    it('runs an action with its form: hooks in order, the data, its notification and its redirect', function (): void {
+        $result = $this->callMcpTool('filament_publish_order', [
+            'id' => $this->order->id,
+            'headline' => 'Hello',
+            'status' => 'live',
+            'tags' => [['name' => 'a'], ['name' => 'b']],
+        ], $this->owner);
+
+        expect($result->isError)->toBeFalse()
+            ->and(answered($result))->toMatchArray([
+                'action' => 'publish',
+                'status' => 'success',
+                'notifications' => [['title' => 'Published', 'status' => 'success']],
+            ])
+            ->and(answered($result)['redirect'] ?? '')->toContain("/desk/orders/{$this->order->id}/edit")
+            ->and($this->order->fresh()?->headline)->toBe('Hello')
+            ->and(EditOrder::$log[0])->toBe('before')
+            ->and(EditOrder::$log[2])->toBe('after')
+            // A plain list becomes the Repeater's items, and a field left out keeps its default.
+            ->and(array_values(EditOrder::$log[1][1]['tags']))->toBe([['name' => 'a'], ['name' => 'b']])
+            ->and(EditOrder::$log[1][1]['notify'])->toBeFalse()
+            ->and(EditOrder::$log[1][1]['source'])->toBe('panel');
+    });
+
+    it('answers Filament\'s own validation per field, without its state path, and runs nothing', function (): void {
+        $result = $this->callMcpTool('filament_publish_order', [
+            'id' => $this->order->id,
+            'headline' => str_repeat('x', 30),
+            'contact' => 'nope',
+            'status' => 'draft',
+        ], $this->owner);
+
+        expect($result->errorCode)->toBe('MCP_BRIDGE_VALIDATION')
+            ->and(array_keys($result->structured['errors'] ?? []))->toEqualCanonicalizing(['headline', 'contact', 'reason'])
+            ->and(EditOrder::$log)->toBe([]);
+    });
+
+    it('takes a field shown only for some answers rather than refusing it as unknown', function (): void {
+        $result = $this->callMcpTool('filament_publish_order', [
+            'id' => $this->order->id,
+            'headline' => 'Hello',
+            'status' => 'draft',
+            'reason' => 'Not ready',
+        ], $this->owner);
+
+        expect($result->isError)->toBeFalse();
+    });
+
+    it('fires afterStateUpdated for each argument, as typing into the field would', function (): void {
+        $this->callMcpTool('filament_slugify_order', ['id' => $this->order->id, 'name' => 'Hello World'], $this->owner);
+
+        expect($this->order->fresh()?->title)->toBe('hello-world');
+    });
+
+    it('refuses an action its authorize() denies, through Gate on the default guard', function (): void {
+        $clerk = orderAgent(admin: false);
+        $own = order($clerk);
+
+        $result = $this->callMcpTool('filament_publish_order', ['id' => $own->id, 'headline' => 'Hi', 'status' => 'live'], $clerk);
+
+        expect($result->errorCode)->toBe('MCP_BRIDGE_FORBIDDEN')
+            ->and($result->text)->toContain('not available to this user for this record')
+            ->and($own->fresh()?->headline)->toBeNull();
+    });
+
+    it('answers visible() closures on auth() as the panel would, with the panel guard as the default one', function (): void {
+        expect($this->callMcpTool('filament_secret_order', ['id' => $this->order->id], $this->owner)->isError)->toBeFalse()
+            ->and($this->order->fresh()?->status)->toBe('secret');
+
+        $clerk = orderAgent(admin: false);
+
+        expect($this->callMcpTool('filament_secret_order', ['id' => order($clerk)->id], $clerk)->errorCode)->toBe('MCP_BRIDGE_FORBIDDEN');
+    });
+
+    it('refuses a page the resource policy keeps the actor out of', function (): void {
+        $result = $this->callMcpTool('filament_secret_order', ['id' => $this->order->id], orderAgent());
+
+        expect($result->errorCode)->toBe('MCP_BRIDGE_FORBIDDEN')
+            ->and($this->order->fresh()?->status)->toBe('draft');
+    });
+
+    it('answers a record the resource query hides exactly as one that does not exist, on a page and in the table', function (string $tool): void {
+        $hidden = order($this->owner, ['hidden' => true]);
+
+        $out = $this->callMcpTool($tool, ['id' => $hidden->id], $this->owner);
+        $missing = $this->callMcpTool($tool, ['id' => 999], $this->owner);
+
+        expect($out->errorCode)->toBe('MCP_BRIDGE_NOT_FOUND')
+            ->and($out->text)->toBe($missing->text)
+            ->and($hidden->fresh()?->status)->toBe('draft');
+    })->with(['filament_flag_order', 'filament_touch_order']);
+
+    it('runs a table record action on the record the table finds, and its policy still applies', function (): void {
+        expect($this->callMcpTool('filament_rename_order', ['id' => $this->order->id, 'title' => 'short'], $this->owner)->isError)->toBeFalse()
+            ->and($this->order->fresh()?->title)->toBe('short');
+
+        $result = $this->callMcpTool('filament_rename_order', ['id' => $this->order->id, 'title' => 'other'], orderAgent());
+
+        expect($result->errorCode)->toBe('MCP_BRIDGE_FORBIDDEN')
+            ->and($this->order->fresh()?->title)->toBe('short');
+    });
+
+    it('asks for the package\'s confirmation before a destructive action, because Filament\'s never reaches the server', function (): void {
+        $preview = $this->callMcpTool('filament_archive_order', ['id' => $this->order->id], $this->owner);
+
+        expect($preview->errorCode)->toBe('MCP_BRIDGE_CONFIRMATION_REQUIRED')
+            ->and($this->order->fresh()?->status)->toBe('draft');
+
+        expect($this->confirmMcpTool('filament_archive_order', ['id' => $this->order->id], $this->owner)->isError)->toBeFalse()
+            ->and($this->order->fresh()?->status)->toBe('archived');
+
+        expect($this->confirmMcpTool('filament_delete_order', ['id' => $this->order->id], $this->owner)->isError)->toBeFalse()
+            ->and(Order::query()->find($this->order->id))->toBeNull();
+    });
+
+    it('tells a halt, a cancel, a reported failure and an exception apart from success', function (string $tool, string $code, string $status, ?string $text): void {
+        $result = $this->callMcpTool($tool, ['id' => $this->order->id], $this->owner);
+
+        expect($result->errorCode)->toBe($code)
+            ->and($this->order->fresh()?->status)->toBe($status);
+
+        if ($text !== null) {
+            expect($result->text)->toContain($text);
+        }
+    })->with([
+        // A halt keeps what was written before it, as Filament does.
+        'halt' => ['filament_halts_order', 'MCP_BRIDGE_FILAMENT_STOPPED', 'halted', 'Held for review'],
+        'cancel' => ['filament_cancels_order', 'MCP_BRIDGE_FILAMENT_STOPPED', 'draft', 'stopped before it finished'],
+        'failure()' => ['filament_fails_order', 'MCP_BRIDGE_FILAMENT_FAILED', 'draft', 'The courier refused it'],
+        'an exception' => ['filament_throws_order', 'MCP_BRIDGE_SERVER_ERROR', 'draft', null],
+    ]);
+
+    it('puts both guards, the default guard and the panel back as it found them, whatever the answer', function (string $outcome, ?string $code): void {
+        $signedIn = orderAgent();
+        Auth::guard('web')->setUser($signedIn);
+        $panel = Filament::getCurrentPanel();
+
+        [$tool, $arguments, $actor] = match ($outcome) {
+            'success' => ['filament_flag_order', ['id' => $this->order->id], $this->owner],
+            'refused' => ['filament_secret_order', ['id' => $this->order->id], orderAgent(admin: false)],
+            'invalid' => ['filament_publish_order', ['id' => $this->order->id, 'headline' => ''], $this->owner],
+            default => ['filament_throws_order', ['id' => $this->order->id], $this->owner],
+        };
+
+        expect($this->callMcpTool($tool, $arguments, $actor)->errorCode)->toBe($code)
+            ->and(Auth::getDefaultDriver())->toBe('mcp-bridge')
+            ->and(Auth::guard('web')->user())->toBe($signedIn)
+            ->and(Auth::guard('mcp-bridge')->hasUser())->toBeFalse()
+            ->and(Filament::getCurrentPanel())->toBe($panel);
+    })->with([
+        'success' => ['success', null],
+        'refused' => ['refused', 'MCP_BRIDGE_FORBIDDEN'],
+        'invalid' => ['invalid', 'MCP_BRIDGE_VALIDATION'],
+        'thrown' => ['thrown', 'MCP_BRIDGE_SERVER_ERROR'],
+    ]);
+
+    it('removes only its own ActionCalled listener and puts the notification mailbox back', function (): void {
+        $heard = [];
+        Event::listen(ActionCalled::class, function (mixed $action) use (&$heard): void {
+            $heard[] = $action;
+        });
+        $listeners = count(Event::getRawListeners()[ActionCalled::class] ?? []);
+        $mailbox = app(NotificationMailbox::class);
+
+        $this->callMcpTool('filament_flag_order', ['id' => $this->order->id], $this->owner);
+
+        expect($heard)->toHaveCount(1)
+            ->and(Event::getRawListeners()[ActionCalled::class] ?? [])->toHaveCount($listeners)
+            ->and(app(NotificationMailbox::class))->toBe($mailbox);
+    });
+
+    it('runs through the operations endpoint itself, over HTTP, with no session', function (): void {
+        app(ManifestRepository::class)->write(app(ManifestCompiler::class)->compile()->definitions);
+        test()->actingAs($this->owner, 'mcp-bridge');
+
+        $response = test()->postJson('/mcp/ops', [
+            'jsonrpc' => '2.0',
+            'id' => 1,
+            'method' => 'tools/call',
+            'params' => [
+                'name' => 'filament_flag_order',
+                'arguments' => ['id' => $this->order->id],
+                '_meta' => [
+                    'io.modelcontextprotocol/protocolVersion' => '2026-07-28',
+                    'io.modelcontextprotocol/clientCapabilities' => [],
+                    'io.modelcontextprotocol/clientInfo' => ['name' => 'pest', 'version' => '1.0.0'],
+                ],
+            ],
+        ], [
+            'MCP-Protocol-Version' => '2026-07-28',
+            'Mcp-Method' => 'tools/call',
+            'Mcp-Name' => 'filament_flag_order',
+        ]);
+
+        $response->assertOk();
+
+        expect($response->json('result.isError'))->toBeFalse()
+            ->and(DB::table('orders')->where('id', $this->order->id)->value('status'))->toBe('flagged');
+    });
+});
+
+describe('reading through the table the panel shows', function (): void {
+    beforeEach(function (): void {
+        Auth::shouldUse('mcp-bridge');
+
+        $this->admin = orderAgent();
+        $this->clerk = orderAgent(admin: false);
+        $this->theirs = order($this->admin, ['title' => 'Theirs']);
+        $this->mine = order($this->clerk, ['title' => 'Mine']);
+        $this->private = order($this->admin, ['title' => 'Private']);
+    });
+
+    /** @param class-string $resource */
+    function readable(string $resource): void
+    {
+        config()->set('mcp-bridge.sources.filament.resources', [$resource => ORDER_AUTHORITY]);
+        config()->set('mcp-bridge.sources.filament.actions', []);
+    }
+
+    /** @return list<mixed> */
+    function titles(ToolResult $result): array
+    {
+        $rows = $result->structured['data'] ?? [];
+
+        return collect(is_array($rows) ? $rows : [])->pluck('title')->sort()->values()->all();
+    }
+
+    it('lists what the table\'s modifyQueryUsing() and the page\'s getTableQuery() leave this person, not the whole resource query', function (): void {
+        readable(OrderResource::class);
+
+        expect(titles($this->callMcpTool('filament_list_orders', [], $this->clerk)))->toBe(['Mine'])
+            ->and(titles($this->callMcpTool('filament_list_orders', [], $this->admin)))->toBe(['Mine', 'Theirs']);
+    });
+
+    it('gets a record no table shows this person as missing when the resource shows records nowhere else', function (): void {
+        readable(LedgerResource::class);
+
+        $hidden = $this->callMcpTool('filament_get_order', ['id' => $this->theirs->id], $this->clerk);
+
+        expect($hidden->errorCode)->toBe('MCP_BRIDGE_NOT_FOUND')
+            ->and($hidden->text)->toBe($this->callMcpTool('filament_get_order', ['id' => 999], $this->clerk)->text)
+            ->and(answered($this->callMcpTool('filament_get_order', ['id' => $this->mine->id], $this->clerk))['title'] ?? null)->toBe('Mine');
+    });
+
+    it('gets a record its own page would show, whatever the table narrows', function (): void {
+        readable(OrderResource::class);
+
+        expect(answered($this->callMcpTool('filament_get_order', ['id' => $this->theirs->id], $this->clerk))['title'] ?? null)->toBe('Theirs');
+    });
+});
+
+describe('entering a panel that requires a verified email', function (): void {
+    it('keeps out a user who has not verified one, as the panel would, and lets them in once they have', function (): void {
+        Auth::shouldUse('mcp-bridge');
+        Filament::getPanel('desk')->emailVerification();
+
+        $user = UnverifiedPanelUser::query()->create(['name' => 'New', 'email' => 'new@example.com', 'password' => 'x', 'is_admin' => true, 'panel_access' => true]);
+        $user = $user->withMcpToken($user->createMcpToken('agent', ['orders:write'])->accessToken);
+        $order = order($user);
+
+        $refused = $this->callMcpTool('filament_flag_order', ['id' => $order->id], $user);
+
+        expect($refused->errorCode)->toBe('MCP_BRIDGE_FORBIDDEN')
+            ->and($refused->text)->toContain('may not use this panel')
+            ->and($order->fresh()?->status)->toBe('draft');
+
+        $user->markEmailAsVerified();
+
+        expect($this->callMcpTool('filament_flag_order', ['id' => $order->id], $user)->isError)->toBeFalse()
+            ->and($order->fresh()?->status)->toBe('flagged');
+    });
+});
+
+/** Stand in a release that renamed one member, as the next one may. */
+function breakFilamentContract(): void
+{
+    app()->bind(FilamentActionRunner::class, fn ($app) => new class($app->make(LivewireManager::class), $app->make(DataStore::class), $app, $app->make('events')) extends FilamentActionRunner
+    {
+        protected function contract(): array
+        {
+            return [...self::CONTRACT, InteractsWithActions::class => ['callMountedActionNow']];
+        }
+    });
+    app()->forgetInstance(SourceRegistry::class);
+}
+
+describe('a Filament that lacks what running an action relies on', function (): void {
+    it('is refused at build time, and the lint says so as an error naming the member', function (): void {
+        breakFilamentContract();
+
+        $refusal = app(ManifestCompiler::class)->compile()->refusals['filament:'.OrderResource::class.':edit:publish'][0];
+
+        expect($refusal->message)->toContain('lacks ['.InteractsWithActions::class.'::callMountedActionNow]')
+            ->and($refusal->message)->toContain(FilamentActionRunner::versions());
+
+        $finding = collect(app(Linter::class)->lint(only: 'filament'))
+            ->firstWhere('subject', 'filament:'.OrderResource::class.':edit:publish');
+
+        expect($finding?->level)->toBe('error');
+    });
+
+    it('refuses at call time from a manifest compiled before the upgrade, naming the version, and writes nothing', function (): void {
+        Auth::shouldUse('mcp-bridge');
+        $owner = orderAgent();
+        $order = order($owner);
+        $this->mcpTool('filament_flag_order');
+
+        breakFilamentContract();
+        $result = $this->callMcpTool('filament_flag_order', ['id' => $order->id], $owner);
+
+        expect($result->errorCode)->toBe('MCP_BRIDGE_SERVER_ERROR')
+            ->and($result->text)->toContain('callMountedActionNow')
+            ->and($result->text)->toContain('filament/filament v')
+            ->and($order->fresh()?->status)->toBe('draft');
+    });
+});

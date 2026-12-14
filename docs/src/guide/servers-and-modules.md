@@ -22,7 +22,7 @@ A server is one MCP endpoint with its own path, name, middleware and tool surfac
         'instructions' => null,
         'middleware' => ['auth:mcp-bridge', 'throttle:mcp-ops'],
         'groups' => ['ops'],
-        'sources' => ['command', 'job', 'action', 'model', 'remote', 'openapi'],
+        'sources' => ['command', 'job', 'action', 'model', 'filament', 'remote', 'openapi'],
     ],
 ],
 ```

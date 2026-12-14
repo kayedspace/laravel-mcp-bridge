@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KayedSpace\McpBridge;
 
+use Filament\Facades\Filament;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Config\Repository;
 use Illuminate\Console\Events\CommandStarting;
@@ -39,9 +40,11 @@ use KayedSpace\McpBridge\Contracts\ConnectsRemoteServers;
 use KayedSpace\McpBridge\Contracts\ExecutesTools;
 use KayedSpace\McpBridge\Contracts\ReadsDocumentation;
 use KayedSpace\McpBridge\Contracts\ReadsQueryDefinitions;
+use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Contracts\StoresAudit;
 use KayedSpace\McpBridge\Doctor\Diagnostics\CacheStoreIsShared;
 use KayedSpace\McpBridge\Doctor\Diagnostics\CallMiddlewareExists;
+use KayedSpace\McpBridge\Doctor\Diagnostics\FilamentSourceIsReady;
 use KayedSpace\McpBridge\Doctor\Diagnostics\GuardsAreDefined;
 use KayedSpace\McpBridge\Doctor\Diagnostics\KillSwitchIsClear;
 use KayedSpace\McpBridge\Doctor\Diagnostics\ManifestIsCurrent;
@@ -51,10 +54,13 @@ use KayedSpace\McpBridge\Doctor\Diagnostics\ServersAreRouted;
 use KayedSpace\McpBridge\Doctor\Diagnostics\StdioActorResolves;
 use KayedSpace\McpBridge\Doctor\Diagnostics\TablesExist;
 use KayedSpace\McpBridge\Execution\RouteExecutor;
+use KayedSpace\McpBridge\Http\Controllers\ApiActivityController;
+use KayedSpace\McpBridge\Http\Controllers\ApiTokensController;
 use KayedSpace\McpBridge\Http\Controllers\PanelActivityController;
 use KayedSpace\McpBridge\Http\Controllers\PanelTokensController;
 use KayedSpace\McpBridge\Http\Middleware\Authorize;
 use KayedSpace\McpBridge\Integrations\DocumentationReader;
+use KayedSpace\McpBridge\Integrations\ScrambleDocument;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Modules\DirectoryLocator;
 use KayedSpace\McpBridge\Modules\ModuleRegistry;
@@ -62,12 +68,14 @@ use KayedSpace\McpBridge\Modules\NwidartLocator;
 use KayedSpace\McpBridge\Modules\PathRepositoryLocator;
 use KayedSpace\McpBridge\Query\QueryReader;
 use KayedSpace\McpBridge\Remote\RemoteServers;
+use KayedSpace\McpBridge\Schema\FormRequestReader;
 use KayedSpace\McpBridge\Security\ScopeGate;
 use KayedSpace\McpBridge\Security\TokenGuard;
 use KayedSpace\McpBridge\Server\GeneratedServer;
 use KayedSpace\McpBridge\Server\ServerKeyResolver;
 use KayedSpace\McpBridge\Sources\ActionSource;
 use KayedSpace\McpBridge\Sources\CommandSource;
+use KayedSpace\McpBridge\Sources\FilamentSource;
 use KayedSpace\McpBridge\Sources\JobSource;
 use KayedSpace\McpBridge\Sources\ModelSource;
 use KayedSpace\McpBridge\Sources\OpenApiSource;
@@ -94,6 +102,14 @@ class McpBridgeServiceProvider extends ServiceProvider
         $this->app->singleton(ManifestRepository::class);
         $this->app->singleton(McpBridgeManager::class);
         $this->app->singleton(SourceRegistry::class);
+
+        // One reader, so the lint can ask the instance every schema builder
+        // reads through which rules it could not read.
+        $this->app->singleton(FormRequestReader::class);
+
+        // One document, because generating it is seconds of Scramble's
+        // inference and both response typing and the schema fallback read it.
+        $this->app->singleton(ScrambleDocument::class);
 
         $this->app->singleton(ModuleRegistry::class, fn (): ModuleRegistry => new ModuleRegistry(
             locators: [
@@ -128,6 +144,11 @@ class McpBridgeServiceProvider extends ServiceProvider
             $registry->register($this->app->make(ModelSource::class));
             $registry->register($this->app->make(RemoteSource::class));
             $registry->register($this->app->make(OpenApiSource::class));
+
+            // Filament is optional; without it there are no resources to read.
+            if (class_exists(Filament::class)) {
+                $registry->register($this->app->make(FilamentSource::class));
+            }
         });
     }
 
@@ -147,6 +168,7 @@ class McpBridgeServiceProvider extends ServiceProvider
         // namespace costs nothing when nothing renders it.
         $this->loadViewsFrom(__DIR__.'/../resources/views', 'mcp-bridge');
         $this->registerPanel();
+        $this->registerTokenApi();
         $this->registerDiagnostics();
 
         if ($this->app->runningInConsole()) {
@@ -210,6 +232,30 @@ class McpBridgeServiceProvider extends ServiceProvider
     }
 
     /**
+     * The token API's four routes. Unlike the panel's, registered only when
+     * switched on: an endpoint that mints credentials is one an application
+     * should not have to secure until it asked for it.
+     */
+    protected function registerTokenApi(): void
+    {
+        $config = $this->app->make(Repository::class);
+
+        if (! $config->boolean('mcp-bridge.api.enabled', false)) {
+            return;
+        }
+
+        Route::middleware($config->array('mcp-bridge.api.middleware', ['api', 'auth:sanctum']))
+            ->prefix($config->string('mcp-bridge.api.prefix', 'mcp-bridge/api'))
+            ->name('mcp-bridge.api.')
+            ->group(function (): void {
+                Route::get('tokens', [ApiTokensController::class, 'index'])->name('tokens.index');
+                Route::post('tokens', [ApiTokensController::class, 'store'])->name('tokens.store');
+                Route::delete('tokens/{token}', [ApiTokensController::class, 'destroy'])->name('tokens.destroy')->whereNumber('token');
+                Route::get('activity', [ApiActivityController::class, 'index'])->name('activity');
+            });
+    }
+
+    /**
      * This package's checks beside the framework's in `php artisan doctor`,
      * when `laravel/doctor` is installed. The checks are `Checkup`'s, the
      * same ones `mcp-bridge:doctor` prints, so an operator who already runs
@@ -227,6 +273,7 @@ class McpBridgeServiceProvider extends ServiceProvider
             GuardsAreDefined::class,
             RateLimitersAreDefined::class,
             StdioActorResolves::class,
+            FilamentSourceIsReady::class,
             CacheStoreIsShared::class,
             CallMiddlewareExists::class,
             ManifestIsCurrent::class,
@@ -284,6 +331,7 @@ class McpBridgeServiceProvider extends ServiceProvider
                 provider: $provider,
                 request: $app->make('request'),
                 prefix: $app->make(Repository::class)->string('mcp-bridge.tokens.prefix', 'mcpb_'),
+                tenant: $app->bound(ResolvesTenant::class) ? $app->make(ResolvesTenant::class) : null,
             );
         });
 
@@ -314,8 +362,10 @@ class McpBridgeServiceProvider extends ServiceProvider
                 $user = $request->user();
                 $identifier = $user === null ? $request->ip() : $user->getAuthIdentifier();
 
+                // The model's class beside the id, as every other per-caller
+                // key has it: two user tables can both have a user 7.
                 return Limit::perMinute($perMinute)->by(
-                    is_scalar($identifier) ? (string) $identifier : 'unknown',
+                    ($user === null ? 'ip' : $user::class).':'.(is_scalar($identifier) ? (string) $identifier : 'unknown'),
                 );
             });
         }

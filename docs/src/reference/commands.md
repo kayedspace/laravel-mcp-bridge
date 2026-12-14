@@ -48,10 +48,16 @@ Removes `bootstrap/cache/mcp-bridge.php`. `php artisan optimize:clear` runs it f
 ## mcp-bridge:tools
 
 ```bash
-php artisan mcp-bridge:tools [tool] [--source=] [--module=] [--server=] [--refused] [--explain]
+php artisan mcp-bridge:tools [tool] [--source=] [--module=] [--server=] [--as=] [--scopes=] [--refused] [--explain]
 ```
 
 Lists the compiled tools: name, source, module, server, target and safety (`destructive`, `read-only` or a write). Reads the manifest the way a server does: the cached file when there is one and `discovery.cache` is on, and otherwise a manifest compiled on the spot. The three filters narrow the list. When nothing is exposed at all, it says so and points at `--refused`.
+
+`--as=<user>` lists only what that person would be listed, by id or email: the same gate a connection asks, so the `accessMcp` gate, the kill switch, scopes, [person-level scopes](/guide/security#scope-levels) and abilities all count. `--scopes=` is what their token holds, `*` when left out, as for `mcp-bridge:call`. Add `--server=` to see one server as they would.
+
+```bash
+php artisan mcp-bridge:tools --as=ada@example.com --scopes=courses:read --server=default
+```
 
 `--refused` compiles fresh and instead lists every candidate that was found and not exposed, as candidate id, code and reason. It answers most "why is my tool missing" questions, including a name collision (`MCP_BRIDGE_NAME_TAKEN`), whose message names the candidate holding the name and the fix.
 
@@ -84,7 +90,7 @@ Calls a tool the way an agent would and prints the actor it runs as beside the s
 | `tool` | The tool name, looked up in the manifest the server reads (the cached file when there is one, otherwise compiled on the spot). |
 | `--arg=name=value` | One argument. Repeat for several. A dotted name builds nesting (`filter.status=published`). Values `true`, `false`, `null` and numbers are cast; a value containing a comma becomes a list. |
 | `--json='{...}'` | All arguments as a JSON object. Takes precedence over `--arg`. |
-| `--as=` | The user to call as, by id or email. Defaults to the user with id `1`; name a user when there is none. |
+| `--as=` | The user to call as, by id or email. Required: there is no default user. The lookup and the call run with no tenant: see [the console knows no tenant](/guide/multi-tenancy#the-console-knows-no-tenant). |
 | `--scopes=` | Comma-separated scopes the call holds. Omitted, it is `*`, every scope. An empty value (`--scopes=`) holds no scope at all. |
 | `--confirm=` | A confirmation handle from a previous call. |
 
@@ -93,10 +99,10 @@ A user loaded from the database holds no token, and the scope check fails closed
 Exits 1 when the call is an error. A destructive tool answers the first call with a preview and a handle (not an error), and you call again with `--confirm`.
 
 ```bash
-php artisan mcp-bridge:call list_courses --arg=per_page=2 --arg=filter.status=published
+php artisan mcp-bridge:call list_courses --arg=per_page=2 --arg=filter.status=published --as=ops@example.com
 php artisan mcp-bridge:call publish_course --arg=course=12 --scopes=courses:write --as=ops@example.com
-php artisan mcp-bridge:call delete_course --arg=course=7
-php artisan mcp-bridge:call delete_course --arg=course=7 --confirm=<handle>
+php artisan mcp-bridge:call delete_course --arg=course=7 --as=ops@example.com
+php artisan mcp-bridge:call delete_course --arg=course=7 --as=ops@example.com --confirm=<handle>
 ```
 
 ## mcp-bridge:export
@@ -130,10 +136,13 @@ Runs these checks and prints `ok` or `look at this` for each:
 - each `auth:` guard named in a server's middleware is defined (and tells you to "define it in config/auth.php");
 - each `throttle:` limiter named is defined (and tells you to "define it in a service provider");
 - when `local` is on, who stdio calls run as: the service account, or a `security.local_actor` that resolves to a user;
+- when `sources.filament` is on, that `filament/filament` is installed and that the panel `sources.filament.panel` names is registered, because without either the source compiles to no tools rather than failing;
+- "OpenAPI schema fallback": when `schema.openapi` is set, that the document it names can be read, or that `dedoc/scramble` is installed and generates one, because otherwise a route without rules gets no fields from it;
 - the cache store: `cache.default` must not resolve to the `array` or `null` driver, because confirmation handles, idempotency keys and job statuses live in the cache and need a store every worker shares;
 - "Call middleware": each class in `execution.middleware` exists and has a `handle()` method, because a missing one stops every call;
 - the compiled manifest: fine when the file exists or `discovery.cache` is off. Outside production a missing file is fine too ("compiled on demand; run mcp-bridge:cache in your deploy"); in production it fails until the file is written;
 - the `tokens`, `audit` and `kills` tables exist ("run migrate");
+- when `ResolvesTenant` is bound, the tokens table has its `binding` column, without which every token is refused ("run migrate");
 - what the kill switch has turned off.
 
 Exits non-zero when anything needs attention.
@@ -170,10 +179,12 @@ A command-configured client is run through its binary on the PATH; when the bina
 ## mcp-bridge:token
 
 ```bash
-php artisan mcp-bridge:token <user> [--name=] [--scopes=] [--client=] [--expires=]
+php artisan mcp-bridge:token <user> [--name=] [--scopes=] [--client=] [--expires=] [--binding=]
 ```
 
 Issues a package token for a user by id or email. The user model needs `HasMcpTokens`. The plain token is printed once. `--scopes` omitted records `*`, every scope; an empty value (`--scopes=`) records an empty list, which holds no scope. See [connecting a client](/guide/connecting-clients#tokens) for the options.
+
+`--binding=<key>` binds the token to a tenant, for an application that binds `ResolvesTenant`. Omitted, the token is bound to the tenant current when the command runs, and the command fails when there is none, because a token bound to no tenant is refused everywhere. Given while nothing is bound to `ResolvesTenant`, it fails too. The user lookup knows nothing about tenants: pass the id, or run the command inside the tenant. See [binding tokens to a tenant](/guide/multi-tenancy#binding-tokens-to-a-tenant).
 
 ## mcp-bridge:tokens
 
@@ -181,7 +192,7 @@ Issues a package token for a user by id or email. The user model needs `HasMcpTo
 php artisan mcp-bridge:tokens [--revoke=] [--all]
 ```
 
-Lists active tokens with id, name, owner, scopes, client, last use and state. `--all` includes revoked and expired ones. `--revoke=<id>` revokes one, effective on the agent's next request; the id is the integer the list shows.
+Lists active tokens with id, name, owner, scopes, client, last use and state, and the tenant each is bound to while any token has a binding. `--all` includes revoked and expired ones. `--revoke=<id>` revokes one, effective on the agent's next request; the id is the integer the list shows.
 
 ## mcp-bridge:kill
 

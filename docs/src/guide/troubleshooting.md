@@ -20,6 +20,7 @@ Work through these in order.
 | `MCP_BRIDGE_NOT_EXPOSED` | Not opted in. "Add #[McpTool] to opt it in." | Add `#[McpTool]`, or change `mode` for routes. |
 | `MCP_BRIDGE_IGNORED` | It carries `#[McpIgnore]`, or your documentation excludes the route. | Remove it, or set `discovery.respect_docs_exclusions` to `false`. |
 | `MCP_BRIDGE_SOURCE_REFUSED` | The [source](/concepts/how-it-works#glossary) or the [authority](/concepts/how-it-works#glossary) rule said no. The message says why. | See below. |
+| `MCP_BRIDGE_INVALID_DEFAULT_SCOPES` | It declares no scope, and `security.default_scopes` is set without a readable `read` and `write`. | Set both to non-empty strings, or set the key to `null`. |
 | `MCP_BRIDGE_INVALID_RATE_LIMIT` | Its rate limit cannot be read, so it is not served rather than served with no limit. The message names the value and where it was set. | Write `N/second`, `N/minute`, `N/hour` or a window such as `N/5minutes`. |
 
 Typical `MCP_BRIDGE_SOURCE_REFUSED` messages:
@@ -35,7 +36,7 @@ Typical `MCP_BRIDGE_SOURCE_REFUSED` messages:
 
 **4. The tool is on another server.** With the shipped configuration only route tools are on `/mcp`; command, job, action, model, remote and OpenAPI tools are on `/mcp/ops`, behind `auth:mcp-bridge`. A group or a per-module server can move a tool too. The `Server` column of `mcp-bridge:tools` says where each one is, and [where a tool lands](/guide/servers-and-modules#where-a-tool-lands) says why.
 
-**5. It is hidden from this actor.** A tool is not listed to an actor who lacks a [scope](/concepts/how-it-works#glossary) or ability it declares. Try `mcp-bridge:tools` for what exists, then check the token's scopes with `mcp-bridge:tokens`, and call it with those scopes: `mcp-bridge:call <tool> --scopes=courses:read`.
+**5. It is hidden from this actor.** A tool is not listed to an actor who lacks a [scope](/concepts/how-it-works#glossary) or ability it declares, and a call to it is answered "No tool named [...] is available to you", exactly as for a name that does not exist. Try `mcp-bridge:tools` for what exists, then check the token's scopes with `mcp-bridge:tokens`, and call it with those scopes: `mcp-bridge:call <tool> --as=<user> --scopes=courses:read`.
 
 **6. It is switched off.** `mcp-bridge:kill --list`.
 
@@ -48,6 +49,7 @@ Typical `MCP_BRIDGE_SOURCE_REFUSED` messages:
 | Symptom | Likely cause |
 | --- | --- |
 | `401` on every request | The server's `middleware` guard does not recognise the token. Both shipped servers use `auth:mcp-bridge`, which reads package tokens from `mcp-bridge:token` (prefix `mcpb_`) and nothing else. A Sanctum token needs a server switched to `auth:sanctum`, and a package token sent to one is refused. See [issuing a token](/guide/getting-started#issue-a-token-and-connect). |
+| `401` for some tokens, with `ResolvesTenant` bound | Token binding refused them: the token was issued in another tenant, before binding was on, or is presented on a host that identifies no tenant, or the tenancy middleware runs after `auth:`. `mcp-bridge:tokens` shows each token's binding. See [binding tokens to a tenant](/guide/multi-tenancy#binding-tokens-to-a-tenant). |
 | `404` on the endpoint | `enabled` is `false`, the server has no `path`, or the path does not match. `doctor` reports a server with no registered route. |
 | The endpoint answers, but with another server's tools | Your own `laravel/mcp` server is registered at the same path and replaced the package's. `doctor` names the server holding the path. Give one of them another path. |
 | `500` on the first request | A guard or rate limiter named in the middleware is not defined. A server switched to `auth:sanctum` needs Sanctum installed (`php artisan install:api`). `doctor` names the missing one. |
@@ -70,7 +72,10 @@ The agent reads the message. The code is in `mcp-bridge:call`, the audit trail a
 | `MCP_BRIDGE_DISABLED` | "is switched off." | The kill switch. `mcp-bridge:kill --revive`. |
 | `MCP_BRIDGE_CONFIRMATION_REQUIRED` | The preview text. | Not a failure. Call again with the `confirm` handle. |
 | `MCP_BRIDGE_CONFIRMATION_EXPIRED` | "That confirmation is no longer valid ..." | Used, expired, forged or arguments changed. Call again without the handle for a fresh preview. |
+| `MCP_BRIDGE_FILAMENT_STOPPED` | "The action stopped before it finished." | A Filament action called `halt()` or `cancel()` before it finished. What it wrote earlier stays written unless it runs in a database transaction. See [Filament actions](/sources/filament#actions). |
+| `MCP_BRIDGE_FILAMENT_FAILED` | "The action reported that it failed." | A Filament action called `failure()`. The message carries its failure notification. |
 | `MCP_BRIDGE_VALIDATION` | Field-by-field messages. | The route's rules rejected the input. Check the schema with `mcp-bridge:export`. |
+| `MCP_BRIDGE_UNKNOWN_ARGUMENT` | "Unknown argument [x]." | A field the FormRequest validates is missing from the tool: its `rules()` threw when read, so the tool has none of its fields. `mcp-bridge:lint` reports it as `MCP_BRIDGE_LINT_RULES_UNREADABLE` with the exception. Rules are read with a blank route model and a blank user; start anything else they need, such as a tenant, in [`schema.context`](/concepts/schema#rules-that-need-request-state), then `mcp-bridge:cache`. |
 | `MCP_BRIDGE_SERVER_ERROR` | Names a class in `execution.middleware`. | The class does not exist, so every call stops. Fix the configuration; `mcp-bridge:doctor` reports it under "Call middleware". |
 | `MCP_BRIDGE_SERVER_ERROR` | "The application failed to handle the call." | An exception, from a route, a source, a call middleware or the shaping. It is in your exception handler's log. See [errors](/concepts/output-and-errors#errors). |
 
@@ -80,7 +85,7 @@ A confirmation that never succeeds on retry usually means the arguments differ b
 
 - **Truncated.** The text says "The list was trimmed". Lower the result with filters, or raise `output.max_items` or `output.token_budget`.
 - **Missing keys.** `security.redact` removes any key that *contains* a listed word, so `password_hint` goes with `password`. `#[McpOutput(fields: [...])]` keeps only the keys it names. `output.drop_nulls` removes nulls.
-- **"The route did not return JSON."** The route answered HTML. An `auth` middleware redirecting to a login page is the usual cause: make sure the actor is handed to the guard your route uses (`security.guards`).
+- **"The route did not return JSON."** The route answered HTML. An `auth` middleware redirecting to a login page is the usual cause: the guard your route uses is not in `security.guards`. List it, or turn on [`security.route_guards`](/guide/connecting-clients) when its provider's model is the caller's.
 - **A redirect.** Reported with where it went. Same cause.
 - **A job reports `queued` but nothing happens.** There is no worker for `sources.job.queue` (`mcp-bridge` by default).
 - **A job fails with "can no longer [ability]".** `JobNoLongerAuthorized`: the actor lost the ability or was deleted between dispatch and run. This is working as intended.

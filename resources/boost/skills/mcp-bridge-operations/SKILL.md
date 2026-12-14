@@ -55,8 +55,10 @@ php artisan mcp-bridge:tokens                    # who holds what, last used, st
 php artisan mcp-bridge:tokens --revoke=<id>
 ```
 
-A revoked token stops at the agent's next request, and jobs it already
-queued stop too, because a job asks the Gate again when it runs.
+A revoked token stops at the agent's next request. For a package or Sanctum
+token, jobs it already queued stop too, because a job asks again when it
+runs; a job queued with a Passport token is checked on the account and its
+abilities only.
 
 ## Deploy
 
@@ -102,10 +104,12 @@ Schedule::command('mcp-bridge:prune-uploads')->hourly();  // staged files past u
 | A client gets | Look at |
 | --- | --- |
 | `401` on everything | The server's guard does not read the token. Package tokens (`mcpb_`) need `auth:mcp-bridge`; a Sanctum token needs a server switched to `auth:sanctum`. `mcp-bridge:tokens` shows whether the token is revoked or expired. |
+| `401` for some tokens, with `ResolvesTenant` bound | Token binding: the token was issued in another tenant or before binding was on, the host names no tenant, or the tenancy middleware runs after `auth:`. `mcp-bridge:tokens` shows each binding; issue with `mcp-bridge:token --binding=<tenant>`. |
 | `404` on the endpoint | `enabled` is off, the server has no `path`, or the path differs. `doctor` reports a server with no route. |
 | `500` on the first request | A guard or rate limiter in the middleware is not defined. `doctor` names it. |
 | A tool is missing | `mcp-bridge:tools --refused` says why. Then: a stale manifest, a killed tool, or a token without the scope, in that order of likelihood. |
 | `MCP_BRIDGE_SCOPE` | The token lacks the scope the tool declares. Issue a new token; scopes are not edited in place. |
+| `MCP_BRIDGE_FILAMENT_STOPPED`, `MCP_BRIDGE_FILAMENT_FAILED` | A Filament action halted, cancelled or called `failure()`. The message carries the notifications it sent. |
 | `MCP_BRIDGE_DISABLED` | The kill switch. `mcp-bridge:kill --list`. |
 | `MCP_BRIDGE_RATE_LIMITED` | `throttle:mcp` is 60 a minute and `throttle:mcp-ops` 20, per user; `#[McpRateLimit]` and `sources.command.rate_limit` are per tool per actor. |
 | A removed route still answers | The cached manifest. Rebuild and reload workers. |
@@ -126,6 +130,7 @@ Log lines written during a call carry `mcp.tool`, `mcp.request_id` and
   settings an incident will ask about later.
 - **Issue tokens with the scopes the agent needs and an expiry.** The
   default is 90 days; a token for a one-off task gets a day.
+  `tokens.max_lifetime` makes every token expire, and no later than it.
 - **Keep `security.expose_error_details` off** in production. The audit
   trail has the detail; the agent does not need it.
 - **Do not edit the manifest file.** It is a build artefact; rebuild it.

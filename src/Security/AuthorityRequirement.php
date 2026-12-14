@@ -8,6 +8,7 @@ use Illuminate\Config\Repository;
 use KayedSpace\McpBridge\Data\Authority;
 use KayedSpace\McpBridge\Data\Declared;
 use KayedSpace\McpBridge\Data\Refusal;
+use KayedSpace\McpBridge\Data\Safety;
 use KayedSpace\McpBridge\Data\ToolCandidate;
 
 /**
@@ -40,9 +41,49 @@ class AuthorityRequirement
             return [];
         }
 
+        // Asked without the safety, so a default scope never counts: the
+        // rule is that the code declares its own authority, and a setting
+        // that hands every tool a scope is not the code saying so.
         return $this->authority($candidate)->isDeclared()
             ? []
             : [Refusal::missingAuthority($candidate->id)];
+    }
+
+    /**
+     * `security.default_scopes` set but unreadable refuses every tool it
+     * would have scoped. Served, those tools would ask for no scope at all,
+     * which is the opposite of what setting it meant.
+     *
+     * @return list<Refusal>
+     */
+    public function defaultScopeRefusals(ToolCandidate $candidate): array
+    {
+        if (($candidate->declared ?? new Declared)->scopes !== [] || $this->defaultScopes() !== false) {
+            return [];
+        }
+
+        return [Refusal::invalidDefaultScopes($candidate->id)];
+    }
+
+    /**
+     * `read` and `write`, null when unset, false when set and unreadable.
+     *
+     * @return array{read: string, write: string}|false|null
+     */
+    protected function defaultScopes(): array|false|null
+    {
+        $scopes = $this->config->get('mcp-bridge.security.default_scopes');
+
+        if ($scopes === null) {
+            return null;
+        }
+
+        $read = is_array($scopes) ? ($scopes['read'] ?? null) : null;
+        $write = is_array($scopes) ? ($scopes['write'] ?? null) : null;
+
+        return is_string($read) && $read !== '' && is_string($write) && $write !== ''
+            ? ['read' => $read, 'write' => $write]
+            : false;
     }
 
     /**
@@ -71,10 +112,20 @@ class AuthorityRequirement
      * asks for. A DELETE route is destructive by inference, and the global
      * setting decides whether that alone needs confirming; #[McpConfirm] asks
      * for it regardless.
+     *
+     * Given the compiled safety, a tool that declares no scope gets the read
+     * or write one from `security.default_scopes`. The compiled safety, not
+     * the candidate's: an override that turns a GET into a write must not
+     * leave the tool behind the read scope.
      */
-    public function authority(ToolCandidate $candidate): Authority
+    public function authority(ToolCandidate $candidate, ?Safety $safety = null): Authority
     {
         $declared = $candidate->declared ?? new Declared;
+        $scopes = $declared->scopes;
+
+        if ($scopes === [] && $safety !== null && is_array($defaults = $this->defaultScopes())) {
+            $scopes = [$safety->readOnly ? $defaults['read'] : $defaults['write']];
+        }
 
         $confirm = $declared->confirm || (
             $candidate->safety?->destructive === true
@@ -82,7 +133,7 @@ class AuthorityRequirement
         );
 
         return new Authority(
-            scopes: $declared->scopes,
+            scopes: $scopes,
             abilities: $declared->abilities,
             confirm: $confirm,
             confirmMessage: $declared->confirmMessage,

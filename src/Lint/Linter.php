@@ -25,6 +25,7 @@ use KayedSpace\McpBridge\Data\Refusal;
 use KayedSpace\McpBridge\Data\ToolCandidate;
 use KayedSpace\McpBridge\Discovery\AttributeReader;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
+use KayedSpace\McpBridge\Schema\FormRequestReader;
 use KayedSpace\McpBridge\Security\AuthorityRequirement;
 use KayedSpace\McpBridge\Sources\SourceRegistry;
 
@@ -46,6 +47,7 @@ class Linter
         protected PromptScanner $prompts,
         protected AuthorityRequirement $authority,
         protected ManifestCompiler $compiler,
+        protected FormRequestReader $requests,
     ) {}
 
     /**
@@ -73,7 +75,10 @@ class Linter
                 ];
 
                 if ($refusals === []) {
-                    $refusals = $this->compiler->limitRefusals($source, $candidate);
+                    $refusals = [
+                        ...$this->compiler->limitRefusals($source, $candidate),
+                        ...$this->authority->defaultScopeRefusals($candidate),
+                    ];
                 }
 
                 if ($refusals !== []) {
@@ -127,12 +132,37 @@ class Linter
                 continue;
             }
 
+            if ($refusal->code === 'MCP_BRIDGE_INVALID_DEFAULT_SCOPES') {
+                $findings[] = Finding::error(
+                    $refusal->code,
+                    $candidate->id,
+                    $refusal->message,
+                    'Until it reads, the tool is not served, because served it would ask for no scope at all.',
+                );
+
+                continue;
+            }
+
             // The hint asserts the developer meant to expose this, so ask
             // whether they did rather than taking the refusal's word for it.
             // A command is refused for missing authority whether or not
             // anyone opted it in, so without this check an application with
             // the command source on failed its own lint over every Artisan
             // command the framework ships.
+            // A Filament resource or action is a candidate only because the
+            // configuration lists it, one at a time, so its refusal is
+            // always one somebody did not mean.
+            if ($refusal->code === 'MCP_BRIDGE_SOURCE_REFUSED' && $candidate->source === 'filament') {
+                $findings[] = Finding::error(
+                    $refusal->code,
+                    $candidate->id,
+                    $refusal->message,
+                    'It is listed under sources.filament, so something has to change: the configuration or the resource.',
+                );
+
+                continue;
+            }
+
             if ($refusal->code === 'MCP_BRIDGE_SOURCE_REFUSED' && $this->optedIn($candidate)) {
                 $findings[] = Finding::error(
                     $refusal->code,
@@ -204,12 +234,43 @@ class Linter
 
         return [
             ...$findings,
+            ...$this->unreadableRules($source, $candidate),
             ...$this->divergence($source, $candidate),
             ...$this->interactive($candidate),
             ...$this->advisoryTimeout($source, $candidate),
             ...$this->unvalidatedWrite($source, $candidate),
             ...$this->unreadAttributes($source, $candidate),
+            ...$this->omittedFields($candidate),
         ];
+    }
+
+    /**
+     * Fields a Filament tool leaves out because only a request could decide
+     * them. The tool works and the agent never sees the field, so nothing
+     * else would say so.
+     *
+     * @return list<Finding>
+     */
+    protected function omittedFields(ToolCandidate $candidate): array
+    {
+        $omitted = $candidate->meta['omitted'] ?? [];
+
+        if (! is_array($omitted) || $omitted === []) {
+            return [];
+        }
+
+        $listed = [];
+
+        foreach ($omitted as $name => $reason) {
+            $listed[] = $name.': '.(is_string($reason) ? $reason : 'unreadable');
+        }
+
+        return [Finding::note(
+            'MCP_BRIDGE_LINT_FIELDS_OMITTED',
+            $candidate->id,
+            'Left out of what the agent is given: '.implode('; ', $listed).'.',
+            'A field shown or hidden per person, or computed by a closure, is not decided once for everyone. Give it a fixed visibility and a plain attribute to expose it.',
+        )];
     }
 
     /**
@@ -217,7 +278,7 @@ class Linter
      * worse than none, because the developer believes it took effect.
      */
     protected const READ_BY = [
-        McpInput::class => ['route', 'model'],
+        McpInput::class => ['route', 'model', 'action'],
         McpQueue::class => ['job'],
         QueryModel::class => ['route', 'model'],
         AllowFilter::class => ['route', 'model'],
@@ -290,6 +351,69 @@ class Linter
         }
 
         return $findings;
+    }
+
+    /**
+     * Rules that throw when read leave the tool with none of the fields they
+     * describe, so an agent sending them is refused as sending unknown
+     * arguments. The reader degrades rather than failing the build; this is
+     * where the developer learns why, with what was thrown.
+     *
+     * @return list<Finding>
+     */
+    protected function unreadableRules(Source $source, ToolCandidate $candidate): array
+    {
+        $findings = [];
+        $schema = InputSchema::empty();
+
+        foreach ($this->requests->failuresDuring(function () use ($source, $candidate, &$schema): void {
+            $schema = $source->schema($candidate);
+        }) as $class => $exception) {
+            // schema.openapi described the inputs instead, so the tool takes
+            // them: worth knowing, not worth failing a build over.
+            if ($this->describedByOpenApi($schema)) {
+                $findings[] = Finding::warning(
+                    'MCP_BRIDGE_LINT_RULES_UNREADABLE',
+                    $candidate->id,
+                    sprintf(
+                        'The rules of [%s] could not be read: %s: %s. Its inputs come from schema.openapi instead, and the application still validates them when called.',
+                        $class,
+                        $exception::class,
+                        $exception->getMessage(),
+                    ),
+                    'Set schema.context to start what the rules need, such as a stand-in tenant, so the rules describe the tool again.',
+                );
+
+                continue;
+            }
+
+            $findings[] = Finding::error(
+                'MCP_BRIDGE_LINT_RULES_UNREADABLE',
+                $candidate->id,
+                sprintf(
+                    'The rules of [%s] could not be read: %s: %s. The tool has none of the fields they describe.',
+                    $class,
+                    $exception::class,
+                    $exception->getMessage(),
+                ),
+                'Rules are read with a blank route model and a blank user. Set schema.context to start what else they need, such as a stand-in tenant.',
+            );
+        }
+
+        return $findings;
+    }
+
+    protected function describedByOpenApi(InputSchema $schema): bool
+    {
+        foreach ($schema->fields as $field) {
+            foreach ($field->origin as $origin) {
+                if (str_starts_with($origin, 'openapi:')) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**

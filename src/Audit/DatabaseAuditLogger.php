@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace KayedSpace\McpBridge\Audit;
 
+use Illuminate\Contracts\Container\Container;
 use Illuminate\Support\Facades\Date;
+use KayedSpace\McpBridge\Audit\Concerns\AddsContext;
 use KayedSpace\McpBridge\Contracts\StoresAudit;
 use KayedSpace\McpBridge\Data\AuditEntry;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
@@ -28,13 +30,23 @@ use Throwable;
  */
 class DatabaseAuditLogger implements StoresAudit
 {
-    public function __construct(protected LoggerInterface $logger) {}
+    use AddsContext;
+
+    public function __construct(protected LoggerInterface $logger, protected Container $container) {}
 
     public function record(AuditEntry $entry): void
     {
+        $entry = $this->withContext($entry);
+
         // Captured now, written later: `created_at` is when the call
         // happened, not when the row was flushed.
         $row = [...$entry->toArray(), 'created_at' => Date::now()];
+
+        // Written only when there is some, so a table that predates the
+        // column, published and not yet republished, still gets every row.
+        if ($row['context'] === null) {
+            unset($row['context']);
+        }
 
         // A stdio server is one long-lived process for the whole session, so
         // there is no response to defer past: deferred rows would queue until
@@ -57,8 +69,21 @@ class DatabaseAuditLogger implements StoresAudit
     protected function write(AuditEntry $entry, array $row): void
     {
         try {
-            McpAuditEntry::query()->create($row);
+            // Its own transaction, a savepoint inside the caller's: on
+            // PostgreSQL a failed insert otherwise aborts the transaction it
+            // ran in, and the retry below, and whatever follows, fail with it.
+            $query = McpAuditEntry::query();
+            $query->getConnection()->transaction(fn () => $query->create($row));
         } catch (Throwable $exception) {
+            // Most likely a table with no context column yet: the row
+            // matters more than the application's additions to it.
+            if (array_key_exists('context', $row)) {
+                unset($row['context']);
+                $this->write($entry, $row);
+
+                return;
+            }
+
             $this->logger->warning('mcp-bridge could not write an audit entry.', [
                 'tool' => $entry->tool,
                 'outcome' => $entry->outcome->value,

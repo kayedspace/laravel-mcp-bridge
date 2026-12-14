@@ -38,13 +38,13 @@ describe('mcp-bridge:call', function (): void {
     });
 
     it('calls a tool and prints what the agent would get', function (): void {
-        $this->artisan('mcp-bridge:call list_courses --arg=per_page=2')
+        $this->artisan('mcp-bridge:call list_courses --arg=per_page=2 --as=1')
             ->expectsOutputToContain('Cardiology Basics')
             ->assertSuccessful();
     });
 
     it('builds nested arguments from a dotted name', function (): void {
-        $this->artisan('mcp-bridge:call get_course --arg=course=12')
+        $this->artisan('mcp-bridge:call get_course --arg=course=12 --as=1')
             ->expectsOutputToContain('"id": 12')
             ->assertSuccessful();
     });
@@ -53,6 +53,7 @@ describe('mcp-bridge:call', function (): void {
         $this->artisan('mcp-bridge:call', [
             'tool' => 'create_course',
             '--json' => '{"title":"Neurology","status":"draft"}',
+            '--as' => 'ops@example.com',
         ])
             ->expectsOutputToContain('Neurology')
             ->assertSuccessful();
@@ -61,7 +62,7 @@ describe('mcp-bridge:call', function (): void {
     it('goes through the gate, so a destructive tool asks first', function (): void {
         // A confirmation is a handshake rather than an error, so the command
         // succeeds and prints the handle to pass back.
-        $this->artisan('mcp-bridge:call purge_course')
+        $this->artisan('mcp-bridge:call purge_course --as=1')
             ->expectsOutputToContain('Ask the user to confirm')
             ->expectsOutputToContain('"handle"')
             ->assertSuccessful();
@@ -70,12 +71,12 @@ describe('mcp-bridge:call', function (): void {
     it('holds every scope unless told which, so a scoped tool can be tried', function (): void {
         Gate::define('run-reports', fn ($user): bool => true);
 
-        $this->artisan('mcp-bridge:call list_reports')
+        $this->artisan('mcp-bridge:call list_reports --as=1')
             ->expectsOutputToContain('Scopes held')
             ->expectsOutputToContain('"total"')
             ->assertSuccessful();
 
-        $this->artisan('mcp-bridge:call list_reports --scopes=courses:read')
+        $this->artisan('mcp-bridge:call list_reports --scopes=courses:read --as=1')
             ->expectsOutputToContain('MCP_BRIDGE_SCOPE')
             ->assertFailed();
     });
@@ -83,9 +84,37 @@ describe('mcp-bridge:call', function (): void {
     it('reads an empty scope list as none, and says who it runs as', function (): void {
         Gate::define('run-reports', fn ($user): bool => true);
 
-        $this->artisan('mcp-bridge:call list_reports --scopes=')
+        $this->artisan('mcp-bridge:call list_reports --scopes= --as=1')
             ->expectsOutputToContain('AgentUser#1 (ops@example.com)')
             ->expectsOutputToContain('MCP_BRIDGE_SCOPE')
+            ->assertFailed();
+    });
+
+    it('calls as nobody by default, and asks who to call as', function (): void {
+        $this->artisan('mcp-bridge:call list_courses')
+            ->expectsOutputToContain('Name the user to call as with --as')
+            ->assertFailed();
+
+        $this->artisan('mcp-bridge:call list_courses --as=nobody@example.com')
+            ->expectsOutputToContain('No user matched [nobody@example.com]')
+            ->assertFailed();
+    });
+
+    it('lists only what a user would see with the scopes their token holds', function (): void {
+        Gate::define('run-reports', fn ($user): bool => true);
+
+        $this->artisan('mcp-bridge:tools --as=ops@example.com --scopes=courses:read')
+            ->expectsOutputToContain('Running as')
+            ->expectsOutputToContain('list_courses')
+            ->doesntExpectOutputToContain('list_reports')
+            ->assertSuccessful();
+
+        $this->artisan('mcp-bridge:tools --as=1')
+            ->expectsOutputToContain('list_reports')
+            ->assertSuccessful();
+
+        $this->artisan('mcp-bridge:tools --as=nobody@example.com')
+            ->expectsOutputToContain('No user matched [nobody@example.com]')
             ->assertFailed();
     });
 

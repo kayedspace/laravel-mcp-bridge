@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace KayedSpace\McpBridge\Sources\Concerns;
 
 use Illuminate\Config\Repository;
+use Illuminate\Contracts\Auth\Authenticatable;
+use KayedSpace\McpBridge\Attributes\McpParam;
 use KayedSpace\McpBridge\Contracts\Source;
 use KayedSpace\McpBridge\Data\Refusal;
 use KayedSpace\McpBridge\Data\ToolCandidate;
@@ -49,6 +51,45 @@ trait RefusesCandidates
         // Something an agent cannot fill is refused here rather than failing
         // at the first call, with the parameter and the reason named.
         return [Refusal::unbuildable($candidate->id, array_values(array_filter($unsupported, 'is_string')))];
+    }
+
+    /**
+     * A parameter typed as a user model is refused until the code says whose
+     * user it is. Read as an id the agent chooses, it would let an agent act
+     * as, or on behalf of, anyone; filled from the caller, it could not name
+     * the person an admin tool acts on. Guessing either is wrong for half the
+     * tools, so neither is guessed. A name in `security.fill_from_auth`
+     * counts as `fromAuth: true`, as it does for every other field.
+     *
+     * @param  array<string, class-string>  $users
+     * @param  list<McpParam>  $params
+     * @return list<string>
+     */
+    protected function undeclaredUsers(array $users, array $params): array
+    {
+        $declared = array_values(array_filter(
+            $this->settings()->array('mcp-bridge.security.fill_from_auth', []),
+            'is_string',
+        ));
+
+        foreach ($params as $param) {
+            if ($param->fromAuth !== null) {
+                $declared[] = $param->name;
+            }
+        }
+
+        $reasons = [];
+
+        foreach ($users as $name => $class) {
+            if ($class === Authenticatable::class || in_array($name, $declared, true)) {
+                continue;
+            }
+
+            $reasons[] = "{$name}: [{$class}] is a user, so say whose: #[McpParam('{$name}', fromAuth: true)] passes the caller, "
+                .'and fromAuth: false lets the agent choose one by id';
+        }
+
+        return $reasons;
     }
 
     /**

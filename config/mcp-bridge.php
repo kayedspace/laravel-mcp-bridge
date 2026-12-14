@@ -36,7 +36,7 @@ return [
             'instructions' => null, // null generates them from what the server serves; false sends none
             'middleware' => ['auth:mcp-bridge', 'throttle:mcp-ops'],
             'groups' => ['ops'],
-            'sources' => ['command', 'job', 'action', 'model', 'remote', 'openapi'], // a source on no server lands on default
+            'sources' => ['command', 'job', 'action', 'model', 'filament', 'remote', 'openapi'], // a source on no server lands on default
         ],
     ],
 
@@ -92,6 +92,29 @@ return [
             'operations' => ['list', 'get'],  // create, update and delete are opt-in on top of a policy
             'require_policy' => true,         // no policy, no tools; `security.require_policy` is about route writes
             'paths' => ['app/Models'],
+        ],
+        // Filament resources as list and get tools, read through a panel's
+        // own query, policies and guard. Each resource is opted in here, with
+        // the authority a caller needs, as for an OpenAPI document.
+        'filament' => [
+            'enabled' => false,
+            'panel' => null, // the panel resources are read through; null is Filament's default panel
+            'resources' => [
+                // App\Filament\Resources\OrderResource::class => [
+                //     'scopes' => ['orders:read'],
+                //     'abilities' => ['view-orders'],
+                //     'panel' => 'admin', // overrides sources.filament.panel for this resource
+                // ],
+            ],
+            // Actions as change tools, each `<page>:<action>`: the header action of an
+            // edit or view page, or `table:<action>` for a record action of the index table.
+            // Each needs its own scopes and abilities; a resource's read authority is not theirs.
+            'actions' => [
+                // App\Filament\Resources\OrderResource::class => [
+                //     'edit:refund' => ['scopes' => ['orders:write'], 'abilities' => ['refund-orders']],
+                //     'table:archive' => ['scopes' => ['orders:write'], 'abilities' => ['archive-orders']],
+                // ],
+            ],
         ],
         'resource' => [
             'enabled' => true,
@@ -162,6 +185,8 @@ return [
 
     'schema' => [
         'rule_mappers' => [],  // KayedSpace\McpBridge\Contracts\MapsRules classes, asked before the built-in mapping
+        'context' => null,     // a KayedSpace\McpBridge\Contracts\ProvidesSchemaContext class run around reading rules, e.g. to start a stand-in tenant
+        'openapi' => null,     // 'scramble', or an OpenAPI file path: a route with no readable rules takes its inputs from its operation there
     ],
 
     'naming' => [
@@ -177,7 +202,7 @@ return [
 
         // Prefix per source. Model tools mirror resource routes, so
         // `get_course` from both would collide. #[McpTool(name:)] is never prefixed.
-        'source_prefixes' => ['model' => 'model'],
+        'source_prefixes' => ['model' => 'model', 'filament' => 'filament'],
     ],
 
     'query' => [
@@ -201,12 +226,15 @@ return [
         'token_budget' => 8000,  // rows are dropped until the list fits; one row always survives; 0 turns it off
         'drop_nulls' => true,
         'structured' => true,    // send structuredContent as well as the text, which carries the same data
+        // A JSON:API document's resources as {id, ...attributes}, each related
+        // record inlined where the document included it and its id otherwise.
+        'jsonapi' => false,
     ],
 
     'security' => [
         // passthrough: the call is the token holder's own. service-account:
         // every call runs as one configured user. For OAuth, point a server's
-        // middleware at laravel/mcp's OAuth guard.
+        // middleware at Passport's guard and bind GrantsMcpScopes.
         'auth' => 'passthrough', // passthrough | service-account
         'service_account' => null, // an id or email of a real user, with real policies
         'local_actor' => env('MCP_BRIDGE_LOCAL_ACTOR'), // who a stdio call runs as under passthrough; read only when nothing authenticated the caller
@@ -216,7 +244,15 @@ return [
         'fill_from_auth' => ['user_id', 'created_by'],
         'require_policy' => false,  // refuse a route write whose bound model has no policy
         'guards' => ['mcp-bridge', 'sanctum'],
+        // Also hand the user to the guards a route's own auth: middleware
+        // names, when that guard's users are the caller's model. Off, because
+        // for a guard such as auth:admin being signed in is the privilege.
+        'route_guards' => false,
         'require_scope_for_non_http' => true,
+        // ['read' => 'mcp:read', 'write' => 'mcp:write']: a tool declaring no
+        // #[McpScope] asks for one by its read-only hint. Never stands in for
+        // the scope a non-route tool must declare itself.
+        'default_scopes' => null,
         'confirm_handle_ttl' => '5m',
         'redact' => ['password', 'token', 'secret', 'national_id'],
     ],
@@ -230,7 +266,11 @@ return [
         'scribe' => ['enabled' => true],
     ],
 
-    'tokens' => ['prefix' => 'mcpb_', 'default_expiry' => '90d'],
+    'tokens' => [
+        'prefix' => 'mcpb_',
+        'default_expiry' => '90d',
+        'max_lifetime' => null,  // e.g. '90d': every token expires, and no later than this
+    ],
 
     // Open in the local environment, elsewhere to users the `viewMcpBridge`
     // gate allows. Off answers 404.
@@ -238,6 +278,17 @@ return [
         'enabled' => env('MCP_BRIDGE_PANEL', true),
         'path' => env('MCP_BRIDGE_PANEL_PATH', 'mcp-bridge'),
         'middleware' => ['web', Authorize::class],
+    ],
+
+    // JSON endpoints for a front end that builds its own token screen: the
+    // signed-in user's tokens and the calls made as them, under the panel's
+    // `viewMcpBridge` rule. Off unless asked for. Read at boot, so a cached
+    // route table is rebuilt after changing it. The middleware is the
+    // application's own stack, and names the guard its front end signs in on.
+    'api' => [
+        'enabled' => env('MCP_BRIDGE_API', false),
+        'prefix' => env('MCP_BRIDGE_API_PREFIX', 'mcp-bridge/api'),
+        'middleware' => ['api', 'auth:sanctum'],
     ],
 
     'uploads' => [
@@ -252,7 +303,14 @@ return [
         'retention_days' => 90,
     ],
 
-    'database' => ['connection' => null, 'table_prefix' => 'mcp_bridge_'],
+    'database' => [
+        'connection' => null,
+        'table_prefix' => 'mcp_bridge_',
+        // int | uuid | ulid: the key type of the models that own tokens and
+        // uploads. Null follows Laravel's default, which Schema::morphUsingUuids()
+        // changes. Read once by a migration: set it before the first migrate.
+        'morph_key_type' => env('MCP_BRIDGE_MORPH_KEY_TYPE'),
+    ],
 
     // Per-route overrides, keyed by route name.
     'routes' => [

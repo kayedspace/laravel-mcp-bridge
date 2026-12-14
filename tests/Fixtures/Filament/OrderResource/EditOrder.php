@@ -1,0 +1,144 @@
+<?php
+
+declare(strict_types=1);
+
+namespace KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource;
+
+use Filament\Actions\Action;
+use Filament\Actions\DeleteAction;
+use Filament\Facades\Filament;
+use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\FileUpload;
+use Filament\Forms\Components\Hidden;
+use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
+use Filament\Resources\Pages\EditRecord;
+use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\Utilities\Set;
+use Filament\Schemas\Components\Wizard\Step;
+use Illuminate\Support\Str;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\Order;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource;
+use RuntimeException;
+
+/** Every header action shape the source has to tell apart: served, refused and each outcome. */
+class EditOrder extends EditRecord
+{
+    protected static string $resource = OrderResource::class;
+
+    /** @var list<mixed> What ran, in order, so a test can see the lifecycle. */
+    public static array $log = [];
+
+    protected function getHeaderActions(): array
+    {
+        return [
+            Action::make('publish')
+                ->schema([
+                    Section::make('Details')->schema([
+                        TextInput::make('headline')->required()->maxLength(20),
+                        TextInput::make('contact')->email(),
+                    ]),
+                    Select::make('status')->options(['draft' => 'Draft', 'live' => 'Live'])->required(),
+                    DatePicker::make('publish_on'),
+                    Toggle::make('notify'),
+                    TextInput::make('reason')
+                        ->visible(fn (Get $get): bool => $get('status') === 'draft')
+                        ->required(),
+                    Repeater::make('tags')->schema([TextInput::make('name')->required()])->defaultItems(0),
+                    Hidden::make('source')->default('panel'),
+                ])
+                ->authorize('publish')
+                ->before(function (): void {
+                    static::$log[] = 'before';
+                })
+                ->after(function (): void {
+                    static::$log[] = 'after';
+                })
+                ->action(function (array $data, Order $record): void {
+                    static::$log[] = ['action', $data];
+                    $record->update(['headline' => $data['headline'], 'status' => $data['status']]);
+                })
+                ->successNotificationTitle('Published')
+                ->successRedirectUrl(fn (Order $record): string => OrderResource::getUrl('edit', ['record' => $record])),
+
+            Action::make('archive')
+                ->requiresConfirmation()
+                ->color('danger')
+                ->authorize('delete')
+                ->action(fn (Order $record) => $record->update(['status' => 'archived'])),
+
+            // Shown to an admin, and only while the panel's guard is the
+            // default one, as it is in a browser on the panel.
+            // Asks, or turns danger, only for some records: what a blank
+            // record says at compile time is no answer.
+            Action::make('reopen')
+                ->requiresConfirmation(fn (Order $record): bool => $record->status === 'live')
+                ->action(fn (Order $record) => $record->update(['status' => 'draft'])),
+
+            Action::make('void')
+                ->color(fn (Order $record): string => $record->status === 'live' ? 'danger' : 'gray')
+                ->action(fn (Order $record) => $record->update(['status' => 'void'])),
+
+            Action::make('secret')
+                ->visible(fn (): bool => auth()->guard() === Filament::auth() && (bool) auth()->user()?->getAttribute('is_admin'))
+                ->action(fn (Order $record) => $record->update(['status' => 'secret'])),
+
+            Action::make('halts')
+                ->action(function (Action $action, Order $record): void {
+                    $record->update(['status' => 'halted']);
+                    $action->failureNotificationTitle('Held for review');
+                    $action->sendFailureNotification();
+                    $action->halt();
+                }),
+
+            Action::make('cancels')
+                ->before(fn (Action $action) => $action->cancel())
+                ->action(fn (Order $record) => $record->update(['status' => 'cancelled'])),
+
+            Action::make('fails')
+                ->failureNotificationTitle('The courier refused it')
+                ->action(fn (Action $action) => $action->failure()),
+
+            Action::make('throws')
+                ->action(fn () => throw new RuntimeException('boom')),
+
+            Action::make('slugify')
+                ->schema([
+                    TextInput::make('name')->live()->afterStateUpdated(fn (?string $state, Set $set) => $set('slug', Str::slug((string) $state))),
+                    TextInput::make('slug'),
+                ])
+                ->action(fn (array $data, Order $record) => $record->update(['title' => (string) $data['slug']])),
+
+            Action::make('visit')->url('https://example.com'),
+
+            Action::make('onboard')->steps([
+                Step::make('One')->schema([TextInput::make('first')]),
+            ])->action(fn () => null),
+
+            Action::make('attach')
+                ->schema([FileUpload::make('receipt')])
+                ->action(fn () => null),
+
+            Action::make('receipts')
+                ->schema([Repeater::make('lines')->schema([TextInput::make('label'), FileUpload::make('scan')])])
+                ->action(fn () => null),
+
+            Action::make('perRecord')
+                ->schema(fn (Order $record): array => [TextInput::make($record->status === 'live' ? 'live_only' : 'draft_only')])
+                ->action(fn () => null),
+
+            Action::make('chain')
+                ->extraModalFooterActions([Action::make('next')])
+                ->action(fn () => null),
+
+            Action::make('clash')
+                ->schema([TextInput::make('id')])
+                ->action(fn () => null),
+
+            DeleteAction::make(),
+        ];
+    }
+}

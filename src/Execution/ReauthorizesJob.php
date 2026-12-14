@@ -5,10 +5,14 @@ declare(strict_types=1);
 namespace KayedSpace\McpBridge\Execution;
 
 use Closure;
+use DateTimeInterface;
 use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Support\Facades\Date;
 use KayedSpace\McpBridge\Exceptions\JobNoLongerAuthorized;
+use KayedSpace\McpBridge\Models\McpToken;
 
 /**
  * Job middleware that asks again, when the job runs, whether the agent that
@@ -31,12 +35,15 @@ final readonly class ReauthorizesJob
     /**
      * @param  class-string<Authenticatable>  $actorType
      * @param  list<string>  $abilities
+     * @param  string|null  $tokenType  the morph class of the token that queued it; null for a session user
      */
     public function __construct(
         public string $tool,
         public string $actorType,
         public int|string $actorId,
         public array $abilities,
+        public ?string $tokenType = null,
+        public int|string|null $tokenId = null,
     ) {}
 
     public function handle(object $job, Closure $next): void
@@ -48,6 +55,12 @@ final readonly class ReauthorizesJob
             // this. Failing loudly rather than deleting it quietly, because a
             // job that vanishes is a job nobody investigates.
             throw JobNoLongerAuthorized::actorGone($this->tool, $this->actorId);
+        }
+
+        // Read with isset: a job queued before the token was carried
+        // unserialises with these never set, and is judged as it always was.
+        if (isset($this->tokenType, $this->tokenId) && ! $this->tokenLive($this->tokenType, $this->tokenId)) {
+            throw JobNoLongerAuthorized::tokenRevoked($this->tool);
         }
 
         foreach ($this->abilities as $ability) {
@@ -68,6 +81,49 @@ final readonly class ReauthorizesJob
         $actor = $this->actorType::query()->find($this->actorId);
 
         return $actor instanceof Authenticatable ? $actor : null;
+    }
+
+    /**
+     * Revoked, expired or deleted, which is how Sanctum revokes. The
+     * package's own token says itself whether it can still be used.
+     */
+    protected function tokenLive(string $type, int|string $id): bool
+    {
+        $class = Relation::getMorphedModel($type) ?? $type;
+
+        if (! is_subclass_of($class, Model::class)) {
+            return false;
+        }
+
+        $token = $class::query()->find($id);
+
+        return match (true) {
+            $token === null => false,
+            $token instanceof McpToken => $token->isUsable(),
+            default => ! $this->expired($token->getAttribute('expires_at'))
+                && ! $this->expired($this->sanctumExpiry($token)),
+        };
+    }
+
+    protected function expired(mixed $at): bool
+    {
+        return $at instanceof DateTimeInterface && $at <= Date::now();
+    }
+
+    /**
+     * Sanctum's guard also refuses a token older than `sanctum.expiration`
+     * minutes, whatever its own `expires_at` says, so the job does too.
+     */
+    protected function sanctumExpiry(Model $token): ?DateTimeInterface
+    {
+        $minutes = config('sanctum.expiration');
+        $created = $token->getAttribute('created_at');
+
+        if (! is_a($token, 'Laravel\Sanctum\PersonalAccessToken') || ! is_numeric($minutes) || ! $created instanceof DateTimeInterface) {
+            return null;
+        }
+
+        return Date::instance($created)->addMinutes((int) $minutes);
     }
 
     protected function gate(): Gate

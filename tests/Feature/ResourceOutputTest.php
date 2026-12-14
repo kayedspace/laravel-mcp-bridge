@@ -2,11 +2,24 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Http\Request;
+use Illuminate\JsonSchema\JsonSchemaTypeFactory;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Schema;
 use KayedSpace\McpBridge\Contracts\ExecutesTools;
+use KayedSpace\McpBridge\Data\Field;
+use KayedSpace\McpBridge\Data\InputSchema;
+use KayedSpace\McpBridge\Data\Output;
+use KayedSpace\McpBridge\Data\SourceResult;
+use KayedSpace\McpBridge\Data\ToolDefinition;
+use KayedSpace\McpBridge\Enums\FieldType;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Output\OutputShaper;
+use KayedSpace\McpBridge\Server\GeneratedTool;
 use KayedSpace\McpBridge\Tests\Fixtures\Course;
+use KayedSpace\McpBridge\Tests\Fixtures\CourseJsonApiResource;
+use KayedSpace\McpBridge\Tests\Fixtures\Lesson;
 
 /**
  * What a controller returns is the framework's business, not this package's:
@@ -119,4 +132,160 @@ it('keeps metadata a resource attached on purpose', function (): void {
 
     expect($shaped->structured['data']['title'])->toBe('Cardiology')
         ->and($shaped->structured['meta'])->toBe(['generated_by' => 'the catalogue team']);
+});
+
+describe('a JSON:API document', function (): void {
+    /** Laravel's own JsonApiResource output, since an imitation proves the imitation. */
+    function jsonApiDocument(mixed $resource): array
+    {
+        $request = Request::create('/api/courses');
+        app()->instance('request', $request);
+
+        return $resource->response($request)->getData(true);
+    }
+
+    function jsonApiCourse(int $id): Course
+    {
+        return (new Course)->forceFill(['id' => $id, 'title' => "Course {$id}", 'status' => 'published'])
+            ->setRelation('lessons', new Collection([
+                (new Lesson)->forceFill(['id' => $id * 10, 'title' => "Lesson {$id}", 'password' => 'secret']),
+            ]));
+    }
+
+    it('is shaped as rows, with the related records those rows point at', function (): void {
+        config(['mcp-bridge.output.max_items' => 2]);
+
+        $document = jsonApiDocument(CourseJsonApiResource::collection(
+            new Collection(array_map(jsonApiCourse(...), [1, 2, 3])),
+        ));
+
+        // No meta: this used to stay wrapped and come back as one record.
+        expect(array_keys($document))->toBe(['data', 'included']);
+
+        $shaped = app(OutputShaper::class)->shape(new SourceResult(200, $document), definition(name: 'list_courses'));
+
+        expect($shaped->text)->toStartWith('Returned 2 of 3 items.')
+            ->and($shaped->structured['data'])->toHaveCount(2)
+            // Only the lessons of the two rows shown, redacted like the rows.
+            ->and(array_column($shaped->structured['included'], 'id'))->toBe(['10', '20'])
+            ->and(json_encode($shaped->structured))->not->toContain('secret');
+    });
+
+    it('counts the related records against the token budget with their rows', function (): void {
+        // The rows alone fit easily; their lessons do not.
+        config(['mcp-bridge.output.token_budget' => 200]);
+
+        $courses = array_map(function (int $id): Course {
+            $course = jsonApiCourse($id);
+            $course->lessons->first()?->forceFill(['title' => str_repeat('x', 400)]);
+
+            return $course;
+        }, [1, 2, 3]);
+
+        $document = jsonApiDocument(CourseJsonApiResource::collection(new Collection($courses)));
+        $shaped = app(OutputShaper::class)->shape(new SourceResult(200, $document), definition(name: 'list_courses'));
+
+        expect($shaped->structured['data'])->toHaveCount(1)
+            ->and($shaped->structured['included'])->toHaveCount(1)
+            ->and($shaped->meta)->toBe(['truncated' => true]);
+    });
+
+    it('leaves a single resource with nothing related in its JSON:API shape while output.jsonapi is off', function (): void {
+        $course = (new Course)->forceFill(['id' => 1, 'title' => 'Course 1', 'status' => 'published']);
+
+        $resource = new class($course) extends CourseJsonApiResource
+        {
+            /** @return array<string, string> */
+            public function toLinks(Request $request): array
+            {
+                return ['self' => '/api/courses/1'];
+            }
+        };
+
+        $shaped = app(OutputShaper::class)->shape(
+            new SourceResult(200, jsonApiDocument($resource)),
+            definition(name: 'get_course'),
+        );
+
+        expect(array_keys($shaped->structured['data']))->toBe(['id', 'type', 'attributes', 'links'])
+            ->and($shaped->structured['data']['links'])->toBe(['self' => '/api/courses/1']);
+    });
+
+    it('keeps the related records of a single resource', function (): void {
+        $document = jsonApiDocument(new CourseJsonApiResource(jsonApiCourse(1)));
+
+        $shaped = app(OutputShaper::class)->shape(new SourceResult(200, $document), definition(name: 'get_course'));
+
+        expect($shaped->structured['data']['attributes']['title'])->toBe('Course 1')
+            ->and($shaped->structured['included'][0]['attributes']['title'])->toBe('Lesson 1');
+    });
+
+    it('flattens each resource and inlines what was included, with output.jsonapi on', function (): void {
+        config(['mcp-bridge.output.jsonapi' => true]);
+
+        $document = jsonApiDocument(CourseJsonApiResource::collection(
+            new Collection(array_map(jsonApiCourse(...), [1, 2])),
+        ));
+
+        $shaped = app(OutputShaper::class)->shape(new SourceResult(200, $document), definition(name: 'list_courses'));
+
+        expect($shaped->structured['data'][0])->toBe([
+            'id' => '1',
+            'title' => 'Course 1',
+            'status' => 'published',
+            // Inlined and redacted like the row that carries it.
+            'lessons' => [['id' => '10', 'title' => 'Lesson 1']],
+        ])->and($shaped->structured)->not->toHaveKey('included');
+    });
+
+    it('leaves a related record it was not sent as its id', function (): void {
+        config(['mcp-bridge.output.jsonapi' => true]);
+
+        $document = jsonApiDocument(new CourseJsonApiResource(jsonApiCourse(1)));
+        unset($document['included']);
+
+        $shaped = app(OutputShaper::class)->shape(new SourceResult(200, $document), definition(name: 'get_course'));
+
+        expect($shaped->structured['data']['lessons'])->toBe(['10']);
+    });
+
+    it('applies the declared output fields to the attributes', function (): void {
+        config(['mcp-bridge.output.jsonapi' => true]);
+
+        $document = jsonApiDocument(new CourseJsonApiResource(jsonApiCourse(1)));
+        $definition = definition(name: 'get_course');
+        $definition = new ToolDefinition(...[...get_object_vars($definition), 'output' => new Output(fields: ['id', 'title'])]);
+
+        $shaped = app(OutputShaper::class)->shape(new SourceResult(200, $document), $definition);
+
+        expect($shaped->structured['data'])->toBe(['id' => '1', 'title' => 'Course 1']);
+    });
+
+    it('advertises no inferred JSON:API record shape once it sends records flattened', function (): void {
+        $inferred = new InputSchema([
+            'type' => new Field('type', FieldType::String),
+            'attributes.title' => new Field('attributes.title', FieldType::String),
+        ]);
+        $definition = definition(name: 'get_course');
+        $definition = new ToolDefinition(...[...get_object_vars($definition), 'output' => new Output(schema: $inferred)]);
+        $advertised = fn (): array => app(GeneratedTool::class, ['definition' => $definition])->outputSchema(new JsonSchemaTypeFactory);
+
+        expect($advertised()['data']->toArray()['properties'])->toHaveKeys(['type', 'attributes']);
+
+        config(['mcp-bridge.output.jsonapi' => true]);
+
+        // Nothing certain is left to promise, so nothing is.
+        expect($advertised())->toBe([]);
+    });
+
+    it('keeps the paging and the related records of a paginated list', function (): void {
+        $document = jsonApiDocument(CourseJsonApiResource::collection(new LengthAwarePaginator(
+            new Collection(array_map(jsonApiCourse(...), [1, 2])), 40, 2, 1, ['path' => 'http://localhost/api/courses'],
+        )));
+
+        $shaped = app(OutputShaper::class)->shape(new SourceResult(200, $document), definition(name: 'list_courses'));
+
+        expect($shaped->structured['pagination']['total'] ?? null)->toBe(40)
+            ->and($shaped->structured['included'])->toHaveCount(2);
+    });
 });

@@ -5,15 +5,19 @@ declare(strict_types=1);
 namespace KayedSpace\McpBridge\Doctor;
 
 use Closure;
+use Filament\Facades\Filament;
 use Illuminate\Cache\RateLimiter;
 use Illuminate\Config\Repository;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Routing\Route;
 use Illuminate\Routing\Router;
+use KayedSpace\McpBridge\Contracts\AddsAuditContext;
+use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Models\McpKill;
 use KayedSpace\McpBridge\Models\McpToken;
+use KayedSpace\McpBridge\Schema\OpenApiFallback;
 use KayedSpace\McpBridge\Security\ActorResolver;
 use KayedSpace\McpBridge\Security\KillSwitch;
 use KayedSpace\McpBridge\Server\GeneratedServer;
@@ -39,6 +43,7 @@ class Checkup
         protected ManifestRepository $manifest,
         protected KillSwitch $kill,
         protected ActorResolver $actors,
+        protected OpenApiFallback $openapi,
     ) {}
 
     /** @return list<Check> */
@@ -50,6 +55,8 @@ class Checkup
             ...$this->guards(),
             ...$this->limiters(),
             $this->localActor(),
+            $this->filament(),
+            $this->schemaFallback(),
             $this->cache(),
             ...$this->middleware(),
             $this->manifest(),
@@ -176,6 +183,49 @@ class Checkup
     }
 
     /**
+     * The Filament source switched on with nothing to read through. Without
+     * Filament it is never registered, and a panel that is not there refuses
+     * every resource, and both compile to no tools rather than failing, so
+     * the silence is broken here. Null when the source is off.
+     */
+    public function filament(): ?Check
+    {
+        if (! $this->config->boolean('mcp-bridge.sources.filament.enabled', false)) {
+            return null;
+        }
+
+        if (! class_exists(Filament::class)) {
+            return new Check('Filament source', false, 'install filament/filament, or turn sources.filament off');
+        }
+
+        $panel = $this->config->get('mcp-bridge.sources.filament.panel');
+
+        if (is_string($panel) && $panel !== '' && ! array_key_exists($panel, Filament::getPanels())) {
+            return new Check('Filament source', false, "register the [{$panel}] panel that sources.filament.panel names");
+        }
+
+        return new Check('Filament source', true, is_string($panel) && $panel !== '' ? "the [{$panel}] panel" : 'the default panel');
+    }
+
+    /**
+     * A document that cannot be read gives every route without rules no
+     * fields, which looks exactly like routes that take no input. Null while
+     * nothing is configured.
+     */
+    public function schemaFallback(): ?Check
+    {
+        $setting = $this->openapi->setting();
+
+        if ($setting === null) {
+            return null;
+        }
+
+        $problem = $this->openapi->problem();
+
+        return new Check('OpenAPI schema fallback', $problem === null, $problem ?? "reads [{$setting}]");
+    }
+
+    /**
      * Confirmation handles are spent, idempotency keys claimed and job
      * statuses kept in the cache, and each of those is a promise only a
      * store every worker shares can keep. The array store keeps it for one
@@ -257,7 +307,56 @@ class Checkup
             }
         }
 
-        return $checks;
+        return array_values(array_filter([...$checks, $this->tokenBinding(), $this->auditContext()]));
+    }
+
+    /**
+     * A context hook and no column to keep its answer in: every row is still
+     * written, without the context. Null while nothing is bound.
+     */
+    public function auditContext(): ?Check
+    {
+        if (! $this->app->bound(AddsAuditContext::class)) {
+            return null;
+        }
+
+        try {
+            $entry = new McpAuditEntry;
+            $present = $entry->getConnection()->getSchemaBuilder()->hasColumn($entry->getTable(), 'context');
+        } catch (Throwable) {
+            $present = false;
+        }
+
+        return new Check(
+            'Audit context column',
+            $present,
+            $present ? '' : 'run migrate, or republish the migrations: AddsAuditContext is bound, and audit rows have no context column, so its answers are dropped',
+        );
+    }
+
+    /**
+     * Binding on and no column to keep it in means every token is refused,
+     * since each one reads back as bound to no tenant. Null while binding is
+     * off, when the column is not needed.
+     */
+    public function tokenBinding(): ?Check
+    {
+        if (! $this->app->bound(ResolvesTenant::class)) {
+            return null;
+        }
+
+        try {
+            $token = new McpToken;
+            $present = $token->getConnection()->getSchemaBuilder()->hasColumn($token->getTable(), 'binding');
+        } catch (Throwable) {
+            $present = false;
+        }
+
+        return new Check(
+            'Token binding column',
+            $present,
+            $present ? '' : 'run migrate: tenants are resolved, and tokens have no binding column, so every token is refused',
+        );
     }
 
     public function killSwitch(): Check

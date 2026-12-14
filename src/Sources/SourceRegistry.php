@@ -19,7 +19,7 @@ class SourceRegistry
      * declare, and a tool that mirrors it takes the prefix or the refusal.
      * A source registered by a third party compiles after these, by key.
      */
-    public const PRECEDENCE = ['route', 'command', 'job', 'action', 'model', 'resource', 'remote', 'openapi'];
+    public const PRECEDENCE = ['route', 'command', 'job', 'action', 'model', 'filament', 'resource', 'remote', 'openapi'];
 
     /** @var array<string, Source> */
     protected array $sources = [];

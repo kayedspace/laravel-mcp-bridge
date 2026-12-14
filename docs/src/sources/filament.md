@@ -1,0 +1,212 @@
+# Filament resources
+
+A Filament source turns a Filament resource into two read tools, a list of its records and one record by its key, and, for the [actions](#actions) you list, a change tool per action. An agent gets what the same person would see in the panel, through the resource's own query, its own policy checks and the panel's own guard, because those are where the application already decided who sees what.
+
+The tools are `filament_list_<models>` and `filament_get_<model>`: `filament_list_tickets` and `filament_get_ticket` for a resource over a `Ticket` model. The `filament_` prefix comes from [`naming.source_prefixes`](/concepts/naming#source-prefixes), so these tools never want the names of a route or a model tool over the same model.
+
+## What it exposes
+
+For each configured resource, two tools:
+
+| Tool | Reads | Fields | Authorised by |
+| --- | --- | --- | --- |
+| `list` | The query the list page's table runs for this person, a page at a time: the page's `getTableQuery()`, which it may override, with every `modifyQueryUsing()` scope and the default tab applied | The table's columns | `Resource::canViewAny()` |
+| `get` | `Resource::resolveRecordRouteBinding()`, which goes through `getEloquentQuery()` as the record's own page does; for a resource with no view or edit page, also the table's query, since its table is the only place the panel shows a record | The infolist's entries, or the table's columns when the resource has no infolist | `Resource::canView($record)` |
+
+Both are read-only. Nothing creates, edits or deletes a record through them; what changes a record is an [action](#actions), and only one you list.
+
+A record the query does not return is not found, with the same answer as a record that does not exist: an agent cannot tell an archived or out-of-scope record from a missing one.
+
+## What it needs to be opted in
+
+The source is off by default, and needs `filament/filament` `^5.0`. Without Filament it is not registered and compiles to no tools; `mcp-bridge:doctor` says so when the source is on.
+
+A resource carries no attribute of this package's, so, as for an [OpenAPI document](/sources/openapi), opting in and authority are configuration. Each resource is listed under `sources.filament.resources` with the `scopes` and `abilities` a caller needs, and a resource listed without both is refused like any other non-HTTP candidate, with "needs both #[McpScope] and #[McpAbility]". The gate checks both when listing tools and again on every call, as for every source; the [security page](/guide/security) has the full rule.
+
+A resource is also refused when:
+
+| Refusal | Why |
+| --- | --- |
+| The class is not a Filament resource | There is nothing to read. |
+| The panel is not registered, or no panel is the default | The panel decides the guard and the current panel the resource's code reads. |
+| The resource is not registered on that panel | A resource the panel does not serve is not the panel's to show. |
+| The panel has tenancy | Filament scopes a tenant's records with a global scope that only filters once a request has named the tenant. A tool call names none, so served it would list every tenant's records. |
+| No field can be read without a request | A tool with no fields would answer nothing. The refusal lists what was left out and why. |
+| No list page, for `list`, or for `get` on a resource with no view or edit page | The list page's table decides which records the panel shows, so without it there is nothing to answer through. |
+
+`mcp-bridge:tools --refused` lists these with their reasons.
+
+## Example
+
+```php
+// config/mcp-bridge.php
+'sources' => [
+    'filament' => [
+        'enabled' => true,
+        'panel' => 'admin',
+        'resources' => [
+            App\Filament\Resources\TicketResource::class => [
+                'scopes' => ['tickets:read'],
+                'abilities' => ['view-tickets'],
+            ],
+        ],
+    ],
+],
+```
+
+```php
+// A gate ability the token's owner must pass, beside the resource's own policy.
+Gate::define('view-tickets', fn (User $user): bool => $user->is_staff);
+```
+
+| Resource key | Meaning |
+| --- | --- |
+| `scopes`, `abilities` | The authority a caller of this application needs. Required. |
+| `panel` | The panel this resource is read through. Defaults to `sources.filament.panel`, and to Filament's default panel when that is `null`. |
+
+## The fields come from the resource
+
+The fields are read once, when the manifest compiles, and stored as names: no Filament object and no closure reaches the manifest. A column or entry is a field when the source can decide, with nobody signed in, that every person who sees the page sees it.
+
+| A column or entry that is | Is |
+| --- | --- |
+| Plain: `TextColumn::make('title')`, `TextEntry::make('author.name')` | A field, read by name |
+| Hidden outright: `->hidden()`, `->visible(false)` | Left out |
+| Shown or hidden per request: `->hidden(fn () => ...)`, `->visible(fn () => ...)`, `hiddenOn()`, `visibleOn()`, `hiddenJs()`, `visibleJs()` | Left out |
+| Inside a layout component that is hidden, or hidden per request, in the table (`Split`, `Stack`, `Panel`) or the infolist (`Section`, `Grid`, `Tabs`, ...) | Left out with it |
+| Inside an infolist layout component that reads another record or state path: `Group::make()->relationship('author')`, `->statePath(...)` | Left out, since its names are no longer paths on this record |
+| Computed by a closure: `->state(fn () => ...)`, `->getStateUsing(...)` | Left out |
+| An aggregate the table adds to its own query: `->counts()`, `->exists()`, `->avg()`, `->max()`, `->min()`, `->sum()` | Left out |
+| Toggled hidden by default: `->toggleable(isToggledHiddenByDefault: true)` | A field, since the person can show it |
+| A repeatable entry: `RepeatableEntry::make('replies')->schema([TextEntry::make('body')])` | The field `replies.body`, a list with one value per related record |
+| Named after a relation itself: `TextEntry::make('author')` | A field that is always empty, because its value would be the whole related record |
+
+::: warning A boolean decided while the table is built is decided once, for everyone
+`->hidden(auth()->user()?->is_intern ?? false)` passes Filament a plain boolean, worked out when `table()` runs. The source reads the table when the manifest compiles, with nobody signed in, so it sees whatever that expression gave for nobody and keeps it for every caller. It cannot tell such a boolean from a fixed one. Write a visibility that depends on the person as a closure, `->hidden(fn (): bool => auth()->user()?->is_intern ?? false)`, and the field is left out of the tool instead.
+:::
+
+The record's key is always the first field, so every row of a list carries what `get` takes. `mcp-bridge:lint` names every field it left out, and why, as `MCP_BRIDGE_LINT_FIELDS_OMITTED`. To expose a field that was left out, give it a fixed visibility and a plain attribute.
+
+A field is the raw value of the attribute or relation it names, not what the column renders: `formatStateUsing()`, `money()`, `date()` and the like are presentation, and the agent gets the value underneath. A model's `$hidden` and `$visible` are respected at every step of a dotted name, so `secret` in `$hidden` is never sent however the table lists it. Hiding a value by formatting it is not a way to keep it from an agent; `$hidden` and the policy are.
+
+The relations the fields walk through are eager loaded with the page, so a list is not one query per row and an application that forbids lazy loading still answers.
+
+## How it runs
+
+A call runs as the token's owner, with the panel made current (`Filament::setCurrentPanel()`), the actor set on the panel's own guard as well as the token guard, and the panel's guard made the default guard for the length of the call. Filament asks its questions of the panel's guard, and inside an MCP request the default guard is the package's token guard, so without this every check would see nobody and deny; a resource's code that asks `auth()` or `Gate` sees the actor too. Both guards, the default guard and the current panel are put back when the call ends, whatever it answered.
+
+Before anything is read, the actor must be let into the panel, as Filament's own `Authenticate` middleware asks, which a tool call never passes through. The panel's other middleware does not run either: anything added with `authMiddleware()` is not asked, so a person a panel would stop there still gets an answer here if the checks below pass. Multi-factor authentication is not asked: a token is its own credential.
+
+- The actor must be an instance of the model the panel guard's user provider signs in. A token owner from another table is refused, rather than having the panel's policies asked about someone who happens to share an id.
+- A `FilamentUser` must pass `canAccessPanel($panel)`. Any other user is let in only in the `local` environment, as Filament does.
+- When the panel requires email verification, a user that implements `MustVerifyEmail` must have verified one.
+
+Then, as every page of a resource does on mount, the call asks `Resource::canAccess()`, which is `canViewAny()` unless the resource overrides it. After that `list` asks `canViewAny()` and `get` asks `canView($record)`, and a denial answers `MCP_BRIDGE_FORBIDDEN`. A resource with no policy for the operation is allowed, because that is what Filament does; write the policy method if the panel should refuse.
+
+`list` returns the records in the table query's own order, or by key when the query sets none, so that pages do not overlap. It takes `page` and `per_page`, as a [model list](/sources/model) does: `per_page` is capped at `output.max_items` (`25`) and defaults to `15`. The answer carries `current_page`, `per_page` and `total` under `pagination`. `get` takes the resource's record route key, which is the model's route key unless the resource sets `$recordRouteKeyName`.
+
+## Configuration
+
+| Key | Default | Effect |
+| --- | --- | --- |
+| `sources.filament.enabled` | `false` | Switch the source on. |
+| `sources.filament.panel` | `null` | The panel every resource is read through unless its own entry names one. `null` is Filament's default panel. |
+| `sources.filament.resources` | `[]` | Resource classes, each with its `scopes`, `abilities` and optional `panel`. |
+| `sources.filament.actions` | `[]` | Resource classes, each with the `'<page>:<action>'` entries to serve and their `scopes` and `abilities`. See [actions](#actions). |
+
+The shipped `ops` server lists `filament` among its sources, so these tools land on `/mcp/ops`, behind `auth:mcp-bridge`. Set `sources.filament.server` to place them elsewhere; the full order is in [where a tool lands](/guide/servers-and-modules#where-a-tool-lands).
+
+## Actions
+
+A Filament action is what a person clicks to change a record: a header action on a resource's edit or view page, or a record action in its table. The source can serve one as a tool that runs it the way its modal would, with the form filled from the agent's arguments, its `before()` and `after()` hooks, its validation, its `authorize()` and `visible()` checks, and its notifications.
+
+Nothing is served unless you list it. Each action is opted in by resource, page and name under `sources.filament.actions`, with its own `scopes` and `abilities`:
+
+```php
+// config/mcp-bridge.php
+'sources' => [
+    'filament' => [
+        'enabled' => true,
+        'actions' => [
+            App\Filament\Resources\OrderResource::class => [
+                'edit:refund' => ['scopes' => ['orders:write'], 'abilities' => ['refund-orders']],
+                'table:archive' => ['scopes' => ['orders:write'], 'abilities' => ['archive-orders']],
+            ],
+        ],
+    ],
+],
+```
+
+The page is `edit` or `view` for a header action on that page, or `table` for a record action in the list page's table. An action's authority is never the resource's: a resource listed under `resources` for reading gives none of its actions anything, and an entry without both `scopes` and `abilities` is refused like any other non-HTTP candidate. The resource needs no entry under `resources` for its actions to be served.
+
+The tool is `filament_<action>_<model>`: `filament_refund_order`. It takes the record's key, by the same name `get` takes it, and one argument per field of the action's form. Two entries with the same action name on one resource, such as `edit:archive` and `table:archive`, want the same name: one is served and the other refused as `MCP_BRIDGE_NAME_TAKEN`, so list the one you mean.
+
+### What a call checks
+
+A call runs as a read does: as the token's owner, on the panel's guard, with that guard the default one for the call. That matters more here, because an action's `authorize()` goes through `Gate` and its `visible()` and `hidden()` closures usually read `auth()`, both of which ask the default guard.
+
+In order, a call:
+
+1. lets the actor into the panel and asks `Resource::canAccess()`, as a read does;
+2. finds the record through `Resource::resolveRecordRouteBinding()`, so a record the resource's query hides is not found, with the same answer as one that does not exist;
+3. opens the page as Filament does on mount: the edit page asks `canEdit($record)`, the view page `canView($record)`, and a table action finds the record again through the table's own query;
+4. refuses with `MCP_BRIDGE_FORBIDDEN` an action that is hidden, disabled or not authorised for this actor and record;
+5. fills the form from the arguments, over its defaults, and runs each field's `afterStateUpdated()` as typing into it would;
+6. runs the action, Filament's validation first.
+
+A record action with no `authorize()` is still bounded by the resource's query and by the page's own check, because the record is found through both.
+
+### What it answers
+
+| Outcome | Answer |
+| --- | --- |
+| The action ran | `action`, `status: success`, the `notifications` it sent (title, body and status, as text) and the `redirect` it would have sent the person to, which is not followed. Whatever the action's closure returns is not sent. |
+| The form did not validate | `MCP_BRIDGE_VALIDATION`, with the errors under the field names the tool takes. Nothing ran. |
+| The action called `halt()` or `cancel()` | `MCP_BRIDGE_FILAMENT_STOPPED`. Anything it wrote before stopping stays written unless it runs in a database transaction. |
+| The action called `failure()` | `MCP_BRIDGE_FILAMENT_FAILED`, with its failure notification. |
+| The action threw | `MCP_BRIDGE_SERVER_ERROR`, as any source's exception does. |
+
+The page is never rendered and the call needs no session: notifications are read rather than queued for a browser.
+
+### Destructive actions
+
+Filament's `requiresConfirmation()` is a modal in the browser and never reaches the server, so a tool call would pass straight through it. The tool is marked destructive instead, and `security.destructive` (by default `confirm`) puts the package's own [confirmation](/guide/security) in front of it, when the action:
+
+- asks for confirmation, with `requiresConfirmation()`;
+- is coloured `danger`;
+- decides either of those with a closure, such as `requiresConfirmation(fn (Order $record) => $record->total > 100)`, because the settings are read as given when the manifest compiles, with no record to ask the closure about;
+- is a `DeleteAction`, `ForceDeleteAction`, `DetachAction` or `DissociateAction`;
+- or cannot be read at all, in which case it is refused anyway.
+
+### The form comes from the action
+
+The fields are read once, when the manifest compiles, from every field of the action's form, hidden ones included, since a field hidden until another is filled is still one the agent may need to send. Validation rules become the fields' types and limits, the same way a form request's do. A toggle or checkbox is a boolean, a date picker a date, a select with fixed options an enum, a repeater a list of objects. A field that is required only when shown is described as asked for under some conditions and is not marked required; Filament's own validation decides on the call. A `Hidden` field is not an argument, and keeps its default.
+
+### What is refused, and why
+
+| Refusal | Why |
+| --- | --- |
+| An entry that is not `<page>:<action>` | There is no way to tell which action is meant. |
+| A page other than `edit`, `view` or `table`, or a resource without it | Only those pages are served. |
+| An action the page or table does not offer at the top level | An action that only opens from inside another action's modal, or from a form field, has no place a person starts it from. |
+| A bulk action | It runs on a selection of records, which an agent cannot make. |
+| An action that opens a URL | It changes nothing on the server. |
+| A wizard | Its steps validate one at a time in the browser. |
+| A form with a file upload | An agent has no file to send. |
+| A form built per record, or from the form's own state | What the form asks depends on a record or on answers the compile does not have. |
+| A modal with further actions in its footer | What happens next is the person's choice in the browser. |
+| A form field named like the record key, `confirm` or `idempotency_key` | The tool already takes an argument by that name. |
+| A nested resource, a relation manager's action, or a panel with tenancy | The records belong to a parent or a tenant a tool call cannot name. |
+| A Filament or Livewire that lacks a member running an action relies on | Running it half way is worse than not running it. The refusal names the member and the installed versions. |
+
+`mcp-bridge:lint` reports each of these as an error, because listing the action is what asked for it.
+
+### Filament versions
+
+Filament offers no public way to run an action outside a Livewire request, so the source relies on a handful of Livewire and Filament members that are public but undocumented, and one that is protected. They are listed in one place, `FilamentActionRunner::CONTRACT`, and the package's tests pin each by name, visibility and parameter names. If an upgrade removes one, actions are refused when the manifest compiles, and a manifest compiled before the upgrade answers `MCP_BRIDGE_SERVER_ERROR` naming the missing member and the installed versions rather than running.
+
+Tested against Filament 5.11.0 with Livewire 4.4.8.
+
+### What a call does not do
+
+The panel's middleware does not run, as for a read: multi-factor authentication and `authMiddleware()` are not asked, and email verification is checked as described under [how it runs](#how-it-runs). An action that reads its `$arguments`, which only the browser passes when it opens one, gets none.

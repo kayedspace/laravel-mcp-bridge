@@ -26,7 +26,7 @@ use KayedSpace\McpBridge\Data\ToolDefinition;
 class ManifestRepository
 {
     /** Bumped whenever the stored shape changes, so an old file is ignored rather than misread. */
-    public const VERSION = 2;
+    public const VERSION = 3;
 
     /** @var array<string, ToolDefinition>|null */
     protected ?array $definitions = null;
@@ -82,6 +82,40 @@ class ManifestRepository
     public function forServer(string $server): array
     {
         return $this->byServer[$server] ??= array_filter($this->all(), fn (ToolDefinition $tool): bool => $tool->server === $server);
+    }
+
+    /**
+     * Every scope a tool asks for, sorted, so a screen that issues tokens
+     * offers real names to pick instead of a free-text field to misspell into.
+     *
+     * `$readOnly` keeps the scopes only read-only tools ask for. One a change
+     * tool also asks for is left out, because granting it for reading would
+     * open that change tool too.
+     *
+     * @return list<string>
+     */
+    public function scopes(bool $readOnly = false): array
+    {
+        $scopes = [];
+        $changes = [];
+
+        foreach ($this->all() as $definition) {
+            foreach ($definition->authority->scopes as $scope) {
+                $scopes[$scope] = true;
+
+                if (! $definition->safety->readOnly) {
+                    $changes[$scope] = true;
+                }
+            }
+        }
+
+        if ($readOnly) {
+            $scopes = array_diff_key($scopes, $changes);
+        }
+
+        ksort($scopes);
+
+        return array_keys($scopes);
     }
 
     /** @param iterable<ToolDefinition> $definitions */

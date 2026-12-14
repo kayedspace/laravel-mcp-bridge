@@ -93,11 +93,25 @@ function defineResourceRoutes(): void
 function createAuditTable(): void
 {
     (require __DIR__.'/../database/migrations/2026_01_01_000001_create_mcp_bridge_audit_table.php')->up();
+    (require __DIR__.'/../database/migrations/2026_12_14_000002_add_context_to_mcp_bridge_audit_table.php')->up();
 }
 
 function createKillsTable(): void
 {
     (require __DIR__.'/../database/migrations/2026_01_01_000003_create_mcp_bridge_kills_table.php')->up();
+}
+
+function createTokensTable(): void
+{
+    (require __DIR__.'/../database/migrations/2026_01_01_000000_create_mcp_bridge_tokens_table.php')->up();
+    (require __DIR__.'/../database/migrations/2026_12_14_000000_set_mcp_bridge_owner_key_type.php')->up();
+    (require __DIR__.'/../database/migrations/2026_12_14_000001_add_binding_to_mcp_bridge_tokens_table.php')->up();
+}
+
+function createUploadsTable(): void
+{
+    (require __DIR__.'/../database/migrations/2026_01_01_000002_create_mcp_bridge_uploads_table.php')->up();
+    (require __DIR__.'/../database/migrations/2026_12_14_000000_set_mcp_bridge_owner_key_type.php')->up();
 }
 
 /** The fixture API that discovery runs against. */

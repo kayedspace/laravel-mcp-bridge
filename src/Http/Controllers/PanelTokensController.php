@@ -12,7 +12,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Redirector;
 use Illuminate\Support\Carbon;
-use Illuminate\Validation\ValidationException;
+use KayedSpace\McpBridge\Attributes\McpIgnore;
 use KayedSpace\McpBridge\Http\Concerns\ResolvesPanelUser;
 use KayedSpace\McpBridge\Http\Requests\IssueTokenRequest;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
@@ -25,7 +25,11 @@ use KayedSpace\McpBridge\Support\Duration;
  * them. The same page the Filament plugin adds, for an application without
  * Filament, which is why it is three routes and one view and nothing that
  * needs building.
+ *
+ * Never a tool, whatever the mode and the discovery prefixes: an agent that
+ * could reach this could mint itself a wider token.
  */
+#[McpIgnore]
 final class PanelTokensController
 {
     use ResolvesPanelUser;
@@ -44,6 +48,9 @@ final class PanelTokensController
         $usage = $this->usage($user);
         $recent = $this->recent($user);
 
+        $max = Duration::seconds($this->config->get('mcp-bridge.tokens.max_lifetime'), 0);
+        $maxDays = $max > 0 ? max(1, intdiv($max, 86400)) : null;
+
         /** @var view-string $view */
         $view = 'mcp-bridge::panel.tokens';
 
@@ -56,33 +63,16 @@ final class PanelTokensController
                 'refused' => $recent['refused'],
                 'lastUsed' => $recent['last'] ?? $this->tokensOf($user)->max('last_used_at'),
             ],
-            'known' => $this->knownScopes(),
+            'known' => $this->manifest->scopes(),
             'holdsTokens' => $this->holdsTokens($user),
-            'defaultDays' => max(1, (int) round(Duration::seconds($this->config->get('mcp-bridge.tokens.default_expiry'), 90 * 86400) / 86400)),
+            'defaultDays' => min($maxDays ?? PHP_INT_MAX, max(1, (int) round(Duration::seconds($this->config->get('mcp-bridge.tokens.default_expiry'), 90 * 86400) / 86400))),
+            'maxDays' => $maxDays,
         ]);
     }
 
     public function store(IssueTokenRequest $request): RedirectResponse
     {
-        // The same refusal the CLI gives: a token the guard cannot attach to
-        // its owner is a token every scoped tool refuses.
-        if (! $this->holdsTokens($this->user($request))) {
-            throw ValidationException::withMessages([
-                'name' => 'The user model needs the HasMcpTokens trait before it can hold a token.',
-            ]);
-        }
-
-        $name = $request->validated('name');
-        $days = $request->validated('expires_in_days');
-        $client = $request->validated('client');
-
-        $plain = McpToken::issue(
-            tokenable: $this->user($request),
-            name: is_string($name) ? $name : 'Agent token',
-            scopes: $request->scopes(),
-            expiresAt: is_numeric($days) ? Carbon::now()->addDays((int) $days) : null,
-            client: is_string($client) && $client !== '' ? $client : null,
-        )->plainText;
+        $plain = $this->issueToken($this->user($request), $request)->plainText;
 
         // The only moment the plain token exists: flashed to the one page
         // that follows, and gone with it.
@@ -100,27 +90,6 @@ final class PanelTokensController
 
         return $this->redirect->route('mcp-bridge.panel.tokens.index')
             ->with('mcp-bridge.status', 'Token revoked. An agent connected with it stops at its next request.');
-    }
-
-    /**
-     * Every scope a tool on the manifest asks for, so the form offers real
-     * names to tick instead of a free-text field to misspell into.
-     *
-     * @return list<string>
-     */
-    protected function knownScopes(): array
-    {
-        $scopes = [];
-
-        foreach ($this->manifest->all() as $definition) {
-            foreach ($definition->authority->scopes as $scope) {
-                $scopes[$scope] = true;
-            }
-        }
-
-        ksort($scopes);
-
-        return array_keys($scopes);
     }
 
     /**

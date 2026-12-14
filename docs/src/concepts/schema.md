@@ -9,7 +9,7 @@ For a route, the layers merge in this order, and a later layer wins per field:
 | # | Layer | Reads |
 | --- | --- | --- |
 | 1 | Route parameters | `{course}` placeholders, route model binding and `where*` constraints. |
-| 2 | Validation rules | The FormRequest type-hinted by the action, or the one named by [`#[McpInput]`](/reference/attributes#mcpinput). |
+| 2 | Validation rules | The FormRequest type-hinted by the action, or the one named by [`#[McpInput]`](/reference/attributes#mcpinput). When there are none, or they could not be read, the route's operation in the document `schema.openapi` names. See [the OpenAPI fallback](#the-openapi-fallback). |
 | 3 | API documentation | Scramble attributes and Scribe docblock annotations. See [documentation packages](/guide/documentation-packages). |
 | 4 | The allowed query | Spatie chains, query attributes or a shared definition. See [list endpoints](/guide/list-endpoints). |
 | 5 | This package's attributes | [`#[McpParam]`](/reference/attributes#mcpparam), the most specific layer. |
@@ -28,8 +28,8 @@ Other sources start from a different first layer:
 | Source | Schema comes from |
 | --- | --- |
 | Command | The signature: arguments, options, flags and `*` lists, with their descriptions and defaults. Global console options are left out. |
-| Job | The constructor's typed parameters. |
-| Action | `rules()` when the action has them, otherwise `handle()` or `__invoke()` parameters. |
+| Job | The constructor's typed parameters. A user parameter is the caller or an agent's choice, as the code declares. |
+| Action | The request named by `#[McpInput]`, or `rules()` when the action has them, plus the records and users of its signature; otherwise `handle()` or `__invoke()` parameters. |
 | Model | `$fillable` and casts for writes, the key for `get` and `delete`, and the query layer for `list`. |
 | Remote | The remote tool's own `inputSchema`, as it stands. |
 | OpenAPI | The operation's `path` and `query` parameters and its `application/json` request body, with references resolved. See [OpenAPI documents](/sources/openapi#the-schema-comes-from-the-document). |
@@ -53,9 +53,65 @@ The rule reader understands the common rules and records what it cannot express,
 
 A custom rule object becomes a note on the field saying no schema can express it, unless a class in `schema.rule_mappers` says what it means. See [`MapsRules`](/reference/php-api#mapping-your-own-validation-rules).
 
-Dotted rules (`address.city`) become nested paths, and wildcard rules (`items.*.sku`) become arrays of items. A `rules()` method that depends on request state degrades to no rules instead of throwing, and the lint reports it.
+Dotted rules (`address.city`) become nested paths, and wildcard rules (`items.*.sku`) become arrays of items.
 
 Inputs travel to the route the way the verb implies: `GET` and `DELETE` inputs go in the query string, everything else in a JSON body, and path parameters are substituted into the URI.
+
+### Rules that need request state
+
+The manifest is compiled once for every user and every tenant, with no live request, so a FormRequest is read the way the framework builds one, minus the validation: from a blank request, on its route bound to blank instances of the models the action type-hints, with a blank instance of the guard provider's user model, and `rules()` called through the container. A rule that reads `$this->route('course')->id` or `$this->user()->getKey()` therefore reads, with a null where the value would be.
+
+What the application itself starts, such as a tenant, it starts in `schema.context`: a class implementing `KayedSpace\McpBridge\Contracts\ProvidesSchemaContext`, resolved from the container and run around every reading.
+
+```php
+use Closure;
+use KayedSpace\McpBridge\Contracts\ProvidesSchemaContext;
+
+class StandInTenant implements ProvidesSchemaContext
+{
+    public function __invoke(Closure $read): mixed
+    {
+        tenancy()->initialize(Tenant::query()->firstOrFail());
+
+        try {
+            return $read();
+        } finally {
+            tenancy()->end();
+        }
+    }
+}
+```
+
+```php
+// config/mcp-bridge.php
+'schema' => [
+    'context' => App\Mcp\StandInTenant::class,
+],
+```
+
+End what you start, also when the reading throws: the manifest may be compiled inside a live request. The values these readings bake into a rule (an ignored id, a tenant key) describe the input and are never used to validate a call; a route tool's own FormRequest validates its call inside the real request.
+
+A `rules()` that still throws gives that tool none of the fields its rules describe, so an agent sending them is refused as sending unknown arguments, unless [the OpenAPI fallback](#the-openapi-fallback) describes them. The build goes on, and `mcp-bridge:lint` reports it as `MCP_BRIDGE_LINT_RULES_UNREADABLE`, naming the exception and its message.
+
+### The OpenAPI fallback
+
+An action that validates inline with `$request->validate()`, or whose FormRequest cannot be read ahead of a request, leaves the rules layer empty. When the application publishes an OpenAPI document, `schema.openapi` names it, and such a route takes its inputs from its operation there:
+
+```php
+// config/mcp-bridge.php
+'schema' => [
+    'openapi' => 'scramble',                        // the document dedoc/scramble generates
+    // 'openapi' => base_path('docs/openapi.yaml'), // or a file path or URL, JSON or YAML
+],
+```
+
+- **When it applies.** Only to a route tool whose rules came back empty, whether the route has none or they threw. A route whose rules were read gains nothing from the document, because those rules are what validate the call.
+- **Where it sits.** In place of the rules layer, after route parameters and before API documentation attributes, the allowed query and `#[McpParam]`, which still win per field as they do over rules.
+- **What it adds.** The operation's `query` parameters and its `application/json` request body, read as an [OpenAPI source](/sources/openapi#the-schema-comes-from-the-document) reads them, with references resolved. Path parameters are left to the route, so a route parameter keeps the type and constraint the route gives it.
+- **Matching.** By HTTP method and path. Placeholders match by position, not by name, so the route `courses/{course}/lessons/{lesson?}` matches the document's `/courses/{id}/lessons/{lessonId}`. A document's paths sit below its first server, so `/lessons` under `https://example.test/api/v1` is the route `api/v1/lessons`; a path that already carries the prefix matches too. For `scramble`, paths are read relative to `scramble.api_path`, as Scramble writes them.
+- **Where a field came from.** Each field it adds carries the origin `openapi:scramble`, or `openapi:` and the file's name, so `mcp-bridge:tools <tool> --explain` shows which fields the document supplied.
+
+The document is loaded once per process, and only when a route needs it. With `scramble` and Scramble not installed, the setting is ignored. `mcp-bridge:doctor` reports a document it cannot read, or a Scramble that is missing or cannot generate one, under "OpenAPI schema fallback". The default, `null`, reads no document.
 
 ## Refining a field
 

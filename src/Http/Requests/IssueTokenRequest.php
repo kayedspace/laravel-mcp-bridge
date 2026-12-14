@@ -4,29 +4,34 @@ declare(strict_types=1);
 
 namespace KayedSpace\McpBridge\Http\Requests;
 
+use Illuminate\Config\Repository;
 use Illuminate\Foundation\Http\FormRequest;
+use KayedSpace\McpBridge\Support\Duration;
 
 /**
  * What the panel's issue form sends. Authorisation is the panel middleware's,
- * which ran before this request was built.
+ * which ran before this request was built, so there is no authorize() and
+ * the request passes as Laravel passes one without it. Open to extension for
+ * the token API's request, which narrows these rules rather than restating
+ * them.
  */
-final class IssueTokenRequest extends FormRequest
+class IssueTokenRequest extends FormRequest
 {
-    public function authorize(): bool
-    {
-        return true;
-    }
-
     /** @return array<string, list<string>> */
-    public function rules(): array
+    public function rules(Repository $config): array
     {
+        // With tokens.max_lifetime set, a token must expire and no later than
+        // the cap, so the form says so instead of silently shortening it.
+        $max = Duration::seconds($config->get('mcp-bridge.tokens.max_lifetime'), 0);
+        $days = $max > 0 ? max(1, intdiv($max, 86400)) : 3650;
+
         return [
             'name' => ['required', 'string', 'max:100'],
             'scopes' => ['nullable', 'array'],
             'scopes.*' => ['string', 'max:100'],
             'other_scopes' => ['nullable', 'string', 'max:500'],
             'client' => ['nullable', 'string', 'max:100'],
-            'expires_in_days' => ['nullable', 'integer', 'min:1', 'max:3650'],
+            'expires_in_days' => [$max > 0 ? 'required' : 'nullable', 'integer', 'min:1', "max:{$days}"],
         ];
     }
 

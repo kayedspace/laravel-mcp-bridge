@@ -77,6 +77,8 @@ class CourseController extends Controller
 
 With routes named `api.courses.index`, `api.courses.store`, `api.courses.show` and `api.courses.destroy`, this compiles to `list_courses`, `create_course`, `get_course` and `delete_course`. `list_courses` offers the `title` and `status` filters and the two sorts, and `ApiQuery` applies the same declaration to the real query, so the two cannot drift. The `store` schema is the rules of `CourseStoreRequest`, `show` takes a typed `course` id, and `destroy` asks for confirmation before it runs.
 
+A FormRequest whose rules read the bound model or the user, such as an update request that ignores its own row in a `unique` rule, is read on its route with blank models and a blank user; see [rules that need request state](/concepts/schema#rules-that-need-request-state). A controller parameter typed as a user model is a route-bound record like any other, under the route's own authorisation, so the [user parameter](/sources/action#user-parameters) rule of jobs and actions does not apply.
+
 Customising what the agent sees, with the attributes that apply to routes:
 
 ```php
@@ -101,7 +103,7 @@ public function publish(int $course): JsonResponse { /* ... */ }
 `RouteExecutor` builds a request for the route's URI and verb, substitutes path parameters, puts query inputs in the query string and write inputs in a JSON body, and hands it to the HTTP kernel. The route behaves exactly as for a REST client: the global middleware (trimmed input, maintenance mode, whatever your application adds, such as tenant or locale resolution), the route's own middleware, FormRequest validation and policies all run, and an exception the route throws reaches your exception handler, so it is reported and rendered as it would be for any request.
 
 - The request is made on the outer request's scheme and host, with the caller's IP address, so a URL the route builds points at the application and an IP-keyed throttle sees the agent. From a console (`mcp-bridge:call`, a stdio server) the host is `app.url`.
-- The outer `Authorization` header is forwarded, and the already-authenticated user is handed to each guard in `security.guards`, so the route's `auth:` middleware passes without authenticating twice.
+- The outer `Authorization` header is forwarded, and the already-authenticated user is handed to each guard in `security.guards`, and with `security.route_guards` on to each guard the route's `auth:` middleware names whose provider model is the user's, so that middleware passes without authenticating twice.
 - The headers in `execution.forward_headers` (`Accept-Language` and `User-Agent` by default) are copied from the outer request. Nothing else is: the outer request is the MCP call, and most of what it carries describes that call.
 - The request carries `X-Request-Id`, `X-Mcp-Tool` and, when the client named itself, `X-Mcp-Client`. In your controller, `$request->isMcp()`, `$request->mcpTool()` and `$request->mcpClient()` read them; see [request macros](/reference/php-api#request-macros).
 - A route must answer JSON. HTML produces `MCP_BRIDGE_NON_JSON`, and a redirect is reported as a failure naming where it went.

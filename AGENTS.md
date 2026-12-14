@@ -27,9 +27,10 @@ the affected test file.
 A call goes through the same sequence whatever it came from, and each step is
 one object:
 
-1. **Discovery.** A `Source` finds candidates. There are eight: `route`,
-   `command`, `job`, `action`, `model`, `resource`, `remote`, `openapi`. They
-   never decide whether a call is allowed and never shape their own output.
+1. **Discovery.** A `Source` finds candidates. There are nine: `route`,
+   `command`, `job`, `action`, `model`, `filament`, `resource`, `remote`,
+   `openapi`. They never decide whether a call is allowed and never shape
+   their own output.
 2. **Schema.** Layers merge into one `InputSchema`, later layers winning per
    field: route parameters, validation rules, API documentation attributes,
    the allowed query of a list endpoint, this package's own attributes, then
@@ -88,7 +89,9 @@ tool without touching its code. A group a server claims places a tool before
 the source's server or the module's does.
 
 Exempt, on purpose: remote and OpenAPI settings (no PHP code to carry an
-attribute), `allow_denied`, `discovery.include`, `discovery.exclude` and
+attribute), Filament settings (an action is usually a closure with no class
+to carry one, and its resource is configured the same way so the source has
+one place to read), `allow_denied`, `discovery.include`, `discovery.exclude` and
 `sources.command.deny` (allowlists and escape hatches are not liftable from
 the code they keep out), and `sources.model.operations`, which an attribute
 can narrow and never widen.

@@ -2,7 +2,7 @@
 name: mcp-bridge
 description: >
   Expose a Laravel application's existing routes, Artisan commands, jobs,
-  actions and models to AI agents as MCP tools with kayedspace/laravel-mcp-bridge.
+  actions, models and Filament resources to AI agents as MCP tools with kayedspace/laravel-mcp-bridge.
   Use when asked to make an application agent-accessible, to add or remove a
   tool, to open a model's relations to agents, to debug why a tool is missing
   or refused, or to connect a client. Operating a running server (deploy,
@@ -76,11 +76,28 @@ class RecalculateStats extends Command { /* unchanged */ }
 Enable the source in `config/mcp-bridge.php` (`sources.command.enabled`), and
 a model additionally needs a policy with a method for each operation.
 
+An action or job that takes a user model has to say whose it is:
+`#[McpParam('actor', fromAuth: true)]` passes the caller, and
+`fromAuth: false` makes it an id the agent sends. Without one of them the
+candidate is refused. An action shaped `handle(Course $course, array $data)`
+names the FormRequest that validates `$data` with `#[McpInput]`.
+
+A Filament resource becomes a list and a get tool, and a header or record
+action a change tool, once it is listed under `sources.filament.resources` or
+`sources.filament.actions` with its own scopes and abilities. They read through
+the resource's own query and policies. See the Filament source page of the
+documentation before enabling it.
+
 Model tools are named with the `model_` prefix (`model_list_courses`,
 `model_get_course`), so they sit beside the routes for the same model. They
 filter, sort and write only `$fillable` columns that are neither `$hidden`
 nor matched by `security.redact`; declare a write to such a column through
 `#[McpInput]`.
+
+A tool the caller lacks a scope or ability for is not listed, and a call to
+it is answered as a tool error saying no such tool is available, exactly as
+for a name that does not exist. To see what one person gets, run
+`mcp-bridge:tools --as=<user> --scopes=<scopes>`.
 
 A name collision does not fail the build: the later candidate is refused with
 `MCP_BRIDGE_NAME_TAKEN`, and `mcp-bridge:tools --refused` shows it. Give one
@@ -111,8 +128,8 @@ refine what was inferred from the columns.
 ### 5. Check what the agent actually gets
 
 ```bash
-php artisan mcp-bridge:call list_courses --arg=per_page=2
-php artisan mcp-bridge:call list_courses --arg=per_page=2 --scopes=courses:read
+php artisan mcp-bridge:call list_courses --arg=per_page=2 --as=you@example.com   # --as is required
+php artisan mcp-bridge:call list_courses --arg=per_page=2 --as=you@example.com --scopes=courses:read
 ```
 
 This goes through the real pipeline: the same authorization, the same
@@ -132,8 +149,10 @@ machine, or writes `.cursor/mcp.json` or `.vscode/mcp.json` for `cursor` and
 `vscode`; without `--apply` it prints the configuration to paste. Both
 shipped servers accept package tokens; Sanctum is a configured switch. The
 user model needs the `HasMcpTokens` trait. A signed-in user issues their own
-tokens on the panel at `/mcp-bridge`, or on the Filament page when the
-plugin is registered.
+tokens on the panel at `/mcp-bridge`, through the JSON token API when
+`api.enabled` is on, or on the Filament page when the plugin is registered.
+On a multi-tenant application, bind tokens to the tenant they were issued in
+with the `ResolvesTenant` contract.
 
 ## Rules
 

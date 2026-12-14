@@ -5,7 +5,12 @@ declare(strict_types=1);
 namespace KayedSpace\McpBridge\Security;
 
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Container\Container;
+use Illuminate\Support\Str;
+use KayedSpace\McpBridge\Contracts\GrantsMcpScopes;
 use KayedSpace\McpBridge\Models\McpToken;
+use KayedSpace\McpBridge\Server\ServerKeyResolver;
+use Laravel\Mcp\Server\Registrar;
 
 /**
  * Whether a token holds a scope.
@@ -25,18 +30,28 @@ use KayedSpace\McpBridge\Models\McpToken;
  * trait of ours declaring it too made the two a fatal collision on the one
  * model every application adds both to. So `tokenCan()` is only ever a
  * fallback here, for a Sanctum or Passport user, and never ours.
+ *
+ * With `GrantsMcpScopes` bound, the person is asked too, in both branches, so
+ * a scope is held only when the token and the person both hold it.
  */
 class TokenScopes
 {
+    public function __construct(
+        protected Container $container,
+        protected ServerKeyResolver $servers,
+    ) {}
+
     /**
      * The reason these scopes are not held, or null when they are.
      *
      * `$subject` only shapes the sentence, because the same refusal reads
-     * differently for a tool and for a resource.
+     * differently for a tool and for a resource. `$server` is the one the
+     * person is asked about: a tool's own, or else the one this connection
+     * is talking to.
      *
      * @param  list<string>  $scopes
      */
-    public function refusalFor(array $scopes, ?Authenticatable $actor, string $subject = 'tool'): ?string
+    public function refusalFor(array $scopes, ?Authenticatable $actor, string $subject = 'tool', ?string $server = null): ?string
     {
         if ($scopes === []) {
             return null;
@@ -48,10 +63,11 @@ class TokenScopes
             return $needs.', and the caller is not authenticated.';
         }
 
+        $person = $this->person($actor, $server ?? $this->servers->current());
         $token = method_exists($actor, 'currentMcpToken') ? $actor->currentMcpToken() : null;
 
         if ($token instanceof McpToken) {
-            return $this->missing($scopes, fn (string $scope): bool => $token->can($scope), $subject);
+            return $this->missing($scopes, $this->held(fn (string $scope): bool => $token->can($scope), $token->scopes, $person), $subject);
         }
 
         // Sanctum and Passport both answer this; a guard that cannot report
@@ -64,7 +80,92 @@ class TokenScopes
                 : $needs.', but the current guard cannot report token abilities.';
         }
 
-        return $this->missing($scopes, fn (string $scope): bool => $actor->tokenCan($scope) === true, $subject);
+        return $this->missing($scopes, $this->held(fn (string $scope): bool => $actor->tokenCan($scope) === true, $this->listed($actor), $person), $subject);
+    }
+
+    /**
+     * Held by the token and, when the person was asked, by the person too.
+     *
+     * A token whose only scope is `mcp:use`, which is all laravel/mcp's OAuth
+     * ever grants, holds whatever the person holds. Only when the person was
+     * asked: with no answer it holds `mcp:use` and nothing a tool asks for.
+     * Only when its whole list reads as exactly that, so a `*` token, which
+     * also answers yes to `mcp:use`, is still bounded by its own list.
+     *
+     * @param  callable(string): bool  $token
+     * @param  list<string>|null  $listed  the token's own list, when it can be read
+     * @param  list<string>|null  $person
+     * @return callable(string): bool
+     */
+    protected function held(callable $token, ?array $listed, ?array $person): callable
+    {
+        if ($person === null) {
+            return $token;
+        }
+
+        $delegates = $listed === [Registrar::OAUTH_SCOPE];
+
+        return fn (string $scope): bool => ($delegates || $token($scope)) && $this->grants($person, $scope);
+    }
+
+    /** @param  list<string>  $granted */
+    protected function grants(array $granted, string $scope): bool
+    {
+        foreach ($granted as $pattern) {
+            if ($pattern === $scope || Str::is($pattern, $scope)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Asked on every check and never remembered, so a level lowered a moment
+     * ago narrows the next call.
+     *
+     * @return list<string>|null
+     */
+    protected function person(Authenticatable $actor, string $server): ?array
+    {
+        if (! $this->container->bound(GrantsMcpScopes::class)) {
+            return null;
+        }
+
+        $scopes = $this->container->make(GrantsMcpScopes::class)->for($actor, $server);
+
+        return $scopes === null ? null : array_values(array_filter($scopes, is_string(...)));
+    }
+
+    /**
+     * The scope list of a Sanctum or Passport token, when it can be read:
+     * Sanctum's `abilities`, Passport's `scopes`, or `oauth_scopes` on the
+     * token object newer Passport versions hand back. Null when none reads,
+     * and then nothing is delegated to the person.
+     *
+     * @return list<string>|null
+     */
+    protected function listed(Authenticatable $actor): ?array
+    {
+        $token = match (true) {
+            method_exists($actor, 'currentAccessToken') => $actor->currentAccessToken(),
+            method_exists($actor, 'token') => $actor->token(),
+            default => null,
+        };
+
+        if (! is_object($token)) {
+            return null;
+        }
+
+        foreach (['abilities', 'scopes', 'oauth_scopes'] as $property) {
+            $value = $token->{$property} ?? null;
+
+            if (is_array($value)) {
+                return array_values(array_filter($value, is_string(...)));
+            }
+        }
+
+        return null;
     }
 
     /** @param list<string> $scopes */

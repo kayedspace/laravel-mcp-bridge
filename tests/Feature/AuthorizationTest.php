@@ -3,8 +3,11 @@
 declare(strict_types=1);
 
 use Illuminate\Auth\RequestGuard;
+use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use KayedSpace\McpBridge\Contracts\AuthorizesTools;
@@ -15,16 +18,14 @@ use KayedSpace\McpBridge\Security\ConfirmationHandles;
 use KayedSpace\McpBridge\Security\ScopeGate;
 use KayedSpace\McpBridge\Server\GeneratedTool;
 use KayedSpace\McpBridge\Server\ServerKeyResolver;
+use KayedSpace\McpBridge\Tests\Fixtures\AgentUser;
 use KayedSpace\McpBridge\Tests\Fixtures\EnrolmentController;
 use KayedSpace\McpBridge\Tests\Fixtures\TestUser;
 use KayedSpace\McpBridge\Tests\Fixtures\TokenUser;
 use Laravel\Mcp\Request as McpRequest;
 
 beforeEach(function () {
-    config(['mcp-bridge.mode' => 'opi want also better statistics in the home page ( with filter ability ) and the appointemnts page and my cases page and clinical tasks page and so on
-  Alomst every page should hold statistics and chart as it seems to be logical with filtering and periods and so on
-
-  and enrich the home statistics alsot-in']);
+    config(['mcp-bridge.mode' => 'opt-in']);
 
     Gate::define('run-reports', fn ($user): bool => true);
 });
@@ -128,6 +129,19 @@ it('counts the rate limit per actor, not globally', function () {
     expect($gate->check(callTool($definition, actor: new TokenUser(['reports:read'], 202))))->toBeNull();
 });
 
+it('counts the rate limit per user model, so two that share an id do not share an allowance', function () {
+    $gate = app(AuthorizesTools::class);
+    $definition = toolNamed('list_reports');
+
+    foreach (range(1, 3) as $attempt) {
+        $gate->check(callTool($definition, actor: new TokenUser(['reports:read'], 301)));
+    }
+
+    $other = new class(['reports:read'], 301) extends TokenUser {};
+
+    expect($gate->check(callTool($definition, actor: $other)))->toBeNull();
+});
+
 describe('a rate limit that cannot be read', function () {
     it('refuses the tool rather than serving it with no limit', function () {
         config(['mcp-bridge.routes' => ['api.v1.reports.index' => ['rate_limit' => '1000/day']]]);
@@ -228,6 +242,27 @@ describe('confirmation', function () {
         $handle = $gate->check(callTool($definition))->structured['confirmation']['handle'];
 
         expect($gate->check(callTool($definition, confirm: $handle))->errorCode)
+            ->toBe('MCP_BRIDGE_CONFIRMATION_EXPIRED');
+    });
+
+    it('keeps the shipped endpoint throttle apart for two user models with the same id', function () {
+        $key = function (Authenticatable $user): string {
+            $request = Request::create('/mcp', 'POST');
+            $request->setUserResolver(fn () => $user);
+
+            return RateLimiter::limiter('mcp')($request)->key;
+        };
+
+        expect($key(new TestUser(7)))->not->toBe($key(new AgentUser(['id' => 7])));
+    });
+
+    it('rejects a handle presented by another user model with the same id', function () {
+        $gate = app(AuthorizesTools::class);
+        $definition = toolNamed('purge_course');
+
+        $handle = $gate->check(callTool($definition, actor: new TestUser(1)))->structured['confirmation']['handle'];
+
+        expect($gate->check(callTool($definition, actor: new TokenUser(['*'], 1), confirm: $handle))->errorCode)
             ->toBe('MCP_BRIDGE_CONFIRMATION_EXPIRED');
     });
 

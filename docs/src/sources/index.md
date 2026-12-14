@@ -1,6 +1,6 @@
 # Sources
 
-A [source](/concepts/how-it-works#glossary) finds things your application already declares and turns them into tool candidates. There are eight. Each is switched on under `sources.<key>` in `config/mcp-bridge.php`.
+A [source](/concepts/how-it-works#glossary) finds things your application already declares and turns them into tool candidates. There are nine. Each is switched on under `sources.<key>` in `config/mcp-bridge.php`.
 
 | Source | Finds | Enabled by default | Opt-in | Authority | Default server |
 | --- | --- | --- | --- | --- | --- |
@@ -9,13 +9,14 @@ A [source](/concepts/how-it-works#glossary) finds things your application alread
 | [`job`](/sources/job) | Queueable job classes | No | `#[McpTool]`, every mode | `#[McpScope]` and `#[McpAbility]` | `ops` |
 | [`action`](/sources/action) | Action classes | No | `#[McpTool]`, every mode | `#[McpScope]` and `#[McpAbility]` | `ops` |
 | [`model`](/sources/model) | Eloquent models, per operation | No | `#[McpTool]`, every mode, plus a policy | `#[McpScope]` and `#[McpAbility]` | `ops` |
+| [`filament`](/sources/filament) | Filament resources, as a list and a get tool each, and the actions you list, as a change tool each | No | Configuration, per resource and per action | `scopes` and `abilities` in config, then the resource's own query and policy, and an action's own `authorize()` | `ops` |
 | [`resource`](/sources/resource) | Read-only facts about the application | Yes | `sources.resource.expose` | `sources.resource.scopes`, behind the server's middleware | Servers listing `resource` (`default`); the `records` template on servers with a model `get` tool (`ops`) |
 | [`remote`](/sources/remote) | Tools from another MCP server | No | Configuration | `scopes` and `abilities` in config | `ops` |
 | [`openapi`](/sources/openapi) | Operations of an OpenAPI document, for an API this application calls | No | Configuration | `scopes` and `abilities` in config | `ops` |
 
 Only HTTP routes follow the `mode` setting. Every other source is opt-in per item in every mode, because it has no middleware or policy to inherit. The reasoning is on the [security page](/guide/security).
 
-The table is in compile order, and third-party sources follow it by key. When two candidates want one tool name, the earlier source keeps it and the later candidate is refused, never the build: see [collisions](/concepts/naming#collisions). Model tools carry a `model_` prefix (`model_get_course`) so that they do not want the names of the routes in front of the same model: see [source prefixes](/concepts/naming#source-prefixes).
+The table is in compile order, and third-party sources follow it by key. When two candidates want one tool name, the earlier source keeps it and the later candidate is refused, never the build: see [collisions](/concepts/naming#collisions). Model tools carry a `model_` prefix (`model_get_course`) and Filament tools a `filament_` prefix, so that they do not want the names of the routes in front of the same model: see [source prefixes](/concepts/naming#source-prefixes).
 
 ## Which server a tool lands on
 
@@ -40,12 +41,12 @@ Most [attributes](/reference/attributes) work on every source, because authority
 | `#[McpTool]` name, title, description | Yes | Yes | Yes | Yes | Opt-in only; the name and description are generated |
 | `#[McpScope]`, `#[McpAbility]` | Optional | Required | Required | Required | Required |
 | `#[McpConfirm]`, `#[McpRateLimit]`, `#[McpTimeout]`, `#[McpDeprecated]`, `#[McpExample]`, `#[McpOutput]`, `#[McpGroup]`, `#[McpIgnore]` | Yes | Yes | Yes | Yes | Yes |
-| `#[McpParam]` | Yes | No | No | No | No |
-| `#[McpInput]` | Yes | No | No | No | Yes, for create and update |
+| `#[McpParam]` | Yes, and it can add a field | Yes | Yes | Yes | Yes |
+| `#[McpInput]` | Yes | No | No | Yes | Yes, for create and update |
 | `#[McpQueue]` | No | No | Yes | No | No |
 | Query attributes (`#[QueryModel]`, `#[AllowFilter]`, ...) and `#[Paginate]` | Yes | No | No | No | No |
 
-Remote and OpenAPI tools carry no attributes: everything they declare is in their configuration block. An attribute that nothing reads on a given source is ignored silently, so check this table when an attribute seems to do nothing.
+Remote, OpenAPI and Filament tools carry no attributes: everything they declare is in their configuration block. An attribute that nothing reads on a given source is ignored silently, so check this table when an attribute seems to do nothing.
 
 ## Adding your own
 

@@ -115,7 +115,10 @@ class JobSource implements Source
                 'opted_in' => $declarations->optedIn(),
                 'ignored' => $declarations->ignored,
                 'class' => $class,
-                'unsupported' => $constructor->unsupported,
+                'unsupported' => [
+                    ...$constructor->unsupported,
+                    ...$this->undeclaredUsers($constructor->users, $declarations->params),
+                ],
             ],
             declared: $declarations->toDeclared(),
         );

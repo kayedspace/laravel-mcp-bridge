@@ -13,7 +13,17 @@ composer require kayedspace/laravel-mcp-bridge
 php artisan mcp-bridge:install
 ```
 
-`mcp-bridge:install` publishes `config/mcp-bridge.php`, runs `migrate` and, in production, compiles a first [manifest](/concepts/how-it-works#glossary). The service provider is discovered automatically. The migrations create three tables, prefixed `mcp_bridge_`: tokens, audit and uploads.
+`mcp-bridge:install` publishes `config/mcp-bridge.php`, runs `migrate` and, in production, compiles a first [manifest](/concepts/how-it-works#glossary). The service provider is discovered automatically. The migrations create four tables, prefixed `mcp_bridge_`: tokens, audit, uploads and kills.
+
+::: tip Users with UUID or ULID keys
+A token and an upload record who owns them, and the owner column is an integer unless you say otherwise. If your user model uses `HasUuids` or `HasUlids` and you have not called `Schema::morphUsingUuids()` or `morphUsingUlids()`, set `MCP_BRIDGE_MORPH_KEY_TYPE=uuid` (or `ulid`) in `.env` **before** the first `migrate`, because a migration reads it once. It changes the owner column of the tokens and uploads tables while they are still empty, and leaves a table that already holds rows alone.
+
+Set it after installing, run that one migration again:
+
+```bash
+php artisan migrate:refresh --path=vendor/kayedspace/laravel-mcp-bridge/database/migrations/2026_12_14_000000_set_mcp_bridge_owner_key_type.php
+```
+:::
 
 If you would rather do each step yourself:
 
@@ -66,7 +76,7 @@ The mode applies to routes only. Commands, jobs, actions and models stay opt-in 
 
 ## Two servers
 
-The package serves two endpoints. `/mcp` carries your routes and resources, for agents acting as your users. `/mcp/ops` carries commands, jobs, actions, models, remote servers and OpenAPI documents, for operators. Each has its own rate limiter, so an operator's tools never appear in a product agent's catalog. See [servers and modules](/guide/servers-and-modules).
+The package serves two endpoints. `/mcp` carries your routes and resources, for agents acting as your users. `/mcp/ops` carries commands, jobs, actions, models, Filament resources and actions, remote servers and OpenAPI documents, for operators. Each has its own rate limiter, so an operator's tools never appear in a product agent's catalog. See [servers and modules](/guide/servers-and-modules).
 
 ## See what became a tool
 
@@ -99,12 +109,12 @@ It is what lets the model hold a [package token](/concepts/how-it-works#glossary
 Call the tool the way an agent would, before any client or token exists:
 
 ```bash
-php artisan mcp-bridge:call list_courses --arg=per_page=2
+php artisan mcp-bridge:call list_courses --arg=per_page=2 --as=you@example.com
 ```
 
 This goes through the same runner a connected client uses: authorisation, execution, shaping and audit. It prints the actor it runs as and the scopes it holds (once the model has the trait above), then the text the agent reads and the structured content it receives.
 
-- **Who it runs as.** The user with id `1` by default. When there is no user `1`, or you want someone else, name the user with `--as=you@example.com` or `--as=42`.
+- **Who it runs as.** The user you name with `--as=you@example.com` or `--as=42`. There is no default user.
 - **What it holds.** Every [scope](/concepts/how-it-works#glossary) by default. Pass `--scopes=courses:read` to see what a narrower token would get. The scopes ride on an unsaved package token, so this needs the trait above.
 
 That is a working tool, reached through the real pipeline, before any authentication or client setup. The rest of this page is about letting a real client reach it.
@@ -187,5 +197,5 @@ In production, cache the manifest in your deploy: `php artisan optimize` runs `m
 
 - Read the [security model](/guide/security) before exposing a command, job, action or model.
 - Learn what [the pipeline](/concepts/how-it-works) does with each call.
-- Browse the [eight sources](/sources/).
+- Browse the [nine sources](/sources/).
 - Pin the contract in your test suite with the [testing helpers](/guide/testing).

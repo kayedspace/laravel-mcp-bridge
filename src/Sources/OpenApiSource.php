@@ -16,11 +16,9 @@ use KayedSpace\McpBridge\Data\SourceResult;
 use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\Data\ToolCandidate;
 use KayedSpace\McpBridge\Discovery\ToolNamer;
-use KayedSpace\McpBridge\Enums\WireIn;
 use KayedSpace\McpBridge\Execution\OpenApiExecutor;
 use KayedSpace\McpBridge\OpenApi\OpenApiDocuments;
-use KayedSpace\McpBridge\Schema\JsonSchemaReader;
-use KayedSpace\McpBridge\Support\Keys;
+use KayedSpace\McpBridge\OpenApi\OperationSchema;
 
 /**
  * The operations of an OpenAPI document as tools, for an API this
@@ -35,13 +33,10 @@ use KayedSpace\McpBridge\Support\Keys;
  */
 class OpenApiSource implements Source
 {
-    /** The body media type an agent can send; anything else is not JSON. */
-    protected const JSON = 'application/json';
-
     public function __construct(
         protected OpenApiDocuments $documents,
         protected ToolNamer $namer,
-        protected JsonSchemaReader $schemas,
+        protected OperationSchema $operations,
         protected OpenApiExecutor $executor,
         protected Repository $config,
     ) {}
@@ -78,43 +73,9 @@ class OpenApiSource implements Source
 
     public function schema(ToolCandidate $candidate): InputSchema
     {
-        $schema = InputSchema::empty();
-
-        foreach ($this->parameters($candidate) as $parameter) {
-            $in = match ($parameter['in'] ?? null) {
-                'path' => WireIn::Path,
-                'query' => WireIn::Query,
-                default => null,
-            };
-
-            $name = $parameter['name'] ?? null;
-
-            if ($in === null || ! is_string($name) || $name === '') {
-                continue;
-            }
-
-            $property = is_array($parameter['schema'] ?? null) ? $parameter['schema'] : ['type' => 'string'];
-
-            if (! isset($property['description']) && is_string($parameter['description'] ?? null)) {
-                $property['description'] = $parameter['description'];
-            }
-
-            // A path parameter is always required: the URL has a hole in it.
-            $required = $in === WireIn::Path || ($parameter['required'] ?? false) === true;
-
-            $schema = $schema->merge($this->schemas->read([
-                'properties' => [$name => $property],
-                'required' => $required ? [$name] : [],
-            ], $in));
-        }
-
         $body = $candidate->meta['body'] ?? null;
 
-        if (is_array($body)) {
-            $schema = $schema->merge($this->schemas->read(Keys::strings($body), WireIn::Body));
-        }
-
-        return $schema->sorted();
+        return $this->operations->read($this->parameters($candidate), is_array($body) ? $body : null);
     }
 
     public function validate(ToolCandidate $candidate): array
@@ -146,7 +107,7 @@ class OpenApiSource implements Source
             return null;
         }
 
-        [$body, $unsupported] = $this->body($details);
+        [$body, $unsupported] = $this->operations->body($details);
 
         return new ToolCandidate(
             source: $this->key(),
@@ -163,10 +124,7 @@ class OpenApiSource implements Source
                 'ignored' => false,
                 'document' => $document,
                 'operation_id' => $operationId,
-                'parameters' => array_values(array_filter(
-                    is_array($details['parameters'] ?? null) ? $details['parameters'] : [],
-                    'is_array',
-                )),
+                'parameters' => $this->operations->parameters($details),
                 'body' => $body,
                 'unsupported' => $unsupported,
             ],
@@ -175,35 +133,6 @@ class OpenApiSource implements Source
                 abilities: $this->strings($settings['abilities'] ?? null),
             ),
         );
-    }
-
-    /**
-     * The JSON body schema, or the reason the body cannot be sent: an agent
-     * speaks JSON, so a form or a file upload is not a tool it can call.
-     *
-     * @param  array<string, mixed>  $details
-     * @return array{0: array<array-key, mixed>|null, 1: list<string>}
-     */
-    protected function body(array $details): array
-    {
-        $requestBody = $details['requestBody'] ?? null;
-
-        if (! is_array($requestBody)) {
-            return [null, []];
-        }
-
-        $content = is_array($requestBody['content'] ?? null) ? $requestBody['content'] : [];
-        $json = $content[self::JSON] ?? null;
-
-        if (is_array($json)) {
-            $schema = $json['schema'] ?? null;
-
-            return [is_array($schema) ? $schema : null, []];
-        }
-
-        $offered = implode(', ', array_filter(array_keys($content), 'is_string'));
-
-        return [null, ["the request body is not JSON (the document offers {$offered})"]];
     }
 
     /** @param array<string, mixed> $settings */

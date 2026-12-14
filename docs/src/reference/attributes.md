@@ -143,7 +143,7 @@ Targets: class, method; repeatable. Describes, retypes, constrains, hides or fil
 | `description`, `example`, `enum` | Replace the inferred ones. |
 | `type` | A field type name; an unknown name is ignored. |
 | `hidden` | Keep the field in the schema for the executor but never show it to the agent or take it from the agent. The value is dropped, not filled. |
-| `fromAuth` | The per-tool form of `security.fill_from_auth`. `true` hides the field and, on a create, fills it with the acting user's id; an update leaves it, and a remote or OpenAPI tool drops it. `false` keeps a name the global list hides in the agent's hands for this tool, which is what an admin tool that assigns records to other users needs. |
+| `fromAuth` | The per-tool form of `security.fill_from_auth`. `true` hides the field and, on a create, fills it with the acting user's id; an update leaves it, and a remote or OpenAPI tool drops it. `false` keeps a name the global list hides in the agent's hands for this tool, which is what an admin tool that assigns records to other users needs. On a job or action parameter typed as a user model, it is required: `true` passes the caller itself, refused when the caller is not that type, and `false` lets the agent name one by id. See [user parameters](/sources/action#user-parameters). |
 
 Read by: `SchemaBuilder::applyParams()` for route tools, where a param may add a field; `ManifestCompiler::applyParams()` for every source, shaping a field the source produced; and `Linter`, which compares it with documentation attributes for `MCP_BRIDGE_LINT_DIVERGENCE` and reports a param naming a field a non-route tool does not have as `MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE`.
 
@@ -153,9 +153,11 @@ Read by: `SchemaBuilder::applyParams()` for route tools, where a param may add a
 #[McpInput(string $request)]
 ```
 
-Targets: class, method. Names the FormRequest whose rules describe this tool's input, for actions that validate inline or type-hint a plain `Request`. A `spatie/laravel-data` class works in its place: its property types and validation attributes are read through `getValidationRules()`.
+Targets: class, method. Names the FormRequest whose rules describe this tool's input: for a route action that validates inline or type-hints a plain `Request`, for a model's writes, or for an action shaped `handle(Course $course, array $data, User $actor)`. A `spatie/laravel-data` class works in its place: its property types and validation attributes are read through `getValidationRules()`.
 
-Read by: `SchemaBuilder::rulesFor()` for routes, and `ModelSource` and `ModelSchema` for model `create` and `update`, all through `FormRequestReader::rulesFor()`. An action declares its rules in its own `rules()` method, and a job or command has nothing a FormRequest could describe, so on those sources this attribute is not read and the lint says so.
+On an action it is accepted only when the method has exactly one `array` parameter, which receives the validated input, and no field of the request is named like a parameter; a request whose rules read as none, or cannot be read, refuses the action. See [a named request](/sources/action#a-named-request).
+
+Read by: `SchemaBuilder::rulesFor()` for routes, `ModelSource` and `ModelSchema` for model `create` and `update`, and `ActionSource` for actions, all through `FormRequestReader`; and `ActionExecutor`, which validates an action's call with the real request. A job or command has nothing a FormRequest could describe, so on those sources this attribute is not read and the lint says so.
 
 ## Output
 

@@ -5,13 +5,16 @@ declare(strict_types=1);
 namespace KayedSpace\McpBridge\Execution;
 
 use BackedEnum;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Config\Repository;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Validation\ValidationException;
 use KayedSpace\McpBridge\Contracts\ExecutesTools;
 use KayedSpace\McpBridge\Data\ClassTarget;
 use KayedSpace\McpBridge\Data\SourceResult;
@@ -20,6 +23,7 @@ use KayedSpace\McpBridge\Enums\WireIn;
 use KayedSpace\McpBridge\McpBridgeManager;
 use KayedSpace\McpBridge\Schema\ParameterMapper;
 use KayedSpace\McpBridge\Schema\ParameterSchema;
+use ReflectionClass;
 use RuntimeException;
 use Throwable;
 
@@ -43,6 +47,7 @@ class JobExecutor implements ExecutesTools
         protected McpBridgeManager $bridge,
         protected JobStatuses $statuses,
         protected Repository $config,
+        protected SignatureRecords $records,
     ) {}
 
     public function execute(ToolCall $call): SourceResult
@@ -66,6 +71,13 @@ class JobExecutor implements ExecutesTools
             return SourceResult::failed(404, [
                 'message' => 'One of the records this job needs does not exist.',
             ], null, ['code' => 'MCP_BRIDGE_NOT_FOUND']);
+        } catch (ValidationException $exception) {
+            return SourceResult::failed(422, [
+                'message' => $exception->getMessage(),
+                'errors' => $exception->errors(),
+            ], $exception);
+        } catch (AuthorizationException $exception) {
+            return SourceResult::failed(403, ['message' => $exception->getMessage()], $exception);
         } catch (Throwable $exception) {
             return SourceResult::failed(500, [
                 'message' => 'The job could not be dispatched.',
@@ -92,6 +104,12 @@ class JobExecutor implements ExecutesTools
                 continue;
             }
 
+            // Records and users are resolved below, from the key the agent
+            // sent or from the caller, never from a filled-in id.
+            if (isset($schema->models[$field->path])) {
+                continue;
+            }
+
             // Hidden and filled-from-actor live on the compiled definition,
             // which is where the compiler put them; the parameter schema here
             // only knows the types. Read the decision from the definition and
@@ -109,6 +127,11 @@ class JobExecutor implements ExecutesTools
 
             $arguments[$field->path] = $this->argument($schema, $field->path, $value);
         }
+
+        $arguments = [
+            ...$arguments,
+            ...$this->records->resolve((new ReflectionClass($class))->getConstructor(), $schema, $call),
+        ];
 
         // A spatie/laravel-data parameter is built from the flat arguments
         // and validated by its own rules; the flat keys stay, since the
@@ -129,17 +152,11 @@ class JobExecutor implements ExecutesTools
     }
 
     /**
-     * One argument, as the type the constructor declared: a model from its
-     * key, an enum case from its value, a date from its string.
+     * One argument, as the type the constructor declared: an enum case from
+     * its value, a date from its string.
      */
     protected function argument(ParameterSchema $schema, string $name, mixed $value): mixed
     {
-        $model = $schema->models[$name] ?? null;
-
-        if ($model !== null) {
-            return $model::query()->findOrFail(is_scalar($value) ? $value : 0);
-        }
-
         $class = $schema->coerce[$name] ?? null;
 
         if ($class === null || ! is_scalar($value)) {
@@ -229,6 +246,22 @@ class JobExecutor implements ExecutesTools
      * Only queued dispatch needs it. A sync job has already run by the time
      * the gate's answer could change.
      */
+    /**
+     * The token the job is queued with, so revoking it stops the job: the
+     * package's own, else a Sanctum access token, as the audit names it.
+     */
+    protected function token(Authenticatable $actor): ?Model
+    {
+        $mcp = method_exists($actor, 'currentMcpToken') ? $actor->currentMcpToken() : null;
+        $sanctum = method_exists($actor, 'currentAccessToken') ? $actor->currentAccessToken() : null;
+
+        return match (true) {
+            $mcp instanceof Model => $mcp,
+            $sanctum instanceof Model => $sanctum,
+            default => null,
+        };
+    }
+
     protected function reauthorizes(object $job, ToolCall $call): bool
     {
         $abilities = $call->definition->authority->abilities;
@@ -243,11 +276,16 @@ class JobExecutor implements ExecutesTools
             return false;
         }
 
+        $token = $this->token($call->actor);
+        $tokenId = $token?->getKey();
+
         $middleware = new ReauthorizesJob(
             tool: $call->definition->name,
             actorType: $call->actor::class,
             actorId: is_int($identifier) ? $identifier : (string) $identifier,
             abilities: $abilities,
+            tokenType: $token?->getMorphClass(),
+            tokenId: is_int($tokenId) || is_string($tokenId) ? $tokenId : null,
         );
 
         // Illuminate\Bus\Queueable declares `$middleware`, so a standard job

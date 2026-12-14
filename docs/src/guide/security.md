@@ -6,7 +6,7 @@ Every tool is something an agent can reach into your application with. So exposu
 
 1. **Only HTTP routes follow the configured `mode`.** A route arrives wrapped in middleware, a guard and usually a policy, and a tool call inherits all of it.
 2. **Every other source is opt-in per item, in every mode**, and must declare both `#[McpScope]` and `#[McpAbility]`. Model tools additionally need a policy with a method for the operation.
-3. **Scopes and abilities are checked when listing and again when calling**, because hiding a tool is not enforcement.
+3. **Scopes and abilities are checked when listing and again when calling**, because hiding a tool is not enforcement. A call to a tool the caller cannot see is answered as a tool error, "No tool named [...] is available to you", in the same words as a name that does not exist, so the answer never says which names are worth asking for. That refusal is not in the audit trail, since no tool was reached to record it. One exception to the identical words: past `tool_search_threshold` the tools are reached through laravel/mcp's `execute_tools`, which answers a hidden tool with "is not available" and an unknown one with "was not found in the catalog". The call is refused either way.
 4. **A guard that cannot report token abilities fails closed.**
 5. **Confirmation handles are single use**, bound to the tool, the actor and the exact arguments.
 
@@ -21,7 +21,7 @@ flowchart TD
   MODE -->|Yes| INHERIT["Inherits the route's<br/>middleware, guard and policy"]
   INHERIT --> T(["A tool"])
 
-  Q -->|"No: command, job, action,<br/>model, remote, openapi"| OPT{"Opted in by #[McpTool]<br/>or configuration?"}
+  Q -->|"No: command, job, action,<br/>model, filament, remote, openapi"| OPT{"Opted in by #[McpTool]<br/>or configuration?"}
   OPT -->|No| X2["Not a tool, in every mode"]
   OPT -->|Yes| AUTH{"Declares a scope<br/>and an ability?"}
   AUTH -->|No| X3["Refused, and the lint says so"]
@@ -41,6 +41,7 @@ Every refusal above happens at build time, so a tool that should not exist never
 | Job | `#[McpTool]` on the class, in every mode. | Mandatory. | Constructor buildable from JSON. |
 | Action | `#[McpTool]` on the class, in every mode. | Mandatory. | Signature buildable from JSON, or `rules()`. |
 | Model | `#[McpTool]` on the model, in every mode. | Mandatory. | A registered policy with a method for each operation. |
+| Filament | Listed in `sources.filament.resources`, or per action in `sources.filament.actions`, in every mode. | `scopes` and `abilities` in that resource's or action's entry, mandatory; an action never borrows its resource's. | A panel without tenancy that registers the resource. Every call is let into the panel as Filament's own middleware would, then asks `canViewAny()` or `canView()` through the panel's guard and reads through the resource's own query. An action also finds its record through that query, asks the page's own `canEdit()` or `canView()` and its own `authorize()`, and is marked destructive, so confirmed, when Filament would have asked the person to confirm it. |
 | Resource | Listed in `sources.resource.expose`, on servers that list `resource` in `sources`. The `records` template goes instead to every server that carries a model `get` tool. | `sources.resource.scopes`, checked on listing and on reading: `*` is any authenticated caller, `[]` is nobody. The server's middleware runs first, and a `records` read also passes the `get` tool's own gate. | None. |
 | Remote | Configured under `sources.remote.servers`, narrowed by `only` and `except`. | `scopes` and `abilities` in that config block, mandatory. | None. |
 | OpenAPI | Configured under `sources.openapi.documents`, narrowed by `only` and `except`. | `scopes` and `abilities` in that config block, mandatory. | A JSON request body, or none. |
@@ -234,6 +235,57 @@ For a tool that declares a scope, `TokenScopes` asks in this order, and never as
 
 An unauthenticated caller is refused too. A user without a credential holds no scopes because answering yes would turn a token check into no check at all. A token issued with an empty scope list holds nothing either; only `*` holds everything.
 
+## Scope levels
+
+Two settings make scopes follow the person rather than only the token. Both are off until you set them.
+
+**Every tool gets a scope.** A route tool needs no `#[McpScope]`, so any token reaches it. Set `security.default_scopes` and each tool that declares none asks for a read or a write scope, chosen by its read-only hint as compiled, after any attribute that overrides it:
+
+```php
+'security' => [
+    'default_scopes' => ['read' => 'mcp:read', 'write' => 'mcp:write'],
+],
+```
+
+A tool that declares its own scope keeps it. A default scope never stands in for the `#[McpScope]` a command, job, action or model must declare: those are still refused without one.
+
+**The person is asked too.** A token's scopes are fixed when it is issued. Bind `GrantsMcpScopes` and every check, when listing and when calling, also asks what the person holds now:
+
+```php
+use Illuminate\Contracts\Auth\Authenticatable;
+use KayedSpace\McpBridge\Contracts\GrantsMcpScopes;
+
+final class RoleScopes implements GrantsMcpScopes
+{
+    public function for(Authenticatable $user, string $server): ?array
+    {
+        return match ($user->role) {
+            'admin' => ['*'],
+            'editor' => ['mcp:read', 'mcp:write'],
+            'viewer' => ['mcp:read'],
+            default => [],
+        };
+    }
+}
+
+// In a service provider:
+$this->app->bind(GrantsMcpScopes::class, RoleScopes::class);
+```
+
+Then a token holds a scope only when the token and the person both hold it, so lowering someone's role narrows every token they hold at the next call, with nothing to revoke. The answer is never remembered between calls.
+
+| The person's answer | The token holds |
+| --- | --- |
+| No binding, or `null` | Its own scopes, as without the binding. |
+| A list | The scopes both the token and the list hold. An empty list holds nothing. |
+| A list, for a token whose only scope is `mcp:use` | The scopes the list holds. |
+
+The last row is what makes OAuth work. `laravel/mcp`'s OAuth flow grants each token the single scope `mcp:use`, so without a person to ask such a token holds no scope any tool asks for. With one, it holds what the person holds. Only a token whose whole list reads as exactly `mcp:use` is treated so: a `*` token is still bounded by the person and by its own list. The list is read from the package token, a Sanctum token's abilities or a Passport token's scopes; when it cannot be read, nothing is handed to the person.
+
+`$server` is the tool's own server, or for an [app resource](/sources/resource) the one the connection is talking to, so one server can be granted more than another.
+
+Any OAuth client that registers itself with your application receives `mcp:use`, and the consent screen shows only "Use MCP server". With the binding, what such a client can reach is what the signed-in person holds, so make the answer what that person should be able to do through any agent.
+
 ## There is no unauthenticated tool
 
 Every call resolves a real actor and runs as them, because every authority question here is answered by your own Gate and policies about that actor, and no setting relaxes this. For a public MCP tool, write one with `laravel/mcp` directly.
@@ -272,7 +324,7 @@ A stdio server is the third case: `passthrough` with nobody to pass through, bec
 ],
 ```
 
-For OAuth, point the server's middleware at laravel/mcp's OAuth guard. Its built-in flow advertises a single `mcp:use` scope, so fine-grained per-tool scopes still come from package tokens or Passport token scopes, which this package maps onto tools either way.
+For OAuth, point the server's middleware at Passport's guard, as [OAuth with Passport](/guide/users-agents#oauth-with-passport) shows. `laravel/mcp`'s flow grants a single `mcp:use` scope, so per-tool scopes come from what the person holds, through [`GrantsMcpScopes`](#scope-levels).
 
 ## Requiring a policy
 
@@ -359,13 +411,13 @@ Single use depends on `Cache::add` being atomic across every process that serves
 
 ## Tenancy
 
-A route tool runs through the HTTP kernel on the caller's host and path, so tenancy that a middleware initialises from the domain or the URL is initialised for it, as for any request. A command, job, action or model tool runs no HTTP middleware, so nothing initialises a tenant for it unless something is told to. That something is `execution.middleware`: a class that runs after the gate and before the source, with the call in hand, where a tenant is resolved from the actor and a call that belongs to no tenant is stopped. See [middleware around a call](/reference/php-api#middleware-around-a-call).
+An MCP request is a request like any other, so tenancy that a middleware on the server initialises from the domain or the URL is initialised for every tool the call reaches, route or not. That holds only when the tenancy middleware runs before `auth:`, because the guard finds a token's owner through your tenant-scoped user model, and only on hosts that identify a tenant. A call made outside HTTP (`mcp-bridge:call`, stdio, a direct `ToolRunner` call) has no middleware to identify one, so it is `execution.middleware` that initialises the tenant there. Binding `ResolvesTenant` also binds each token to the tenant it was issued in, so the guard refuses it anywhere else. See [multi-tenant applications](/guide/multi-tenancy).
 
 ## Identity and authority outlive dispatch
 
 - **The actor is the authenticated user.** Commands run inside `McpBridge::actingAs()`, so `auth()->id()` inside the command is the actor, not nobody. Code that reads "no user" as "system, allow everything" would otherwise grant an agent more than it has. Actions, models and job dispatch run as the actor too, and the previous guard state is restored afterwards.
 - **State does not leak between calls.** Every executor snapshots the outer request and user and restores them afterwards, which is what keeps a long-lived Octane worker from answering with the wrong user.
-- **A queued job asks again when it runs.** With `sources.job.reauthorize` on (the default), a job that declares abilities carries middleware that re-checks the Gate in the worker. Revoking a token or an ability stops work the agent already queued, and the job fails with `JobNoLongerAuthorized` instead of vanishing. A job that cannot carry the middleware (it declares `$middleware` as non-public) is refused at dispatch rather than run unchecked. Synchronous jobs are not re-checked, because they have already run.
+- **A queued job asks again when it runs.** With `sources.job.reauthorize` on (the default), a job that declares abilities carries middleware that re-checks, in the worker, the Gate and the token the job was queued with. Revoking a package or Sanctum token, or an ability, stops work the agent already queued (a Passport token is not carried, so its jobs are checked on the account and its abilities only), and the job fails with `JobNoLongerAuthorized` instead of vanishing. A job that cannot carry the middleware (it declares `$middleware` as non-public) is refused at dispatch rather than run unchecked. Synchronous jobs are not re-checked, because they have already run.
 - **Hidden fields.** Fields in `security.fill_from_auth` (default `user_id`, `created_by`) are present in the schema but never shown to the agent and never taken from it, on every source. A create (a `POST` route, a model `create`, a command, job or action) fills them with the actor's id. An update leaves them alone, because the policy that allowed the update was asked "may update" and never "may reassign". A remote or OpenAPI tool drops them: the other system's `user_id` is not this application's user. Per tool, `#[McpParam(name, fromAuth: true|false)]` adds a field to the list or exempts one.
 
 ## What leaves the application

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KayedSpace\McpBridge\Server;
 
+use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Support\Str;
@@ -12,6 +13,7 @@ use KayedSpace\McpBridge\Contracts\StoresAudit;
 use KayedSpace\McpBridge\Data\AuditEntry;
 use KayedSpace\McpBridge\Enums\Outcome;
 use KayedSpace\McpBridge\Security\ActorResolver;
+use KayedSpace\McpBridge\Security\ScopeGate;
 use KayedSpace\McpBridge\Server\Concerns\NamesClient;
 use KayedSpace\McpBridge\Uploads\UploadStore;
 use Laravel\Mcp\Request;
@@ -37,7 +39,25 @@ class UploadTool extends Tool
         protected Redactor $redactor,
         protected ServerKeyResolver $keys,
         protected ActorResolver $actors,
+        protected Gate $gate,
     ) {}
+
+    /**
+     * Hidden from, and refused to, an account the `accessMcp` gate turns
+     * away, like every compiled tool. This one is added to the server rather
+     * than compiled, so it asks the gate itself, or a person with no access
+     * could still store files.
+     */
+    public function shouldRegister(Request $request): bool
+    {
+        return ! $this->denied($this->actors->resolve($request->user()));
+    }
+
+    protected function denied(?Authenticatable $actor): bool
+    {
+        return $this->gate->has(ScopeGate::ACCESS)
+            && $this->gate->forUser($actor)->denies(ScopeGate::ACCESS, [$this->keys->current()]);
+    }
 
     public function name(): string
     {
@@ -89,6 +109,10 @@ class UploadTool extends Tool
 
         if ($actor === null) {
             return Response::error('Not authenticated. The connection needs to be re-authorised.');
+        }
+
+        if ($this->denied($actor)) {
+            return Response::error('This account does not have access to these tools. Do not retry.');
         }
 
         $name = $request->get('name');

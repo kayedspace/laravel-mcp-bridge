@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\Schema\Builder;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Schema;
@@ -12,6 +13,10 @@ use KayedSpace\McpBridge\Security\TokenScopes;
 use KayedSpace\McpBridge\Tests\Fixtures\AgentUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Member;
 use KayedSpace\McpBridge\Tests\Fixtures\SanctumAgentUser;
+use KayedSpace\McpBridge\Tests\Fixtures\UuidAgentUser;
+
+/** What an integer key column is called on SQLite, PostgreSQL and MySQL. */
+const INTEGER_COLUMN_TYPES = ['integer', 'int8', 'bigint'];
 
 function actor(int $id = 1): AgentUser
 {
@@ -43,18 +48,7 @@ beforeEach(function (): void {
         $table->timestamps();
     });
 
-    Schema::create('mcp_bridge_tokens', function ($table): void {
-        $table->id();
-        $table->morphs('tokenable');
-        $table->string('name');
-        $table->string('token', 64)->unique();
-        $table->json('scopes');
-        $table->string('client')->nullable();
-        $table->timestamp('last_used_at')->nullable();
-        $table->timestamp('expires_at')->nullable();
-        $table->timestamp('revoked_at')->nullable();
-        $table->timestamps();
-    });
+    createTokensTable();
 
     config()->set('auth.providers.users.model', AgentUser::class);
 });
@@ -93,6 +87,86 @@ describe('issuing', function (): void {
 
         expect($token->holdsEveryScope())->toBeFalse()
             ->and($token->can('anything'))->toBeFalse();
+    });
+});
+
+describe('tokens.max_lifetime', function (): void {
+    it('caps every token, including one asked for with no expiry or a later one', function (): void {
+        config()->set('mcp-bridge.tokens.max_lifetime', '30d');
+        Date::setTestNow('2026-12-14 12:00:00');
+
+        $forever = actor()->createMcpToken('Claude', ['*'])->accessToken;
+        $tooLong = McpToken::issue(actor(2), 'n8n', ['*'], Date::now()->addYear())->accessToken;
+        $short = McpToken::issue(actor(3), 'cron', ['*'], Date::now()->addDay())->accessToken;
+
+        expect($forever->expires_at?->toDateTimeString())->toBe('2027-01-13 12:00:00')
+            ->and($tooLong->expires_at?->toDateTimeString())->toBe('2027-01-13 12:00:00')
+            ->and($short->expires_at?->toDateTimeString())->toBe('2026-12-15 12:00:00');
+    });
+
+    it('leaves expiry as asked when no maximum is set', function (): void {
+        expect(actor()->createMcpToken('Claude', ['*'])->accessToken->expires_at)->toBeNull();
+    });
+
+    it('refuses to issue while the maximum is set but is not a duration, rather than issue tokens that never expire', function (): void {
+        config()->set('mcp-bridge.tokens.max_lifetime', '3mo');
+
+        expect(fn () => actor()->createMcpToken('Claude', ['*']))
+            ->toThrow(InvalidArgumentException::class, 'tokens.max_lifetime [3mo] is not a duration');
+    });
+});
+
+describe('owners keyed by UUID', function (): void {
+    beforeEach(function (): void {
+        Schema::drop('mcp_bridge_tokens');
+        Schema::create('uuid_users', function ($table): void {
+            $table->uuid('id')->primary();
+            $table->string('name');
+            $table->string('email');
+            $table->string('password');
+            $table->timestamps();
+        });
+
+        config()->set('auth.providers.users.model', UuidAgentUser::class);
+    });
+
+    afterEach(fn () => Builder::defaultMorphKeyType('int'));
+
+    it('issues and authenticates a token when the setting names uuid', function (): void {
+        config()->set('mcp-bridge.database.morph_key_type', 'uuid');
+        createTokensTable();
+
+        $owner = UuidAgentUser::query()->create(['name' => 'Huda', 'email' => 'huda@example.com', 'password' => 'x']);
+        $plain = $owner->createMcpToken('Claude', ['courses:read'])->plainText;
+
+        expect(Schema::getColumnType('mcp_bridge_tokens', 'tokenable_id'))->not->toBeIn(INTEGER_COLUMN_TYPES)
+            ->and(authenticate($plain)?->getAuthIdentifier())->toBe($owner->id);
+    });
+
+    it('follows Laravel\'s own morph key type when the setting is empty', function (): void {
+        Schema::morphUsingUuids();
+        createTokensTable();
+        createUploadsTable();
+
+        expect(Schema::getColumnType('mcp_bridge_tokens', 'tokenable_id'))->not->toBeIn(INTEGER_COLUMN_TYPES)
+            ->and(Schema::getColumnType('mcp_bridge_uploads', 'uploader_id'))->not->toBeIn(INTEGER_COLUMN_TYPES);
+    });
+
+    it('keeps an integer owner by default', function (): void {
+        createTokensTable();
+
+        expect(Schema::getColumnType('mcp_bridge_tokens', 'tokenable_id'))->toBeIn(INTEGER_COLUMN_TYPES);
+    });
+
+    it('leaves a table that already holds tokens alone', function (): void {
+        createTokensTable();
+        McpToken::issue(actor(), 'Claude', ['*']);
+
+        config()->set('mcp-bridge.database.morph_key_type', 'uuid');
+        (require __DIR__.'/../../database/migrations/2026_12_14_000000_set_mcp_bridge_owner_key_type.php')->up();
+
+        expect(Schema::getColumnType('mcp_bridge_tokens', 'tokenable_id'))->toBeIn(INTEGER_COLUMN_TYPES)
+            ->and(McpToken::query()->count())->toBe(1);
     });
 });
 

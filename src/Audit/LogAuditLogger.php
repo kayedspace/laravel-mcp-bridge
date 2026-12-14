@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace KayedSpace\McpBridge\Audit;
 
+use Illuminate\Contracts\Container\Container;
+use KayedSpace\McpBridge\Audit\Concerns\AddsContext;
 use KayedSpace\McpBridge\Contracts\StoresAudit;
 use KayedSpace\McpBridge\Data\AuditEntry;
 use Psr\Log\LoggerInterface;
@@ -14,10 +16,14 @@ use Psr\Log\LoggerInterface;
  */
 class LogAuditLogger implements StoresAudit
 {
-    public function __construct(protected LoggerInterface $logger) {}
+    use AddsContext;
+
+    public function __construct(protected LoggerInterface $logger, protected Container $container) {}
 
     public function record(AuditEntry $entry): void
     {
+        $entry = $this->withContext($entry);
+
         $this->logger->info("mcp-bridge {$entry->outcome->value}: {$entry->tool}", $entry->toArray());
     }
 }

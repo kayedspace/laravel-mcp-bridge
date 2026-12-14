@@ -25,6 +25,11 @@ final readonly class ParameterSchema
      * @param  array<string, class-string<Data>>  $data  parameters typed as a spatie/laravel-data object, whose
      *                                                   fields sit flat in the input and which the executor
      *                                                   builds from them, validated by the object's own rules
+     * @param  array<string, class-string>  $users  parameters that hold a user: the `Authenticatable` interface,
+     *                                              which is always the caller and has no field, or a model that
+     *                                              implements it, which is also in `$models` and whose source
+     *                                              has to be told whether it is the caller or an agent's choice
+     * @param  list<string>  $arrays  parameters typed `array`, one of which can receive a validated input whole
      */
     public function __construct(
         public InputSchema $input,
@@ -32,6 +37,8 @@ final readonly class ParameterSchema
         public array $models = [],
         public array $coerce = [],
         public array $data = [],
+        public array $users = [],
+        public array $arrays = [],
     ) {}
 
     public function isUsable(): bool

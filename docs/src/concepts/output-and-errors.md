@@ -21,7 +21,7 @@ and the text is a summary line, "Returned 2 of 2 items.", followed on the next l
 
 `OutputShaper` runs these in order on a successful result:
 
-1. **Unwrap** the `data` envelope that API Resources and collections add.
+1. **Unwrap** the `data` envelope that API Resources and collections add. A document whose other members are only `meta`, `links`, `included` or `jsonapi`, which covers Laravel's `JsonApiResource`, is unwrapped to its `data` too, so a JSON:API list is trimmed and budgeted as a list.
 2. **Redact.** Remove every key that contains an entry of `security.redact`. See [redaction](/guide/audit-and-events#redaction).
 3. **Select.** If the tool declares [`#[McpOutput(fields: [...])]`](/reference/attributes#mcpoutput), keep only those keys, on a record or on every record of a list.
 4. **Trim.** Cut a list to `maxItems` from `#[McpOutput]`, or `output.max_items` (default 25).
@@ -29,7 +29,25 @@ and the text is a summary line, "Returned 2 of 2 items.", followed on the next l
 6. **Fit to a budget.** `output.token_budget` (default 8000 tokens, estimated at four bytes a token) drops rows from the end of a list until it fits, because `max_items` counts rows and an agent pays for bytes. One row always survives, since an empty list where rows exist reads as "there are none". A single record is never cut in half. `0` turns the budget off.
 7. **Keep pagination.** The keys `next_cursor`, `prev_cursor`, `has_more`, `current_page`, `last_page`, `per_page`, `total`, `from` and `to` survive the trimming and are returned under `pagination`.
 
+A JSON:API document's `included` records come back under `included`, keeping only those a row still shown points at through its `relationships`, so they shrink with the list. They are redacted and compacted like the rows, and counted with them against the token budget.
+
 When anything was trimmed the result carries `truncated` in its metadata and the text says "The list was trimmed; narrow it with filters or paging."
+
+### JSON:API
+
+Turn on `output.jsonapi` and a JSON:API document, such as Laravel's `JsonApiResource` sends, is shaped like any other answer before the steps above run:
+
+```json
+{"id": "12", "title": "Cardiology", "lessons": [{"id": "40", "title": "Valves"}]}
+```
+
+instead of
+
+```json
+{"type": "courses", "id": "12", "attributes": {"title": "Cardiology"}, "relationships": {"lessons": {"data": [{"type": "lessons", "id": "40"}]}}}
+```
+
+with the lesson in a separate `included` list. A relationship holds the related record where the document included it and its id where it did not, and an included record's own relationships stay ids. Because flattening comes first, [`#[McpOutput(fields: [...])]`](/reference/attributes#mcpoutput) names attributes, redaction reaches the inlined records, and the row limit and the token budget count them with the row that carries them. Paging is read from `meta` as before. Off by default, which keeps the document's own shape with `included` beside it.
 
 ### Advertised output schema
 
@@ -63,6 +81,8 @@ A failure is mapped to a message the agent can act on. The agent receives the me
 | A route returned HTML | `MCP_BRIDGE_NON_JSON` | The route did not return JSON. |
 
 Executors that already know the code say so rather than having it guessed back from a status. Command, job and remote failures use `MCP_BRIDGE_COMMAND_FAILED`, `MCP_BRIDGE_JOB_FAILED`, `MCP_BRIDGE_REMOTE_ERROR` and `MCP_BRIDGE_REMOTE_UNAVAILABLE`. The gate adds `MCP_BRIDGE_SCOPE`, `MCP_BRIDGE_FORBIDDEN`, `MCP_BRIDGE_DISABLED`, `MCP_BRIDGE_RATE_LIMITED` and the confirmation codes, an argument no field declares is refused with `MCP_BRIDGE_UNKNOWN_ARGUMENT` and the names the tool accepts, and an idempotency key still in use answers `MCP_BRIDGE_IN_FLIGHT`. The full list is in the [error codes reference](/reference/error-codes).
+
+A call to a tool the caller cannot see is a tool error, not a protocol error, with no code and no audit row, in the same words as a name that does not exist. See [the security model](/guide/security#the-rules).
 
 `security.expose_error_details` is for local debugging; leave it off elsewhere.
 

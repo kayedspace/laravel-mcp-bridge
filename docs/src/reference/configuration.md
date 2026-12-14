@@ -39,7 +39,7 @@ Each entry becomes an MCP endpoint. See [servers and modules](/guide/servers-and
 | `servers.<key>.instructions` | `null` | Text sent to clients at `initialize`. `null` generates it from what the server serves (see [what the agent is told](/guide/ai-agents#what-the-agent-is-told)), a string replaces it, `false` sends none. Call time. |
 | `servers.<key>.middleware` | `['auth:mcp-bridge', 'throttle:mcp']` (`default`); `['auth:mcp-bridge', 'throttle:mcp-ops']` (`ops`) | The endpoint's middleware, where authentication lives. Boot. |
 | `servers.<key>.groups` | `['*']` (`default`), `['ops']` (`ops`) | Groups this endpoint claims: a tool carrying one, from `#[McpGroup]` or its documentation, is served here before its source's or module's server is consulted. `*` claims nothing. Compile time. |
-| `servers.<key>.sources` | `['route', 'resource']` (`default`); `['command', 'job', 'action', 'model', 'remote', 'openapi']` (`ops`) | The sources this server serves, for a tool not placed by `sources.<key>.server` or a group (compile time). Also decides whether the server offers the four fixed resources (call time). The `records` template is the exception: it is offered by any server that carries a model `get` tool, whatever its `sources` says, when `sources.resource.expose` names `records` or `*`. With the shipped values that is `ops`. |
+| `servers.<key>.sources` | `['route', 'resource']` (`default`); `['command', 'job', 'action', 'model', 'filament', 'remote', 'openapi']` (`ops`) | The sources this server serves, for a tool not placed by `sources.<key>.server` or a group (compile time). Also decides whether the server offers the four fixed resources (call time). The `records` template is the exception: it is offered by any server that carries a model `get` tool, whatever its `sources` says, when `sources.resource.expose` names `records` or `*`. With the shipped values that is `ops`. |
 | `servers.<key>.prompts` | `[]` | `Prompt` classes served as they are. Call time. |
 | `servers.<key>.tools` | `[]` | Your own `laravel/mcp` `Tool` classes, served as they are beside the generated tools. An entry that is not a `Tool` is dropped. Call time. |
 | `servers.<key>.resources` | `[]` | Your own `laravel/mcp` `Resource` classes, served as they are. An entry that is not a `Resource` is dropped. Call time. |
@@ -94,7 +94,7 @@ Each source has an `enabled` flag, read at compile time. See [the sources](/sour
 
 ### sources.job
 
-`reauthorize` asks the Gate again when a queued job runs, so revoking authority stops queued work. `paths` globs are expanded.
+`reauthorize` asks the Gate again, and checks the token the job was queued with, when a queued job runs, so revoking either stops queued work. `paths` globs are expanded.
 
 | Key | Default | Effect |
 | --- | --- | --- |
@@ -123,6 +123,17 @@ Turning `require_policy` off removes the per-record check.
 | `operations` | `['list', 'get']` | Which of `list`, `get`, `create`, `update`, `delete` become tools; `[]` is none. `#[McpTool(operations:)]` on a model narrows this list for that model and never widens it. Compile time. |
 | `require_policy` | `true` | Requires a policy method per operation (compile time), asked per record (call time). |
 | `paths` | `['app/Models']` | Where model classes are scanned. Compile time. |
+
+### sources.filament
+
+See [Filament resources](/sources/filament). Each resource entry takes `scopes`, `abilities` and `panel`, described there. The resource's table and infolist are read at compile time and stored as field names; the query, the policy checks and the panel's guard are asked on every call.
+
+| Key | Default | Effect |
+| --- | --- | --- |
+| `enabled` | `false` | Turns the Filament source on. Needs `filament/filament`. Compile time. |
+| `panel` | `null` | The panel resources are read through unless an entry names its own; `null` is Filament's default panel. Resolved at compile time and stored with each tool. |
+| `resources` | `[]` | Resource classes, each keyed to its `scopes`, `abilities` and optional `panel`. A resource without both `scopes` and `abilities` is refused. Compile time. |
+| `actions` | `[]` | Resource classes, each keyed to `'<page>:<action>' => ['scopes' => [...], 'abilities' => [...]]`, where `<page>` is `edit`, `view` or `table`. Only the actions listed become tools, each with its own authority, never the resource's. An entry without both `scopes` and `abilities` is refused. See [actions](/sources/filament#actions). Compile time. |
 
 ### sources.resource
 
@@ -185,6 +196,8 @@ See [modules](/guide/servers-and-modules#modules).
 | Key | Default | Effect |
 | --- | --- | --- |
 | `schema.rule_mappers` | `[]` | `MapsRules` classes asked before the built-in rule mapping. Compile time. |
+| `schema.context` | `null` | A `ProvidesSchemaContext` class, resolved from the container and run around every reading of a FormRequest's or data object's rules, where an application starts what its rules need, such as a stand-in tenant. See [rules that need request state](/concepts/schema#rules-that-need-request-state). Compile time. |
+| `schema.openapi` | `null` | An OpenAPI 3 document a route tool takes its inputs from when its validation rules are empty or could not be read: `scramble` for the document `dedoc/scramble` generates, or a file path or URL, JSON or YAML. Ignored when it is `scramble` and Scramble is not installed; `mcp-bridge:doctor` reports a document it cannot read. See [the OpenAPI fallback](/concepts/schema#the-openapi-fallback). Compile time. |
 
 A mapper lets an application say what its own validation rule means, instead of the rule becoming a note saying no schema can express it.
 
@@ -197,7 +210,7 @@ See [naming and grouping](/concepts/naming).
 | `naming.pattern` | `{verb}_{resource}` | Tool name order, where `{resource}_{verb}` flips it. Compile time. |
 | `naming.style` | `snake` | Name casing: `snake`, `camel` or `kebab`. Compile time. |
 | `naming.verbs` | `index: list`, `show: get`, `store: create`, `update: update`, `destroy: delete` | Maps resource actions to verbs. Compile time. |
-| `naming.source_prefixes` | `['model' => 'model']` | A prefix for every derived name a source produces, keyed by source, joined in `naming.style`: `model_get_course`. A name from `#[McpTool(name: ...)]` is never prefixed, and an empty string turns a source's prefix off. See [source prefixes](/concepts/naming#source-prefixes). Compile time. |
+| `naming.source_prefixes` | `['model' => 'model', 'filament' => 'filament']` | A prefix for every derived name a source produces, keyed by source, joined in `naming.style`: `model_get_course`, `filament_list_tickets`. A name from `#[McpTool(name: ...)]` is never prefixed, and an empty string turns a source's prefix off. See [source prefixes](/concepts/naming#source-prefixes). Compile time. |
 
 ## query
 
@@ -235,12 +248,13 @@ How a successful result is shaped. See [output and errors](/concepts/output-and-
 | `output.token_budget` | `8000` | Row budget for a list, or `0` for none. |
 | `output.drop_nulls` | `true` | Removes `null` values. |
 | `output.structured` | `true` | Sends `structuredContent` as well as the text. |
+| `output.jsonapi` | `false` | Flattens a JSON:API document's resources to `{id, ...attributes}`, with each related record inlined where the document included it and its id otherwise. See [JSON:API](/concepts/output-and-errors#json-api). |
 
 ## security
 
 See [the security model](/guide/security). Each row says whether it is read at compile time or **at call time**.
 
-Two strategies for `auth` exist because two kinds of thing connect: a person acting as themselves, and a server-to-server agent whose work is nobody's personal action. For OAuth, point the server's middleware at laravel/mcp's OAuth guard, since scopes map onto tools either way.
+Two strategies for `auth` exist because two kinds of thing connect: a person acting as themselves, and a server-to-server agent whose work is nobody's personal action. For OAuth, point the server's middleware at Passport's guard and bind [`GrantsMcpScopes`](/guide/security#scope-levels), since an OAuth token holds only `mcp:use`.
 
 | Key | Default | Effect |
 | --- | --- | --- |
@@ -252,7 +266,9 @@ Two strategies for `auth` exist because two kinds of thing connect: a person act
 | `security.require_policy` | `false` | Refuses any write tool whose bound model has no policy, route tools included. Stricter than Laravel's own default, and worth it for an endpoint agents reach. Compile time. |
 | `security.fill_from_auth` | `['user_id', 'created_by']` | Fields hidden from the agent because the application fills them, on every source. A create fills them with the actor's id, an update leaves them, and a remote or OpenAPI tool drops them. `#[McpParam(name, fromAuth: true)]` adds a field for one tool and `fromAuth: false` exempts one. Compile time. |
 | `security.guards` | `['mcp-bridge', 'sanctum']` | Guards handed the user when a route tool runs. Call time. |
+| `security.route_guards` | `false` | Also hands the user to the guards a route's own `auth:` middleware names, directly or through a group, when the guard's provider model is the user's. Off because for a guard such as `auth:admin` over the same users table, being signed in is the privilege. Call time. |
 | `security.require_scope_for_non_http` | `true` | Non-route candidates must declare `#[McpScope]` and `#[McpAbility]`. Do not turn it off. Compile time. |
+| `security.default_scopes` | `null` | `['read' => 'mcp:read', 'write' => 'mcp:write']` gives every tool that declares no `#[McpScope]` the read or the write scope, by its compiled read-only hint. It never counts as the scope a non-route tool must declare itself. Set without a non-empty `read` and `write`, the tools it would scope are refused with `MCP_BRIDGE_INVALID_DEFAULT_SCOPES`. See [scope levels](/guide/security#scope-levels). Compile time. |
 | `security.confirm_handle_ttl` | `5m` | How long a confirmation handle is good for. Call time. |
 | `security.redact` | `['password', 'token', 'secret', 'national_id']` | Keys containing one of these, ignoring case, are removed from output and masked in the audit (call time), and a model column containing one is left out of the model source's filters, sorts and writes (compile time). See [redaction](/guide/audit-and-events#redaction). |
 
@@ -275,6 +291,7 @@ Durations are written `30s`, `5m`, `2h` or `90d`. On the command line, `0` or `n
 | --- | --- | --- |
 | `tokens.prefix` | `mcpb_` | Prepended to every token and checked by the guard before lookup. Call time. |
 | `tokens.default_expiry` | `90d` | Lifetime of a new token when `--expires` is not given. Command (`mcp-bridge:token`). |
+| `tokens.max_lifetime` | `null` | The longest a token may live, for example `90d`. Set, every token expires: one asked for with no expiry, or a later one, gets the cap, from the command, both token screens, the token API and `createMcpToken()` alike, and the screens and the API require an expiry within it. `null` sets no cap; a value that is not a duration, such as `3mo`, refuses to issue rather than set none. Issue time. |
 
 ## panel
 
@@ -285,6 +302,16 @@ See [the token panel](/guide/panel).
 | `panel.enabled` | `true` | Serves the panel. `false` answers `404`. Read on each request, so it holds with a cached route table. |
 | `panel.path` | `mcp-bridge` | Where the page lives. Boot. |
 | `panel.middleware` | `['web', Authorize::class]` | The session stack and the check that opens the panel to the local environment or to users the `viewMcpBridge` gate allows. Add an `auth:<guard>` entry before `Authorize` to take the user from another guard. Boot. |
+
+## api
+
+See [a JSON API for your own screen](/guide/panel#a-json-api-for-your-own-screen).
+
+| Key | Default | Effect |
+| --- | --- | --- |
+| `api.enabled` (`MCP_BRIDGE_API`) | `false` | Registers the token API's routes; off, they do not exist. Boot: with a cached route table, run `route:cache` after changing it. |
+| `api.prefix` (`MCP_BRIDGE_API_PREFIX`) | `mcp-bridge/api` | Where the endpoints live. Boot. |
+| `api.middleware` | `['api', 'auth:sanctum']` | The stack and guard the endpoints run under: set the one your front end signs in on. Who may use them is decided by `McpTokenPolicy`, which asks the `viewMcpBridge` rule whatever this holds. Boot. |
 
 ## uploads
 
@@ -312,6 +339,7 @@ See [audit and events](/guide/audit-and-events).
 | --- | --- | --- |
 | `database.connection` | `null` | Connection for the package's tables, where `null` is the default. Read by the migrations and on every query. |
 | `database.table_prefix` | `mcp_bridge_` | Prefix for `tokens`, `audit`, `uploads` and `kills`. Read by the migrations and on every query. |
+| `database.morph_key_type` | `null` (`MCP_BRIDGE_MORPH_KEY_TYPE`) | The key type of the models that own tokens and uploads: `int`, `uuid` or `ulid`. `null` follows Laravel's default, which `Schema::morphUsingUuids()` and `morphUsingUlids()` change. Read once, by a migration that changes the column only while the table is empty, so set it before the first `migrate`; [getting started](/guide/getting-started) shows how to run it again. |
 
 ## routes
 

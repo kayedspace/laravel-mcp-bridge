@@ -167,6 +167,52 @@ trait InteractsWithMcp
         return $this->callMcpTool($name, $arguments, $as, confirm: $handle);
     }
 
+    /**
+     * Assert that a token is refused on a host, such as another tenant's
+     * domain or a central one. Sent over HTTP, through the server's own
+     * middleware, because the order of tenancy and authentication there is
+     * exactly what this is checking.
+     *
+     * Refused is 401, 403 or 404: the guard said no, or the application's
+     * tenancy found no tenant for the host and answered for itself. A token
+     * that gets through reaches the MCP server, which answers anything else.
+     */
+    public function assertTokenRefusedAt(string $host, string $token, string $server = 'default'): static
+    {
+        $path = config("mcp-bridge.servers.{$server}.path");
+
+        // A mistyped server would be a 404, which reads as refused.
+        if (! is_string($path)) {
+            Assert::fail("No server [{$server}] with a path is configured.");
+        }
+
+        // A fresh guard, so the answer comes from this request and not one
+        // an earlier request in the same test already resolved. It also
+        // forgets a user set with actingAs(), which this request must not
+        // carry.
+        auth()->forgetGuards();
+
+        $response = $this->postJson("http://{$host}{$path}", [
+            'jsonrpc' => '2.0',
+            'id' => 1,
+            'method' => 'tools/list',
+            'params' => [],
+        ], [
+            'Authorization' => "Bearer {$token}",
+            'Mcp-Method' => 'tools/list',
+        ]);
+
+        auth()->forgetGuards();
+
+        Assert::assertContains(
+            $response->getStatusCode(),
+            [401, 403, 404],
+            "The token was not refused at [{$host}{$path}]: the server answered {$response->getStatusCode()}.",
+        );
+
+        return $this;
+    }
+
     public function assertToolExists(string $name): static
     {
         Assert::assertContains(

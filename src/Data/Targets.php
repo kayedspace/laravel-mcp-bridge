@@ -12,8 +12,10 @@ namespace KayedSpace\McpBridge\Data;
  * @phpstan-import-type ClassTargetArray from ClassTarget
  * @phpstan-import-type RemoteTargetArray from RemoteTarget
  * @phpstan-import-type OpenApiTargetArray from OpenApiTarget
+ * @phpstan-import-type FilamentTargetArray from FilamentTarget
+ * @phpstan-import-type FilamentActionTargetArray from FilamentActionTarget
  *
- * @phpstan-type TargetArray RouteTargetArray|CommandTargetArray|ClassTargetArray|RemoteTargetArray|OpenApiTargetArray
+ * @phpstan-type TargetArray RouteTargetArray|CommandTargetArray|ClassTargetArray|RemoteTargetArray|OpenApiTargetArray|FilamentTargetArray|FilamentActionTargetArray
  */
 final class Targets
 {
@@ -26,6 +28,8 @@ final class Targets
             'class' => ClassTarget::fromArray($data),
             'remote' => RemoteTarget::fromArray($data),
             'openapi' => OpenApiTarget::fromArray($data),
+            'filament' => FilamentTarget::fromArray($data),
+            'filament_action' => FilamentActionTarget::fromArray($data),
         };
     }
 }

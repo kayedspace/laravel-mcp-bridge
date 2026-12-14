@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace KayedSpace\McpBridge\Execution;
 
+use Illuminate\Auth\Middleware\Authenticate;
 use Illuminate\Config\Repository;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Http\Request;
@@ -63,7 +65,7 @@ class RouteExecutor implements ExecutesTools
         try {
             $request = $this->request($call, $target);
 
-            $this->handoff($call);
+            $this->handoff($call, $request);
 
             return $this->result($this->kernel->handle($request));
         } catch (Throwable $exception) {
@@ -175,20 +177,71 @@ class RouteExecutor implements ExecutesTools
      * the sub-request hands the resolved user over rather than authenticating
      * a second time. The route's middleware still runs and still decides.
      */
-    protected function handoff(ToolCall $call): void
+    protected function handoff(ToolCall $call, Request $request): void
     {
         $guards = array_values(array_filter(
             $this->config->array('mcp-bridge.security.guards', []),
             'is_string',
         ));
 
-        foreach ([...$guards, null] as $guard) {
+        foreach ([...$guards, ...$this->routeGuards($request, $call->actor), null] as $guard) {
             try {
                 $this->app->make('auth')->guard($guard)->setUser($call->actor);
             } catch (Throwable) {
                 // A guard named in config but not defined by the application.
             }
         }
+    }
+
+    /**
+     * The guards the route's own `auth:` middleware names, so a custom guard
+     * works without being listed in `security.guards`.
+     *
+     * Opt-in, because for some guards being signed in is the privilege: an
+     * `auth:admin` guard over the same users table would let every caller
+     * through. And only a guard whose users are the actor's model, so a
+     * person is never handed to a guard over another table.
+     *
+     * @return list<string>
+     */
+    protected function routeGuards(Request $request, Authenticatable $actor): array
+    {
+        if (! $this->config->boolean('mcp-bridge.security.route_guards', false)) {
+            return [];
+        }
+
+        try {
+            $router = $this->app->make('router');
+            // Resolved, so `auth:` inside a middleware group is found too.
+            $middleware = $router->gatherRouteMiddleware($router->getRoutes()->match($request));
+        } catch (Throwable) {
+            return [];
+        }
+
+        $guards = [];
+
+        foreach ($middleware as $entry) {
+            if (! is_string($entry)) {
+                continue;
+            }
+
+            [$name, $parameters] = array_pad(explode(':', $entry, 2), 2, '');
+
+            if (! is_a($name, Authenticate::class, true)) {
+                continue;
+            }
+
+            foreach (array_filter(explode(',', $parameters)) as $guard) {
+                $provider = $this->config->get("auth.guards.{$guard}.provider");
+                $model = is_string($provider) ? $this->config->get("auth.providers.{$provider}.model") : null;
+
+                if (is_string($model) && $actor instanceof $model) {
+                    $guards[] = $guard;
+                }
+            }
+        }
+
+        return $guards;
     }
 
     /**

@@ -1,0 +1,71 @@
+<?php
+
+declare(strict_types=1);
+
+namespace KayedSpace\McpBridge\Tests\Fixtures\Filament;
+
+use Filament\Actions\Action;
+use Filament\Actions\BulkAction;
+use Filament\Actions\DeleteAction;
+use Filament\Forms\Components\TextInput;
+use Filament\Resources\Resource;
+use Filament\Schemas\Schema;
+use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\EditOrder;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\ListOrders;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\ViewOrder;
+
+/**
+ * A resource whose query hides hidden orders, so an action on one has to
+ * answer as if it did not exist, whose table narrows that further per
+ * person, with record actions on its table: one the policy guards, one
+ * nothing guards but the query, and a bulk one.
+ */
+class OrderResource extends Resource
+{
+    protected static ?string $model = Order::class;
+
+    public static function getEloquentQuery(): Builder
+    {
+        return parent::getEloquentQuery()->where('hidden', false);
+    }
+
+    public static function form(Schema $schema): Schema
+    {
+        return $schema->components([
+            TextInput::make('title')->required()->maxLength(50),
+        ]);
+    }
+
+    public static function table(Table $table): Table
+    {
+        return $table
+            ->columns([TextColumn::make('title')])
+            // A clerk sees their own orders and an admin every one: a scope
+            // only the table applies, beyond the resource's query.
+            ->modifyQueryUsing(fn (Builder $query): Builder => auth()->user()?->getAttribute('is_admin') ? $query : $query->where('user_id', auth()->id()))
+            ->recordActions([
+                Action::make('rename')
+                    ->schema([TextInput::make('title')->required()->maxLength(10)])
+                    ->authorize('update')
+                    ->action(fn (array $data, Order $record) => $record->update(['title' => $data['title']])),
+                Action::make('touch')
+                    ->action(fn (Order $record) => $record->update(['status' => 'touched'])),
+                DeleteAction::make(),
+            ])
+            ->toolbarActions([
+                BulkAction::make('purge')->action(fn () => null),
+            ]);
+    }
+
+    public static function getPages(): array
+    {
+        return [
+            'index' => ListOrders::route('/'),
+            'view' => ViewOrder::route('/{record}'),
+            'edit' => EditOrder::route('/{record}/edit'),
+        ];
+    }
+}

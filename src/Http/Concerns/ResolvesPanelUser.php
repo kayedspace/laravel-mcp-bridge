@@ -7,7 +7,12 @@ namespace KayedSpace\McpBridge\Http\Concerns;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Validation\ValidationException;
 use KayedSpace\McpBridge\Concerns\HasMcpTokens;
+use KayedSpace\McpBridge\Data\NewMcpToken;
+use KayedSpace\McpBridge\Exceptions\TokenCannotBeBound;
+use KayedSpace\McpBridge\Http\Requests\IssueTokenRequest;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Models\McpToken;
 use RuntimeException;
@@ -15,7 +20,8 @@ use RuntimeException;
 /**
  * Who the panel is about. The middleware refused a guest already; what is
  * left is that the user is a model a token can belong to, and the queries
- * every panel page scopes to that user.
+ * every panel page scopes to that user. The token API asks the same
+ * questions about the same person, so it uses the same answers.
  */
 trait ResolvesPanelUser
 {
@@ -33,6 +39,40 @@ trait ResolvesPanelUser
     protected function holdsTokens(Model $user): bool
     {
         return in_array(HasMcpTokens::class, class_uses_recursive($user), true);
+    }
+
+    /**
+     * A token for the user, from what an issue form or the token API sent.
+     * Refused the way the CLI refuses: a token the guard cannot attach to
+     * its owner is a token every scoped tool refuses. The binding is the
+     * current tenant's, never a field: input that named one would let a
+     * user choose where their token works.
+     *
+     * @throws ValidationException
+     */
+    protected function issueToken(Model $user, IssueTokenRequest $request): NewMcpToken
+    {
+        if (! $this->holdsTokens($user)) {
+            throw ValidationException::withMessages([
+                'name' => 'The user model needs the HasMcpTokens trait before it can hold a token.',
+            ]);
+        }
+
+        $name = $request->validated('name');
+        $days = $request->validated('expires_in_days');
+        $client = $request->validated('client');
+
+        try {
+            return McpToken::issue(
+                tokenable: $user,
+                name: is_string($name) ? $name : 'Agent token',
+                scopes: $request->scopes(),
+                expiresAt: is_numeric($days) ? Carbon::now()->addDays((int) $days) : null,
+                client: is_string($client) && $client !== '' ? $client : null,
+            );
+        } catch (TokenCannotBeBound $refused) {
+            throw ValidationException::withMessages(['name' => $refused->getMessage()]);
+        }
     }
 
     /** @return Builder<McpToken> */

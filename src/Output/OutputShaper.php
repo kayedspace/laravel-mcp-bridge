@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KayedSpace\McpBridge\Output;
 
+use Closure;
 use Illuminate\Config\Repository;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
@@ -37,13 +38,25 @@ class OutputShaper
         }
 
         $pagination = $this->pagination($result->payload);
+        $payload = $this->flatten($result->payload);
+
+        $maxItems = $definition->output->maxItems ?? $this->config->integer('mcp-bridge.output.max_items', 25);
+        // A row's related records cost what the row costs, so they count
+        // against the budget with it and are compacted like it.
+        $related = fn (mixed $rows): mixed => $this->compact($this->included($payload, $rows), $maxItems);
 
         $trimmed = $this->fit($this->trim(
-            $this->select($this->redactor->remove($this->unwrap($result->payload)), $definition),
-            $definition->output->maxItems ?? $this->config->integer('mcp-bridge.output.max_items', 25),
-        ));
+            $this->select($this->redactor->remove($this->unwrap($payload)), $definition),
+            $maxItems,
+        ), $related);
 
         $structured = ['data' => $trimmed['value']];
+
+        $included = $related($trimmed['value']);
+
+        if ($included !== []) {
+            $structured['included'] = $included;
+        }
 
         if ($pagination !== []) {
             $structured['pagination'] = $pagination;
@@ -91,11 +104,125 @@ class OutputShaper
             $payload = $payload['data'];
         }
 
-        if (isset($payload['meta'], $payload['data']) && is_array($payload['data'])) {
+        // A document whose other members are only paging, links, related
+        // records or a version: the rows are in `data`, and the rest is read
+        // out separately. A JSON:API list with `included` and no `meta` used
+        // to stay wrapped and be shaped as one record, out of reach of the
+        // row limit and the token budget.
+        if (is_array($payload['data'] ?? null)
+            && array_diff(array_keys($payload), ['data', 'included', 'meta', 'links', 'jsonapi']) === []) {
             $payload = $payload['data'];
         }
 
         return $payload;
+    }
+
+    /**
+     * The related records a JSON:API document sends beside its rows, kept
+     * for the rows still shown. Unwrapping to `data` used to drop them, so a
+     * row's relationships pointed at records the agent never received. Only
+     * the referenced ones, so `included` shrinks with the rows the item limit
+     * and the token budget leave, and is redacted like the rows.
+     *
+     * @param  array<array-key, mixed>  $payload
+     * @return list<mixed>
+     */
+    protected function included(array $payload, mixed $shown): array
+    {
+        $included = $payload['included'] ?? null;
+
+        if (! is_array($included) || ! is_array($shown)) {
+            return [];
+        }
+
+        $wanted = [];
+
+        foreach (array_is_list($shown) ? $shown : [$shown] as $record) {
+            $relationships = is_array($record) && is_array($record['relationships'] ?? null) ? $record['relationships'] : [];
+
+            foreach ($relationships as $relationship) {
+                $data = is_array($relationship) ? ($relationship['data'] ?? null) : null;
+
+                foreach (is_array($data) && array_is_list($data) ? $data : [$data] as $reference) {
+                    if (($key = $this->reference($reference)) !== null) {
+                        $wanted[$key] = true;
+                    }
+                }
+            }
+        }
+
+        return array_values($this->redactor->remove(array_values(array_filter(
+            $included,
+            fn (mixed $resource): bool => isset($wanted[$this->reference($resource) ?? '']),
+        ))));
+    }
+
+    /**
+     * A JSON:API document in the shape every other answer has, with
+     * `output.jsonapi` on: an agent reads `{id, title}` for a fraction of
+     * what `{type, id, attributes: {title}, relationships, links}` costs, and
+     * finds a related record where it is used rather than in a list beside.
+     *
+     * Flattened before the rest of the shaping, so `#[McpOutput]` fields name
+     * attributes, and the row limit and the token budget count the inlined
+     * records with the row that carries them. An included record's own
+     * relationships stay ids, which is as deep as it goes.
+     *
+     * @param  array<array-key, mixed>  $payload
+     * @return array<array-key, mixed>
+     */
+    protected function flatten(array $payload): array
+    {
+        if (! $this->config->boolean('mcp-bridge.output.jsonapi', false) || ! is_array($payload['data'] ?? null)) {
+            return $payload;
+        }
+
+        $included = [];
+
+        foreach (is_array($payload['included'] ?? null) ? $payload['included'] : [] as $resource) {
+            if (($key = $this->reference($resource)) !== null) {
+                $included[$key] = $this->record($resource, []);
+            }
+        }
+
+        $data = $payload['data'];
+        $payload['data'] = array_is_list($data)
+            ? array_map(fn (mixed $resource): mixed => $this->record($resource, $included), $data)
+            : $this->record($data, $included);
+
+        unset($payload['included']);
+
+        return $payload;
+    }
+
+    /**
+     * @param  array<string, mixed>  $included  flattened records by `type:id`
+     */
+    protected function record(mixed $resource, array $included): mixed
+    {
+        if (! is_array($resource) || $this->reference($resource) === null) {
+            return $resource;
+        }
+
+        $record = ['id' => $resource['id'], ...(is_array($resource['attributes'] ?? null) ? $resource['attributes'] : [])];
+
+        foreach (is_array($resource['relationships'] ?? null) ? $resource['relationships'] : [] as $name => $relationship) {
+            $data = is_array($relationship) ? ($relationship['data'] ?? null) : null;
+            $related = fn (mixed $reference): mixed => $included[$this->reference($reference) ?? ''] ?? (is_array($reference) ? ($reference['id'] ?? null) : null);
+
+            $record[$name] = is_array($data) && array_is_list($data) ? array_map($related, $data) : $related($data);
+        }
+
+        return $record;
+    }
+
+    /** `type:id` of a JSON:API resource or resource identifier. */
+    protected function reference(mixed $resource): ?string
+    {
+        $type = is_array($resource) ? ($resource['type'] ?? null) : null;
+        $id = is_array($resource) ? ($resource['id'] ?? null) : null;
+
+        return is_string($type) && (is_string($id) || is_int($id)) ? "{$type}:{$id}" : null;
     }
 
     /**
@@ -211,9 +338,10 @@ class OutputShaper
      * capped by `max_string`.
      *
      * @param  array{value: mixed, count: int|null, truncated: bool}  $trimmed
+     * @param  Closure(mixed): mixed  $beside  what is sent beside the rows shown, counted with them
      * @return array{value: mixed, count: int|null, truncated: bool}
      */
-    protected function fit(array $trimmed): array
+    protected function fit(array $trimmed, Closure $beside): array
     {
         $budget = $this->config->integer('mcp-bridge.output.token_budget', 8000);
         $value = $trimmed['value'];
@@ -229,7 +357,7 @@ class OutputShaper
         // ponytail: re-encodes per dropped row, which is fine while max_items
         // keeps the list short. Measure the encoded size once per row if that
         // limit is ever raised past a few hundred.
-        while (count($value) > 1 && $this->tokens($value) > $budget) {
+        while (count($value) > 1 && $this->tokens([$value, $beside($value)]) > $budget) {
             array_pop($value);
             $trimmed['truncated'] = true;
         }

@@ -110,8 +110,13 @@
                 <input type="text" id="client" name="client" value="{{ old('client') }}" placeholder="claude-code">
                 @error('client') <div class="error">{{ $message }}</div> @enderror
 
-                <label for="expires_in_days">Expires in days <small>Leave empty for a token that never expires, which is a decision rather than a default.</small></label>
-                <input type="number" id="expires_in_days" name="expires_in_days" value="{{ old('expires_in_days', $defaultDays) }}" min="1" max="3650">
+                @if ($maxDays === null)
+                    <label for="expires_in_days">Expires in days <small>Leave empty for a token that never expires, which is a decision rather than a default.</small></label>
+                    <input type="number" id="expires_in_days" name="expires_in_days" value="{{ old('expires_in_days', $defaultDays) }}" min="1" max="3650">
+                @else
+                    <label for="expires_in_days">Expires in days <small>At most {{ $maxDays }}: tokens here always expire.</small></label>
+                    <input type="number" id="expires_in_days" name="expires_in_days" value="{{ old('expires_in_days', $defaultDays) }}" min="1" max="{{ $maxDays }}" required>
+                @endif
                 @error('expires_in_days') <div class="error">{{ $message }}</div> @enderror
 
                 <div class="actions">

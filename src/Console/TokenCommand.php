@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Date;
 use KayedSpace\McpBridge\Console\Concerns\ReadsInput;
+use KayedSpace\McpBridge\Exceptions\TokenCannotBeBound;
 use KayedSpace\McpBridge\Models\McpToken;
 use KayedSpace\McpBridge\Support\Duration;
 
@@ -23,7 +24,8 @@ class TokenCommand extends Command
         {--name= : What this token is for, shown when listing tokens}
         {--scopes= : Comma separated scopes; omit for every scope, which is *}
         {--client= : Which agent this is for, recorded for the audit}
-        {--expires= : How long it lasts, such as 90d or 12h; omit for the configured default}';
+        {--expires= : How long it lasts, such as 90d or 12h; omit for the configured default}
+        {--binding= : The tenant the token works in, when tokens are bound to tenants; omit for the current one}';
 
     protected $description = 'Issue a token an agent can connect with';
 
@@ -51,13 +53,20 @@ class TokenCommand extends Command
             return self::FAILURE;
         }
 
-        $issued = McpToken::issue(
-            tokenable: $user,
-            name: $this->name(),
-            scopes: $this->scopes(),
-            expiresAt: $this->expiry(),
-            client: $this->stringOption('client'),
-        );
+        try {
+            $issued = McpToken::issue(
+                tokenable: $user,
+                name: $this->name(),
+                scopes: $this->scopes(),
+                expiresAt: $this->expiry(),
+                client: $this->stringOption('client'),
+                binding: $this->stringOption('binding'),
+            );
+        } catch (TokenCannotBeBound $refused) {
+            $this->components->error($refused->getMessage());
+
+            return self::FAILURE;
+        }
 
         $this->report($issued->accessToken, $issued->plainText);
 
@@ -122,6 +131,10 @@ class TokenCommand extends Command
 
         $this->components->twoColumnDetail('Scopes', $token->holdsEveryScope() ? 'every scope (*)' : implode(', ', $token->scopes));
         $this->components->twoColumnDetail('Expires', $token->expires_at?->toDayDateTimeString() ?? 'never');
+
+        if ($token->binding !== null) {
+            $this->components->twoColumnDetail('Bound to', $token->binding);
+        }
 
         if ($token->holdsEveryScope()) {
             $this->components->warn('This token holds every scope. Pass --scopes to narrow it to what the agent needs.');

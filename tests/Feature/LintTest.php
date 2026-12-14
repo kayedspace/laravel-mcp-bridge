@@ -3,8 +3,13 @@
 declare(strict_types=1);
 
 use Dedoc\Scramble\Attributes\Parameter as ScrambleParameter;
+use Illuminate\Support\Facades\Route;
 use KayedSpace\McpBridge\Lint\Finding;
 use KayedSpace\McpBridge\Lint\Linter;
+use KayedSpace\McpBridge\Tests\Fixtures\BookingRequest;
+use KayedSpace\McpBridge\Tests\Fixtures\RequestStateController;
+use KayedSpace\McpBridge\Tests\Fixtures\RulesTenant;
+use KayedSpace\McpBridge\Tests\Fixtures\StandInTenant;
 
 /**
  * @param  list<Finding>  $findings
@@ -224,4 +229,50 @@ it('warns about an attribute nothing on that source reads', function (): void {
     expect($messages)->toHaveCount(2)
         ->and(implode(' ', $messages))->toContain('#[McpQueue] is read on job tools')
         ->and(implode(' ', $messages))->toContain("#[McpParam('nothing_here')] names a field this tool does not have");
+});
+
+it('reads #[McpInput] on an action, so says nothing about it', function (): void {
+    config()->set('mcp-bridge.sources.action.enabled', true);
+    config()->set('mcp-bridge.sources.action.paths', [__DIR__.'/../Fixtures/Actions']);
+
+    $subjects = array_map(
+        fn (Finding $finding): string => $finding->subject,
+        findingsOf(lint(), 'MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE'),
+    );
+
+    expect($subjects)->not->toContain('action:KayedSpace\McpBridge\Tests\Fixtures\Actions\RenameCourse');
+});
+
+describe('rules that cannot be read', function (): void {
+    beforeEach(function (): void {
+        RulesTenant::$current = null;
+        Route::post('api/v1/bookings', [RequestStateController::class, 'book'])->name('api.v1.bookings.store');
+    });
+
+    it('fails on a request whose rules throw, naming the exception', function (): void {
+        $findings = findingsOf(lint(), 'MCP_BRIDGE_LINT_RULES_UNREADABLE');
+
+        expect($findings)->toHaveCount(1)
+            ->and($findings[0]->level)->toBe(Finding::ERROR)
+            ->and($findings[0]->subject)->toBe('route:api.v1.bookings.store:POST')
+            ->and($findings[0]->message)->toContain(BookingRequest::class)
+            ->and($findings[0]->message)->toContain('Error: Call to a member function exists() on null')
+            ->and($findings[0]->hint)->toContain('schema.context');
+    });
+
+    it('only warns once schema.openapi describes the inputs the rules could not', function (): void {
+        config()->set('mcp-bridge.schema.openapi', __DIR__.'/../Fixtures/openapi/routes.json');
+
+        $findings = findingsOf(lint(), 'MCP_BRIDGE_LINT_RULES_UNREADABLE');
+
+        expect($findings)->toHaveCount(1)
+            ->and($findings[0]->level)->toBe(Finding::WARNING)
+            ->and($findings[0]->message)->toContain('come from schema.openapi instead');
+    });
+
+    it('says nothing once the context gives the rules what they need', function (): void {
+        config()->set('mcp-bridge.schema.context', StandInTenant::class);
+
+        expect(findingsOf(lint(), 'MCP_BRIDGE_LINT_RULES_UNREADABLE'))->toBe([]);
+    });
 });

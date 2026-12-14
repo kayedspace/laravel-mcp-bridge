@@ -5,6 +5,10 @@ declare(strict_types=1);
 namespace KayedSpace\McpBridge\Console;
 
 use Illuminate\Console\Command;
+use Illuminate\Contracts\Auth\Factory as AuthFactory;
+use KayedSpace\McpBridge\Console\Concerns\ActsAsUser;
+use KayedSpace\McpBridge\Console\Concerns\ReadsInput;
+use KayedSpace\McpBridge\Contracts\AuthorizesTools;
 use KayedSpace\McpBridge\Data\Refusal;
 use KayedSpace\McpBridge\Data\ToolDefinition;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
@@ -12,17 +16,22 @@ use KayedSpace\McpBridge\Manifest\ManifestRepository;
 
 class ToolsCommand extends Command
 {
+    use ActsAsUser;
+    use ReadsInput;
+
     protected $signature = 'mcp-bridge:tools
         {tool? : One tool, with --explain}
         {--source= : Only tools from this source, such as route or command}
         {--module= : Only tools from this module}
         {--server= : Only tools served by this server}
+        {--as= : Only the tools this user would see, by id or email}
+        {--scopes= : With --as, the scopes their token holds; defaults to every scope, which is *}
         {--refused : Show the candidates that were found but not exposed, and why}
         {--explain : Where every value on one tool came from}';
 
     protected $description = 'List the tools this application exposes, and which source each came from';
 
-    public function handle(ManifestRepository $manifest, ManifestCompiler $compiler): int
+    public function handle(ManifestRepository $manifest, ManifestCompiler $compiler, AuthorizesTools $gate, AuthFactory $auth): int
     {
         if ($this->option('refused')) {
             return $this->showRefusals($compiler);
@@ -33,6 +42,21 @@ class ToolsCommand extends Command
         }
 
         $tools = array_filter($manifest->all(), $this->filter());
+
+        // What this person would be listed, asked of the same gate a
+        // connection asks, scopes and abilities and the access gate alike.
+        if ($this->stringOption('as') !== null) {
+            $actor = $this->actor($auth);
+
+            if ($actor === null) {
+                $this->components->error('No user matched ['.$this->stringOption('as').'].');
+
+                return self::FAILURE;
+            }
+
+            $this->holdScopes($actor);
+            $tools = array_filter($tools, fn (ToolDefinition $tool): bool => $gate->visible($tool, $actor));
+        }
 
         if ($tools === []) {
             $this->components->warn($manifest->all() === []
@@ -106,7 +130,7 @@ class ToolsCommand extends Command
      *
      * A tool is assembled in layers, and when the answer surprises someone
      * the question is always which layer won. Every field records the layers
-     * that touched it, by name: `route-param`, `rules`, `scramble:query`,
+     * that touched it, by name: `route-param`, `rules`, `openapi:scramble`, `scramble:query`,
      * `query:filter`, `attribute:McpParam` and the rest. This is a view of
      * what the compiler wrote down rather than a second guess at it, which is
      * why it cannot disagree with the manifest a client is served.

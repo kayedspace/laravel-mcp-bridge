@@ -122,10 +122,14 @@ class ConfirmationHandles
         return Fingerprint::of($arguments);
     }
 
+    /**
+     * The class with the id, because two user models share ids, and a
+     * handle one confirmed must not be spent by the other.
+     */
     protected function actor(ToolCall $call): string
     {
         $identifier = $call->actor->getAuthIdentifier();
 
-        return is_scalar($identifier) ? (string) $identifier : '';
+        return $call->actor::class.':'.(is_scalar($identifier) ? (string) $identifier : '');
     }
 }

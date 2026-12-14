@@ -62,7 +62,10 @@ class ManifestCompiler
                 // have limited, not once per Artisan command the framework
                 // ships and nobody opted in.
                 if ($reasons === []) {
-                    $reasons = $this->limitRefusals($source, $candidate);
+                    $reasons = [
+                        ...$this->limitRefusals($source, $candidate),
+                        ...$this->authority->defaultScopeRefusals($candidate),
+                    ];
                 }
 
                 if ($reasons !== []) {
@@ -186,13 +189,13 @@ class ManifestCompiler
             maxItems: $declared->outputMaxItems,
             schema: $this->responses->read($candidate),
         );
-        $authority = $this->authority->authority($candidate);
+        $authority = $this->authority->authority($candidate, $safety);
 
         return new ToolDefinition(
             name: $name,
             candidateId: $candidate->id,
             source: $source->key(),
-            description: $this->description($candidate, $name, $safety, $declared, $deprecation),
+            description: $this->description($candidate, $name, $safety, $declared, $deprecation, $authority),
             target: $candidate->target,
             input: $this->input($source, $candidate, $authority, $safety, $declared),
             safety: $safety,
@@ -343,6 +346,7 @@ class ManifestCompiler
         Safety $safety,
         Declared $declared,
         ?Deprecation $deprecation,
+        Authority $authority,
     ): string {
         $summary = $candidate->description !== null && $candidate->description !== ''
             ? $candidate->description
@@ -356,8 +360,9 @@ class ManifestCompiler
             $parts[] = 'Read-only.';
         }
 
-        if ($declared->scopes !== []) {
-            $parts[] = 'Requires the scope '.implode(' and ', $declared->scopes).'.';
+        // The compiled scopes, so a default one is announced as well.
+        if ($authority->scopes !== []) {
+            $parts[] = 'Requires the scope '.implode(' and ', $authority->scopes).'.';
         }
 
         // An agent deciding whether to wait needs to know how long this may

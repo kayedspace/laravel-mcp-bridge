@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
 use KayedSpace\McpBridge\Contracts\ExecutesTools;
 use KayedSpace\McpBridge\Data\RouteTarget;
+use KayedSpace\McpBridge\Data\SourceResult;
 use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\Data\ToolResult;
 use KayedSpace\McpBridge\Events\ToolCalled;
@@ -22,6 +23,7 @@ use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Output\ErrorMapper;
 use KayedSpace\McpBridge\Output\OutputShaper;
+use KayedSpace\McpBridge\Tests\Fixtures\Course;
 use KayedSpace\McpBridge\Tests\Fixtures\Middleware\RecordsContext;
 use KayedSpace\McpBridge\Tests\Fixtures\Middleware\ThrowsInMiddleware;
 use KayedSpace\McpBridge\Tests\Fixtures\Middleware\VetoesEverything;
@@ -277,6 +279,42 @@ it('hands the resolved actor to the route rather than authenticating twice', fun
     expect($call->actor->getAuthIdentifier())->toBe(1);
 });
 
+describe('security.route_guards', function () {
+    beforeEach(function () {
+        config([
+            'auth.providers.users.model' => TestUser::class,
+            'auth.providers.staff' => ['driver' => 'eloquent', 'model' => Course::class],
+            // Same users table: for this guard, being signed in is the privilege.
+            'auth.guards.admin' => ['driver' => 'session', 'provider' => 'users'],
+            'auth.guards.staff' => ['driver' => 'session', 'provider' => 'staff'],
+        ]);
+
+        app('router')->middlewareGroup('admin-area', ['auth:admin']);
+        app('router')->get('api/v1/admin', fn () => ['data' => ['id' => auth('admin')->id()]])->middleware('admin-area');
+        app('router')->get('api/v1/staff', fn () => ['data' => ['id' => auth('staff')->id()]])->middleware('auth:staff');
+    });
+
+    function callRoute(string $uri): SourceResult
+    {
+        return app(ExecutesTools::class)->execute(callTool(definition(name: 'probe', target: new RouteTarget('GET', $uri))));
+    }
+
+    it('hands the caller to no guard the configuration does not list, by default', function () {
+        expect(callRoute('api/v1/admin')->status)->toBe(401);
+    });
+
+    it('signs the caller in on a guard the route names, through a middleware group, when turned on', function () {
+        config(['mcp-bridge.security.route_guards' => true]);
+
+        $admin = callRoute('api/v1/admin');
+
+        expect($admin->status)->toBe(200)
+            ->and($admin->payload['data']['id'])->toBe(1)
+            // A guard whose users are another model never receives this one.
+            ->and(callRoute('api/v1/staff')->status)->toBe(401);
+    });
+});
+
 describe('through the kernel', function () {
     it('runs the global middleware, so input is trimmed as it is for a REST request', function () {
         [$result, $shaped] = run('create_course', ['title' => '  Padded  ', 'status' => 'draft']);
@@ -506,6 +544,20 @@ describe('idempotency keys', function () {
             ->and($first->meta)->not->toHaveKey('replayed')
             ->and($second->meta['replayed'])->toBeTrue()
             ->and($second->structured)->toBe($first->structured);
+    });
+
+    it('does not replay one user model\'s result to another that shares its id', function () {
+        $call = fn (TestUser $actor): ToolResult => app(ToolRunner::class)->run(new ToolCall(
+            definition: toolNamed('create_course'),
+            arguments: ['title' => 'Shared', 'status' => 'draft'],
+            actor: $actor,
+            requestId: 'shared',
+            idempotencyKey: 'same-key',
+        ));
+
+        $call(new TestUser(1));
+
+        expect($call(new TokenUser(['*'], 1))->meta['replayed'] ?? false)->toBeFalse();
     });
 
     it('reads the same arguments in another key order as the same call', function () {

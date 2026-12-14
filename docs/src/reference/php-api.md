@@ -57,7 +57,9 @@ Application code tells an agent call from a REST call this way without forking a
 
 The trait declares no `tokenCan()`, so it sits beside Sanctum's `HasApiTokens` on one model; the scope check falls back to `tokenCan()` only for a user without a package token.
 
-`KayedSpace\McpBridge\Models\McpToken` also offers `McpToken::issue(Model $tokenable, string $name, array $scopes, ?DateTimeInterface $expiresAt = null, ?string $client = null)`, which returns the same `NewMcpToken` and requires scopes in the same way, `McpToken::findByPlainText()`, `can()`, `holdsEveryScope()`, `isUsable()`, `hasExpired()`, `markUsed()` and `revoke()`.
+`KayedSpace\McpBridge\Models\McpToken` also offers `McpToken::issue(Model $tokenable, string $name, array $scopes, ?DateTimeInterface $expiresAt = null, ?string $client = null, int|string|null $binding = null)`, which returns the same `NewMcpToken` and requires scopes in the same way. With [`ResolvesTenant`](#contracts-you-can-replace) bound, the token is bound to the current tenant, or to `$binding` when given, which is for console code with no tenant to ask; it throws `KayedSpace\McpBridge\Exceptions\TokenCannotBeBound` when there is no tenant to bind to, or when `$binding` is given while nothing is bound. It also offers `McpToken::findByPlainText()`, `can()`, `holdsEveryScope()`, `isUsable()`, `hasExpired()`, `markUsed()` and `revoke()`.
+
+The model names its policy with `#[UsePolicy]`: `KayedSpace\McpBridge\Policies\McpTokenPolicy`, whose `viewAny` and `create` ask the [token panel's rule](/guide/panel#reaching-it) and whose `delete` also requires the token to be the user's own. The [token API](/guide/panel#a-json-api-for-your-own-screen) asks it on every endpoint. A policy you register for `McpToken` with `Gate::policy()` takes its place.
 
 ## Writing list queries
 
@@ -69,7 +71,7 @@ The trait declares no `tokenCan()`, so it sits beside Sanctum's `HasApiTokens` o
 
 ## Filament
 
-`KayedSpace\McpBridge\Filament\McpBridgePlugin::make()` is a Filament plugin that adds one page, `KayedSpace\McpBridge\Filament\Pages\McpTokens`, where a signed-in user issues and revokes their own package tokens. Register it with `$panel->plugin(McpBridgePlugin::make())`. See [Filament](/guide/filament).
+`KayedSpace\McpBridge\Filament\McpBridgePlugin::make()` is a Filament plugin that adds two pages: `KayedSpace\McpBridge\Filament\Pages\McpTokens`, where a signed-in user issues and revokes their own package tokens, and `ManageMcpTokens`, where whoever the `manageMcpTokens` gate allows manages everyone's. Register it with `$panel->plugin(McpBridgePlugin::make())`. See [Filament](/guide/filament).
 
 ## Events
 
@@ -98,9 +100,13 @@ Bind your own implementation in a service provider. Defaults are bound by the pa
 | `Contracts\StoresAudit` | Database, log or null logger, by `audit.driver` | Send the audit trail somewhere else. One method: `record(AuditEntry $entry)`. |
 | `Contracts\ReadsDocumentation` | `Integrations\DocumentationReader` (Scribe, then Scramble) | Support another documentation vocabulary. One method: `read(string $class, ?string $method = null): ?Documented`. |
 | `Contracts\ReadsQueryDefinitions` | `Query\QueryReader` | Read allowed queries from somewhere else. |
+| `Contracts\AddsAuditContext` | Not bound | Add what the application knows about a call to its audit row: a tenant, the OAuth client. One method: `for(AuditEntry $entry): array`. See [adding your own context](/guide/audit-and-events#adding-your-own-context). |
+| `Contracts\GrantsMcpScopes` | Not bound | Say what scopes a person holds right now, so lowering their level narrows their live tokens and an OAuth token can be used. One method: `for(Authenticatable $user, string $server): ?array`. See [scope levels](/guide/security#scope-levels). |
 | `Contracts\ConnectsRemoteServers` | `Remote\RemoteServers` | Reach remote MCP servers another way, or fake them in tests. |
 | `Contracts\LocatesModules` | Not bound: the provider builds `ModuleRegistry` with `NwidartLocator`, `PathRepositoryLocator` and `DirectoryLocator` | Add a locator for an in-house module layout, by rebinding `ModuleRegistry`. See [adding a module locator](#adding-a-module-locator). |
 | `Contracts\MapsRules` | Not bound: listed in `schema.rule_mappers` | Say what a validation rule means. See [mapping your own validation rules](#mapping-your-own-validation-rules). |
+| `Contracts\ResolvesTenant` | Not bound: binding it turns token binding on | Bind each package token to the tenant it was issued in, so the guard refuses it anywhere else. One method: `current(): int\|string\|null`, the current tenant's key or `null`. See [binding tokens to a tenant](/guide/multi-tenancy#binding-tokens-to-a-tenant). |
+| `Contracts\ProvidesSchemaContext` | Not bound: named in `schema.context` | Start what rules need while they are read, such as a stand-in tenant. One method: `__invoke(Closure $read): mixed`. See [rules that need request state](/concepts/schema#rules-that-need-request-state). |
 
 ## Middleware around a call
 

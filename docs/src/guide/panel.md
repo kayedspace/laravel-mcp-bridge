@@ -54,12 +54,14 @@ The tokens page lists the user's tokens with their scopes, client and expiry. Be
 | Scopes | One checkbox per scope a tool on the manifest declares, plus `*` for every scope. Nothing ticked is a token that holds nothing |
 | Other scopes | Scopes no tool declares yet, comma separated |
 | Client | Which agent the token is for, recorded in the audit trail |
-| Expires in days | Defaults to `tokens.default_expiry`. Empty means the token never expires |
+| Expires in days | Defaults to `tokens.default_expiry`. Empty means the token never expires, unless [`tokens.max_lifetime`](/reference/configuration#tokens) is set, which makes it required and caps it |
 
 <img class="screenshot light-only" src="/screenshots/panel-issue-light.png" alt="The issue dialog: name, scope checkboxes, other scopes, client and expiry in days.">
 <img class="screenshot dark-only" src="/screenshots/panel-issue-dark.png" alt="The issue dialog: name, scope checkboxes, other scopes, client and expiry in days.">
 
 The plain token is shown once, on the page after the redirect, and only its hash is stored.
+
+With [token binding](/guide/multi-tenancy#binding-tokens-to-a-tenant) on, the token is bound to the current tenant; there is no field for it. Where no tenant is current, the dialog refuses with an error under the name.
 
 ### Revoking a token
 
@@ -83,6 +85,74 @@ The panel follows the system theme or a choice kept in the browser, and starts i
 A user model without `HasMcpTokens` still sees its tokens and activity. It is told why it cannot issue one, and is refused if it tries, the way `mcp-bridge:token` refuses.
 
 The panel's user must be an Eloquent model, because that is where the token is attached. The trait is what the guard and the scope check use when the token comes back.
+
+## A JSON API for your own screen
+
+An application with its own front end, a single-page app for instance, can draw the token screen itself from four JSON endpoints. They answer for the signed-in user only, and ask the same `viewMcpBridge` rule as the page.
+
+They are off until you switch them on:
+
+```php
+// config/mcp-bridge.php
+'api' => [
+    'enabled' => true,                             // or MCP_BRIDGE_API=true
+    'prefix' => 'mcp-bridge/api',
+    'middleware' => ['api', 'auth:sanctum'],
+],
+```
+
+`api.middleware` is yours to set: the stack and the guard your front end signs in on. `auth:sanctum` suits a first-party SPA on Sanctum. The API is a person's own screen, so it answers a session, and a token only when the token was issued for it: an MCP token is always refused, and a Sanctum or Passport token must carry the `mcp-bridge:tokens` ability or scope (or `*`). Otherwise a token issued for `orders:read` could mint one that reaches everything. The routes are registered at boot, and only when `api.enabled` is `true`, so with a cached route table run `php artisan route:cache` after turning them on or off.
+
+| Method | Path | Name | Answers |
+| --- | --- | --- | --- |
+| `GET` | `/mcp-bridge/api/tokens` | `mcp-bridge.api.tokens.index` | The user's tokens under `data`, newest first, and under `meta.scopes` the scopes a tool on the manifest declares |
+| `POST` | `/mcp-bridge/api/tokens` | `mcp-bridge.api.tokens.store` | `201` with the new token under `data` and its plain text under `plain_text` |
+| `DELETE` | `/mcp-bridge/api/tokens/{token}` | `mcp-bridge.api.tokens.destroy` | Revokes one of the user's tokens and returns it under `data` |
+| `GET` | `/mcp-bridge/api/activity` | `mcp-bridge.api.activity` | The calls made as the user, newest first, 25 to a page, as Laravel's paginator JSON; `?page=2` for the next |
+
+Every response gives a token the same fields, the ones the page shows: `id`, `name`, `scopes`, `client`, `usable` (neither revoked nor expired), `last_used_at`, `expires_at`, `revoked_at` and `created_at`. Its hash and its owner are never in the JSON. An activity row has `id`, `tool`, `outcome`, `error_code`, `credential`, `token_id`, `client`, `duration_ms`, the redacted `arguments` and `created_at`. `token_id` is set for a call made with a package token, and is that token's `id` in the list; for any other credential it is `null`. What your application adds to the audit context stays in the trail.
+
+### Issuing through the API
+
+The body takes the dialog's fields, without the one for other scopes:
+
+```json
+{
+    "name": "Claude",
+    "scopes": ["courses:read"],
+    "client": "claude-code",
+    "expires_in_days": 30
+}
+```
+
+Each scope must be `*` or one of `meta.scopes`. A front end offers what that list holds, so anything else is a typo or a scope no tool checks, and is refused. `expires_in_days` left out means the token never expires, unless `tokens.max_lifetime` is set, which makes it required and caps it, as in the dialog.
+
+The response is the only place the plain token appears; it cannot be asked for again:
+
+```json
+{
+    "data": {
+        "id": 7,
+        "name": "Claude",
+        "scopes": ["courses:read"],
+        "client": "claude-code",
+        "usable": true,
+        "last_used_at": null,
+        "expires_at": "2027-01-13T10:00:00.000000Z",
+        "revoked_at": null,
+        "created_at": "2026-12-14T10:00:00.000000Z"
+    },
+    "plain_text": "mcpb_..."
+}
+```
+
+Errors are Laravel's `422` validation JSON, each under the field it concerns, for a request sent with `Accept: application/json`. A user model without `HasMcpTokens`, and a token with no tenant to bind to, are refused under `name`, as in the dialog.
+
+### Someone else's token
+
+Every endpoint asks `KayedSpace\McpBridge\Policies\McpTokenPolicy`, which the `McpToken` model names with `#[UsePolicy]`. `viewAny` and `create` ask the panel's rule above. `delete` also asks that the token is the user's own, so someone else's token answers `403`, where the page answers `404`. A token that does not exist answers `404`. Register your own policy for `McpToken` with `Gate::policy()` to decide differently.
+
+The controllers carry [`#[McpIgnore]`](/reference/attributes#mcpignore), so the endpoints never become tools, whatever the [mode](/guide/security#routes-follow-the-mode) and prefix: an agent holding a narrow token cannot call them to mint itself a wider one.
 
 ## Filament instead, or as well
 
