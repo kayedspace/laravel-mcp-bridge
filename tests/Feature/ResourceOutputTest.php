@@ -193,13 +193,22 @@ describe('a JSON:API document', function (): void {
     it('leaves a single resource with nothing related in its JSON:API shape while output.jsonapi is off', function (): void {
         $course = (new Course)->forceFill(['id' => 1, 'title' => 'Course 1', 'status' => 'published']);
 
+        $resource = new class($course) extends CourseJsonApiResource
+        {
+            /** @return array<string, string> */
+            public function toLinks(Request $request): array
+            {
+                return ['self' => '/api/courses/1'];
+            }
+        };
+
         $shaped = app(OutputShaper::class)->shape(
-            new SourceResult(200, jsonApiDocument(new CourseJsonApiResource($course))),
+            new SourceResult(200, jsonApiDocument($resource)),
             definition(name: 'get_course'),
         );
 
-        expect(array_keys($shaped->structured['data']))->toBe(['id', 'type', 'attributes'])
-            ->and($shaped->structured['data']['attributes']['title'])->toBe('Course 1');
+        expect(array_keys($shaped->structured['data']))->toBe(['id', 'type', 'attributes', 'links'])
+            ->and($shaped->structured['data']['links'])->toBe(['self' => '/api/courses/1']);
     });
 
     it('keeps the related records of a single resource', function (): void {
