@@ -219,6 +219,10 @@ return [
         'fill_from_auth' => ['user_id', 'created_by'],
         'require_policy' => false,  // refuse a route write whose bound model has no policy
         'guards' => ['mcp-bridge', 'sanctum'],
+        // Also hand the user to the guards a route's own auth: middleware
+        // names, when that guard's users are the caller's model. Off, because
+        // for a guard such as auth:admin being signed in is the privilege.
+        'route_guards' => false,
         'require_scope_for_non_http' => true,
         // ['read' => 'mcp:read', 'write' => 'mcp:write']: a tool declaring no
         // #[McpScope] asks for one by its read-only hint. Never stands in for

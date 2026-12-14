@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
 use KayedSpace\McpBridge\Contracts\ExecutesTools;
 use KayedSpace\McpBridge\Data\RouteTarget;
+use KayedSpace\McpBridge\Data\SourceResult;
 use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\Data\ToolResult;
 use KayedSpace\McpBridge\Events\ToolCalled;
@@ -278,25 +279,40 @@ it('hands the resolved actor to the route rather than authenticating twice', fun
     expect($call->actor->getAuthIdentifier())->toBe(1);
 });
 
-it('signs the actor in on the guard the route names, when that guard is for their model', function () {
-    config([
-        'auth.providers.users.model' => TestUser::class,
-        'auth.providers.staff' => ['driver' => 'eloquent', 'model' => Course::class],
-        'auth.guards.custom' => ['driver' => 'session', 'provider' => 'users'],
-        'auth.guards.staff' => ['driver' => 'session', 'provider' => 'staff'],
-    ]);
+describe('security.route_guards', function () {
+    beforeEach(function () {
+        config([
+            'auth.providers.users.model' => TestUser::class,
+            'auth.providers.staff' => ['driver' => 'eloquent', 'model' => Course::class],
+            // Same users table: for this guard, being signed in is the privilege.
+            'auth.guards.admin' => ['driver' => 'session', 'provider' => 'users'],
+            'auth.guards.staff' => ['driver' => 'session', 'provider' => 'staff'],
+        ]);
 
-    app('router')->get('api/v1/custom', fn () => ['data' => ['id' => auth('custom')->id()]])->middleware('auth:custom');
-    app('router')->get('api/v1/staff', fn () => ['data' => ['id' => auth('staff')->id()]])->middleware('auth:staff');
+        app('router')->middlewareGroup('admin-area', ['auth:admin']);
+        app('router')->get('api/v1/admin', fn () => ['data' => ['id' => auth('admin')->id()]])->middleware('admin-area');
+        app('router')->get('api/v1/staff', fn () => ['data' => ['id' => auth('staff')->id()]])->middleware('auth:staff');
+    });
 
-    $custom = app(ExecutesTools::class)->execute(callTool(definition(name: 'custom', target: new RouteTarget('GET', 'api/v1/custom'))));
-    $staff = app(ExecutesTools::class)->execute(callTool(definition(name: 'staff', target: new RouteTarget('GET', 'api/v1/staff'))));
+    function callRoute(string $uri): SourceResult
+    {
+        return app(ExecutesTools::class)->execute(callTool(definition(name: 'probe', target: new RouteTarget('GET', $uri))));
+    }
 
-    // Not listed in security.guards, and still the caller.
-    expect($custom->status)->toBe(200)
-        ->and($custom->payload['data']['id'])->toBe(1)
-        // A guard whose users are another model never receives this one.
-        ->and($staff->status)->toBe(401);
+    it('hands the caller to no guard the configuration does not list, by default', function () {
+        expect(callRoute('api/v1/admin')->status)->toBe(401);
+    });
+
+    it('signs the caller in on a guard the route names, through a middleware group, when turned on', function () {
+        config(['mcp-bridge.security.route_guards' => true]);
+
+        $admin = callRoute('api/v1/admin');
+
+        expect($admin->status)->toBe(200)
+            ->and($admin->payload['data']['id'])->toBe(1)
+            // A guard whose users are another model never receives this one.
+            ->and(callRoute('api/v1/staff')->status)->toBe(401);
+    });
 });
 
 describe('through the kernel', function () {

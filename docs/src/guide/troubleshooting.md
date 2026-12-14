@@ -82,7 +82,7 @@ A confirmation that never succeeds on retry usually means the arguments differ b
 
 - **Truncated.** The text says "The list was trimmed". Lower the result with filters, or raise `output.max_items` or `output.token_budget`.
 - **Missing keys.** `security.redact` removes any key that *contains* a listed word, so `password_hint` goes with `password`. `#[McpOutput(fields: [...])]` keeps only the keys it names. `output.drop_nulls` removes nulls.
-- **"The route did not return JSON."** The route answered HTML. An `auth` middleware redirecting to a login page is the usual cause: the guard your route uses is neither in `security.guards` nor named by the route's own `auth:` middleware, or its provider's model is not the caller's model.
+- **"The route did not return JSON."** The route answered HTML. An `auth` middleware redirecting to a login page is the usual cause: the guard your route uses is not in `security.guards`. List it, or turn on [`security.route_guards`](/guide/connecting-clients) when its provider's model is the caller's.
 - **A redirect.** Reported with where it went. Same cause.
 - **A job reports `queued` but nothing happens.** There is no worker for `sources.job.queue` (`mcp-bridge` by default).
 - **A job fails with "can no longer [ability]".** `JobNoLongerAuthorized`: the actor lost the ability or was deleted between dispatch and run. This is working as intended.

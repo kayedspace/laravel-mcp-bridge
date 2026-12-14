@@ -195,30 +195,39 @@ class RouteExecutor implements ExecutesTools
 
     /**
      * The guards the route's own `auth:` middleware names, so a custom guard
-     * works without being listed in `security.guards`. Only a guard whose
-     * users are the actor's model: a person must never pass `auth:admin`
-     * because an admin guard was handed a user from another table.
+     * works without being listed in `security.guards`.
+     *
+     * Opt-in, because for some guards being signed in is the privilege: an
+     * `auth:admin` guard over the same users table would let every caller
+     * through. And only a guard whose users are the actor's model, so a
+     * person is never handed to a guard over another table.
      *
      * @return list<string>
      */
     protected function routeGuards(Request $request, Authenticatable $actor): array
     {
+        if (! $this->config->boolean('mcp-bridge.security.route_guards', false)) {
+            return [];
+        }
+
         try {
-            $route = $this->app->make('router')->getRoutes()->match($request);
+            $router = $this->app->make('router');
+            // Resolved, so `auth:` inside a middleware group is found too.
+            $middleware = $router->gatherRouteMiddleware($router->getRoutes()->match($request));
         } catch (Throwable) {
             return [];
         }
 
         $guards = [];
 
-        foreach ($route->gatherMiddleware() as $middleware) {
-            if (! is_string($middleware)) {
+        foreach ($middleware as $entry) {
+            if (! is_string($entry)) {
                 continue;
             }
 
-            [$name, $parameters] = array_pad(explode(':', $middleware, 2), 2, '');
+            [$name, $parameters] = array_pad(explode(':', $entry, 2), 2, '');
 
-            if (! in_array($name, ['auth', Authenticate::class], true)) {
+            if (! is_a($name, Authenticate::class, true)) {
                 continue;
             }
 
