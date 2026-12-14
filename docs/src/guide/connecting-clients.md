@@ -21,6 +21,7 @@ php artisan mcp-bridge:token you@example.com \
 | `--scopes` | Comma-separated scopes. Omit for every scope, recorded as `*`, which the command warns about. An empty value (`--scopes=`) holds no scope. |
 | `--client` | Which agent this is for, recorded in the audit trail. |
 | `--expires` | `30s`, `5m`, `2h`, `90d`, or `never`. Defaults to `tokens.default_expiry` (`90d`). |
+| `--binding` | The tenant the token works in, when [tokens are bound to tenants](/guide/multi-tenancy#binding-tokens-to-a-tenant). Defaults to the current one. |
 
 The plain token is printed once. Only a SHA-256 hash is stored, so a leaked database row is not a credential. Tokens start with `tokens.prefix` (`mcpb_`), which lets the guard ignore a token that belongs to another guard in the stack.
 

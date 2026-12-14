@@ -61,6 +61,8 @@ The tokens page lists the user's tokens with their scopes, client and expiry. Be
 
 The plain token is shown once, on the page after the redirect, and only its hash is stored.
 
+With [token binding](/guide/multi-tenancy#binding-tokens-to-a-tenant) on, the token is bound to the current tenant; there is no field for it. Where no tenant is current, the dialog refuses with an error under the name.
+
 ### Revoking a token
 
 **Revoke** marks a token revoked rather than deleting it, so the audit trail can still name it. An agent connected with it stops at its next request, and [work it already queued stops too](/guide/security#identity-and-authority-outlive-dispatch). A token that belongs to someone else is not found.

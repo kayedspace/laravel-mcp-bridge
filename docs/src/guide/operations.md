@@ -47,7 +47,7 @@ What does **not** need a rebuild: token scopes and revocation, the kill switch, 
 8. **A destructive floor.** Consider `security.destructive` set to `deny` in production, so no destructive tool is exposed at all. See [destructive calls](/guide/security#destructive-calls-and-confirmation).
 9. **Only authenticated routes.** Set `discovery.middleware` to `['auth:*']`, so a route without a guard never becomes a tool. See the [discovery keys](/reference/configuration#discovery).
 10. **Policies on route writes.** Consider `security.require_policy`, which refuses a route write whose bound model has no policy. See [requiring a policy](/guide/security#requiring-a-policy).
-11. **Tenancy for non-route sources.** With commands, jobs, actions or models on, initialise the tenant in `execution.middleware`, since those tools run no HTTP middleware. See [tenancy](/guide/security#tenancy).
+11. **Tenancy.** On a multi-tenant application, run the tenancy middleware before `auth:` on every server, and serve MCP on no host that identifies no tenant. `execution.middleware` is needed only for calls made outside HTTP (`mcp-bridge:call`, stdio, a direct `ToolRunner` call), and a queued job needs your tenancy package's queue support. Consider [binding tokens to their tenant](/guide/multi-tenancy#binding-tokens-to-a-tenant). See [multi-tenant applications](/guide/multi-tenancy).
 12. **Error details off.** Keep `security.expose_error_details` off. See [what leaves the application](/guide/security#what-leaves-the-application).
 13. **An audit destination.** Choose `audit.driver` (`database`, `log` or `none`) deliberately. See [audit and events](/guide/audit-and-events).
 14. **`APP_URL`.** `mcp-bridge:connect` builds the client setup from it.

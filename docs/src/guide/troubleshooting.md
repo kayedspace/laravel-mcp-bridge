@@ -49,6 +49,7 @@ Typical `MCP_BRIDGE_SOURCE_REFUSED` messages:
 | Symptom | Likely cause |
 | --- | --- |
 | `401` on every request | The server's `middleware` guard does not recognise the token. Both shipped servers use `auth:mcp-bridge`, which reads package tokens from `mcp-bridge:token` (prefix `mcpb_`) and nothing else. A Sanctum token needs a server switched to `auth:sanctum`, and a package token sent to one is refused. See [issuing a token](/guide/getting-started#issue-a-token-and-connect). |
+| `401` for some tokens, with `ResolvesTenant` bound | Token binding refused them: the token was issued in another tenant, before binding was on, or is presented on a host that identifies no tenant, or the tenancy middleware runs after `auth:`. `mcp-bridge:tokens` shows each token's binding. See [binding tokens to a tenant](/guide/multi-tenancy#binding-tokens-to-a-tenant). |
 | `404` on the endpoint | `enabled` is `false`, the server has no `path`, or the path does not match. `doctor` reports a server with no registered route. |
 | The endpoint answers, but with another server's tools | Your own `laravel/mcp` server is registered at the same path and replaced the package's. `doctor` names the server holding the path. Give one of them another path. |
 | `500` on the first request | A guard or rate limiter named in the middleware is not defined. A server switched to `auth:sanctum` needs Sanctum installed (`php artisan install:api`). `doctor` names the missing one. |

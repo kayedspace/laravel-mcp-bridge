@@ -15,6 +15,7 @@ const features = [
   { text: 'File uploads', link: '/guide/uploads' },
   { text: 'Documentation packages', link: '/guide/documentation-packages' },
   { text: 'Servers and modules', link: '/guide/servers-and-modules' },
+  { text: 'Multi-tenant applications', link: '/guide/multi-tenancy' },
   { text: 'The token panel', link: '/guide/panel' },
   { text: 'Filament', link: '/guide/filament' },
   { text: 'Working with AI agents', link: '/guide/ai-agents' },

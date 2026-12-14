@@ -410,7 +410,7 @@ Single use depends on `Cache::add` being atomic across every process that serves
 
 ## Tenancy
 
-A route tool runs through the HTTP kernel on the caller's host and path, so tenancy that a middleware initialises from the domain or the URL is initialised for it, as for any request. A command, job, action or model tool runs no HTTP middleware, so nothing initialises a tenant for it unless something is told to. That something is `execution.middleware`: a class that runs after the gate and before the source, with the call in hand, where a tenant is resolved from the actor and a call that belongs to no tenant is stopped. See [middleware around a call](/reference/php-api#middleware-around-a-call).
+An MCP request is a request like any other, so tenancy that a middleware on the server initialises from the domain or the URL is initialised for every tool the call reaches, route or not. That holds only when the tenancy middleware runs before `auth:`, because the guard finds a token's owner through your tenant-scoped user model, and only on hosts that identify a tenant. A call made outside HTTP (`mcp-bridge:call`, stdio, a direct `ToolRunner` call) has no middleware to identify one, so it is `execution.middleware` that initialises the tenant there. Binding `ResolvesTenant` also binds each token to the tenant it was issued in, so the guard refuses it anywhere else. See [multi-tenant applications](/guide/multi-tenancy).
 
 ## Identity and authority outlive dispatch
 

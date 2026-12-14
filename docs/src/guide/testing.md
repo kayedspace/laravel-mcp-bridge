@@ -180,6 +180,10 @@ it('keeps its agent contract', fn () => expect($this->mcpContract())->toMatchSna
 
 When the snapshot changes, read the diff the way an agent would: a changed description changes which tool is chosen, and a changed input changes what is sent.
 
+## Tokens on a multi-tenant application
+
+`assertTokenRefusedAt($host, $token, $server)` sends a request to a server on a host and asserts the token is refused, through the server's own middleware. Point it at another tenant's host and at a central one to pin both the order of tenancy and authentication and [token binding](/guide/multi-tenancy#binding-tokens-to-a-tenant). See [testing it](/guide/multi-tenancy#testing-it).
+
 ## Testing your own policies and gates
 
 The helpers prove that a tool is wired to your [authority](/concepts/how-it-works#glossary), not that the authority is right. Test your Gate abilities and policies the way you already do. The package guarantees that they are consulted, on listing and on calling, and `assertToolRequiresScopes()` plus a refusal test is enough to pin that.

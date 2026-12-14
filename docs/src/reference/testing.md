@@ -43,6 +43,7 @@ Assertions return `static`, so they chain.
 | `assertToolReadOnly(string $name)` | The tool is not read-only. |
 | `assertToolNeedsConfirmation(string $name)` | The tool runs without asking. |
 | `assertToolRequiresScopes(string $name, array $scopes)` | The tool does not require every listed scope. |
+| `assertTokenRefusedAt(string $host, string $token, string $server = 'default')` | A request to the server's path on `$host`, with the token as its bearer, is answered with anything but `401`, `403` or `404`. Sent over HTTP through the server's own middleware, so it checks the order of tenancy and authentication, and [token binding](/guide/multi-tenancy#binding-tokens-to-a-tenant). An unhandled exception is a `500` and fails it, so a tenancy that throws for an unknown host must render that as a `404`. A server with no configured `path` fails it too. It forgets the resolved guards before and after the request, so a user set with `actingAs()` is gone afterwards. |
 
 ## Notes
 

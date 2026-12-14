@@ -57,7 +57,7 @@ Application code tells an agent call from a REST call this way without forking a
 
 The trait declares no `tokenCan()`, so it sits beside Sanctum's `HasApiTokens` on one model; the scope check falls back to `tokenCan()` only for a user without a package token.
 
-`KayedSpace\McpBridge\Models\McpToken` also offers `McpToken::issue(Model $tokenable, string $name, array $scopes, ?DateTimeInterface $expiresAt = null, ?string $client = null)`, which returns the same `NewMcpToken` and requires scopes in the same way, `McpToken::findByPlainText()`, `can()`, `holdsEveryScope()`, `isUsable()`, `hasExpired()`, `markUsed()` and `revoke()`.
+`KayedSpace\McpBridge\Models\McpToken` also offers `McpToken::issue(Model $tokenable, string $name, array $scopes, ?DateTimeInterface $expiresAt = null, ?string $client = null, int|string|null $binding = null)`, which returns the same `NewMcpToken` and requires scopes in the same way. With [`ResolvesTenant`](#contracts-you-can-replace) bound, the token is bound to the current tenant, or to `$binding` when given, which is for console code with no tenant to ask; it throws `KayedSpace\McpBridge\Exceptions\TokenCannotBeBound` when there is no tenant to bind to, or when `$binding` is given while nothing is bound. It also offers `McpToken::findByPlainText()`, `can()`, `holdsEveryScope()`, `isUsable()`, `hasExpired()`, `markUsed()` and `revoke()`.
 
 ## Writing list queries
 
@@ -103,6 +103,7 @@ Bind your own implementation in a service provider. Defaults are bound by the pa
 | `Contracts\ConnectsRemoteServers` | `Remote\RemoteServers` | Reach remote MCP servers another way, or fake them in tests. |
 | `Contracts\LocatesModules` | Not bound: the provider builds `ModuleRegistry` with `NwidartLocator`, `PathRepositoryLocator` and `DirectoryLocator` | Add a locator for an in-house module layout, by rebinding `ModuleRegistry`. See [adding a module locator](#adding-a-module-locator). |
 | `Contracts\MapsRules` | Not bound: listed in `schema.rule_mappers` | Say what a validation rule means. See [mapping your own validation rules](#mapping-your-own-validation-rules). |
+| `Contracts\ResolvesTenant` | Not bound: binding it turns token binding on | Bind each package token to the tenant it was issued in, so the guard refuses it anywhere else. One method: `current(): int\|string\|null`, the current tenant's key or `null`. See [binding tokens to a tenant](/guide/multi-tenancy#binding-tokens-to-a-tenant). |
 
 ## Middleware around a call
 

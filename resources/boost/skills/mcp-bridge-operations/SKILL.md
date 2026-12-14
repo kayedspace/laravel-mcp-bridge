@@ -102,6 +102,7 @@ Schedule::command('mcp-bridge:prune-uploads')->hourly();  // staged files past u
 | A client gets | Look at |
 | --- | --- |
 | `401` on everything | The server's guard does not read the token. Package tokens (`mcpb_`) need `auth:mcp-bridge`; a Sanctum token needs a server switched to `auth:sanctum`. `mcp-bridge:tokens` shows whether the token is revoked or expired. |
+| `401` for some tokens, with `ResolvesTenant` bound | Token binding: the token was issued in another tenant or before binding was on, the host names no tenant, or the tenancy middleware runs after `auth:`. `mcp-bridge:tokens` shows each binding; issue with `mcp-bridge:token --binding=<tenant>`. |
 | `404` on the endpoint | `enabled` is off, the server has no `path`, or the path differs. `doctor` reports a server with no route. |
 | `500` on the first request | A guard or rate limiter in the middleware is not defined. `doctor` names it. |
 | A tool is missing | `mcp-bridge:tools --refused` says why. Then: a stale manifest, a killed tool, or a token without the scope, in that order of likelihood. |
