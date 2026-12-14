@@ -3,8 +3,11 @@
 declare(strict_types=1);
 
 use Illuminate\Auth\RequestGuard;
+use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use KayedSpace\McpBridge\Contracts\AuthorizesTools;
@@ -15,6 +18,7 @@ use KayedSpace\McpBridge\Security\ConfirmationHandles;
 use KayedSpace\McpBridge\Security\ScopeGate;
 use KayedSpace\McpBridge\Server\GeneratedTool;
 use KayedSpace\McpBridge\Server\ServerKeyResolver;
+use KayedSpace\McpBridge\Tests\Fixtures\AgentUser;
 use KayedSpace\McpBridge\Tests\Fixtures\EnrolmentController;
 use KayedSpace\McpBridge\Tests\Fixtures\TestUser;
 use KayedSpace\McpBridge\Tests\Fixtures\TokenUser;
@@ -239,6 +243,17 @@ describe('confirmation', function () {
 
         expect($gate->check(callTool($definition, confirm: $handle))->errorCode)
             ->toBe('MCP_BRIDGE_CONFIRMATION_EXPIRED');
+    });
+
+    it('keeps the shipped endpoint throttle apart for two user models with the same id', function () {
+        $key = function (Authenticatable $user): string {
+            $request = Request::create('/mcp', 'POST');
+            $request->setUserResolver(fn () => $user);
+
+            return RateLimiter::limiter('mcp')($request)->key;
+        };
+
+        expect($key(new TestUser(7)))->not->toBe($key(new AgentUser(['id' => 7])));
     });
 
     it('rejects a handle presented by another user model with the same id', function () {

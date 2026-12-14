@@ -316,8 +316,10 @@ class McpBridgeServiceProvider extends ServiceProvider
                 $user = $request->user();
                 $identifier = $user === null ? $request->ip() : $user->getAuthIdentifier();
 
+                // The model's class beside the id, as every other per-caller
+                // key has it: two user tables can both have a user 7.
                 return Limit::perMinute($perMinute)->by(
-                    is_scalar($identifier) ? (string) $identifier : 'unknown',
+                    ($user === null ? 'ip' : $user::class).':'.(is_scalar($identifier) ? (string) $identifier : 'unknown'),
                 );
             });
         }
