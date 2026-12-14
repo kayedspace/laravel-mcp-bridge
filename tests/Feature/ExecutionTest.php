@@ -22,6 +22,7 @@ use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Output\ErrorMapper;
 use KayedSpace\McpBridge\Output\OutputShaper;
+use KayedSpace\McpBridge\Tests\Fixtures\Course;
 use KayedSpace\McpBridge\Tests\Fixtures\Middleware\RecordsContext;
 use KayedSpace\McpBridge\Tests\Fixtures\Middleware\ThrowsInMiddleware;
 use KayedSpace\McpBridge\Tests\Fixtures\Middleware\VetoesEverything;
@@ -275,6 +276,27 @@ it('hands the resolved actor to the route rather than authenticating twice', fun
     app(ExecutesTools::class)->execute($call);
 
     expect($call->actor->getAuthIdentifier())->toBe(1);
+});
+
+it('signs the actor in on the guard the route names, when that guard is for their model', function () {
+    config([
+        'auth.providers.users.model' => TestUser::class,
+        'auth.providers.staff' => ['driver' => 'eloquent', 'model' => Course::class],
+        'auth.guards.custom' => ['driver' => 'session', 'provider' => 'users'],
+        'auth.guards.staff' => ['driver' => 'session', 'provider' => 'staff'],
+    ]);
+
+    app('router')->get('api/v1/custom', fn () => ['data' => ['id' => auth('custom')->id()]])->middleware('auth:custom');
+    app('router')->get('api/v1/staff', fn () => ['data' => ['id' => auth('staff')->id()]])->middleware('auth:staff');
+
+    $custom = app(ExecutesTools::class)->execute(callTool(definition(name: 'custom', target: new RouteTarget('GET', 'api/v1/custom'))));
+    $staff = app(ExecutesTools::class)->execute(callTool(definition(name: 'staff', target: new RouteTarget('GET', 'api/v1/staff'))));
+
+    // Not listed in security.guards, and still the caller.
+    expect($custom->status)->toBe(200)
+        ->and($custom->payload['data']['id'])->toBe(1)
+        // A guard whose users are another model never receives this one.
+        ->and($staff->status)->toBe(401);
 });
 
 describe('through the kernel', function () {
