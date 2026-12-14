@@ -291,7 +291,7 @@ Durations are written `30s`, `5m`, `2h` or `90d`. On the command line, `0` or `n
 | --- | --- | --- |
 | `tokens.prefix` | `mcpb_` | Prepended to every token and checked by the guard before lookup. Call time. |
 | `tokens.default_expiry` | `90d` | Lifetime of a new token when `--expires` is not given. Command (`mcp-bridge:token`). |
-| `tokens.max_lifetime` | `null` | The longest a token may live, for example `90d`. Set, every token expires: one asked for with no expiry, or a later one, gets the cap, from the command, both token screens, the token API and `createMcpToken()` alike, and the screens and the API require an expiry within it. `null` sets no cap. Issue time. |
+| `tokens.max_lifetime` | `null` | The longest a token may live, for example `90d`. Set, every token expires: one asked for with no expiry, or a later one, gets the cap, from the command, both token screens, the token API and `createMcpToken()` alike, and the screens and the API require an expiry within it. `null` sets no cap; a value that is not a duration, such as `3mo`, refuses to issue rather than set none. Issue time. |
 
 ## panel
 

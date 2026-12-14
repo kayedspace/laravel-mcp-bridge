@@ -104,6 +104,13 @@ describe('tokens.max_lifetime', function (): void {
     it('leaves expiry as asked when no maximum is set', function (): void {
         expect(actor()->createMcpToken('Claude', ['*'])->accessToken->expires_at)->toBeNull();
     });
+
+    it('refuses to issue while the maximum is set but is not a duration, rather than issue tokens that never expire', function (): void {
+        config()->set('mcp-bridge.tokens.max_lifetime', '3mo');
+
+        expect(fn () => actor()->createMcpToken('Claude', ['*']))
+            ->toThrow(InvalidArgumentException::class, 'tokens.max_lifetime [3mo] is not a duration');
+    });
 });
 
 describe('owners keyed by UUID', function (): void {

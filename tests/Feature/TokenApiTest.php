@@ -15,8 +15,12 @@ use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\McpBridgeServiceProvider;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Models\McpToken;
+use KayedSpace\McpBridge\Policies\McpTokenPolicy;
 use KayedSpace\McpBridge\Tests\Fixtures\Member;
+use KayedSpace\McpBridge\Tests\Fixtures\SanctumAgentUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Tenancy\TenantResolver;
+use Laravel\Sanctum\PersonalAccessToken;
+use Laravel\Sanctum\TransientToken;
 
 /**
  * The routes exist only when the API is on, and that is read at boot, so the
@@ -89,6 +93,21 @@ describe('with the gate open', function (): void {
     beforeEach(function (): void {
         enableTokenApi();
         Gate::define('viewMcpBridge', fn (): bool => true);
+    });
+
+    it('refuses a caller holding a token it was not issued for, so a narrow credential cannot mint a wide one', function (): void {
+        $policy = app(McpTokenPolicy::class);
+        $person = fn (array $abilities): SanctumAgentUser => (new SanctumAgentUser)->forceFill(['id' => 1])
+            ->withAccessToken(new PersonalAccessToken(['abilities' => $abilities]));
+
+        $agent = $this->member->withMcpToken(McpToken::issue($this->member, 'Claude', ['*'])->accessToken);
+
+        expect($policy->create($person(['orders:read'])))->toBeFalse()
+            ->and($policy->viewAny($person(['orders:read'])))->toBeFalse()
+            ->and($policy->create($agent))->toBeFalse()
+            ->and($policy->create($person([McpTokenPolicy::ABILITY])))->toBeTrue()
+            ->and($policy->create($person(['*'])))->toBeTrue()
+            ->and($policy->create((new SanctumAgentUser)->withAccessToken(new TransientToken)))->toBeTrue();
     });
 
     it('lists only the caller\'s tokens, never their hash, with the scopes tools declare', function (): void {

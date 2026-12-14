@@ -14,6 +14,7 @@ use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Data\NewMcpToken;
 use KayedSpace\McpBridge\Exceptions\TokenCannotBeBound;
@@ -164,7 +165,17 @@ class McpToken extends Model
      */
     public static function capped(?DateTimeInterface $expiresAt): ?DateTimeInterface
     {
-        $max = Duration::seconds(config('mcp-bridge.tokens.max_lifetime'), 0);
+        $setting = config('mcp-bridge.tokens.max_lifetime');
+        $max = Duration::seconds($setting, -1);
+
+        // A cap written as `3mo` or `1w` is still a cap someone meant to
+        // set. Reading it as none would issue tokens that never expire.
+        if ($max < 0 && $setting !== null && $setting !== '') {
+            throw new InvalidArgumentException(sprintf(
+                'tokens.max_lifetime [%s] is not a duration. Write it as seconds or with s, m, h or d, such as 90d.',
+                is_scalar($setting) ? (string) $setting : get_debug_type($setting),
+            ));
+        }
 
         if ($max <= 0) {
             return $expiresAt;

@@ -101,7 +101,7 @@ They are off until you switch them on:
 ],
 ```
 
-`api.middleware` is yours to set: the stack and the guard your front end signs in on. `auth:sanctum` suits a first-party SPA on Sanctum. The routes are registered at boot, and only when `api.enabled` is `true`, so with a cached route table run `php artisan route:cache` after turning them on or off.
+`api.middleware` is yours to set: the stack and the guard your front end signs in on. `auth:sanctum` suits a first-party SPA on Sanctum. The API is a person's own screen, so it answers a session, and a token only when the token was issued for it: an MCP token is always refused, and a Sanctum or Passport token must carry the `mcp-bridge:tokens` ability or scope (or `*`). Otherwise a token issued for `orders:read` could mint one that reaches everything. The routes are registered at boot, and only when `api.enabled` is `true`, so with a cached route table run `php artisan route:cache` after turning them on or off.
 
 | Method | Path | Name | Answers |
 | --- | --- | --- | --- |

@@ -18,19 +18,26 @@ use KayedSpace\McpBridge\Models\McpToken;
  * Every ability starts from the rule every token screen asks, `viewMcpBridge`
  * or the local environment while the gate is undefined, so the API is never
  * open to someone the panel would turn away.
+ *
+ * And from the credential: the API is a person's own screen, so a caller
+ * signed in with a token it was not issued for is refused, or a token issued
+ * for `orders:read`, or an agent's MCP token, could mint a wider one.
  */
 final class McpTokenPolicy
 {
+    /** What a Sanctum or Passport token must carry to reach the token API. */
+    public const ABILITY = 'mcp-bridge:tokens';
+
     public function __construct(protected Authorize $authorize) {}
 
     public function viewAny(Authenticatable $user): bool
     {
-        return $this->authorize->allows($user);
+        return $this->allows($user);
     }
 
     public function create(Authenticatable $user): bool
     {
-        return $this->authorize->allows($user);
+        return $this->allows($user);
     }
 
     /**
@@ -39,7 +46,7 @@ final class McpTokenPolicy
      */
     public function delete(Authenticatable $user, McpToken $token): bool
     {
-        if (! $user instanceof Model || ! $this->authorize->allows($user)) {
+        if (! $user instanceof Model || ! $this->allows($user)) {
             return false;
         }
 
@@ -49,5 +56,24 @@ final class McpTokenPolicy
         return $token->getAttribute('tokenable_type') === $user->getMorphClass()
             && is_scalar($owner) && is_scalar($holder)
             && (string) $owner === (string) $holder;
+    }
+
+    protected function allows(Authenticatable $user): bool
+    {
+        if (! $this->authorize->allows($user)) {
+            return false;
+        }
+
+        if (method_exists($user, 'currentMcpToken') && $user->currentMcpToken() !== null) {
+            return false;
+        }
+
+        // A session has no current token, and Sanctum's stand-in for one, its
+        // TransientToken, can do anything: both are the person themselves.
+        if (! method_exists($user, 'currentAccessToken') || $user->currentAccessToken() === null) {
+            return true;
+        }
+
+        return method_exists($user, 'tokenCan') && $user->tokenCan(self::ABILITY) === true;
     }
 }
