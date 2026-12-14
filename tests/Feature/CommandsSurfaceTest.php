@@ -100,6 +100,24 @@ describe('mcp-bridge:call', function (): void {
             ->assertFailed();
     });
 
+    it('lists only what a user would see with the scopes their token holds', function (): void {
+        Gate::define('run-reports', fn ($user): bool => true);
+
+        $this->artisan('mcp-bridge:tools --as=ops@example.com --scopes=courses:read')
+            ->expectsOutputToContain('Running as')
+            ->expectsOutputToContain('list_courses')
+            ->doesntExpectOutputToContain('list_reports')
+            ->assertSuccessful();
+
+        $this->artisan('mcp-bridge:tools --as=1')
+            ->expectsOutputToContain('list_reports')
+            ->assertSuccessful();
+
+        $this->artisan('mcp-bridge:tools --as=nobody@example.com')
+            ->expectsOutputToContain('No user matched [nobody@example.com]')
+            ->assertFailed();
+    });
+
     it('says so when the tool does not exist', function (): void {
         $this->artisan('mcp-bridge:call no_such_tool')
             ->expectsOutputToContain('--refused')

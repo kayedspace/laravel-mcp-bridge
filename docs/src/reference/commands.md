@@ -48,10 +48,16 @@ Removes `bootstrap/cache/mcp-bridge.php`. `php artisan optimize:clear` runs it f
 ## mcp-bridge:tools
 
 ```bash
-php artisan mcp-bridge:tools [tool] [--source=] [--module=] [--server=] [--refused] [--explain]
+php artisan mcp-bridge:tools [tool] [--source=] [--module=] [--server=] [--as=] [--scopes=] [--refused] [--explain]
 ```
 
 Lists the compiled tools: name, source, module, server, target and safety (`destructive`, `read-only` or a write). Reads the manifest the way a server does: the cached file when there is one and `discovery.cache` is on, and otherwise a manifest compiled on the spot. The three filters narrow the list. When nothing is exposed at all, it says so and points at `--refused`.
+
+`--as=<user>` lists only what that person would be listed, by id or email: the same gate a connection asks, so the `accessMcp` gate, the kill switch, scopes, [person-level scopes](/guide/security#scope-levels) and abilities all count. `--scopes=` is what their token holds, `*` when left out, as for `mcp-bridge:call`. Add `--server=` to see one server as they would.
+
+```bash
+php artisan mcp-bridge:tools --as=ada@example.com --scopes=courses:read --server=default
+```
 
 `--refused` compiles fresh and instead lists every candidate that was found and not exposed, as candidate id, code and reason. It answers most "why is my tool missing" questions, including a name collision (`MCP_BRIDGE_NAME_TAKEN`), whose message names the candidate holding the name and the fix.
 
