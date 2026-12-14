@@ -234,11 +234,12 @@ describe('tenancy by address', function (): void {
         opsMiddleware([Tenancy::class, 'auth:mcp-bridge', 'throttle:mcp-ops']);
 
         $listed = opsCall('a.test', $this->staffToken, 'tools/list');
-        // A tool the caller cannot see is unknown to laravel/mcp: a protocol error, 400.
-        $called = opsCall('a.test', $this->staffToken, 'tools/call', ['name' => 'list_tenant_records', 'arguments' => []], 'list_tenant_records', 400);
+        // A tool the caller cannot see is answered as one that does not exist.
+        $called = opsCall('a.test', $this->staffToken, 'tools/call', ['name' => 'list_tenant_records', 'arguments' => []], 'list_tenant_records');
 
         expect(array_column($listed['result']['tools'], 'name'))->not->toContain('list_tenant_records', 'model_list_tenant_records')
-            ->and(json_encode($called))->toContain('list_tenant_records')
+            ->and($called['result']['isError'])->toBeTrue()
+            ->and($called['result']['content'][0]['text'])->toContain('No tool named [list_tenant_records] is available to you')
             ->and(array_values(array_unique($GLOBALS['tenancyAccessArguments'])))->toBe(['ops']);
     });
 
@@ -248,10 +249,10 @@ describe('tenancy by address', function (): void {
         $this->adminA->forceFill(['permissions' => []])->save();
 
         $listed = opsCall('a.test', $this->tokenA, 'tools/list');
-        $called = opsCall('a.test', $this->tokenA, 'tools/call', ['name' => 'list_tenant_records', 'arguments' => []], 'list_tenant_records', 400);
+        $called = opsCall('a.test', $this->tokenA, 'tools/call', ['name' => 'list_tenant_records', 'arguments' => []], 'list_tenant_records');
 
         expect(array_column($listed['result']['tools'], 'name'))->not->toContain('list_tenant_records')
-            ->and(json_encode($called))->toContain('list_tenant_records');
+            ->and($called['result']['content'][0]['text'])->toContain('No tool named [list_tenant_records] is available to you');
     });
 
     it('initialises no tenant outside HTTP, binding or not, which is what execution.middleware is for', function (): void {
