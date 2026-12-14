@@ -69,7 +69,7 @@ The trait declares no `tokenCan()`, so it sits beside Sanctum's `HasApiTokens` o
 
 ## Filament
 
-`KayedSpace\McpBridge\Filament\McpBridgePlugin::make()` is a Filament plugin that adds one page, `KayedSpace\McpBridge\Filament\Pages\McpTokens`, where a signed-in user issues and revokes their own package tokens. Register it with `$panel->plugin(McpBridgePlugin::make())`. See [Filament](/guide/filament).
+`KayedSpace\McpBridge\Filament\McpBridgePlugin::make()` is a Filament plugin that adds two pages: `KayedSpace\McpBridge\Filament\Pages\McpTokens`, where a signed-in user issues and revokes their own package tokens, and `ManageMcpTokens`, where whoever the `manageMcpTokens` gate allows manages everyone's. Register it with `$panel->plugin(McpBridgePlugin::make())`. See [Filament](/guide/filament).
 
 ## Events
 

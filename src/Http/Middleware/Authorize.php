@@ -27,6 +27,8 @@ final class Authorize
 {
     public const GATE = 'viewMcpBridge';
 
+    public const MANAGE_GATE = 'manageMcpTokens';
+
     public function __construct(
         protected Application $app,
         protected Gate $gate,
@@ -48,14 +50,14 @@ final class Authorize
     }
 
     /**
-     * The one rule for every screen where people manage their own tokens:
-     * this panel and the Filament page ask the same question, so they cannot
-     * drift apart.
+     * The one rule for every token screen: this panel and the Filament pages
+     * ask the same question, so they cannot drift apart. `manageMcpTokens`,
+     * for the screen that manages everyone's tokens, follows it too.
      */
-    public function allows(?Authenticatable $user): bool
+    public function allows(?Authenticatable $user, string $gate = self::GATE): bool
     {
-        return $user !== null && ($this->gate->has(self::GATE)
-            ? $this->gate->forUser($user)->allows(self::GATE)
+        return $user !== null && ($this->gate->has($gate)
+            ? $this->gate->forUser($user)->allows($gate)
             : $this->app->environment('local'));
     }
 }

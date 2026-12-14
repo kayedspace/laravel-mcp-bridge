@@ -13,6 +13,7 @@ use Filament\Forms\Components\TagsInput;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
+use Filament\Schemas\Components\Component;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Concerns\InteractsWithTable;
@@ -89,52 +90,77 @@ class McpTokens extends Page implements HasTable
             Action::make('issue')
                 ->label('Issue a token')
                 ->icon(Heroicon::OutlinedPlus)
-                ->schema([
-                    TextInput::make('name')
-                        ->required()
-                        ->placeholder('Claude')
-                        ->helperText('What this token is for, so it can be told apart later.'),
-                    // No default: a token starts holding nothing, and every
-                    // scope it holds was picked by the person handing it out.
-                    TagsInput::make('scopes')
-                        ->suggestions(fn (): array => App::make(ManifestRepository::class)->scopes())
-                        ->placeholder('courses:read')
-                        ->helperText('Give the agent only what it needs. * holds every scope; an empty list holds none, which is enough for tools that declare no scope.'),
-                    TextInput::make('client')
-                        ->placeholder('claude-code')
-                        ->helperText('Which agent this is for, recorded in the audit trail.'),
-                    DateTimePicker::make('expires_at')
-                        ->default(fn (): DateTimeInterface => McpToken::capped(Carbon::now()->addDays(90)) ?? Carbon::now()->addDays(90))
-                        ->required(fn (): bool => McpToken::capped(null) !== null)
-                        ->maxDate(fn (): ?DateTimeInterface => McpToken::capped(null))
-                        ->helperText(fn (): string => McpToken::capped(null) === null
-                            ? 'Leave empty for a token that never expires, which is a decision rather than a default.'
-                            : 'Required: tokens here expire, and no later than the maximum this application allows.'),
-                ])
-                ->action(function (array $data): void {
-                    $plain = McpToken::issue(
-                        tokenable: $this->user(),
-                        name: is_string($data['name'] ?? null) ? $data['name'] : 'Agent token',
-                        scopes: $this->scopes($data['scopes'] ?? null),
-                        expiresAt: $this->expiry($data['expires_at'] ?? null),
-                        client: is_string($data['client'] ?? null) && $data['client'] !== '' ? $data['client'] : null,
-                    )->plainText;
+                ->schema($this->issueFields())
+                ->action(
+                    function (array $data): void {
+                        $plain = McpToken::issue(
+                            tokenable: $this->owner($data),
+                            name: is_string($data['name'] ?? null) ? $data['name'] : 'Agent token',
+                            scopes: $this->scopes($data),
+                            expiresAt: $this->expiry($data['expires_at'] ?? null),
+                            client: is_string($data['client'] ?? null) && $data['client'] !== '' ? $data['client'] : null,
+                        )->plainText;
 
-                    // The only moment the plain token exists. Persistent, so it
-                    // is not gone before it was copied.
-                    Notification::make()
-                        ->title('Token issued. It is shown once.')
-                        ->body($plain)
-                        ->success()
-                        ->persistent()
-                        ->send();
-                }),
+                        // The only moment the plain token exists. Persistent, so it
+                        // is not gone before it was copied.
+                        Notification::make()
+                            ->title('Token issued. It is shown once.')
+                            ->body($plain)
+                            ->success()
+                            ->persistent()
+                            ->send();
+                    }),
         ];
     }
 
-    /** @return list<string> */
-    protected function scopes(mixed $scopes): array
+    /** @return list<Component> */
+    protected function issueFields(): array
     {
+        return [
+            TextInput::make('name')
+                ->required()
+                ->placeholder('Claude')
+                ->helperText('What this token is for, so it can be told apart later.'),
+            $this->scopeField(),
+            TextInput::make('client')
+                ->placeholder('claude-code')
+                ->helperText('Which agent this is for, recorded in the audit trail.'),
+            DateTimePicker::make('expires_at')
+                ->default(fn (): DateTimeInterface => McpToken::capped(Carbon::now()->addDays(90)) ?? Carbon::now()->addDays(90))
+                ->required(fn (): bool => McpToken::capped(null) !== null)
+                ->maxDate(fn (): ?DateTimeInterface => McpToken::capped(null))
+                ->helperText(fn (): string => McpToken::capped(null) === null
+                    ? 'Leave empty for a token that never expires, which is a decision rather than a default.'
+                    : 'Required: tokens here expire, and no later than the maximum this application allows.'),
+        ];
+    }
+
+    /**
+     * No default: a token starts holding nothing, and every scope it holds
+     * was picked by the person handing it out.
+     */
+    protected function scopeField(): Component
+    {
+        return TagsInput::make('scopes')
+            ->suggestions(fn (): array => App::make(ManifestRepository::class)->scopes())
+            ->placeholder('courses:read')
+            ->helperText('Give the agent only what it needs. * holds every scope; an empty list holds none, which is enough for tools that declare no scope.');
+    }
+
+    /** @param  array<mixed>  $data */
+    protected function owner(array $data): Model
+    {
+        return $this->user();
+    }
+
+    /**
+     * @param  array<mixed>  $data
+     * @return list<string>
+     */
+    protected function scopes(array $data): array
+    {
+        $scopes = $data['scopes'] ?? null;
+
         if (! is_array($scopes)) {
             return [];
         }
