@@ -53,9 +53,45 @@ The rule reader understands the common rules and records what it cannot express,
 
 A custom rule object becomes a note on the field saying no schema can express it, unless a class in `schema.rule_mappers` says what it means. See [`MapsRules`](/reference/php-api#mapping-your-own-validation-rules).
 
-Dotted rules (`address.city`) become nested paths, and wildcard rules (`items.*.sku`) become arrays of items. A `rules()` method that depends on request state degrades to no rules instead of throwing, and the lint reports it.
+Dotted rules (`address.city`) become nested paths, and wildcard rules (`items.*.sku`) become arrays of items.
 
 Inputs travel to the route the way the verb implies: `GET` and `DELETE` inputs go in the query string, everything else in a JSON body, and path parameters are substituted into the URI.
+
+### Rules that need request state
+
+The manifest is compiled once for every user and every tenant, with no live request, so a FormRequest is read the way the framework builds one, minus the validation: from a blank request, on its route bound to blank instances of the models the action type-hints, with a blank instance of the guard provider's user model, and `rules()` called through the container. A rule that reads `$this->route('course')->id` or `$this->user()->getKey()` therefore reads, with a null where the value would be.
+
+What the application itself starts, such as a tenant, it starts in `schema.context`: a class implementing `KayedSpace\McpBridge\Contracts\ProvidesSchemaContext`, resolved from the container and run around every reading.
+
+```php
+use Closure;
+use KayedSpace\McpBridge\Contracts\ProvidesSchemaContext;
+
+class StandInTenant implements ProvidesSchemaContext
+{
+    public function __invoke(Closure $read): mixed
+    {
+        tenancy()->initialize(Tenant::query()->firstOrFail());
+
+        try {
+            return $read();
+        } finally {
+            tenancy()->end();
+        }
+    }
+}
+```
+
+```php
+// config/mcp-bridge.php
+'schema' => [
+    'context' => App\Mcp\StandInTenant::class,
+],
+```
+
+End what you start, also when the reading throws: the manifest may be compiled inside a live request. The values these readings bake into a rule (an ignored id, a tenant key) describe the input and are never used to validate a call; a route tool's own FormRequest validates its call inside the real request.
+
+A `rules()` that still throws gives that tool none of the fields its rules describe, so an agent sending them is refused as sending unknown arguments. The build goes on, and `mcp-bridge:lint` reports it as `MCP_BRIDGE_LINT_RULES_UNREADABLE`, naming the exception and its message.
 
 ## Refining a field
 

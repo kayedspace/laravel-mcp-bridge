@@ -63,6 +63,7 @@ use KayedSpace\McpBridge\Modules\NwidartLocator;
 use KayedSpace\McpBridge\Modules\PathRepositoryLocator;
 use KayedSpace\McpBridge\Query\QueryReader;
 use KayedSpace\McpBridge\Remote\RemoteServers;
+use KayedSpace\McpBridge\Schema\FormRequestReader;
 use KayedSpace\McpBridge\Security\ScopeGate;
 use KayedSpace\McpBridge\Security\TokenGuard;
 use KayedSpace\McpBridge\Server\GeneratedServer;
@@ -95,6 +96,10 @@ class McpBridgeServiceProvider extends ServiceProvider
         $this->app->singleton(ManifestRepository::class);
         $this->app->singleton(McpBridgeManager::class);
         $this->app->singleton(SourceRegistry::class);
+
+        // One reader, so the lint can ask the instance every schema builder
+        // reads through which rules it could not read.
+        $this->app->singleton(FormRequestReader::class);
 
         $this->app->singleton(ModuleRegistry::class, fn (): ModuleRegistry => new ModuleRegistry(
             locators: [

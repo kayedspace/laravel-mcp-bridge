@@ -25,6 +25,7 @@ use KayedSpace\McpBridge\Data\Refusal;
 use KayedSpace\McpBridge\Data\ToolCandidate;
 use KayedSpace\McpBridge\Discovery\AttributeReader;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
+use KayedSpace\McpBridge\Schema\FormRequestReader;
 use KayedSpace\McpBridge\Security\AuthorityRequirement;
 use KayedSpace\McpBridge\Sources\SourceRegistry;
 
@@ -46,6 +47,7 @@ class Linter
         protected PromptScanner $prompts,
         protected AuthorityRequirement $authority,
         protected ManifestCompiler $compiler,
+        protected FormRequestReader $requests,
     ) {}
 
     /**
@@ -218,6 +220,7 @@ class Linter
 
         return [
             ...$findings,
+            ...$this->unreadableRules($source, $candidate),
             ...$this->divergence($source, $candidate),
             ...$this->interactive($candidate),
             ...$this->advisoryTimeout($source, $candidate),
@@ -301,6 +304,35 @@ class Linter
                     );
                 }
             }
+        }
+
+        return $findings;
+    }
+
+    /**
+     * Rules that throw when read leave the tool with none of the fields they
+     * describe, so an agent sending them is refused as sending unknown
+     * arguments. The reader degrades rather than failing the build; this is
+     * where the developer learns why, with what was thrown.
+     *
+     * @return list<Finding>
+     */
+    protected function unreadableRules(Source $source, ToolCandidate $candidate): array
+    {
+        $findings = [];
+
+        foreach ($this->requests->failuresDuring(fn (): mixed => $source->schema($candidate)) as $class => $exception) {
+            $findings[] = Finding::error(
+                'MCP_BRIDGE_LINT_RULES_UNREADABLE',
+                $candidate->id,
+                sprintf(
+                    'The rules of [%s] could not be read: %s: %s. The tool has none of the fields they describe.',
+                    $class,
+                    $exception::class,
+                    $exception->getMessage(),
+                ),
+                'Rules are read with a blank route model and a blank user. Set schema.context to start what else they need, such as a stand-in tenant.',
+            );
         }
 
         return $findings;

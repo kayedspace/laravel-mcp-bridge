@@ -194,10 +194,9 @@ class SchemaBuilder
     protected function rulesFor(Route $route, Declarations $declarations): array
     {
         // #[McpInput] names the rules source for an action that validates
-        // inline or type-hints a plain Request.
-        return $declarations->input === null
-            ? $this->requests->rules($route)
-            : $this->requests->rulesFor($declarations->input->request);
+        // inline or type-hints a plain Request. Read against the route either
+        // way, so the request it names finds the records the route binds.
+        return $this->requests->rules($route, $declarations->input?->request);
     }
 
     protected function declarations(ToolCandidate $candidate): Declarations

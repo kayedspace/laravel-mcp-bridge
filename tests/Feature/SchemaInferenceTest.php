@@ -3,14 +3,50 @@
 declare(strict_types=1);
 
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
+use Illuminate\Routing\Middleware\SubstituteBindings;
+use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Schema;
+use KayedSpace\McpBridge\Data\ToolDefinition;
 use KayedSpace\McpBridge\Enums\FieldType;
 use KayedSpace\McpBridge\Enums\WireIn;
+use KayedSpace\McpBridge\Execution\ToolRunner;
+use KayedSpace\McpBridge\Manifest\ManifestCompiler;
+use KayedSpace\McpBridge\Schema\FormRequestReader;
 use KayedSpace\McpBridge\Schema\JsonSchemaCompiler;
 use KayedSpace\McpBridge\Schema\RuleMapper;
+use KayedSpace\McpBridge\Tests\Fixtures\BookingRequest;
+use KayedSpace\McpBridge\Tests\Fixtures\Course;
+use KayedSpace\McpBridge\Tests\Fixtures\CourseUpdateRequest;
 use KayedSpace\McpBridge\Tests\Fixtures\PostcodeMapper;
 use KayedSpace\McpBridge\Tests\Fixtures\PostcodeRule;
+use KayedSpace\McpBridge\Tests\Fixtures\RequestStateController;
+use KayedSpace\McpBridge\Tests\Fixtures\StandInTenant;
+use KayedSpace\McpBridge\Tests\Fixtures\Tenancy;
+use KayedSpace\McpBridge\Tests\Fixtures\TokenUser;
 
 beforeEach(fn () => config(['mcp-bridge.mode' => 'opt-in']));
+
+function defineRequestStateRoutes(): void
+{
+    Route::prefix('api/v1')->name('api.v1.')->middleware(SubstituteBindings::class)->group(function (): void {
+        Route::put('edits/{course}', [RequestStateController::class, 'update'])->name('edits.update');
+        Route::put('renames/{course}', [RequestStateController::class, 'rename'])->name('renames.update');
+        Route::post('notes', [RequestStateController::class, 'note'])->name('notes.store');
+        Route::post('bookings', [RequestStateController::class, 'book'])->name('bookings.store');
+    });
+}
+
+function requestStateTool(string $routeName, string $method): ToolDefinition
+{
+    defineRequestStateRoutes();
+
+    $definition = collect(app(ManifestCompiler::class)->compile()->definitions)
+        ->firstWhere('candidateId', "route:api.v1.{$routeName}:{$method}");
+
+    expect($definition)->toBeInstanceOf(ToolDefinition::class);
+
+    return $definition;
+}
 
 it('builds a typed field for every form request rule', function () {
     $input = toolNamed('create_course')->input;
@@ -162,5 +198,80 @@ describe('custom rule mappers', function () {
         $field = app(RuleMapper::class)->map('title', 'required|string|max:10', WireIn::Body);
 
         expect($field->max)->toBe(10);
+    });
+});
+
+describe('rules that need request state', function () {
+    beforeEach(function () {
+        Tenancy::$current = null;
+        StandInTenant::$calls = 0;
+    });
+
+    it('reads rules that need the bound model or the user, every field of them', function (string $routeName, string $method, array $fields) {
+        expect(array_keys(requestStateTool($routeName, $method)->input->fields))->toContain(...$fields);
+    })->with([
+        'bound model' => ['edits.update', 'PUT', ['course', 'title', 'status']],
+        'user' => ['notes.store', 'POST', ['note', 'team_id']],
+    ]);
+
+    it('lets the agent call a tool whose request reads the bound model', function () {
+        Schema::create('courses', function ($table) {
+            $table->id();
+            $table->string('title');
+            $table->string('status')->default('draft');
+            $table->softDeletes();
+            $table->timestamps();
+        });
+        Course::query()->insert(['id' => 1, 'title' => 'Cardiology']);
+
+        $result = app(ToolRunner::class)->run(callTool(
+            requestStateTool('edits.update', 'PUT'),
+            ['course' => 1, 'title' => 'Renamed'],
+            new TokenUser(['*']),
+        ));
+
+        expect($result->isError)->toBeFalse()
+            ->and($result->structured['data'] ?? $result->structured)->toMatchArray(['id' => 1, 'title' => 'Renamed']);
+    });
+
+    it('binds only the models the signature type-hints, so an int parameter still reads as no rules', function () {
+        expect(array_keys(requestStateTool('renames.update', 'PUT')->input->fields))->not->toContain('title');
+    });
+
+    it('leaves the registered route unbound and the guard alone', function () {
+        requestStateTool('edits.update', 'PUT');
+
+        $route = collect(Route::getRoutes()->getRoutes())->first(fn ($route) => $route->getName() === 'api.v1.edits.update');
+
+        expect(fn () => $route->parameters())->toThrow(LogicException::class)
+            ->and(auth()->hasUser())->toBeFalse();
+    });
+
+    it('reads a tenant-scoped request inside the context the application provides, and ends it', function () {
+        config(['mcp-bridge.schema.context' => StandInTenant::class]);
+
+        expect(array_keys(requestStateTool('bookings.store', 'POST')->input->fields))->toContain('practitioner_id', 'note')
+            ->and(StandInTenant::$calls)->toBeGreaterThan(0)
+            ->and(Tenancy::$current)->toBeNull();
+    });
+
+    it('records what was thrown for a request it cannot read, for the lint', function () {
+        $reader = app(FormRequestReader::class);
+
+        $failures = $reader->failuresDuring(fn () => $reader->rulesFor(BookingRequest::class));
+
+        expect($failures)->toHaveKey(BookingRequest::class)
+            ->and($failures[BookingRequest::class])->toBeInstanceOf(Error::class)
+            // Nothing is recorded outside a recording.
+            ->and($reader->failuresDuring(fn () => null))->toBe([]);
+    });
+
+    it('refuses a configured context that is not one, instead of reading without it', function () {
+        config(['mcp-bridge.schema.context' => PostcodeRule::class]);
+        $reader = app(FormRequestReader::class);
+
+        $failures = $reader->failuresDuring(fn () => $reader->rulesFor(CourseUpdateRequest::class));
+
+        expect($failures[CourseUpdateRequest::class]->getMessage())->toContain('schema.context');
     });
 });

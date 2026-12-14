@@ -47,7 +47,7 @@ A source never decides whether a call is allowed and never shapes its own output
 
 Discovery reads your code with reflection and static analysis, so `mcp-bridge:cache` never calls a controller and never queries your database. A few steps do run code or reach the network, because the declaration lives there:
 
-- `rules()` is called on a FormRequest, a `spatie/laravel-data` class or an action that declares it, on a plain instance with no request behind it. A `rules()` that depends on request state degrades to no rules, and the lint reports it.
+- `rules()` is called on a FormRequest, a `spatie/laravel-data` class or an action that declares it. A FormRequest is built on a blank request, with its route bound to blank models and a blank user, inside the [`schema.context`](/concepts/schema#rules-that-need-request-state) the application provides. A `rules()` that still throws degrades to no rules, and the lint reports it.
 - Remote MCP servers are asked for their tool lists, and OpenAPI documents given as URLs are fetched, when the manifest compiles.
 - With `integrations.scramble.responses` on, Scramble's generator runs over every documented route to infer the responses.
 

@@ -185,6 +185,7 @@ See [modules](/guide/servers-and-modules#modules).
 | Key | Default | Effect |
 | --- | --- | --- |
 | `schema.rule_mappers` | `[]` | `MapsRules` classes asked before the built-in rule mapping. Compile time. |
+| `schema.context` | `null` | A `ProvidesSchemaContext` class, resolved from the container and run around every reading of a FormRequest's or data object's rules, where an application starts what its rules need, such as a stand-in tenant. See [rules that need request state](/concepts/schema#rules-that-need-request-state). Compile time. |
 
 A mapper lets an application say what its own validation rule means, instead of the rule becoming a note saying no schema can express it.
 

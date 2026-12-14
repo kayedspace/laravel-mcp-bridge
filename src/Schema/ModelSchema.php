@@ -198,7 +198,7 @@ class ModelSchema
     protected function attributes(string $model, ?string $rules): InputSchema
     {
         if ($rules !== null) {
-            return $this->fromRules($rules);
+            return $this->fromRules($model, $rules);
         }
 
         $hints = ModelHints::for($model);
@@ -223,13 +223,17 @@ class ModelSchema
      * A write described by the application's own validation rules, which say
      * what is required as well as what is allowed.
      *
+     * Read with the record bound under the parameter name a resource route
+     * gives it, which is where the same request finds it over HTTP.
+     *
+     * @param  class-string<Model>  $model
      * @param  class-string  $rules
      */
-    protected function fromRules(string $rules): InputSchema
+    protected function fromRules(string $model, string $rules): InputSchema
     {
         $schema = InputSchema::empty();
 
-        foreach ($this->requests->rulesFor($rules) as $path => $rule) {
+        foreach ($this->requests->rulesFor($rules, [Str::snake(class_basename($model)) => $model]) as $path => $rule) {
             $schema = $schema->with($this->rules->map((string) $path, $rule, WireIn::Body));
         }
 

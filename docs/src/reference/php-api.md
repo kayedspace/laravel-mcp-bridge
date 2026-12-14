@@ -104,6 +104,7 @@ Bind your own implementation in a service provider. Defaults are bound by the pa
 | `Contracts\LocatesModules` | Not bound: the provider builds `ModuleRegistry` with `NwidartLocator`, `PathRepositoryLocator` and `DirectoryLocator` | Add a locator for an in-house module layout, by rebinding `ModuleRegistry`. See [adding a module locator](#adding-a-module-locator). |
 | `Contracts\MapsRules` | Not bound: listed in `schema.rule_mappers` | Say what a validation rule means. See [mapping your own validation rules](#mapping-your-own-validation-rules). |
 | `Contracts\ResolvesTenant` | Not bound: binding it turns token binding on | Bind each package token to the tenant it was issued in, so the guard refuses it anywhere else. One method: `current(): int\|string\|null`, the current tenant's key or `null`. See [binding tokens to a tenant](/guide/multi-tenancy#binding-tokens-to-a-tenant). |
+| `Contracts\ProvidesSchemaContext` | Not bound: named in `schema.context` | Start what rules need while they are read, such as a stand-in tenant. One method: `__invoke(Closure $read): mixed`. See [rules that need request state](/concepts/schema#rules-that-need-request-state). |
 
 ## Middleware around a call
 
