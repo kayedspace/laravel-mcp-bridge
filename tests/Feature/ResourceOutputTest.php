@@ -190,6 +190,18 @@ describe('a JSON:API document', function (): void {
             ->and($shaped->meta)->toBe(['truncated' => true]);
     });
 
+    it('leaves a single resource with nothing related in its JSON:API shape while output.jsonapi is off', function (): void {
+        $course = (new Course)->forceFill(['id' => 1, 'title' => 'Course 1', 'status' => 'published']);
+
+        $shaped = app(OutputShaper::class)->shape(
+            new SourceResult(200, jsonApiDocument(new CourseJsonApiResource($course))),
+            definition(name: 'get_course'),
+        );
+
+        expect(array_keys($shaped->structured['data']))->toBe(['id', 'type', 'attributes'])
+            ->and($shaped->structured['data']['attributes']['title'])->toBe('Course 1');
+    });
+
     it('keeps the related records of a single resource', function (): void {
         $document = jsonApiDocument(new CourseJsonApiResource(jsonApiCourse(1)));
 

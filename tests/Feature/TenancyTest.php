@@ -282,6 +282,22 @@ describe('token binding', function (): void {
             ->and(fn () => $this->adminA->createMcpToken('Claude', ['ops:read']))->toThrow(TokenCannotBeBound::class);
     });
 
+    // Binding is opt-in. These two pin what the guide warns of without it,
+    // so the warning stays true and the reason to bind stays visible.
+    it('lets an unbound token through on a host that identifies no tenant, where it sees every tenant', function (): void {
+        opsMiddleware([Tenancy::class, 'auth:mcp-bridge', 'throttle:mcp-ops']);
+
+        expect(listRecords('central.test', $this->tokenA))
+            ->toMatchArray(['tenant' => 'none', 'titles' => ['a1', 'a2', 'b1']]);
+    });
+
+    it('lets an unbound token read the tenant the host names when tenancy runs after auth', function (): void {
+        opsMiddleware(['auth:mcp-bridge', Tenancy::class, 'throttle:mcp-ops']);
+
+        expect(listRecords('b.test', $this->tokenA))
+            ->toMatchArray(['tenant' => 'b', 'titles' => ['b1']]);
+    });
+
     it('serves a bound token in its own tenant', function (): void {
         bindTokens();
         opsMiddleware([Tenancy::class, 'auth:mcp-bridge', 'throttle:mcp-ops']);
