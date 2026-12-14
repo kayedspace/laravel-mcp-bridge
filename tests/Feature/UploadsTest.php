@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Support\Defer\DeferredCallbackCollection;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Models\McpUpload;
@@ -132,6 +133,18 @@ describe('pruning', function (): void {
         Storage::disk('local')->assertMissing($old->path);
         Storage::disk('local')->assertExists($kept->path);
     });
+});
+
+it('is hidden from and refused to an account the accessMcp gate turns away', function (): void {
+    Gate::define('accessMcp', fn (TestUser $user): bool => false);
+    test()->actingAs(new TestUser, 'mcp-bridge');
+
+    $request = new Request(['name' => 'cover.txt', 'contents' => base64_encode('a cover')]);
+    $response = app(UploadTool::class)->handle($request);
+
+    expect(app(UploadTool::class)->shouldRegister($request))->toBeFalse()
+        ->and($response->isError())->toBeTrue()
+        ->and(McpUpload::query()->count())->toBe(0);
 });
 
 it('records a staged upload in the audit trail, without the file in it', function (): void {
