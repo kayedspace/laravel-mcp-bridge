@@ -76,7 +76,7 @@ The package serves two MCP endpoints, so the tools a product agent needs and the
 | Server | Path | Serves | Meant for |
 | --- | --- | --- | --- |
 | `default` | `/mcp` | Your API routes and resources | Agents acting for your users, with the same rights those users have in the app |
-| `ops` | `/mcp/ops` | Commands, jobs, actions, models, remote servers and OpenAPI documents | Operators and internal agents running the application |
+| `ops` | `/mcp/ops` | Commands, jobs, actions, models, Filament resources, remote servers and OpenAPI documents | Operators and internal agents running the application |
 
 Each server has its own middleware and rate limiter (`throttle:mcp` and `throttle:mcp-ops`) and both authenticate with the package's token guard. A tool can move to another server with `#[McpGroup]`, a source can move in `servers.*.sources`, and you can add servers of your own. See [servers and modules](https://laravel-mcp-bridge.kayed.dev/guide/servers-and-modules).
 

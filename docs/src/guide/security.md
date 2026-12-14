@@ -21,7 +21,7 @@ flowchart TD
   MODE -->|Yes| INHERIT["Inherits the route's<br/>middleware, guard and policy"]
   INHERIT --> T(["A tool"])
 
-  Q -->|"No: command, job, action,<br/>model, remote, openapi"| OPT{"Opted in by #[McpTool]<br/>or configuration?"}
+  Q -->|"No: command, job, action,<br/>model, filament, remote, openapi"| OPT{"Opted in by #[McpTool]<br/>or configuration?"}
   OPT -->|No| X2["Not a tool, in every mode"]
   OPT -->|Yes| AUTH{"Declares a scope<br/>and an ability?"}
   AUTH -->|No| X3["Refused, and the lint says so"]
@@ -41,6 +41,7 @@ Every refusal above happens at build time, so a tool that should not exist never
 | Job | `#[McpTool]` on the class, in every mode. | Mandatory. | Constructor buildable from JSON. |
 | Action | `#[McpTool]` on the class, in every mode. | Mandatory. | Signature buildable from JSON, or `rules()`. |
 | Model | `#[McpTool]` on the model, in every mode. | Mandatory. | A registered policy with a method for each operation. |
+| Filament | Listed in `sources.filament.resources`, in every mode. | `scopes` and `abilities` in that resource's entry, mandatory. | A panel without tenancy that registers the resource. Every call is let into the panel as Filament's own middleware would, then asks `canViewAny()` or `canView()` through the panel's guard and reads through the resource's own query. |
 | Resource | Listed in `sources.resource.expose`, on servers that list `resource` in `sources`. The `records` template goes instead to every server that carries a model `get` tool. | `sources.resource.scopes`, checked on listing and on reading: `*` is any authenticated caller, `[]` is nobody. The server's middleware runs first, and a `records` read also passes the `get` tool's own gate. | None. |
 | Remote | Configured under `sources.remote.servers`, narrowed by `only` and `except`. | `scopes` and `abilities` in that config block, mandatory. | None. |
 | OpenAPI | Configured under `sources.openapi.documents`, narrowed by `only` and `except`. | `scopes` and `abilities` in that config block, mandatory. | A JSON request body, or none. |

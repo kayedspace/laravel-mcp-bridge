@@ -6,7 +6,7 @@ A call goes through the same four steps whatever it came from, and each step is 
 
 | Term | Meaning |
 | --- | --- |
-| Source | One kind of thing that can become a tool: routes, commands, jobs, actions, models, resources, remote servers or OpenAPI documents. A source finds candidates and runs calls, and never decides whether a call is allowed. |
+| Source | One kind of thing that can become a tool: routes, commands, jobs, actions, models, Filament resources, resources, remote servers or OpenAPI documents. A source finds candidates and runs calls, and never decides whether a call is allowed. |
 | Candidate | Something a source found that could become a tool, such as one route or one command. A candidate is either compiled into a tool or refused with a reason, which `mcp-bridge:tools --refused` shows. |
 | Manifest | The compiled list of tools, with each tool's name, schema, safety, authority and server. Written to `bootstrap/cache/mcp-bridge.php` by `mcp-bridge:cache`, or compiled on first use when there is no file. |
 | Authority | What the actor needs before a tool runs: the route's own middleware and policies for a route tool, and a declared scope plus a Gate ability for everything else. |
@@ -36,14 +36,14 @@ The first three happen at build time, when you run `php artisan mcp-bridge:cache
 
 ## 1. Discovery
 
-A `Source` finds candidates. There are eight: `route`, `command`, `job`, `action`, `model`, `resource`, `remote` and `openapi`. A source:
+A `Source` finds candidates. There are nine: `route`, `command`, `job`, `action`, `model`, `filament`, `resource`, `remote` and `openapi`. A source:
 
 - **finds** things that could become tools, as `ToolCandidate` objects, in a stable sorted order so an unchanged application always compiles to an identical manifest;
 - **builds** the input schema for a candidate;
 - **validates** a candidate and returns the reasons it may not be exposed, as `Refusal` objects, so a found-but-hidden candidate stays visible to the lint instead of vanishing;
 - **executes** a call when asked.
 
-A source never decides whether a call is allowed and never shapes its own output. That is what stops eight sources from becoming eight security models. See [the sources](/sources/) for what each one finds and what it needs.
+A source never decides whether a call is allowed and never shapes its own output. That is what stops nine sources from becoming nine security models. See [the sources](/sources/) for what each one finds and what it needs.
 
 Discovery reads your code with reflection and static analysis, so `mcp-bridge:cache` never calls a controller and never queries your database. A few steps do run code or reach the network, because the declaration lives there:
 

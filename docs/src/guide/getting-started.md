@@ -76,7 +76,7 @@ The mode applies to routes only. Commands, jobs, actions and models stay opt-in 
 
 ## Two servers
 
-The package serves two endpoints. `/mcp` carries your routes and resources, for agents acting as your users. `/mcp/ops` carries commands, jobs, actions, models, remote servers and OpenAPI documents, for operators. Each has its own rate limiter, so an operator's tools never appear in a product agent's catalog. See [servers and modules](/guide/servers-and-modules).
+The package serves two endpoints. `/mcp` carries your routes and resources, for agents acting as your users. `/mcp/ops` carries commands, jobs, actions, models, Filament resources, remote servers and OpenAPI documents, for operators. Each has its own rate limiter, so an operator's tools never appear in a product agent's catalog. See [servers and modules](/guide/servers-and-modules).
 
 ## See what became a tool
 
@@ -197,5 +197,5 @@ In production, cache the manifest in your deploy: `php artisan optimize` runs `m
 
 - Read the [security model](/guide/security) before exposing a command, job, action or model.
 - Learn what [the pipeline](/concepts/how-it-works) does with each call.
-- Browse the [eight sources](/sources/).
+- Browse the [nine sources](/sources/).
 - Pin the contract in your test suite with the [testing helpers](/guide/testing).

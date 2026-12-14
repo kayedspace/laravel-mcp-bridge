@@ -43,7 +43,7 @@ features:
     linkText: Exposure modes
   - icon: { src: /icons/servers.svg, width: 28, height: 28 }
     title: Eight sources, two servers
-    details: Routes and resources on /mcp for agents acting as your users. Commands, jobs, actions, models, remote MCP servers and OpenAPI documents on /mcp/ops for operators.
+    details: Routes and resources on /mcp for agents acting as your users. Commands, jobs, actions, models, Filament resources, remote MCP servers and OpenAPI documents on /mcp/ops for operators.
     link: /sources/
     linkText: Browse the sources
   - icon: { src: /icons/retry.svg, width: 28, height: 28 }

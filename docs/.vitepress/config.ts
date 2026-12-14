@@ -121,6 +121,7 @@ export default withMermaid(defineConfig({
         { text: 'Jobs', link: '/sources/job' },
         { text: 'Actions', link: '/sources/action' },
         { text: 'Models', link: '/sources/model' },
+        { text: 'Filament resources', link: '/sources/filament' },
         { text: 'Resources', link: '/sources/resource' },
         { text: 'Remote servers', link: '/sources/remote' },
         { text: 'OpenAPI documents', link: '/sources/openapi' },

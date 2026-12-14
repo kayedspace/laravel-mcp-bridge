@@ -38,7 +38,7 @@ Snake case is what an MCP tool name conventionally looks like. The other two are
 
 ## Source prefixes
 
-`naming.source_prefixes` gives every derived name from one source a prefix, keyed by source. It ships as `['model' => 'model']`, so model tools are `model_list_courses` and `model_get_course`. Model tools mirror resource routes by design, so without the prefix the model's `get_course` and the route's `get_course` would want one name the moment the model source is turned on.
+`naming.source_prefixes` gives every derived name from one source a prefix, keyed by source. It ships as `['model' => 'model', 'filament' => 'filament']`, so model tools are `model_list_courses` and `model_get_course`, and Filament tools `filament_list_courses` and `filament_get_course`. Model tools mirror resource routes by design, so without the prefix the model's `get_course` and the route's `get_course` would want one name the moment the model source is turned on.
 
 | Rule | Effect |
 | --- | --- |

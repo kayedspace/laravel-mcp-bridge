@@ -39,7 +39,7 @@ Each entry becomes an MCP endpoint. See [servers and modules](/guide/servers-and
 | `servers.<key>.instructions` | `null` | Text sent to clients at `initialize`. `null` generates it from what the server serves (see [what the agent is told](/guide/ai-agents#what-the-agent-is-told)), a string replaces it, `false` sends none. Call time. |
 | `servers.<key>.middleware` | `['auth:mcp-bridge', 'throttle:mcp']` (`default`); `['auth:mcp-bridge', 'throttle:mcp-ops']` (`ops`) | The endpoint's middleware, where authentication lives. Boot. |
 | `servers.<key>.groups` | `['*']` (`default`), `['ops']` (`ops`) | Groups this endpoint claims: a tool carrying one, from `#[McpGroup]` or its documentation, is served here before its source's or module's server is consulted. `*` claims nothing. Compile time. |
-| `servers.<key>.sources` | `['route', 'resource']` (`default`); `['command', 'job', 'action', 'model', 'remote', 'openapi']` (`ops`) | The sources this server serves, for a tool not placed by `sources.<key>.server` or a group (compile time). Also decides whether the server offers the four fixed resources (call time). The `records` template is the exception: it is offered by any server that carries a model `get` tool, whatever its `sources` says, when `sources.resource.expose` names `records` or `*`. With the shipped values that is `ops`. |
+| `servers.<key>.sources` | `['route', 'resource']` (`default`); `['command', 'job', 'action', 'model', 'filament', 'remote', 'openapi']` (`ops`) | The sources this server serves, for a tool not placed by `sources.<key>.server` or a group (compile time). Also decides whether the server offers the four fixed resources (call time). The `records` template is the exception: it is offered by any server that carries a model `get` tool, whatever its `sources` says, when `sources.resource.expose` names `records` or `*`. With the shipped values that is `ops`. |
 | `servers.<key>.prompts` | `[]` | `Prompt` classes served as they are. Call time. |
 | `servers.<key>.tools` | `[]` | Your own `laravel/mcp` `Tool` classes, served as they are beside the generated tools. An entry that is not a `Tool` is dropped. Call time. |
 | `servers.<key>.resources` | `[]` | Your own `laravel/mcp` `Resource` classes, served as they are. An entry that is not a `Resource` is dropped. Call time. |
@@ -124,6 +124,16 @@ Turning `require_policy` off removes the per-record check.
 | `require_policy` | `true` | Requires a policy method per operation (compile time), asked per record (call time). |
 | `paths` | `['app/Models']` | Where model classes are scanned. Compile time. |
 
+### sources.filament
+
+See [Filament resources](/sources/filament). Each resource entry takes `scopes`, `abilities` and `panel`, described there. The resource's table and infolist are read at compile time and stored as field names; the query, the policy checks and the panel's guard are asked on every call.
+
+| Key | Default | Effect |
+| --- | --- | --- |
+| `enabled` | `false` | Turns the Filament source on. Needs `filament/filament`. Compile time. |
+| `panel` | `null` | The panel resources are read through unless an entry names its own; `null` is Filament's default panel. Resolved at compile time and stored with each tool. |
+| `resources` | `[]` | Resource classes, each keyed to its `scopes`, `abilities` and optional `panel`. A resource without both `scopes` and `abilities` is refused. Compile time. |
+
 ### sources.resource
 
 `scopes` is checked both when listing and when reading. `*` leaves the `app://` resources open to any authenticated caller, and an empty list grants nobody.
@@ -198,7 +208,7 @@ See [naming and grouping](/concepts/naming).
 | `naming.pattern` | `{verb}_{resource}` | Tool name order, where `{resource}_{verb}` flips it. Compile time. |
 | `naming.style` | `snake` | Name casing: `snake`, `camel` or `kebab`. Compile time. |
 | `naming.verbs` | `index: list`, `show: get`, `store: create`, `update: update`, `destroy: delete` | Maps resource actions to verbs. Compile time. |
-| `naming.source_prefixes` | `['model' => 'model']` | A prefix for every derived name a source produces, keyed by source, joined in `naming.style`: `model_get_course`. A name from `#[McpTool(name: ...)]` is never prefixed, and an empty string turns a source's prefix off. See [source prefixes](/concepts/naming#source-prefixes). Compile time. |
+| `naming.source_prefixes` | `['model' => 'model', 'filament' => 'filament']` | A prefix for every derived name a source produces, keyed by source, joined in `naming.style`: `model_get_course`, `filament_list_tickets`. A name from `#[McpTool(name: ...)]` is never prefixed, and an empty string turns a source's prefix off. See [source prefixes](/concepts/naming#source-prefixes). Compile time. |
 
 ## query
 

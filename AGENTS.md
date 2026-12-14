@@ -27,8 +27,9 @@ the affected test file.
 A call goes through the same sequence whatever it came from, and each step is
 one object:
 
-1. **Discovery.** A `Source` finds candidates. There are eight: `route`,
-   `command`, `job`, `action`, `model`, `resource`, `remote`, `openapi`. They
+1. **Discovery.** A `Source` finds candidates. There are nine: `route`,
+   `command`, `job`, `action`, `model`, `filament`, `resource`, `remote`,
+   `openapi`. They
    never decide whether a call is allowed and never shape their own output.
 2. **Schema.** Layers merge into one `InputSchema`, later layers winning per
    field: route parameters, validation rules, API documentation attributes,

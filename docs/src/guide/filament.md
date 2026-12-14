@@ -53,3 +53,7 @@ With [token binding](/guide/multi-tenancy#binding-tokens-to-a-tenant) on, the pa
 A level is made of scopes, so it can only hold back a tool that asks for one. A route tool that declares no scope is open to any token, *View* included, write routes among them; [`security.default_scopes`](/reference/configuration#security) gives every such tool a read or write scope so the levels cover them too. And whoever passes `manageMcpTokens` can mint a token that acts as any user, so grant that gate as you would grant impersonation.
 
 Nothing else is added to the panel: no resources, no widgets and no call log. Read the audit trail from the database or through [`ToolCalled`](/guide/audit-and-events#the-event).
+
+## Your resources as tools
+
+The plugin adds pages to a panel; the [Filament source](/sources/filament) goes the other way, and serves the panel's own resources to agents. Each resource you list under `sources.filament.resources` becomes a list tool and a get tool on `/mcp/ops`, answering with what the resource's table and infolist show, through its own query and policies, as the token's owner would see it in the panel. The source does not need the plugin, and a resource is exposed only with the scopes and abilities its entry declares.
