@@ -15,6 +15,9 @@ use KayedSpace\McpBridge\Tests\Fixtures\Member;
 use KayedSpace\McpBridge\Tests\Fixtures\SanctumAgentUser;
 use KayedSpace\McpBridge\Tests\Fixtures\UuidAgentUser;
 
+/** What an integer key column is called on SQLite, PostgreSQL and MySQL. */
+const INTEGER_COLUMN_TYPES = ['integer', 'int8', 'bigint'];
+
 function actor(int $id = 1): AgentUser
 {
     return AgentUser::query()->create([
@@ -136,7 +139,7 @@ describe('owners keyed by UUID', function (): void {
         $owner = UuidAgentUser::query()->create(['name' => 'Huda', 'email' => 'huda@example.com', 'password' => 'x']);
         $plain = $owner->createMcpToken('Claude', ['courses:read'])->plainText;
 
-        expect(Schema::getColumnType('mcp_bridge_tokens', 'tokenable_id'))->not->toBe('integer')
+        expect(Schema::getColumnType('mcp_bridge_tokens', 'tokenable_id'))->not->toBeIn(INTEGER_COLUMN_TYPES)
             ->and(authenticate($plain)?->getAuthIdentifier())->toBe($owner->id);
     });
 
@@ -145,14 +148,14 @@ describe('owners keyed by UUID', function (): void {
         createTokensTable();
         createUploadsTable();
 
-        expect(Schema::getColumnType('mcp_bridge_tokens', 'tokenable_id'))->not->toBe('integer')
-            ->and(Schema::getColumnType('mcp_bridge_uploads', 'uploader_id'))->not->toBe('integer');
+        expect(Schema::getColumnType('mcp_bridge_tokens', 'tokenable_id'))->not->toBeIn(INTEGER_COLUMN_TYPES)
+            ->and(Schema::getColumnType('mcp_bridge_uploads', 'uploader_id'))->not->toBeIn(INTEGER_COLUMN_TYPES);
     });
 
     it('keeps an integer owner by default', function (): void {
         createTokensTable();
 
-        expect(Schema::getColumnType('mcp_bridge_tokens', 'tokenable_id'))->toBe('integer');
+        expect(Schema::getColumnType('mcp_bridge_tokens', 'tokenable_id'))->toBeIn(INTEGER_COLUMN_TYPES);
     });
 
     it('leaves a table that already holds tokens alone', function (): void {
@@ -162,7 +165,7 @@ describe('owners keyed by UUID', function (): void {
         config()->set('mcp-bridge.database.morph_key_type', 'uuid');
         (require __DIR__.'/../../database/migrations/2026_12_14_000000_set_mcp_bridge_owner_key_type.php')->up();
 
-        expect(Schema::getColumnType('mcp_bridge_tokens', 'tokenable_id'))->toBe('integer')
+        expect(Schema::getColumnType('mcp_bridge_tokens', 'tokenable_id'))->toBeIn(INTEGER_COLUMN_TYPES)
             ->and(McpToken::query()->count())->toBe(1);
     });
 });
