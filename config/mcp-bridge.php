@@ -206,7 +206,7 @@ return [
     'security' => [
         // passthrough: the call is the token holder's own. service-account:
         // every call runs as one configured user. For OAuth, point a server's
-        // middleware at laravel/mcp's OAuth guard.
+        // middleware at Passport's guard and bind GrantsMcpScopes.
         'auth' => 'passthrough', // passthrough | service-account
         'service_account' => null, // an id or email of a real user, with real policies
         'local_actor' => env('MCP_BRIDGE_LOCAL_ACTOR'), // who a stdio call runs as under passthrough; read only when nothing authenticated the caller

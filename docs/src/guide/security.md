@@ -323,7 +323,7 @@ A stdio server is the third case: `passthrough` with nobody to pass through, bec
 ],
 ```
 
-For OAuth, point the server's middleware at laravel/mcp's OAuth guard. Its built-in flow advertises a single `mcp:use` scope, so fine-grained per-tool scopes still come from package tokens or Passport token scopes, which this package maps onto tools either way.
+For OAuth, point the server's middleware at Passport's guard, as [OAuth with Passport](/guide/users-agents#oauth-with-passport) shows. `laravel/mcp`'s flow grants a single `mcp:use` scope, so per-tool scopes come from what the person holds, through [`GrantsMcpScopes`](#scope-levels).
 
 ## Requiring a policy
 

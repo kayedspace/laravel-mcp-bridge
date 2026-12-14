@@ -29,7 +29,7 @@ The gate also receives the server's key, so you can keep the `ops` server for st
 | --- | --- | --- | --- |
 | [Package tokens](#package-tokens) | You have no API tokens yet, or want agent tokens separate from them | Yes | Yes, in the panel or your own screen |
 | [Sanctum tokens](#sanctum-tokens) | Your users already create Sanctum personal access tokens | Yes, as token abilities | Yes, wherever you list Sanctum tokens |
-| [OAuth with Passport](#oauth-with-passport) | Users connect from Claude.ai or ChatGPT, which sign in with OAuth instead of a pasted token | Only scopes Passport grants | Yes, by revoking the Passport token |
+| [OAuth with Passport](#oauth-with-passport) | Users connect from Claude.ai, ChatGPT or a desktop client that signs in with OAuth instead of a pasted token | What the person holds, through [`GrantsMcpScopes`](/guide/security#scope-levels) | Yes, by revoking the Passport token |
 | [JWT or another guard](#jwt-or-another-guard) | Your API already authenticates with JWT or a custom guard | Yes, if the user model answers `tokenCan()` | Depends on your guard |
 
 Scopes matter only for tools that declare one with `#[McpScope]`. A route tool without a scope is decided by your middleware and policies alone, so it works with every credential above.
@@ -102,7 +102,7 @@ Claude.ai custom connectors and ChatGPT connectors prefer to sign the user in wi
 
    This publishes the `.well-known` metadata clients look for and a dynamic client registration endpoint.
 
-3. Authenticate the server with Passport's guard:
+3. Authenticate the server with Passport's guard, `api` in a default Passport install:
 
    ```php
    'servers' => [
@@ -112,11 +112,32 @@ Claude.ai custom connectors and ChatGPT connectors prefer to sign the user in wi
    ],
    ```
 
-   and add that guard to `security.guards`, so route tools pass your routes' own `auth:` middleware.
+   and add that guard to `security.guards`, so route tools pass your routes' own `auth:` middleware:
+
+   ```php
+   'security' => [
+       'guards' => ['mcp-bridge', 'sanctum', 'api'],
+   ],
+   ```
+
+4. Allow the redirect schemes of desktop clients. Claude.ai and ChatGPT redirect to an `https` address, which `mcp.redirect_domains` covers. Native clients such as Cursor and VS Code redirect to a private scheme instead, which `laravel/mcp` refuses unless you list it. Publish its configuration with `php artisan vendor:publish --tag=mcp-config` and add the schemes:
+
+   ```php
+   // config/mcp.php
+   'custom_schemes' => ['cursor', 'vscode'],
+   ```
 
 The user then adds your MCP address in their client, signs in to your application, and approves the connection. Nothing is pasted.
 
-`laravel/mcp`'s flow grants the single `mcp:use` scope. Route tools without `#[McpScope]` work as they are. A tool that declares a scope needs that scope on the Passport token, so either keep scoped tools on the [ops server](/guide/servers-and-modules) behind package tokens, or grant the scopes through Passport.
+### What an OAuth token may reach
+
+`laravel/mcp`'s flow grants each token the single scope `mcp:use`, and the consent screen says only "Use MCP server". Route tools without `#[McpScope]` work as they are. A tool that declares a scope is refused, because the token holds none, until you bind [`GrantsMcpScopes`](/guide/security#scope-levels): then a token holding only `mcp:use` holds whatever the signed-in person holds, asked at every call. Add [`security.default_scopes`](/guide/security#scope-levels) and the route tools without a scope ask for a read or a write one too, so a person who may only read is held to reading.
+
+Any client can register itself through the dynamic registration endpoint, so treat the person's answer as what they may do through any agent. Turn people on with the [`accessMcp` gate](#decide-who-may-connect): an OAuth user it turns away sees no tool and is refused every call, the `upload_file` tool included.
+
+### One host or many
+
+`laravel/mcp` builds its discovery metadata, the issuer and the authorization server address, from `url('/')`, the host the request arrived on. Leave `mcp.authorization_server` unset and each host advertises itself, which is what an application that serves a tenant per host needs. Set it only when one central server signs everyone in.
 
 ## JWT or another guard
 

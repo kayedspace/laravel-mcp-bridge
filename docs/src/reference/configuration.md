@@ -240,7 +240,7 @@ How a successful result is shaped. See [output and errors](/concepts/output-and-
 
 See [the security model](/guide/security). Each row says whether it is read at compile time or **at call time**.
 
-Two strategies for `auth` exist because two kinds of thing connect: a person acting as themselves, and a server-to-server agent whose work is nobody's personal action. For OAuth, point the server's middleware at laravel/mcp's OAuth guard, since scopes map onto tools either way.
+Two strategies for `auth` exist because two kinds of thing connect: a person acting as themselves, and a server-to-server agent whose work is nobody's personal action. For OAuth, point the server's middleware at Passport's guard and bind [`GrantsMcpScopes`](/guide/security#scope-levels), since an OAuth token holds only `mcp:use`.
 
 | Key | Default | Effect |
 | --- | --- | --- |
