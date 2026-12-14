@@ -70,7 +70,7 @@ Returned after a source ran, mapped by `ErrorMapper`.
 | `MCP_BRIDGE_INVALID_RATE_LIMIT` | error | A rate limit that cannot be read, so the tool is not served. |
 | `MCP_BRIDGE_INVALID_DEFAULT_SCOPES` | error | `security.default_scopes` cannot be read, so the tools it would scope are not served. |
 | `MCP_BRIDGE_LINT_INTERACTIVE` | error | A command calls a prompt, and an agent cannot answer one. |
-| `MCP_BRIDGE_LINT_RULES_UNREADABLE` | error | The rules of a FormRequest or data object threw when read, so the tool has none of the fields they describe, unless the document `schema.openapi` names describes them (see [the OpenAPI fallback](/concepts/schema#the-openapi-fallback)). The message names the class, the exception and its message; the hint points at `schema.context`. See [rules that need request state](/concepts/schema#rules-that-need-request-state). |
+| `MCP_BRIDGE_LINT_RULES_UNREADABLE` | error, or warning | The rules of a FormRequest or data object threw when read, so the tool has none of the fields they describe. A warning instead when the document `schema.openapi` names described the inputs (see [the OpenAPI fallback](/concepts/schema#the-openapi-fallback)). The message names the class, the exception and its message; the hint points at `schema.context`. See [rules that need request state](/concepts/schema#rules-that-need-request-state). |
 | `MCP_BRIDGE_LINT_NO_DESCRIPTION` | warning | A description will be generated. |
 | `MCP_BRIDGE_LINT_DIVERGENCE` | warning | A documentation attribute and an MCP attribute describe the same field differently. |
 | `MCP_BRIDGE_LINT_EMPTY` | warning | The application exposes no tools. The hint: "Add #[McpTool] to an action. mcp-bridge:tools --refused lists what was found and why it is not exposed." |

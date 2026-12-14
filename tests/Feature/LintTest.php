@@ -260,6 +260,16 @@ describe('rules that cannot be read', function (): void {
             ->and($findings[0]->hint)->toContain('schema.context');
     });
 
+    it('only warns once schema.openapi describes the inputs the rules could not', function (): void {
+        config()->set('mcp-bridge.schema.openapi', __DIR__.'/../Fixtures/openapi/routes.json');
+
+        $findings = findingsOf(lint(), 'MCP_BRIDGE_LINT_RULES_UNREADABLE');
+
+        expect($findings)->toHaveCount(1)
+            ->and($findings[0]->level)->toBe(Finding::WARNING)
+            ->and($findings[0]->message)->toContain('come from schema.openapi instead');
+    });
+
     it('says nothing once the context gives the rules what they need', function (): void {
         config()->set('mcp-bridge.schema.context', StandInTenant::class);
 

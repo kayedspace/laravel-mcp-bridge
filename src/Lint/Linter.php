@@ -350,8 +350,29 @@ class Linter
     protected function unreadableRules(Source $source, ToolCandidate $candidate): array
     {
         $findings = [];
+        $schema = InputSchema::empty();
 
-        foreach ($this->requests->failuresDuring(fn (): mixed => $source->schema($candidate)) as $class => $exception) {
+        foreach ($this->requests->failuresDuring(function () use ($source, $candidate, &$schema): void {
+            $schema = $source->schema($candidate);
+        }) as $class => $exception) {
+            // schema.openapi described the inputs instead, so the tool takes
+            // them: worth knowing, not worth failing a build over.
+            if ($this->describedByOpenApi($schema)) {
+                $findings[] = Finding::warning(
+                    'MCP_BRIDGE_LINT_RULES_UNREADABLE',
+                    $candidate->id,
+                    sprintf(
+                        'The rules of [%s] could not be read: %s: %s. Its inputs come from schema.openapi instead, and the application still validates them when called.',
+                        $class,
+                        $exception::class,
+                        $exception->getMessage(),
+                    ),
+                    'Set schema.context to start what the rules need, such as a stand-in tenant, so the rules describe the tool again.',
+                );
+
+                continue;
+            }
+
             $findings[] = Finding::error(
                 'MCP_BRIDGE_LINT_RULES_UNREADABLE',
                 $candidate->id,
@@ -366,6 +387,19 @@ class Linter
         }
 
         return $findings;
+    }
+
+    protected function describedByOpenApi(InputSchema $schema): bool
+    {
+        foreach ($schema->fields as $field) {
+            foreach ($field->origin as $origin) {
+                if (str_starts_with($origin, 'openapi:')) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
