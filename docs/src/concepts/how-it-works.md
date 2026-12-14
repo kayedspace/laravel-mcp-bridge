@@ -119,6 +119,6 @@ The package builds on the official [`laravel/mcp`](https://github.com/laravel/mc
 | --- | --- | --- |
 | A tool is missing. | Discovery or compilation. | `mcp-bridge:tools --refused` |
 | The agent sends the wrong inputs. | Schema. | `mcp-bridge:export --format=markdown` |
-| A call is refused. | Running, the gate. | `mcp-bridge:call <tool>` |
-| The answer looks wrong or truncated. | Running, shaping. | `mcp-bridge:call <tool>` |
+| A call is refused. | Running, the gate. | `mcp-bridge:call <tool> --as=<user>` |
+| The answer looks wrong or truncated. | Running, shaping. | `mcp-bridge:call <tool> --as=<user>` |
 | A change is not reflected. | The manifest is stale. | `mcp-bridge:cache` |

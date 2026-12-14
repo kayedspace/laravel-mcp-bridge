@@ -109,12 +109,12 @@ It is what lets the model hold a [package token](/concepts/how-it-works#glossary
 Call the tool the way an agent would, before any client or token exists:
 
 ```bash
-php artisan mcp-bridge:call list_courses --arg=per_page=2
+php artisan mcp-bridge:call list_courses --arg=per_page=2 --as=you@example.com
 ```
 
 This goes through the same runner a connected client uses: authorisation, execution, shaping and audit. It prints the actor it runs as and the scopes it holds (once the model has the trait above), then the text the agent reads and the structured content it receives.
 
-- **Who it runs as.** The user with id `1` by default. When there is no user `1`, or you want someone else, name the user with `--as=you@example.com` or `--as=42`.
+- **Who it runs as.** The user you name with `--as=you@example.com` or `--as=42`. There is no default user.
 - **What it holds.** Every [scope](/concepts/how-it-works#glossary) by default. Pass `--scopes=courses:read` to see what a narrower token would get. The scopes ride on an unsaved package token, so this needs the trait above.
 
 That is a working tool, reached through the real pipeline, before any authentication or client setup. The rest of this page is about letting a real client reach it.

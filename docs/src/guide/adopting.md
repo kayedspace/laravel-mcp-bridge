@@ -35,7 +35,7 @@ An application that already has an API, commands and a domain layer has the most
    ```
 
    ```bash
-   php artisan mcp-bridge:call list_courses --arg=per_page=2
+   php artisan mcp-bridge:call list_courses --arg=per_page=2 --as=you@example.com
    ```
 
    Locally the manifest compiles on demand, so there is nothing to rebuild. Compare the answer with the REST response.

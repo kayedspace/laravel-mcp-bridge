@@ -84,7 +84,7 @@ Calls a tool the way an agent would and prints the actor it runs as beside the s
 | `tool` | The tool name, looked up in the manifest the server reads (the cached file when there is one, otherwise compiled on the spot). |
 | `--arg=name=value` | One argument. Repeat for several. A dotted name builds nesting (`filter.status=published`). Values `true`, `false`, `null` and numbers are cast; a value containing a comma becomes a list. |
 | `--json='{...}'` | All arguments as a JSON object. Takes precedence over `--arg`. |
-| `--as=` | The user to call as, by id or email. Defaults to the user with id `1`; name a user when there is none. |
+| `--as=` | The user to call as, by id or email. Required: there is no default user. |
 | `--scopes=` | Comma-separated scopes the call holds. Omitted, it is `*`, every scope. An empty value (`--scopes=`) holds no scope at all. |
 | `--confirm=` | A confirmation handle from a previous call. |
 
@@ -93,10 +93,10 @@ A user loaded from the database holds no token, and the scope check fails closed
 Exits 1 when the call is an error. A destructive tool answers the first call with a preview and a handle (not an error), and you call again with `--confirm`.
 
 ```bash
-php artisan mcp-bridge:call list_courses --arg=per_page=2 --arg=filter.status=published
+php artisan mcp-bridge:call list_courses --arg=per_page=2 --arg=filter.status=published --as=ops@example.com
 php artisan mcp-bridge:call publish_course --arg=course=12 --scopes=courses:write --as=ops@example.com
-php artisan mcp-bridge:call delete_course --arg=course=7
-php artisan mcp-bridge:call delete_course --arg=course=7 --confirm=<handle>
+php artisan mcp-bridge:call delete_course --arg=course=7 --as=ops@example.com
+php artisan mcp-bridge:call delete_course --arg=course=7 --as=ops@example.com --confirm=<handle>
 ```
 
 ## mcp-bridge:export

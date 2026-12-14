@@ -35,7 +35,7 @@ class CallCommand extends Command
         {tool : The tool to call}
         {--arg=* : An argument, as name=value; repeat for several}
         {--json= : All arguments at once, as a JSON object}
-        {--as= : The user to call as, by id or email; defaults to user 1}
+        {--as= : The user to call as, by id or email}
         {--scopes= : Comma separated scopes the call holds; defaults to every scope, which is *}
         {--confirm= : A confirmation handle from a previous call}';
 
@@ -56,7 +56,9 @@ class CallCommand extends Command
         $actor = $this->actor($auth);
 
         if ($actor === null) {
-            $this->components->error('No user to call as. Pass --as with an id or an email.');
+            $this->components->error($this->stringOption('as') === null
+                ? 'Name the user to call as with --as, by id or email.'
+                : 'No user matched ['.$this->stringOption('as').']. Pass --as with an id or an email.');
 
             return self::FAILURE;
         }
@@ -130,8 +132,10 @@ class CallCommand extends Command
         $identifier = $this->stringOption('as');
         $provider = $auth->guard()->getProvider();
 
+        // No default: user 1 was a guess that named nobody in an application
+        // keyed by UUID, and somebody else in one that was not.
         if ($identifier === null) {
-            return $provider->retrieveById(1);
+            return null;
         }
 
         return str_contains($identifier, '@')

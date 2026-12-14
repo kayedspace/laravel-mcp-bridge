@@ -111,8 +111,8 @@ refine what was inferred from the columns.
 ### 5. Check what the agent actually gets
 
 ```bash
-php artisan mcp-bridge:call list_courses --arg=per_page=2
-php artisan mcp-bridge:call list_courses --arg=per_page=2 --scopes=courses:read
+php artisan mcp-bridge:call list_courses --arg=per_page=2 --as=you@example.com
+php artisan mcp-bridge:call list_courses --arg=per_page=2 --as=you@example.com --scopes=courses:read
 ```
 
 This goes through the real pipeline: the same authorization, the same
