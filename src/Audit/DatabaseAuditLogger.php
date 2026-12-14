@@ -69,7 +69,11 @@ class DatabaseAuditLogger implements StoresAudit
     protected function write(AuditEntry $entry, array $row): void
     {
         try {
-            McpAuditEntry::query()->create($row);
+            // Its own transaction, a savepoint inside the caller's: on
+            // PostgreSQL a failed insert otherwise aborts the transaction it
+            // ran in, and the retry below, and whatever follows, fail with it.
+            $query = McpAuditEntry::query();
+            $query->getConnection()->transaction(fn () => $query->create($row));
         } catch (Throwable $exception) {
             // Most likely a table with no context column yet: the row
             // matters more than the application's additions to it.
