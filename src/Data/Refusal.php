@@ -95,6 +95,20 @@ final readonly class Refusal
         );
     }
 
+    /**
+     * `security.default_scopes` set without a readable `read` and `write`.
+     * Refused rather than served, because served the tool would ask for no
+     * scope, and whoever set it meant every tool to ask for one.
+     */
+    public static function invalidDefaultScopes(string $id): self
+    {
+        return new self(
+            'MCP_BRIDGE_INVALID_DEFAULT_SCOPES',
+            "[{$id}] declares no scope, and security.default_scopes, which would give it one, is not readable. "
+                ."Set it to ['read' => 'mcp:read', 'write' => 'mcp:write'], both non-empty strings, or to null.",
+        );
+    }
+
     public static function destructiveDenied(string $id): self
     {
         return new self(

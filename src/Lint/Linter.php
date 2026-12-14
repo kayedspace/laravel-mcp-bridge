@@ -73,7 +73,10 @@ class Linter
                 ];
 
                 if ($refusals === []) {
-                    $refusals = $this->compiler->limitRefusals($source, $candidate);
+                    $refusals = [
+                        ...$this->compiler->limitRefusals($source, $candidate),
+                        ...$this->authority->defaultScopeRefusals($candidate),
+                    ];
                 }
 
                 if ($refusals !== []) {
@@ -122,6 +125,17 @@ class Linter
                     $candidate->id,
                     $refusal->message,
                     'Until it reads, the tool is not served, because served it would have no limit at all.',
+                );
+
+                continue;
+            }
+
+            if ($refusal->code === 'MCP_BRIDGE_INVALID_DEFAULT_SCOPES') {
+                $findings[] = Finding::error(
+                    $refusal->code,
+                    $candidate->id,
+                    $refusal->message,
+                    'Until it reads, the tool is not served, because served it would ask for no scope at all.',
                 );
 
                 continue;

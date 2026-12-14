@@ -234,6 +234,57 @@ For a tool that declares a scope, `TokenScopes` asks in this order, and never as
 
 An unauthenticated caller is refused too. A user without a credential holds no scopes because answering yes would turn a token check into no check at all. A token issued with an empty scope list holds nothing either; only `*` holds everything.
 
+## Scope levels
+
+Two settings make scopes follow the person rather than only the token. Both are off until you set them.
+
+**Every tool gets a scope.** A route tool needs no `#[McpScope]`, so any token reaches it. Set `security.default_scopes` and each tool that declares none asks for a read or a write scope, chosen by its read-only hint as compiled, after any attribute that overrides it:
+
+```php
+'security' => [
+    'default_scopes' => ['read' => 'mcp:read', 'write' => 'mcp:write'],
+],
+```
+
+A tool that declares its own scope keeps it. A default scope never stands in for the `#[McpScope]` a command, job, action or model must declare: those are still refused without one.
+
+**The person is asked too.** A token's scopes are fixed when it is issued. Bind `GrantsMcpScopes` and every check, when listing and when calling, also asks what the person holds now:
+
+```php
+use Illuminate\Contracts\Auth\Authenticatable;
+use KayedSpace\McpBridge\Contracts\GrantsMcpScopes;
+
+final class RoleScopes implements GrantsMcpScopes
+{
+    public function for(Authenticatable $user, string $server): ?array
+    {
+        return match ($user->role) {
+            'admin' => ['*'],
+            'editor' => ['mcp:read', 'mcp:write'],
+            'viewer' => ['mcp:read'],
+            default => [],
+        };
+    }
+}
+
+// In a service provider:
+$this->app->bind(GrantsMcpScopes::class, RoleScopes::class);
+```
+
+Then a token holds a scope only when the token and the person both hold it, so lowering someone's role narrows every token they hold at the next call, with nothing to revoke. The answer is never remembered between calls.
+
+| The person's answer | The token holds |
+| --- | --- |
+| No binding, or `null` | Its own scopes, as without the binding. |
+| A list | The scopes both the token and the list hold. An empty list holds nothing. |
+| A list, for a token whose only scope is `mcp:use` | The scopes the list holds. |
+
+The last row is what makes OAuth work. `laravel/mcp`'s OAuth flow grants each token the single scope `mcp:use`, so without a person to ask such a token holds no scope any tool asks for. With one, it holds what the person holds. Only a token whose whole list reads as exactly `mcp:use` is treated so: a `*` token is still bounded by the person and by its own list. The list is read from the package token, a Sanctum token's abilities or a Passport token's scopes; when it cannot be read, nothing is handed to the person.
+
+`$server` is the tool's own server, or for an [app resource](/sources/resource) the one the connection is talking to, so one server can be granted more than another.
+
+Any OAuth client that registers itself with your application receives `mcp:use`, and the consent screen shows only "Use MCP server". With the binding, what such a client can reach is what the signed-in person holds, so make the answer what that person should be able to do through any agent.
+
 ## There is no unauthenticated tool
 
 Every call resolves a real actor and runs as them, because every authority question here is answered by your own Gate and policies about that actor, and no setting relaxes this. For a public MCP tool, write one with `laravel/mcp` directly.

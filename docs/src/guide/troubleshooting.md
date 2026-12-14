@@ -20,6 +20,7 @@ Work through these in order.
 | `MCP_BRIDGE_NOT_EXPOSED` | Not opted in. "Add #[McpTool] to opt it in." | Add `#[McpTool]`, or change `mode` for routes. |
 | `MCP_BRIDGE_IGNORED` | It carries `#[McpIgnore]`, or your documentation excludes the route. | Remove it, or set `discovery.respect_docs_exclusions` to `false`. |
 | `MCP_BRIDGE_SOURCE_REFUSED` | The [source](/concepts/how-it-works#glossary) or the [authority](/concepts/how-it-works#glossary) rule said no. The message says why. | See below. |
+| `MCP_BRIDGE_INVALID_DEFAULT_SCOPES` | It declares no scope, and `security.default_scopes` is set without a readable `read` and `write`. | Set both to non-empty strings, or set the key to `null`. |
 | `MCP_BRIDGE_INVALID_RATE_LIMIT` | Its rate limit cannot be read, so it is not served rather than served with no limit. The message names the value and where it was set. | Write `N/second`, `N/minute`, `N/hour` or a window such as `N/5minutes`. |
 
 Typical `MCP_BRIDGE_SOURCE_REFUSED` messages:

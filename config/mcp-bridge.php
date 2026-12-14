@@ -217,6 +217,10 @@ return [
         'require_policy' => false,  // refuse a route write whose bound model has no policy
         'guards' => ['mcp-bridge', 'sanctum'],
         'require_scope_for_non_http' => true,
+        // ['read' => 'mcp:read', 'write' => 'mcp:write']: a tool declaring no
+        // #[McpScope] asks for one by its read-only hint. Never stands in for
+        // the scope a non-route tool must declare itself.
+        'default_scopes' => null,
         'confirm_handle_ttl' => '5m',
         'redact' => ['password', 'token', 'secret', 'national_id'],
     ],

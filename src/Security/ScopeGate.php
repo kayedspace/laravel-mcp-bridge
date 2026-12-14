@@ -166,7 +166,7 @@ class ScopeGate implements AuthorizesTools
 
     protected function missingScope(ToolDefinition $definition, ?Authenticatable $actor): ?string
     {
-        return $this->scopes->refusalFor($definition->authority->scopes, $actor, 'tool');
+        return $this->scopes->refusalFor($definition->authority->scopes, $actor, 'tool', $definition->server);
     }
 
     protected function deniedAbility(ToolDefinition $definition, ?Authenticatable $actor): ?string

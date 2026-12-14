@@ -14,6 +14,7 @@ These explain why a candidate was found and not exposed. They show in `mcp-bridg
 | `MCP_BRIDGE_IGNORED` | The candidate carries `#[McpIgnore]`, or your documentation excludes it. |
 | `MCP_BRIDGE_SOURCE_REFUSED` | A source or the authority rule refused it. The message names the cause: a missing scope or ability, a denied command, a command outside the allowed namespaces, a model with no policy or a silent policy, or a signature that cannot be built from JSON. The lint reports it as an error. |
 | `MCP_BRIDGE_NAME_TAKEN` | An earlier candidate already holds the tool name this one compiles to. The message names the holder and the fix: give it `#[McpTool(name: ...)]`, or a route override. The build succeeds and every other tool is served. The lint reports the collision as `MCP_BRIDGE_LINT_COLLISION`. See [collisions](/concepts/naming#collisions). |
+| `MCP_BRIDGE_INVALID_DEFAULT_SCOPES` | The tool declares no scope and `security.default_scopes`, which would give it one, is set without a non-empty `read` and `write`. Not served, because served it would ask for no scope at all. The lint reports it as an error. |
 | `MCP_BRIDGE_INVALID_RATE_LIMIT` | The rate limit the tool would run with cannot be read, so the tool is not served rather than served with no limit. The message names the value and where it was set: `routes.<name>.rate_limit`, `#[McpRateLimit]` or `sources.<key>.rate_limit`. Asked only of a candidate nothing else refused. The lint reports it as an error. |
 
 ## Refusals at call time
@@ -67,6 +68,7 @@ Returned after a source ran, mapped by `ErrorMapper`.
 | `MCP_BRIDGE_SOURCE_REFUSED` | error | Something that is meant to be exposed will not be. |
 | `MCP_BRIDGE_LINT_COLLISION` | error | Two candidates compile to one tool name. |
 | `MCP_BRIDGE_INVALID_RATE_LIMIT` | error | A rate limit that cannot be read, so the tool is not served. |
+| `MCP_BRIDGE_INVALID_DEFAULT_SCOPES` | error | `security.default_scopes` cannot be read, so the tools it would scope are not served. |
 | `MCP_BRIDGE_LINT_INTERACTIVE` | error | A command calls a prompt, and an agent cannot answer one. |
 | `MCP_BRIDGE_LINT_NO_DESCRIPTION` | warning | A description will be generated. |
 | `MCP_BRIDGE_LINT_DIVERGENCE` | warning | A documentation attribute and an MCP attribute describe the same field differently. |
