@@ -235,6 +235,7 @@ How a successful result is shaped. See [output and errors](/concepts/output-and-
 | `output.token_budget` | `8000` | Row budget for a list, or `0` for none. |
 | `output.drop_nulls` | `true` | Removes `null` values. |
 | `output.structured` | `true` | Sends `structuredContent` as well as the text. |
+| `output.jsonapi` | `false` | Flattens a JSON:API document's resources to `{id, ...attributes}`, with each related record inlined where the document included it and its id otherwise. See [JSON:API](/concepts/output-and-errors#json-api). |
 
 ## security
 

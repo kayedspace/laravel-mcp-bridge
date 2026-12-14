@@ -201,6 +201,9 @@ return [
         'token_budget' => 8000,  // rows are dropped until the list fits; one row always survives; 0 turns it off
         'drop_nulls' => true,
         'structured' => true,    // send structuredContent as well as the text, which carries the same data
+        // A JSON:API document's resources as {id, ...attributes}, each related
+        // record inlined where the document included it and its id otherwise.
+        'jsonapi' => false,
     ],
 
     'security' => [

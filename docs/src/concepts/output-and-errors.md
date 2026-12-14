@@ -33,6 +33,22 @@ A JSON:API document's `included` records come back under `included`, keeping onl
 
 When anything was trimmed the result carries `truncated` in its metadata and the text says "The list was trimmed; narrow it with filters or paging."
 
+### JSON:API
+
+Turn on `output.jsonapi` and a JSON:API document, such as Laravel's `JsonApiResource` sends, is shaped like any other answer before the steps above run:
+
+```json
+{"id": "12", "title": "Cardiology", "lessons": [{"id": "40", "title": "Valves"}]}
+```
+
+instead of
+
+```json
+{"type": "courses", "id": "12", "attributes": {"title": "Cardiology"}, "relationships": {"lessons": {"data": [{"type": "lessons", "id": "40"}]}}}
+```
+
+with the lesson in a separate `included` list. A relationship holds the related record where the document included it and its id where it did not, and an included record's own relationships stay ids. Because flattening comes first, [`#[McpOutput(fields: [...])]`](/reference/attributes#mcpoutput) names attributes, redaction reaches the inlined records, and the row limit and the token budget count them with the row that carries them. Paging is read from `meta` as before. Off by default, which keeps the document's own shape with `included` beside it.
+
 ### Advertised output schema
 
 A tool advertises an output schema only when the shape is certain, which is when at least one of these holds:

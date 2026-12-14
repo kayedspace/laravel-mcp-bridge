@@ -37,15 +37,16 @@ class OutputShaper
         }
 
         $pagination = $this->pagination($result->payload);
+        $payload = $this->flatten($result->payload);
 
         $trimmed = $this->fit($this->trim(
-            $this->select($this->redactor->remove($this->unwrap($result->payload)), $definition),
+            $this->select($this->redactor->remove($this->unwrap($payload)), $definition),
             $definition->output->maxItems ?? $this->config->integer('mcp-bridge.output.max_items', 25),
         ));
 
         $structured = ['data' => $trimmed['value']];
 
-        $included = $this->included($result->payload, $trimmed['value']);
+        $included = $this->included($payload, $trimmed['value']);
 
         if ($included !== []) {
             $structured['included'] = $included;
@@ -148,6 +149,65 @@ class OutputShaper
             $included,
             fn (mixed $resource): bool => isset($wanted[$this->reference($resource) ?? '']),
         ))));
+    }
+
+    /**
+     * A JSON:API document in the shape every other answer has, with
+     * `output.jsonapi` on: an agent reads `{id, title}` for a fraction of
+     * what `{type, id, attributes: {title}, relationships, links}` costs, and
+     * finds a related record where it is used rather than in a list beside.
+     *
+     * Flattened before the rest of the shaping, so `#[McpOutput]` fields name
+     * attributes, and the row limit and the token budget count the inlined
+     * records with the row that carries them. An included record's own
+     * relationships stay ids, which is as deep as it goes.
+     *
+     * @param  array<array-key, mixed>  $payload
+     * @return array<array-key, mixed>
+     */
+    protected function flatten(array $payload): array
+    {
+        if (! $this->config->boolean('mcp-bridge.output.jsonapi', false) || ! is_array($payload['data'] ?? null)) {
+            return $payload;
+        }
+
+        $included = [];
+
+        foreach (is_array($payload['included'] ?? null) ? $payload['included'] : [] as $resource) {
+            if (($key = $this->reference($resource)) !== null) {
+                $included[$key] = $this->record($resource, []);
+            }
+        }
+
+        $data = $payload['data'];
+        $payload['data'] = array_is_list($data)
+            ? array_map(fn (mixed $resource): mixed => $this->record($resource, $included), $data)
+            : $this->record($data, $included);
+
+        unset($payload['included']);
+
+        return $payload;
+    }
+
+    /**
+     * @param  array<string, mixed>  $included  flattened records by `type:id`
+     */
+    protected function record(mixed $resource, array $included): mixed
+    {
+        if (! is_array($resource) || $this->reference($resource) === null) {
+            return $resource;
+        }
+
+        $record = ['id' => $resource['id'], ...(is_array($resource['attributes'] ?? null) ? $resource['attributes'] : [])];
+
+        foreach (is_array($resource['relationships'] ?? null) ? $resource['relationships'] : [] as $name => $relationship) {
+            $data = is_array($relationship) ? ($relationship['data'] ?? null) : null;
+            $related = fn (mixed $reference): mixed => $included[$this->reference($reference) ?? ''] ?? (is_array($reference) ? ($reference['id'] ?? null) : null);
+
+            $record[$name] = is_array($data) && array_is_list($data) ? array_map($related, $data) : $related($data);
+        }
+
+        return $record;
     }
 
     /** `type:id` of a JSON:API resource or resource identifier. */

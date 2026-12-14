@@ -7,7 +7,9 @@ use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Schema;
 use KayedSpace\McpBridge\Contracts\ExecutesTools;
+use KayedSpace\McpBridge\Data\Output;
 use KayedSpace\McpBridge\Data\SourceResult;
+use KayedSpace\McpBridge\Data\ToolDefinition;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Output\OutputShaper;
 use KayedSpace\McpBridge\Tests\Fixtures\Course;
@@ -171,6 +173,47 @@ describe('a JSON:API document', function (): void {
 
         expect($shaped->structured['data']['attributes']['title'])->toBe('Course 1')
             ->and($shaped->structured['included'][0]['attributes']['title'])->toBe('Lesson 1');
+    });
+
+    it('flattens each resource and inlines what was included, with output.jsonapi on', function (): void {
+        config(['mcp-bridge.output.jsonapi' => true]);
+
+        $document = jsonApiDocument(CourseJsonApiResource::collection(
+            new Collection(array_map(jsonApiCourse(...), [1, 2])),
+        ));
+
+        $shaped = app(OutputShaper::class)->shape(new SourceResult(200, $document), definition(name: 'list_courses'));
+
+        expect($shaped->structured['data'][0])->toBe([
+            'id' => '1',
+            'title' => 'Course 1',
+            'status' => 'published',
+            // Inlined and redacted like the row that carries it.
+            'lessons' => [['id' => '10', 'title' => 'Lesson 1']],
+        ])->and($shaped->structured)->not->toHaveKey('included');
+    });
+
+    it('leaves a related record it was not sent as its id', function (): void {
+        config(['mcp-bridge.output.jsonapi' => true]);
+
+        $document = jsonApiDocument(new CourseJsonApiResource(jsonApiCourse(1)));
+        unset($document['included']);
+
+        $shaped = app(OutputShaper::class)->shape(new SourceResult(200, $document), definition(name: 'get_course'));
+
+        expect($shaped->structured['data']['lessons'])->toBe(['10']);
+    });
+
+    it('applies the declared output fields to the attributes', function (): void {
+        config(['mcp-bridge.output.jsonapi' => true]);
+
+        $document = jsonApiDocument(new CourseJsonApiResource(jsonApiCourse(1)));
+        $definition = definition(name: 'get_course');
+        $definition = new ToolDefinition(...[...get_object_vars($definition), 'output' => new Output(fields: ['id', 'title'])]);
+
+        $shaped = app(OutputShaper::class)->shape(new SourceResult(200, $document), $definition);
+
+        expect($shaped->structured['data'])->toBe(['id' => '1', 'title' => 'Course 1']);
     });
 
     it('keeps the paging and the related records of a paginated list', function (): void {
