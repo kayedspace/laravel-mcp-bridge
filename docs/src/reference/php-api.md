@@ -71,6 +71,8 @@ The model names its policy with `#[UsePolicy]`: `KayedSpace\McpBridge\Policies\M
 
 ## Filament
 
+`KayedSpace\McpBridge\Http\Middleware\EnsureMcpAccess` asks the `accessMcp` gate before a person approves an OAuth client; put it on Passport's routes through `passport.middleware`. See [who may use MCP at all](/guide/security#who-may-use-mcp-at-all).
+
 `KayedSpace\McpBridge\Filament\McpBridgePlugin::make()` is a Filament plugin that adds three pages: `KayedSpace\McpBridge\Filament\Pages\McpTokens`, where a signed-in user issues and revokes their own package tokens, `ManageMcpTokens`, where whoever the `manageMcpTokens` gate allows manages everyone's, and `McpActivity`, where they read the audit trail. Register it with `$panel->plugin(McpBridgePlugin::make())`; `->pages([...])` registers only the pages given, such as a subclass that overrides `tokensQuery()`, `connectionsQuery()`, `owners()`, `issuableTo()` or, on the activity page, `entriesQuery()`. With Passport installed, both pages show `KayedSpace\McpBridge\Filament\Widgets\McpConnections` in their footer. See [Filament](/guide/filament#narrowing-the-pages-for-your-application).
 
 ## Events
