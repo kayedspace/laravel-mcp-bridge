@@ -21,6 +21,7 @@ Each entry says what it means for an application that upgrades and does nothing:
 - With `laravel/passport` installed, the Filament token pages list OAuth connections under the tokens: client, person, connected, last call and expiry, with a revoke that revokes the access token and its refresh tokens together, scoped as the tokens are.
 - A Filament activity page, "MCP activity", over the audit trail: who, tool, outcome, client and when, scoped through the owner model's own query. It is among the plugin's default pages, so on upgrade whoever the `manageMcpTokens` gate allows sees a new navigation item; register the pages you want with `pages()` to leave it out.
 - A call to a tool the caller cannot see, or to a name no tool has, is recorded in the audit trail as a refusal with `MCP_BRIDGE_UNKNOWN_TOOL`.
+- The token panel and the Filament pages read every label from `mcp-bridge::` translation files, published with `vendor:publish --tag=mcp-bridge-translations`, and the panel lays itself out right to left when the locale's `direction` line says `rtl`. English is unchanged.
 
 ### Changed
 

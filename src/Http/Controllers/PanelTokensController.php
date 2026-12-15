@@ -89,7 +89,7 @@ final class PanelTokensController
             ->revoke();
 
         return $this->redirect->route('mcp-bridge.panel.tokens.index')
-            ->with('mcp-bridge.status', 'Token revoked. An agent connected with it stops at its next request.');
+            ->with('mcp-bridge.status', __('mcp-bridge::panel.tokens.revoked_status'));
     }
 
     /**

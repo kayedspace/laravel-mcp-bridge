@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="{{ str_replace('_', '-', app()->getLocale()) }}" dir="{{ __('mcp-bridge::panel.direction') }}" data-theme="dark">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="noindex">
-    <title>@yield('title', 'MCP Bridge')</title>
+    <title>@yield('title', __('mcp-bridge::panel.layout.title'))</title>
     <style>
         :root {
             --paper: #fafaf9; --card: #ffffff; --ink: #161615; --muted: #6b6a65; --line: #e7e6e3; --soft: #f2f2f0;
@@ -33,7 +33,7 @@
         header { display: flex; align-items: center; gap: 1.5rem; max-width: 64rem; margin: 0 auto; padding: 1.25rem 1.25rem 0; }
         .brand { display: flex; align-items: center; gap: .6rem; font-weight: 700; text-decoration: none; }
         .brand svg { width: 26px; height: 26px; }
-        nav { display: flex; gap: .25rem; margin-left: .5rem; }
+        nav { display: flex; gap: .25rem; margin-inline-start: .5rem; }
         nav a { text-decoration: none; padding: .4rem .7rem; border-radius: 8px; color: var(--muted); font-weight: 500; }
         nav a[aria-current="page"] { background: var(--soft); color: var(--ink); }
         .spacer { flex: 1; }
@@ -56,7 +56,7 @@
         code, .mono { font-family: ui-monospace, "JetBrains Mono", SFMono-Regular, Menlo, monospace; font-size: .85em; }
         .plain { background: var(--ok-bg); color: var(--ok); }
         .plain code { display: block; margin-top: .5rem; font-size: .95rem; user-select: all; word-break: break-all; }
-        .notice { border-left: 4px solid var(--brand); }
+        .notice { border-inline-start: 4px solid var(--brand); }
         .token { display: grid; grid-template-columns: 1fr auto; gap: .75rem 1rem; align-items: start; padding: .9rem 0; }
         .token + .token { border-top: 1px solid var(--line); }
         .token strong { display: block; }
@@ -74,7 +74,7 @@
         .call + .call { border-top: 1px solid var(--line); }
         .call-head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; }
         .call-tool { font-size: .9rem; font-weight: 600; overflow-wrap: anywhere; }
-        .call-when { margin-left: auto; color: var(--muted); font-size: .85rem; white-space: nowrap; }
+        .call-when { margin-inline-start: auto; color: var(--muted); font-size: .85rem; white-space: nowrap; }
         .call-meta { display: flex; flex-wrap: wrap; gap: .25rem 1rem; margin-top: .3rem; color: var(--muted); font-size: .85rem; }
         .call-args { margin-top: .5rem; }
         .call-args pre { max-height: 22rem; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -107,7 +107,7 @@
         @media (max-width: 640px) {
             body { font-size: 14px; }
             header { flex-wrap: wrap; gap: .75rem 1rem; padding: 1rem 1rem 0; }
-            nav { margin-left: 0; order: 3; width: 100%; }
+            nav { margin-inline-start: 0; order: 3; width: 100%; }
             nav a { flex: 1; text-align: center; }
             main { padding: 1.25rem 1rem 3rem; }
             h1 { font-size: 1.3rem; }
@@ -125,7 +125,7 @@
             dialog { width: 100vw; max-width: 100vw; max-height: 100dvh; margin: auto 0 0; border-radius: 14px 14px 0 0; }
             dialog form { padding: 1.25rem 1.1rem; }
             .actions .button { flex: 1; justify-content: center; }
-            .call-when { margin-left: 0; width: 100%; order: 3; }
+            .call-when { margin-inline-start: 0; width: 100%; order: 3; }
         }
     </style>
 </head>
@@ -133,17 +133,17 @@
 <header>
     <a class="brand" href="{{ route('mcp-bridge.panel.tokens.index') }}">
         <svg viewBox="0 0 512 512" aria-hidden="true" fill="var(--mark)"><path d="M64 96 H168 V144 H116 V368 H168 V416 H64 Z"/><path d="M448 96 H344 V144 H396 V368 H344 V416 H448 Z"/><path d="M198 182 L250 152 L250 360 L198 330 Z"/><path d="M314 182 L262 152 L262 360 L314 330 Z"/></svg>
-        MCP Bridge
+        {{ __('mcp-bridge::panel.layout.brand') }}
     </a>
     <nav>
-        <a href="{{ route('mcp-bridge.panel.tokens.index') }}" @if (request()->routeIs('mcp-bridge.panel.tokens.*')) aria-current="page" @endif>Tokens</a>
-        <a href="{{ route('mcp-bridge.panel.activity') }}" @if (request()->routeIs('mcp-bridge.panel.activity')) aria-current="page" @endif>Activity</a>
+        <a href="{{ route('mcp-bridge.panel.tokens.index') }}" @if (request()->routeIs('mcp-bridge.panel.tokens.*')) aria-current="page" @endif>{{ __('mcp-bridge::panel.layout.tokens') }}</a>
+        <a href="{{ route('mcp-bridge.panel.activity') }}" @if (request()->routeIs('mcp-bridge.panel.activity')) aria-current="page" @endif>{{ __('mcp-bridge::panel.layout.activity') }}</a>
     </nav>
     <div class="spacer"></div>
-    <div class="theme" role="group" aria-label="Theme">
-        <button type="button" data-set-theme="light">Light</button>
-        <button type="button" data-set-theme="auto">System</button>
-        <button type="button" data-set-theme="dark">Dark</button>
+    <div class="theme" role="group" aria-label="{{ __('mcp-bridge::panel.layout.theme') }}">
+        <button type="button" data-set-theme="light">{{ __('mcp-bridge::panel.layout.light') }}</button>
+        <button type="button" data-set-theme="auto">{{ __('mcp-bridge::panel.layout.system') }}</button>
+        <button type="button" data-set-theme="dark">{{ __('mcp-bridge::panel.layout.dark') }}</button>
     </div>
 </header>
 <main>

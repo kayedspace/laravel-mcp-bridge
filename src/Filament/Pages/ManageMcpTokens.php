@@ -13,6 +13,7 @@ use Filament\Schemas\Components\Utilities\Get;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasUlids;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
@@ -43,11 +44,17 @@ class ManageMcpTokens extends McpTokens
     /** Everyone a token may be issued for, narrowed with issuableTo(). */
     use ReadsOwners;
 
-    protected static ?string $navigationLabel = 'All MCP tokens';
-
-    protected static ?string $title = 'All MCP tokens';
-
     protected static ?string $slug = 'all-mcp-tokens';
+
+    public static function getNavigationLabel(): string
+    {
+        return __('mcp-bridge::filament.manage.title');
+    }
+
+    public function getTitle(): string|Htmlable
+    {
+        return __('mcp-bridge::filament.manage.title');
+    }
 
     public static function canAccess(): bool
     {
@@ -60,9 +67,9 @@ class ManageMcpTokens extends McpTokens
     {
         return parent::table($table)
             ->pushColumns([
-                TextColumn::make('owner')->state(fn (McpToken $record): string => $this->label($record->tokenable)),
+                TextColumn::make('owner')->label(__('mcp-bridge::filament.manage.columns.owner'))->state(fn (McpToken $record): string => $this->label($record->tokenable)),
             ])
-            ->emptyStateDescription('Nobody holds a token yet.');
+            ->emptyStateDescription(__('mcp-bridge::filament.manage.empty_description'));
     }
 
     /**
@@ -114,19 +121,19 @@ class ManageMcpTokens extends McpTokens
     {
         return [
             Select::make('user')
-                ->label('Person')
+                ->label(__('mcp-bridge::filament.manage.fields.user'))
                 ->required()
                 ->searchable()
                 ->getSearchResultsUsing(fn (string $search): array => $this->search($search))
                 ->getOptionLabelUsing(fn (mixed $value): ?string => ($owner = $this->issuable($value)) === null ? null : $this->label($owner))
-                ->helperText('Who the agent acts as. Search by email, name or exact id.')
+                ->helperText(__('mcp-bridge::filament.manage.fields.user_help'))
                 ->rules([fn (): Closure => function (string $attribute, mixed $value, Closure $fail): void {
                     $user = $this->issuable($value);
 
                     if ($user === null) {
-                        $fail('No user matched.');
+                        $fail(__('mcp-bridge::filament.manage.validation.no_user'));
                     } elseif (! method_exists($user, 'createMcpToken')) {
-                        $fail('That user model needs the HasMcpTokens trait before it can hold a token.');
+                        $fail(__('mcp-bridge::filament.manage.validation.needs_trait'));
                     }
                 }]),
             ...parent::issueFields(),
@@ -136,9 +143,10 @@ class ManageMcpTokens extends McpTokens
     protected function scopeField(): Component
     {
         return Radio::make('level')
+            ->label(__('mcp-bridge::filament.manage.fields.level'))
             ->required()
             ->default('view')
-            ->options(['view' => 'View', 'change' => 'View and change'])
+            ->options(['view' => __('mcp-bridge::filament.manage.fields.view'), 'change' => __('mcp-bridge::filament.manage.fields.change')])
             ->descriptions(fn (): array => [
                 'view' => $this->describe($this->levelScopes('view')),
                 'change' => $this->describe($this->levelScopes('change')),
@@ -147,7 +155,7 @@ class ManageMcpTokens extends McpTokens
                 $owner = $this->issuable($get('user'));
 
                 if ($owner !== null && $this->levelScopes($value === 'change' ? 'change' : 'view') !== [] && $this->scopes(['user' => $get('user'), 'level' => $value]) === []) {
-                    $fail('This person holds none of the scopes this level grants, so a token would let the agent do nothing.');
+                    $fail(__('mcp-bridge::filament.manage.validation.nothing_granted'));
                 }
             }]);
     }
@@ -284,7 +292,7 @@ class ManageMcpTokens extends McpTokens
     /** @param  list<string>  $scopes */
     protected function describe(array $scopes): string
     {
-        return $scopes === [] ? 'No scope: only tools that declare none.' : implode(', ', $scopes);
+        return $scopes === [] ? __('mcp-bridge::filament.manage.fields.no_scope') : implode(', ', $scopes);
     }
 
     /**

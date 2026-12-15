@@ -80,7 +80,7 @@ trait ReadsOwners
     protected function label(mixed $owner): string
     {
         if (! $owner instanceof Model) {
-            return 'deleted';
+            return __('mcp-bridge::filament.owners.deleted');
         }
 
         $name = $owner->getAttribute('email') ?? $owner->getAttribute('name');

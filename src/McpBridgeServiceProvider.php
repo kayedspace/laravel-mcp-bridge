@@ -167,6 +167,7 @@ class McpBridgeServiceProvider extends ServiceProvider
         // The Filament page's view and the token panel's. Registering a view
         // namespace costs nothing when nothing renders it.
         $this->loadViewsFrom(__DIR__.'/../resources/views', 'mcp-bridge');
+        $this->loadTranslationsFrom(__DIR__.'/../resources/lang', 'mcp-bridge');
         $this->registerPanel();
         $this->registerTokenApi();
         $this->registerDiagnostics();
@@ -182,6 +183,12 @@ class McpBridgeServiceProvider extends ServiceProvider
             $this->publishes([
                 __DIR__.'/../config/mcp-bridge.php' => $this->app->configPath('mcp-bridge.php'),
             ], ['mcp-bridge', 'mcp-bridge-config']);
+
+            // Its own tag only: translations are an opt-in, so publishing
+            // `mcp-bridge` keeps publishing what it always did.
+            $this->publishes([
+                __DIR__.'/../resources/lang' => $this->app->langPath('vendor/mcp-bridge'),
+            ], 'mcp-bridge-translations');
 
             // Published copies get fresh timestamps, so an application that
             // takes them must also call McpBridgeManager::ignoreMigrations().

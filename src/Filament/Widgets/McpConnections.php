@@ -46,32 +46,35 @@ class McpConnections extends TableWidget
     public function table(Table $table): Table
     {
         return $table
-            ->heading('OAuth connections')
+            ->heading(__('mcp-bridge::filament.connections.heading'))
             ->query(fn (): Builder => $this->connections())
             ->columns([
-                TextColumn::make('client.name')->label('Client'),
+                TextColumn::make('client.name')->label(__('mcp-bridge::filament.connections.columns.client')),
                 TextColumn::make('person')
-                    ->state(fn (Token $record): string => $this->people('user_id')[$this->key($record->getAttribute('user_id'))] ?? 'unknown')
+                    ->label(__('mcp-bridge::filament.connections.columns.person'))
+                    ->state(fn (Token $record): string => $this->people('user_id')[$this->key($record->getAttribute('user_id'))] ?? __('mcp-bridge::filament.connections.placeholders.unknown'))
                     ->visible(fn (): bool => is_a($this->page, ManageMcpTokens::class, true)),
-                TextColumn::make('created_at')->label('Connected')->dateTime(),
+                TextColumn::make('created_at')->label(__('mcp-bridge::filament.connections.columns.created_at'))->dateTime(),
                 TextColumn::make('last_used')
+                    ->label(__('mcp-bridge::filament.connections.columns.last_used'))
                     ->state(fn (Token $record): ?string => $this->lastUsed()[$this->key($record->getKey())] ?? null)
                     ->dateTime()
-                    ->placeholder('never'),
-                TextColumn::make('expires_at')->dateTime()->placeholder('never'),
+                    ->placeholder(__('mcp-bridge::filament.connections.placeholders.never')),
+                TextColumn::make('expires_at')->label(__('mcp-bridge::filament.connections.columns.expires_at'))->dateTime()->placeholder(__('mcp-bridge::filament.connections.placeholders.never')),
             ])
             ->recordActions([
                 Action::make('revoke')
+                    ->label(__('mcp-bridge::filament.tokens.actions.revoke'))
                     ->color('danger')
                     ->requiresConfirmation()
-                    ->modalDescription('The client stops at its next request, and cannot use its refresh token to come back.')
+                    ->modalDescription(__('mcp-bridge::filament.connections.revoke_description'))
                     ->action(function (Token $record): void {
                         $record->revoke();
                         Passport::refreshToken()->newQuery()->where('access_token_id', $record->getKey())->update(['revoked' => true]);
                     }),
             ])
-            ->emptyStateHeading('No OAuth connections')
-            ->emptyStateDescription('A client that signs in with OAuth shows here until its access is revoked or expires.');
+            ->emptyStateHeading(__('mcp-bridge::filament.connections.empty.heading'))
+            ->emptyStateDescription(__('mcp-bridge::filament.connections.empty.description'));
     }
 
     /**

@@ -12,6 +12,7 @@ use Filament\Tables\Concerns\InteractsWithTable;
 use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
+use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Builder;
 use KayedSpace\McpBridge\Enums\Outcome;
 use KayedSpace\McpBridge\Filament\Concerns\ReadsOwners;
@@ -29,13 +30,19 @@ class McpActivity extends Page implements HasTable
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedQueueList;
 
-    protected static ?string $navigationLabel = 'MCP activity';
-
-    protected static ?string $title = 'MCP activity';
-
     protected static ?string $slug = 'mcp-activity';
 
     protected string $view = 'mcp-bridge::filament.pages.mcp-tokens';
+
+    public static function getNavigationLabel(): string
+    {
+        return __('mcp-bridge::filament.activity.title');
+    }
+
+    public function getTitle(): string|Htmlable
+    {
+        return __('mcp-bridge::filament.activity.title');
+    }
 
     public static function canAccess(): bool
     {
@@ -48,27 +55,29 @@ class McpActivity extends Page implements HasTable
             ->query(fn (): Builder => $this->entriesQuery())
             ->defaultSort('created_at', 'desc')
             ->columns([
-                TextColumn::make('actor')->label('Who')->state(fn (McpAuditEntry $record): string => $this->people('actor_id')[$this->key($record->getAttribute('actor_id'))] ?? 'deleted'),
-                TextColumn::make('tool')->searchable(),
+                TextColumn::make('actor')->label(__('mcp-bridge::filament.activity.columns.actor'))->state(fn (McpAuditEntry $record): string => $this->people('actor_id')[$this->key($record->getAttribute('actor_id'))] ?? __('mcp-bridge::filament.owners.deleted')),
+                TextColumn::make('tool')->label(__('mcp-bridge::filament.activity.columns.tool'))->searchable(),
                 TextColumn::make('outcome')
+                    ->label(__('mcp-bridge::filament.activity.columns.outcome'))
                     ->badge()
+                    ->formatStateUsing(fn (string $state): string => __('mcp-bridge::filament.activity.outcomes.'.$state))
                     ->color(fn (string $state): string => match ($state) {
                         Outcome::Allowed->value => 'success',
                         Outcome::Refused->value => 'warning',
                         default => 'danger',
                     })
                     ->description(fn (McpAuditEntry $record): ?string => is_string($code = $record->getAttribute('error_code')) ? $code : null),
-                TextColumn::make('client')->placeholder('unknown'),
-                TextColumn::make('created_at')->label('When')->dateTime()->sortable(),
+                TextColumn::make('client')->label(__('mcp-bridge::filament.activity.columns.client'))->placeholder(__('mcp-bridge::filament.activity.unknown')),
+                TextColumn::make('created_at')->label(__('mcp-bridge::filament.activity.columns.created_at'))->dateTime()->sortable(),
             ])
             ->filters([
-                SelectFilter::make('outcome')->options(array_column(array_map(
-                    fn (Outcome $outcome): array => [$outcome->value, ucfirst($outcome->value)],
+                SelectFilter::make('outcome')->label(__('mcp-bridge::filament.activity.columns.outcome'))->options(array_column(array_map(
+                    fn (Outcome $outcome): array => [$outcome->value, __('mcp-bridge::filament.activity.outcomes.'.$outcome->value)],
                     Outcome::cases(),
                 ), 1, 0)),
             ])
-            ->emptyStateHeading('No calls yet')
-            ->emptyStateDescription('Each call an agent makes shows here, allowed, refused or failed.');
+            ->emptyStateHeading(__('mcp-bridge::filament.activity.empty.heading'))
+            ->emptyStateDescription(__('mcp-bridge::filament.activity.empty.description'));
     }
 
     /**
