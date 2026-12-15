@@ -254,7 +254,8 @@ return [
         // the scope a non-route tool must declare itself.
         'default_scopes' => null,
         'confirm_handle_ttl' => '5m',
-        'redact' => ['password', 'token', 'secret', 'national_id'],
+        'redact' => ['password', 'token', 'secret', 'national_id'], // any key containing one: removed from output, masked in the audit
+        'withhold' => [], // exact key names (or the last segment of a dotted one) removed from every tool's output
     ],
 
     'integrations' => [

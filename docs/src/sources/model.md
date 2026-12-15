@@ -76,7 +76,7 @@ Where reading and writing need to be told apart, put the read scope on the model
 | `create` | The exposed attributes, typed from their casts. A backed enum cast becomes an enum of its values. |
 | `update` | The key, plus the exposed attributes. |
 
-The exposed attributes are the model's `$fillable` columns without a dot, less every column in `$hidden` and every column `security.redact` matches. The match is the one redaction uses: a column whose name contains a listed entry, ignoring case, so `api_token` goes with `token`.
+The exposed attributes are the model's `$fillable` columns without a dot, less every column in `$hidden` and every column `security.redact` matches. The match is the one redaction uses: a column whose name contains a listed entry, ignoring case, so `api_token` goes with `token`. A column named exactly in `security.withhold` is left out of filters and sorts too, and stays writable.
 
 Only mass-assignable attributes are exposed. A model that guards an attribute from mass assignment is saying it is not for arbitrary callers, and an agent is the most arbitrary caller there is. An attribute the schema did not offer is never written.
 

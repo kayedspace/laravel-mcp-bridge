@@ -133,6 +133,25 @@ Matching is loose and case-insensitive, so `new_password`, `password_hint` and `
 
 Redaction is by key name only. A secret an agent passes under an innocuous name is written as it came, so do not design a tool that takes a secret as an argument. The [`ToolCalled` event](#the-event) carries the raw arguments and is not redacted.
 
+## Withholding
+
+`security.withhold` (default `[]`) lists key names an agent never receives, matched exactly:
+
+```php
+// config/mcp-bridge.php
+'security' => [
+    'withhold' => ['address', 'date_of_birth'],
+],
+```
+
+- **In what the agent receives**, from every tool and from a confirmation's preview, a key equal to an entry is removed at any depth, and so is a dotted key whose last segment is, which is how a Filament field names a related record's attribute (`customer.address`).
+- **In the model source's schema**, a column it names is neither filterable nor sortable, because a filter or a sort on it answers what its value is. It stays writable: writing a value shows the agent nothing.
+- **In the audit trail**, nothing changes. The trail records what was sent, and a withheld field is not a secret; list a secret under `redact`.
+
+Use it instead of `redact` for a field that is not a secret: `redact` matches any key that contains an entry, so redacting `address` also takes `billing_address` and `ip_address`. A Filament resource withholds its own fields under [`sources.filament.resources.<resource>.withhold`](/sources/filament#example), which keeps them from being read at all.
+
+Read at call time for output and at compile time for the model schema, as `redact` is.
+
 ## Log context
 
 For the length of a call, three keys sit on Laravel's log context, so every line the route, command or action writes during it names the call that caused it:

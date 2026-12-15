@@ -15,6 +15,13 @@ use Illuminate\Config\Repository;
  *
  * Keys are matched loosely, because the field is as likely to be called
  * `new_password` or `api_token` as `password`.
+ *
+ * Beside the secrets, the withheld names: fields an application keeps from
+ * agents without their being secret, such as an address. Loose matching is
+ * wrong for those, since `address` would take `billing_address` and
+ * `ip_address` with it, so they match exactly. They leave what an agent
+ * receives and stay in the audit, which records what was sent rather than
+ * what was shown.
  */
 class Redactor
 {
@@ -58,7 +65,7 @@ class Redactor
         $kept = [];
 
         foreach ($values as $key => $value) {
-            if (is_string($key) && $this->isSecret($key)) {
+            if (is_string($key) && ($this->isSecret($key) || $this->isWithheld($key))) {
                 continue;
             }
 
@@ -79,6 +86,29 @@ class Redactor
         }
 
         return false;
+    }
+
+    /**
+     * Exact, and for a dotted key such as `customer.address` the last
+     * segment counts too, because that is how a Filament field names an
+     * attribute of a related record.
+     */
+    public function isWithheld(string $key): bool
+    {
+        $withheld = $this->withheld();
+        $dot = strrpos($key, '.');
+
+        return in_array($key, $withheld, true)
+            || ($dot !== false && in_array(substr($key, $dot + 1), $withheld, true));
+    }
+
+    /** @return list<string> */
+    protected function withheld(): array
+    {
+        return array_values(array_filter(
+            $this->config->array('mcp-bridge.security.withhold', []),
+            'is_string',
+        ));
     }
 
     /** @return list<string> */

@@ -360,8 +360,13 @@ class FilamentSource implements Source
             declared: new Declared(
                 scopes: $this->strings($settings['scopes'] ?? null),
                 abilities: $this->strings($settings['abilities'] ?? null),
-                // The key first, so every row of a list carries what `get` takes.
-                outputFields: $key === null ? [] : array_values(array_unique([$key, ...$read['fields']])),
+                // The key first, so every row of a list carries what `get`
+                // takes. A withheld field is never read, so it cannot reach
+                // an answer by any later path.
+                outputFields: $key === null ? [] : array_values(array_diff(
+                    array_unique([$key, ...$read['fields']]),
+                    array_diff($this->strings($settings['withhold'] ?? null), [$key]),
+                )),
             ),
         );
     }

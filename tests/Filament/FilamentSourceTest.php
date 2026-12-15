@@ -272,6 +272,20 @@ describe('calling', function (): void {
             ->and(listed($result)[0])->not->toHaveKeys(['secret', 'notes', 'internal_code', 'summary']);
     });
 
+    it('never reads a field the resource withholds, and leaves out one withheld or redacted everywhere', function (): void {
+        configureTickets(['scopes' => ['tickets:read'], 'abilities' => ['view-tickets'], 'withhold' => ['status', 'id']]);
+        config()->set('mcp-bridge.security.withhold', ['name']);
+        config()->set('mcp-bridge.security.redact', ['title']);
+
+        $list = listed($this->callMcpTool('filament_list_tickets', [], ticketAgent()))[0];
+        $get = $this->callMcpTool('filament_get_ticket', ['id' => 1], ticketAgent())->structured['data'] ?? [];
+
+        // The key stays: a list row without it could not be read again.
+        expect($this->mcpTool('filament_list_tickets')->output?->fields)->not->toContain('status')->toContain('id')
+            ->and($list)->toHaveKey('id')->not->toHaveKeys(['status', 'author.name', 'title'])
+            ->and($get)->toHaveKey('notes')->not->toHaveKeys(['author.name', 'title']);
+    });
+
     it('pages within the cap the schema offered', function (): void {
         $result = $this->callMcpTool('filament_list_tickets', ['per_page' => 1, 'page' => 2], ticketAgent());
 

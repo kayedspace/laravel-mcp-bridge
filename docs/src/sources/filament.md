@@ -69,6 +69,7 @@ Gate::define('view-tickets', fn (User $user): bool => $user->is_staff);
 | --- | --- |
 | `scopes`, `abilities` | The authority a caller of this application needs. Required. |
 | `panel` | The panel this resource is read through. Defaults to `sources.filament.panel`, and to Filament's default panel when that is `null`. |
+| `withhold` | Field names, exactly as the table or infolist names them (`customer.address`), that list and get never read and no answer or preview of this resource's tools ever carries. The record key cannot be withheld, since `get` takes it. `security.withhold` applies on top, to every tool. |
 
 ## The fields come from the resource
 

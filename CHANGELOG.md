@@ -8,6 +8,9 @@ Each entry says what it means for an application that upgrades and does nothing:
 
 ### Added
 
+- `security.withhold`: key names an agent never receives from any tool, matched exactly, or as the last segment of a dotted key. A model column it names is left out of filters and sorts. Unlike `security.redact`, which takes any key containing an entry, withholding `address` leaves `billing_address` alone. Default `[]` keeps today's behaviour.
+- `sources.filament.resources.<resource>.withhold`: fields of one resource that its list and get tools never read. Default keeps today's behaviour.
+
 ### Changed
 
 - The Filament source reads its resources inside `schema.context`, the class an application already uses to start a stand-in tenant for FormRequest rules, so a table or form that reads settings or the database can be read when the manifest compiles. Default keeps today's behaviour: with no context set, nothing changes.

@@ -126,7 +126,7 @@ Turning `require_policy` off removes the per-record check.
 
 ### sources.filament
 
-See [Filament resources](/sources/filament). Each resource entry takes `scopes`, `abilities` and `panel`, described there. The resource's table and infolist are read at compile time and stored as field names; the query, the policy checks and the panel's guard are asked on every call.
+See [Filament resources](/sources/filament). Each resource entry takes `scopes`, `abilities`, `panel` and `withhold`, described there. The resource's table and infolist are read at compile time and stored as field names; the query, the policy checks and the panel's guard are asked on every call.
 
 | Key | Default | Effect |
 | --- | --- | --- |
@@ -271,6 +271,7 @@ Two strategies for `auth` exist because two kinds of thing connect: a person act
 | `security.default_scopes` | `null` | `['read' => 'mcp:read', 'write' => 'mcp:write']` gives every tool that declares no `#[McpScope]` the read or the write scope, by its compiled read-only hint. It never counts as the scope a non-route tool must declare itself. Set without a non-empty `read` and `write`, the tools it would scope are refused with `MCP_BRIDGE_INVALID_DEFAULT_SCOPES`. See [scope levels](/guide/security#scope-levels). Compile time. |
 | `security.confirm_handle_ttl` | `5m` | How long a confirmation handle is good for. Call time. |
 | `security.redact` | `['password', 'token', 'secret', 'national_id']` | Keys containing one of these, ignoring case, are removed from output and masked in the audit (call time), and a model column containing one is left out of the model source's filters, sorts and writes (compile time). See [redaction](/guide/audit-and-events#redaction). |
+| `security.withhold` | `[]` | Key names removed from every tool's output and from confirmation previews, matched exactly or as the last segment of a dotted key (call time); a model column it names is left out of the model source's filters and sorts (compile time). The audit is unchanged. See [withholding](/guide/audit-and-events#withholding). |
 
 ## integrations
 
