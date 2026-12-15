@@ -42,15 +42,46 @@ The second page, "All MCP tokens" at `/all-mcp-tokens`, is for administrators. I
 Gate::define('manageMcpTokens', fn (User $user): bool => $user->is_admin);
 ```
 
-It lists every token with its owner, revokes any of them, and issues a token for someone else:
+It lists every token whose owner the administrator can see, revokes any of them, and issues a token for someone else:
 
-- **User.** Their id or email, looked up through the panel guard's user provider the way `mcp-bridge:token` looks one up. The model needs `HasMcpTokens`.
-- **Level.** *View* grants the scopes only read-only tools ask for; a scope a change tool also asks for is left out, because granting it would open that tool too. *View and change* grants every scope a tool asks for. Each option lists the scopes it grants before you pick it. The scopes are fixed when the token is issued, so a tool added later with a new scope needs a new token.
+- **Person.** A search over the panel guard's user model, through its own query with its global scopes, so a user model scoped to a tenant offers only that tenant's people. It matches the email or name, and the key when the text is exactly one: a key is compared only with text that could be one, digits for an integer key, a UUID or ULID otherwise, so PostgreSQL is never asked to compare a word with a `uuid` column. At most fifty results. The model needs `HasMcpTokens`.
+- **Level.** *View* grants the scopes only read-only tools ask for; a scope a change tool also asks for is left out, because granting it would open that tool too. *View and change* grants every scope a tool asks for. Each option lists the scopes it grants before you pick it. The scopes are fixed when the token is issued, so a tool added later with a new scope needs a new token. With [`GrantsMcpScopes`](/guide/security#scope-levels) bound, the level is narrowed to the scopes the person holds on the servers, since the gate would refuse the rest on every call; a level they hold none of is refused under the field. A server that answers `null` leaves the level as it is.
 - Name, client and expiry, as on the first page, with the same `tokens.max_lifetime` cap.
 
-With [token binding](/guide/multi-tenancy#binding-tokens-to-a-tenant) on, the page lists only the current tenant's tokens, and a token issued from either page is bound to the current tenant. A panel that serves no tenant lists every token and cannot issue one.
+The tokens listed are those whose owner the owner model's own query returns, global scopes included, and revoke finds its record among them, so an administrator cannot see or revoke the token of a person their scopes hide. A token whose owner was deleted no longer authenticates, and is not listed. With [token binding](/guide/multi-tenancy#binding-tokens-to-a-tenant) on, the page lists only the current tenant's tokens as well, and a token issued from either page is bound to the current tenant. A panel that serves no tenant lists every token and cannot issue one.
 
-A level is made of scopes, so it can only hold back a tool that asks for one. A route tool that declares no scope is open to any token, *View* included, write routes among them; [`security.default_scopes`](/reference/configuration#security) gives every such tool a read or write scope so the levels cover them too. And whoever passes `manageMcpTokens` can mint a token that acts as any user, so grant that gate as you would grant impersonation. In a tenant panel the list shows the current tenant's tokens, but the user is looked up through the panel guard's provider, outside any tenant: where users are shared across tenants, whoever holds the gate in one tenant can issue a token, bound to that tenant, for a user of another.
+### Narrowing the pages for your application
+
+The pages' queries are protected methods, so an application subclasses a page and registers the subclass instead:
+
+| Method | On | Default | Override it to |
+| --- | --- | --- | --- |
+| `tokensQuery(): Builder` | Both pages | The signed-in user's tokens; on the second page, every token whose owner the owner model's query returns, bound to the current tenant when tokens are | List, and so revoke, fewer tokens |
+| `owners(): Builder` | All MCP tokens | The panel guard's user model, `query()`, with its global scopes | Search another model |
+| `issuableTo(Builder $owners): Builder` | All MCP tokens | `$owners` unchanged | Issue only for some of them, such as people holding a role in the current team |
+
+```php
+use Illuminate\Database\Eloquent\Builder;
+use KayedSpace\McpBridge\Filament\Pages\ManageMcpTokens;
+
+class TeamMcpTokens extends ManageMcpTokens
+{
+    protected function issuableTo(Builder $owners): Builder
+    {
+        return $owners->whereHas('roles', fn (Builder $roles) => $roles->where('name', 'agent-user'));
+    }
+}
+```
+
+```php
+use KayedSpace\McpBridge\Filament\Pages\McpTokens;
+
+->plugin(McpBridgePlugin::make()->pages([McpTokens::class, TeamMcpTokens::class]))
+```
+
+`pages()` registers exactly the pages it is given, so an application can also register only `ManageMcpTokens`, or only the own-tokens page. Without it, every page is registered.
+
+A level is made of scopes, so it can only hold back a tool that asks for one. A route tool that declares no scope is open to any token, *View* included, write routes among them; [`security.default_scopes`](/reference/configuration#security) gives every such tool a read or write scope so the levels cover them too. And whoever passes `manageMcpTokens` can mint a token that acts as any user, so grant that gate as you would grant impersonation. In a tenant panel the people offered are those the user model's own query returns: where users are shared across tenants and that query does not narrow them, whoever holds the gate in one tenant can issue a token, bound to that tenant, for a user of another, so narrow it with `issuableTo()`.
 
 Nothing else is added to the panel: no resources, no widgets and no call log. Read the audit trail from the database or through [`ToolCalled`](/guide/audit-and-events#the-event).
 

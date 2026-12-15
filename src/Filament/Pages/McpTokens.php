@@ -63,7 +63,7 @@ class McpTokens extends Page implements HasTable
     public function table(Table $table): Table
     {
         return $table
-            ->query(fn (): Builder => McpToken::query()->whereMorphedTo('tokenable', $this->user())->latest())
+            ->query(fn (): Builder => $this->tokensQuery()->latest())
             ->columns([
                 TextColumn::make('name'),
                 TextColumn::make('scopes'),
@@ -82,6 +82,19 @@ class McpTokens extends Page implements HasTable
             ])
             ->emptyStateHeading('No tokens yet')
             ->emptyStateDescription('Issue one, and give it only the scopes the agent needs.');
+    }
+
+    /**
+     * The tokens this page lists, and so the only ones it can revoke: a row
+     * action finds its record through this query. Override it in a
+     * subclass, registered with `McpBridgePlugin::make()->pages()`, to
+     * narrow it further.
+     *
+     * @return Builder<McpToken>
+     */
+    protected function tokensQuery(): Builder
+    {
+        return McpToken::query()->whereMorphedTo('tokenable', $this->user());
     }
 
     /** @return list<Action> */

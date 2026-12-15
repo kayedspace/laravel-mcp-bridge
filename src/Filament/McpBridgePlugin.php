@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace KayedSpace\McpBridge\Filament;
 
 use Filament\Contracts\Plugin;
+use Filament\Pages\Page;
 use Filament\Panel;
 use KayedSpace\McpBridge\Filament\Pages\ManageMcpTokens;
 use KayedSpace\McpBridge\Filament\Pages\McpTokens;
@@ -16,12 +17,26 @@ use KayedSpace\McpBridge\Filament\Pages\McpTokens;
  * shows only to whoever its gate allows.
  *
  *     $panel->plugin(McpBridgePlugin::make());
+ *
+ * `pages()` chooses which, so an application registers only the pages it
+ * wants, or its own subclass of one with its hooks overridden.
  */
 final class McpBridgePlugin implements Plugin
 {
+    /** @var list<class-string<Page>> */
+    private array $pages = [McpTokens::class, ManageMcpTokens::class];
+
     public static function make(): self
     {
         return new self;
+    }
+
+    /** @param  list<class-string<Page>>  $pages */
+    public function pages(array $pages): self
+    {
+        $this->pages = $pages;
+
+        return $this;
     }
 
     public function getId(): string
@@ -31,7 +46,7 @@ final class McpBridgePlugin implements Plugin
 
     public function register(Panel $panel): void
     {
-        $panel->pages([McpTokens::class, ManageMcpTokens::class]);
+        $panel->pages($this->pages);
     }
 
     public function boot(Panel $panel): void {}
