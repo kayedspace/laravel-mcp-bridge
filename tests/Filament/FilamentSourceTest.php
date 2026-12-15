@@ -11,9 +11,12 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
+use KayedSpace\McpBridge\Data\Authority;
+use KayedSpace\McpBridge\Data\RouteTarget;
 use KayedSpace\McpBridge\Data\ToolDefinition;
 use KayedSpace\McpBridge\Data\ToolResult;
 use KayedSpace\McpBridge\Doctor\Checkup;
+use KayedSpace\McpBridge\Execution\ToolRunner;
 use KayedSpace\McpBridge\Lint\Linter;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Tests\Fixtures\AgentUser;
@@ -366,6 +369,32 @@ describe('calling', function (): void {
         $this->callMcpTool('filament_list_tickets', [], ticketAgent());
 
         expect(Auth::guard('web')->user())->toBe($signedIn);
+    });
+
+    it('serves two people in turn from one application, as an Octane worker does, without either taking the other\'s identity', function (): void {
+        // A route that answers with whoever it ran as, beside the Filament tool.
+        app('router')->get('api/v1/whoami', fn (): array => ['data' => ['id' => auth()->id()]]);
+        $whoami = definition(name: 'whoami', target: new RouteTarget('GET', 'api/v1/whoami'), authority: new Authority(scopes: ['tickets:read']));
+        $admin = ticketAgent();
+        $member = ticketAgent(admin: false);
+        $request = app('request');
+        $panel = Filament::getCurrentPanel();
+        $default = config('auth.defaults.guard');
+
+        foreach ([$admin, $member, $admin, $member] as $person) {
+            $list = $this->callMcpTool('filament_list_tickets', [], $person);
+            $me = app(ToolRunner::class)->run(callTool($whoami, [], $person));
+
+            // The member is refused by the policy each time: a panel guard
+            // still holding the admin from the call before would let them in.
+            expect($list->errorCode)->toBe($person->is($admin) ? null : 'MCP_BRIDGE_FORBIDDEN')
+                ->and($me->structured['data']['id'] ?? null)->toBe($person->id)
+                ->and(Auth::guard('web')->hasUser())->toBeFalse()
+                ->and(Auth::guard('mcp-bridge')->hasUser())->toBeFalse()
+                ->and(config('auth.defaults.guard'))->toBe($default)
+                ->and(Filament::getCurrentPanel())->toBe($panel)
+                ->and(app('request'))->toBe($request);
+        }
     });
 });
 
