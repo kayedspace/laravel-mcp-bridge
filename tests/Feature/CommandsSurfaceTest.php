@@ -308,6 +308,37 @@ describe('mcp-bridge:export', function (): void {
         unlink($path);
     });
 
+    it('compares with an earlier export, and fails when a tool was added, removed or changed', function (): void {
+        $path = sys_get_temp_dir().'/mcp-bridge-export-before.json';
+        $this->artisan("mcp-bridge:export --path={$path}")->assertSuccessful();
+
+        $this->artisan("mcp-bridge:export --diff={$path}")
+            ->expectsOutputToContain('No tool differs')
+            ->assertExitCode(0);
+
+        $before = collect(json_decode((string) file_get_contents($path), true))
+            ->reject(fn (array $tool): bool => $tool['name'] === 'list_courses')
+            ->map(fn (array $tool): array => $tool['name'] === 'get_course' ? [...$tool, 'description' => 'Older words.'] : $tool)
+            ->push(['name' => 'retired_tool'])
+            ->values()
+            ->all();
+        file_put_contents($path, json_encode($before));
+
+        $this->artisan("mcp-bridge:export --diff={$path}")
+            ->expectsOutputToContain('+ list_courses')
+            ->expectsOutputToContain('- retired_tool')
+            ->expectsOutputToContain('~ get_course (description)')
+            ->assertExitCode(1);
+
+        unlink($path);
+    });
+
+    it('refuses to compare with a file that is not an export', function (): void {
+        $this->artisan('mcp-bridge:export --diff=/nonexistent/export.json')
+            ->expectsOutputToContain('is not a JSON export')
+            ->assertExitCode(2);
+    });
+
     it('writes markdown for a human to read', function (): void {
         $this->artisan('mcp-bridge:export --format=markdown')
             ->expectsOutputToContain('## `list_courses`')
