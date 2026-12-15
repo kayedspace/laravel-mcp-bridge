@@ -153,8 +153,9 @@ machine, or writes `.cursor/mcp.json` or `.vscode/mcp.json` for `cursor` and
 shipped servers accept package tokens; Sanctum is a configured switch. The
 user model needs the `HasMcpTokens` trait. A signed-in user issues their own
 tokens on the panel at `/mcp-bridge`, through the JSON token API when
-`api.enabled` is on, or on the Filament page when the plugin is registered.
-On a multi-tenant application, bind tokens to the tenant they were issued in
+`api.enabled` is on, or on the Filament page when the plugin is registered,
+which also lists their OAuth connections and gives administrators everyone's
+tokens and an activity page over the audit trail. On a multi-tenant application, bind tokens to the tenant they were issued in
 with the `ResolvesTenant` contract.
 
 ## Rules
