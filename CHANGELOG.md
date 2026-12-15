@@ -12,6 +12,11 @@ Each entry says what it means for an application that upgrades and does nothing:
 - `mcp-bridge:doctor` checks that the tokens table's owner column can hold the keys of the guard's user model, and names the `database.morph_key_type` value that fixes it when it cannot.
 - `mcp-bridge:export --diff=<file>` compares the compiled tools with an earlier JSON export and exits `1` when a tool was added, removed or changed, for a CI step that should notice what agents can reach. Without the option the command behaves as before.
 
+### Changed
+
+- Requires `laravel/mcp` 1.2.1 or later. Earlier releases have a client that follows redirects from a remote MCP server ([GHSA-xm6v-m5jf-fqcc](https://github.com/laravel/mcp/security/advisories/GHSA-xm6v-m5jf-fqcc)), which the remote source connects through. Security weakness.
+- The documentation lists the lowest versions every change is tested against (Laravel 13.46 and 12.77, `laravel/mcp` 1.2.1, Filament 5.12.1, Livewire 4.4.9, Passport 13.7.1), and explains what `tool_search_threshold` counts and how to keep a large panel's tool list useful.
+
 ## [0.2.2] - 2026-12-16
 
 ### Added

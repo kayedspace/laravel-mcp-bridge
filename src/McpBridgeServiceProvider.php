@@ -9,7 +9,9 @@ use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Config\Repository;
 use Illuminate\Console\Events\CommandStarting;
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Foundation\Console\AboutCommand;
+use Illuminate\Foundation\Http\Kernel;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Event;
@@ -59,6 +61,7 @@ use KayedSpace\McpBridge\Http\Controllers\ApiTokensController;
 use KayedSpace\McpBridge\Http\Controllers\PanelActivityController;
 use KayedSpace\McpBridge\Http\Controllers\PanelTokensController;
 use KayedSpace\McpBridge\Http\Middleware\Authorize;
+use KayedSpace\McpBridge\Http\Middleware\EnsureMcpAccess;
 use KayedSpace\McpBridge\Integrations\DocumentationReader;
 use KayedSpace\McpBridge\Integrations\ScrambleDocument;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
@@ -159,6 +162,17 @@ class McpBridgeServiceProvider extends ServiceProvider
         $this->registerServers();
         $this->rememberLocalServer();
         $this->registerRequestMacros();
+
+        // Passport puts `passport.middleware` ahead of the `web` group its
+        // consent routes carry, so without a place in the priority list the
+        // gate would be asked before the session says who is signed in, and
+        // would let everyone through. Last in the list, after the session and
+        // authentication, wherever it is listed.
+        $this->callAfterResolving(HttpKernel::class, function (mixed $kernel): void {
+            if ($kernel instanceof Kernel) {
+                $kernel->appendToMiddlewarePriority(EnsureMcpAccess::class);
+            }
+        });
 
         if (McpBridgeManager::runsMigrations()) {
             $this->loadMigrationsFrom(__DIR__.'/../database/migrations');

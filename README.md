@@ -216,7 +216,7 @@ The full documentation lives at **[laravel-mcp-bridge.kayed.dev](https://laravel
 
 - PHP 8.3 or higher
 - Laravel 12.41.1 or higher, or Laravel 13
-- `laravel/mcp` 1.1, MCP revision 2026-07-28
+- `laravel/mcp` 1.2.1 or higher, MCP revision 2026-07-28
 
 ## Contributing
 
