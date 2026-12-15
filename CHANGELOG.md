@@ -19,6 +19,8 @@ Each entry says what it means for an application that upgrades and does nothing:
 - The token pages' queries are protected hooks an application overrides in a subclass: `tokensQuery()` on both, and `owners()` and `issuableTo()` on the page for everyone's tokens.
 - With `GrantsMcpScopes` bound, a level issued from the page for everyone's tokens is narrowed to the scopes the person holds, and a level they hold none of is refused under the field. Unbound, nothing changes.
 - With `laravel/passport` installed, the Filament token pages list OAuth connections under the tokens: client, person, connected, last call and expiry, with a revoke that revokes the access token and its refresh tokens together, scoped as the tokens are.
+- A Filament activity page, "MCP activity", over the audit trail: who, tool, outcome, client and when, scoped through the owner model's own query. It is among the plugin's default pages, so on upgrade whoever the `manageMcpTokens` gate allows sees a new navigation item; register the pages you want with `pages()` to leave it out.
+- A call to a tool the caller cannot see, or to a name no tool has, is recorded in the audit trail as a refusal with `MCP_BRIDGE_UNKNOWN_TOOL`.
 
 ### Changed
 
@@ -28,6 +30,8 @@ Each entry says what it means for an application that upgrades and does nothing:
 - The Filament source reads its resources inside `schema.context`, the class an application already uses to start a stand-in tenant for FormRequest rules, so a table or form that reads settings or the database can be read when the manifest compiles. Default keeps today's behaviour: with no context set, nothing changes.
 
 ### Fixed
+
+- Past `tool_search_threshold`, `execute_tools` answered a hidden tool with "is not available" and an unknown name with "was not found in the catalog", which told a token which names exist. It now answers both as a direct call does. Security weakness.
 
 - A call made with a Passport 13 token was audited with no token, because Passport 13 hands back an access token that is not a model. Its type and id are now recorded. Bug.
 - A job queued by a Passport 13 caller ran after the token was revoked, for the same reason, and a revoked Passport token was taken for a live one. The worker now refuses it. Security weakness.

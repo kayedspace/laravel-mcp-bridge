@@ -71,7 +71,7 @@ The model names its policy with `#[UsePolicy]`: `KayedSpace\McpBridge\Policies\M
 
 ## Filament
 
-`KayedSpace\McpBridge\Filament\McpBridgePlugin::make()` is a Filament plugin that adds two pages: `KayedSpace\McpBridge\Filament\Pages\McpTokens`, where a signed-in user issues and revokes their own package tokens, and `ManageMcpTokens`, where whoever the `manageMcpTokens` gate allows manages everyone's. Register it with `$panel->plugin(McpBridgePlugin::make())`; `->pages([...])` registers only the pages given, such as a subclass that overrides `tokensQuery()`, `connectionsQuery()`, `owners()` or `issuableTo()`. With Passport installed, both pages show `KayedSpace\McpBridge\Filament\Widgets\McpConnections` in their footer. See [Filament](/guide/filament#narrowing-the-pages-for-your-application).
+`KayedSpace\McpBridge\Filament\McpBridgePlugin::make()` is a Filament plugin that adds three pages: `KayedSpace\McpBridge\Filament\Pages\McpTokens`, where a signed-in user issues and revokes their own package tokens, `ManageMcpTokens`, where whoever the `manageMcpTokens` gate allows manages everyone's, and `McpActivity`, where they read the audit trail. Register it with `$panel->plugin(McpBridgePlugin::make())`; `->pages([...])` registers only the pages given, such as a subclass that overrides `tokensQuery()`, `connectionsQuery()`, `owners()`, `issuableTo()` or, on the activity page, `entriesQuery()`. With Passport installed, both pages show `KayedSpace\McpBridge\Filament\Widgets\McpConnections` in their footer. See [Filament](/guide/filament#narrowing-the-pages-for-your-application).
 
 ## Events
 

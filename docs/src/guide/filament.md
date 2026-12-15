@@ -1,6 +1,6 @@
 # Filament
 
-Two pages connect this package to a Filament panel: one where a signed-in user issues and revokes their own package tokens, and one where an administrator manages everyone's. It needs Filament `^5.0`, which the package suggests rather than requires: `composer require filament/filament:"^5.0"` if your application does not have it.
+Three pages connect this package to a Filament panel: one where a signed-in user issues and revokes their own package tokens, one where an administrator manages everyone's, and one where they read what agents did. It needs Filament `^5.0`, which the package suggests rather than requires: `composer require filament/filament:"^5.0"` if your application does not have it.
 
 ## The tokens page
 
@@ -79,7 +79,7 @@ use KayedSpace\McpBridge\Filament\Pages\McpTokens;
 ->plugin(McpBridgePlugin::make()->pages([McpTokens::class, TeamMcpTokens::class]))
 ```
 
-`pages()` registers exactly the pages it is given, so an application can also register only `ManageMcpTokens`, or only the own-tokens page. Without it, every page is registered.
+`pages()` registers exactly the pages it is given, so an application can also register only `ManageMcpTokens`, or only the own-tokens page. Without it, every page is registered: `McpTokens`, `ManageMcpTokens` and `McpActivity`.
 
 A level is made of scopes, so it can only hold back a tool that asks for one. A route tool that declares no scope is open to any token, *View* included, write routes among them; [`security.default_scopes`](/reference/configuration#security) gives every such tool a read or write scope so the levels cover them too. And whoever passes `manageMcpTokens` can mint a token that acts as any user, so grant that gate as you would grant impersonation. In a tenant panel the people offered are those the user model's own query returns: where users are shared across tenants and that query does not narrow them, whoever holds the gate in one tenant can issue a token, bound to that tenant, for a user of another, so narrow it with `issuableTo()`.
 
@@ -91,7 +91,13 @@ With `laravel/passport` installed, both pages show a second table under the toke
 
 The query is a public method on each page, `connectionsQuery()`, narrowed in a subclass as `tokensQuery()` is. Without Passport the table is not there.
 
-Nothing else is added to the panel: no resources and no call log. Read the audit trail from the database or through [`ToolCalled`](/guide/audit-and-events#the-event).
+## Activity
+
+The third page, "MCP activity" at `/mcp-activity`, is the [audit trail](/guide/audit-and-events) for whoever the `manageMcpTokens` gate allows: who made each call, the tool, the outcome with its error code, the client and when, newest first, filtered by outcome and searched by tool. A call to a tool the caller cannot see is there too, as a refusal.
+
+It shows the calls of everyone the owner model's own query returns, global scopes included, as the tokens page does, so a user model scoped to a tenant keeps another tenant's activity off it. A call is matched to its person by the actor's class and key; the trail stores the key as text, so the page casts the owner keys in its query, which is what lets an integer or uuid key match on PostgreSQL. A call made as an actor of another class than the panel's user model is not shown. Narrow the page in a subclass by overriding `owners()` or `entriesQuery()`, registered through `pages()`.
+
+Nothing else is added to the panel: no resources. Read the rest of the trail from the database or through [`ToolCalled`](/guide/audit-and-events#the-event).
 
 ## Your resources as tools
 

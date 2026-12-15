@@ -23,6 +23,7 @@ Returned by the gate before the source runs.
 
 | Code | Meaning |
 | --- | --- |
+| `MCP_BRIDGE_UNKNOWN_TOOL` | No tool by that name is available to the caller: it is hidden from them, or does not exist. The two are answered in the same words, directly and through `execute_tools`, and both are audited. |
 | `MCP_BRIDGE_DISABLED` | The tool, its source or its server is switched off with `mcp-bridge:kill`. "Do not retry." |
 | `MCP_BRIDGE_SCOPE` | The actor's token lacks a required scope ("needs the scope"), the caller is unauthenticated, the actor holds no token ("holds no token"), or the guard cannot report token abilities. See [fails closed](/guide/security#a-guard-that-cannot-report-abilities-fails-closed). |
 | `MCP_BRIDGE_ACCESS` | The application's `accessMcp` gate denied this account, so it may use none of this server's tools. "Do not retry." |

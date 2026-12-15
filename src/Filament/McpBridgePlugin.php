@@ -8,15 +8,17 @@ use Filament\Contracts\Plugin;
 use Filament\Pages\Page;
 use Filament\Panel;
 use KayedSpace\McpBridge\Filament\Pages\ManageMcpTokens;
+use KayedSpace\McpBridge\Filament\Pages\McpActivity;
 use KayedSpace\McpBridge\Filament\Pages\McpTokens;
 use KayedSpace\McpBridge\Filament\Widgets\McpConnections;
 use Livewire\Livewire;
 
 /**
  * The package as a Filament plugin: a page where a signed-in user issues and
- * revokes their own agent tokens, and one where an administrator manages
- * everyone's, so a token no longer needs an operator at a shell. Each page
- * shows only to whoever its gate allows.
+ * revokes their own agent tokens, one where an administrator manages
+ * everyone's, and one where they read what agents did, so a token no longer
+ * needs an operator at a shell. Each page shows only to whoever its gate
+ * allows.
  *
  *     $panel->plugin(McpBridgePlugin::make());
  *
@@ -26,7 +28,7 @@ use Livewire\Livewire;
 final class McpBridgePlugin implements Plugin
 {
     /** @var list<class-string<Page>> */
-    private array $pages = [McpTokens::class, ManageMcpTokens::class];
+    private array $pages = [McpTokens::class, ManageMcpTokens::class, McpActivity::class];
 
     public static function make(): self
     {

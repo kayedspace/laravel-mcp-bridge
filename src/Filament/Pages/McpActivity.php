@@ -1,0 +1,107 @@
+<?php
+
+declare(strict_types=1);
+
+namespace KayedSpace\McpBridge\Filament\Pages;
+
+use BackedEnum;
+use Filament\Pages\Page;
+use Filament\Support\Icons\Heroicon;
+use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Concerns\InteractsWithTable;
+use Filament\Tables\Contracts\HasTable;
+use Filament\Tables\Filters\SelectFilter;
+use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
+use KayedSpace\McpBridge\Enums\Outcome;
+use KayedSpace\McpBridge\Filament\Concerns\ReadsOwners;
+use KayedSpace\McpBridge\Models\McpAuditEntry;
+
+/**
+ * What agents did, for whoever the `manageMcpTokens` gate allows: the audit
+ * trail of everyone the owner model's own query returns, so the person who
+ * takes a token back can see what it was used for first, without a shell.
+ */
+class McpActivity extends Page implements HasTable
+{
+    use InteractsWithTable;
+    use ReadsOwners;
+
+    protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedQueueList;
+
+    protected static ?string $navigationLabel = 'MCP activity';
+
+    protected static ?string $title = 'MCP activity';
+
+    protected static ?string $slug = 'mcp-activity';
+
+    protected string $view = 'mcp-bridge::filament.pages.mcp-tokens';
+
+    public static function canAccess(): bool
+    {
+        return ManageMcpTokens::canAccess();
+    }
+
+    public function table(Table $table): Table
+    {
+        return $table
+            ->query(fn (): Builder => $this->entriesQuery())
+            ->defaultSort('created_at', 'desc')
+            ->columns([
+                TextColumn::make('actor')->label('Who')->state(fn (McpAuditEntry $record): string => $this->people('actor_id')[$this->key($record->getAttribute('actor_id'))] ?? 'deleted'),
+                TextColumn::make('tool')->searchable(),
+                TextColumn::make('outcome')
+                    ->badge()
+                    ->color(fn (string $state): string => match ($state) {
+                        Outcome::Allowed->value => 'success',
+                        Outcome::Refused->value => 'warning',
+                        default => 'danger',
+                    })
+                    ->description(fn (McpAuditEntry $record): ?string => is_string($code = $record->getAttribute('error_code')) ? $code : null),
+                TextColumn::make('client')->placeholder('unknown'),
+                TextColumn::make('created_at')->label('When')->dateTime()->sortable(),
+            ])
+            ->filters([
+                SelectFilter::make('outcome')->options(array_column(array_map(
+                    fn (Outcome $outcome): array => [$outcome->value, ucfirst($outcome->value)],
+                    Outcome::cases(),
+                ), 1, 0)),
+            ])
+            ->emptyStateHeading('No calls yet')
+            ->emptyStateDescription('Each call an agent makes shows here, allowed, refused or failed.');
+    }
+
+    /**
+     * The calls of everyone the owner model's own query returns, global
+     * scopes included, so another tenant's activity stays off this page.
+     * `actor_id` is a string column, and PostgreSQL will not compare one to
+     * an integer or uuid key, so the keys are cast in the subquery. When the
+     * audit table is on another connection, the subquery cannot reach the
+     * owners, and their keys are read first instead: one more query, and a
+     * list as long as the owners.
+     *
+     * @return Builder<McpAuditEntry>
+     */
+    protected function entriesQuery(): Builder
+    {
+        $owners = $this->owners();
+        $model = $owners->getModel();
+        $entries = McpAuditEntry::query()->where('actor_type', $model::class);
+        $connection = $model->getConnection();
+        $text = match ($connection->getDriverName()) {
+            'pgsql', 'sqlite' => 'TEXT',
+            'mysql', 'mariadb' => 'CHAR',
+            'sqlsrv' => 'NVARCHAR(255)',
+            default => null,
+        };
+
+        if ($text !== null && $connection->getName() === $entries->getModel()->getConnection()->getName()) {
+            $cast = 'CAST('.$connection->getQueryGrammar()->wrap($model->getQualifiedKeyName())." AS {$text})";
+
+            // @phpstan-ignore argument.type (the model's own key column, wrapped by the grammar: nothing a caller sends reaches it)
+            return $entries->whereIn('actor_id', $owners->selectRaw($cast));
+        }
+
+        return $entries->whereIn('actor_id', $owners->pluck($model->getKeyName())->map(fn (mixed $key): string => is_scalar($key) ? (string) $key : '')->all());
+    }
+}

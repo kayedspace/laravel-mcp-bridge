@@ -5,16 +5,12 @@ declare(strict_types=1);
 namespace KayedSpace\McpBridge\Filament\Widgets;
 
 use Filament\Actions\Action;
-use Filament\Facades\Filament;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Filament\Widgets\TableWidget;
-use Illuminate\Auth\EloquentUserProvider;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Eloquent\Collection;
-use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Collection as SupportCollection;
 use Illuminate\Support\Facades\Date;
+use KayedSpace\McpBridge\Filament\Concerns\ReadsOwners;
 use KayedSpace\McpBridge\Filament\Pages\ManageMcpTokens;
 use KayedSpace\McpBridge\Filament\Pages\McpTokens;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
@@ -31,6 +27,8 @@ use Livewire\Attributes\Locked;
  */
 class McpConnections extends TableWidget
 {
+    use ReadsOwners;
+
     /**
      * The tokens page this sits on, which decides whose connections show.
      * Locked, so a browser cannot swap in the page for everyone's.
@@ -45,9 +43,6 @@ class McpConnections extends TableWidget
     /** @var array<string, string>|null the latest audited call of each connection shown */
     protected ?array $lastUsed = null;
 
-    /** @var array<string, string>|null the person each connection shown belongs to */
-    protected ?array $people = null;
-
     public function table(Table $table): Table
     {
         return $table
@@ -56,7 +51,7 @@ class McpConnections extends TableWidget
             ->columns([
                 TextColumn::make('client.name')->label('Client'),
                 TextColumn::make('person')
-                    ->state(fn (Token $record): string => $this->people()[$this->key($record->getAttribute('user_id'))] ?? 'unknown')
+                    ->state(fn (Token $record): string => $this->people('user_id')[$this->key($record->getAttribute('user_id'))] ?? 'unknown')
                     ->visible(fn (): bool => is_a($this->page, ManageMcpTokens::class, true)),
                 TextColumn::make('created_at')->label('Connected')->dateTime(),
                 TextColumn::make('last_used')
@@ -124,48 +119,5 @@ class McpConnections extends TableWidget
         }
 
         return $this->lastUsed;
-    }
-
-    /**
-     * Read through the panel guard's user model, global scopes included, as
-     * the page reads owners.
-     *
-     * @return array<string, string>
-     */
-    protected function people(): array
-    {
-        if ($this->people !== null) {
-            return $this->people;
-        }
-
-        $guard = Filament::auth();
-        $provider = method_exists($guard, 'getProvider') ? $guard->getProvider() : null;
-        $model = $provider instanceof EloquentUserProvider ? $provider->getModel() : null;
-        $this->people = [];
-
-        if ($model === null) {
-            return $this->people;
-        }
-
-        foreach ($model::query()->whereKey($this->shown()->pluck('user_id')->filter()->all())->get() as $person) {
-            $label = $person->getAttribute('email') ?? $person->getAttribute('name') ?? $person->getKey();
-            $this->people[$this->key($person->getKey())] = is_scalar($label) ? (string) $label : class_basename($person);
-        }
-
-        return $this->people;
-    }
-
-    /** @return Collection<int, Model> */
-    protected function shown(): Collection
-    {
-        $records = $this->getTableRecords();
-        $items = $records instanceof SupportCollection ? $records->all() : $records->items();
-
-        return new Collection(array_values(array_filter($items, fn (mixed $item): bool => $item instanceof Model)));
-    }
-
-    protected function key(mixed $value): string
-    {
-        return is_scalar($value) ? (string) $value : '';
     }
 }

@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace KayedSpace\McpBridge\Execution;
 
 use Illuminate\Config\Repository;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Log\Context\Repository as Context;
 use Illuminate\Pipeline\Pipeline;
+use Illuminate\Support\Str;
 use KayedSpace\McpBridge\Audit\AuditRecorder;
 use KayedSpace\McpBridge\Audit\Redactor;
 use KayedSpace\McpBridge\Contracts\AuthorizesTools;
@@ -20,6 +22,7 @@ use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\Data\ToolResult;
 use KayedSpace\McpBridge\Enums\Outcome;
 use KayedSpace\McpBridge\Events\ToolCalled;
+use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Output\ErrorMapper;
 use KayedSpace\McpBridge\Output\OutputShaper;
 use KayedSpace\McpBridge\Sources\SourceRegistry;
@@ -310,6 +313,39 @@ class ToolRunner
         }
 
         return null;
+    }
+
+    /**
+     * A call to a name this caller cannot see: hidden from them, or not
+     * there at all. Both get the same words, so the answer never says which
+     * names are worth asking for, and both reach the trail, since a token
+     * trying names is what an operator wants to see. A hidden tool's call
+     * goes through the one record path, event included. A name the manifest
+     * lacks has no definition for the event to carry, so it is audited only.
+     *
+     * @param  array<string, mixed>  $arguments
+     */
+    public function refuseUnknown(string $name, string $server, ?Authenticatable $actor, array $arguments, ?string $client): ToolResult
+    {
+        $result = ToolResult::error(
+            'MCP_BRIDGE_UNKNOWN_TOOL',
+            "No tool named [{$name}] is available to you. List the tools to see what you can call.",
+        );
+
+        if ($actor === null) {
+            return $result;
+        }
+
+        $definition = $this->container->make(ManifestRepository::class)->find($name);
+        $requestId = (string) Str::uuid();
+
+        if ($definition === null) {
+            $this->audit->recordUnknown($name, $server, $actor, $arguments, $client, $requestId, $result);
+        } else {
+            $this->record(new ToolCall($definition, $arguments, $actor, $requestId, $client), $result, 0, Outcome::Refused);
+        }
+
+        return $result;
     }
 
     protected function actorId(ToolCall $call): ?string

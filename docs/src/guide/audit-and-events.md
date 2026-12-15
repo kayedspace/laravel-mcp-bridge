@@ -12,7 +12,7 @@ Every call an agent makes is recorded, whatever became of it. There are two ways
 | `refused` | The gate stopped it: scope, ability, rate limit, kill switch. A confirmation handshake is recorded here too, as the start of a destructive call rather than a non-event, and so is a call an `execution.middleware` class answered before the source ran. |
 | `failed` | The gate passed and the call went wrong: the source answered with a failure, or an exception was thrown by a middleware, the source or the shaping. |
 
-"This agent tried and was not allowed" is the entry that matters most, which is why refusals are written down.
+"This agent tried and was not allowed" is the entry that matters most, which is why refusals are written down. That includes a call to a tool the caller cannot see, directly or through `execute_tools`: it is a `refused` entry with `MCP_BRIDGE_UNKNOWN_TOOL`. For a tool that exists but is hidden from the caller, the entry names the tool and [`ToolCalled`](#the-event) fires as for any refusal. For a name no tool has, the entry holds the name as sent, cut to 255 characters, under the source `unknown`, and no event fires, since the event carries a tool definition and there is none.
 
 The trail is an Eloquent model, so the questions an operator asks are queries:
 

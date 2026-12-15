@@ -12,7 +12,6 @@ use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
-use Illuminate\Auth\EloquentUserProvider;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasUlids;
@@ -22,6 +21,7 @@ use Illuminate\Support\Facades\App;
 use Illuminate\Support\Str;
 use KayedSpace\McpBridge\Contracts\GrantsMcpScopes;
 use KayedSpace\McpBridge\Contracts\ResolvesTenant;
+use KayedSpace\McpBridge\Filament\Concerns\ReadsOwners;
 use KayedSpace\McpBridge\Http\Middleware\Authorize;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Models\McpToken;
@@ -40,6 +40,9 @@ use RuntimeException;
  */
 class ManageMcpTokens extends McpTokens
 {
+    /** Everyone a token may be issued for, narrowed with issuableTo(). */
+    use ReadsOwners;
+
     protected static ?string $navigationLabel = 'All MCP tokens';
 
     protected static ?string $title = 'All MCP tokens';
@@ -90,27 +93,6 @@ class ManageMcpTokens extends McpTokens
         $owners = $this->owners();
 
         return Passport::token()->newQuery()->whereIn('user_id', $owners->select($owners->getModel()->getQualifiedKeyName()));
-    }
-
-    /**
-     * Everyone a token may be issued for: the panel guard's user model,
-     * through its own query, global scopes included. Narrow it with
-     * issuableTo().
-     *
-     * @return Builder<Model>
-     */
-    protected function owners(): Builder
-    {
-        $guard = Filament::auth();
-        $provider = method_exists($guard, 'getProvider') ? $guard->getProvider() : null;
-        $model = $provider instanceof EloquentUserProvider ? $provider->getModel() : null;
-
-        if ($model === null) {
-            throw new RuntimeException('Issuing a token for someone else needs an Eloquent user provider on the panel guard.');
-        }
-
-        /** @var Builder<Model> */
-        return $model::query();
     }
 
     /**
@@ -320,21 +302,5 @@ class ManageMcpTokens extends McpTokens
         $tenant = App::make(ResolvesTenant::class)->current();
 
         return $tenant === null || $tenant === '' ? null : (string) $tenant;
-    }
-
-    protected function label(mixed $owner): string
-    {
-        if (! $owner instanceof Model) {
-            return 'deleted';
-        }
-
-        $name = $owner->getAttribute('email') ?? $owner->getAttribute('name');
-        $key = $owner->getKey();
-
-        return match (true) {
-            is_string($name) => $name,
-            is_string($key), is_int($key) => class_basename($owner)." {$key}",
-            default => class_basename($owner),
-        };
     }
 }
