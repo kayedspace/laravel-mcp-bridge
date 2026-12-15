@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Filament\Panel;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
 use KayedSpace\McpBridge\Enums\Outcome;
@@ -42,7 +43,7 @@ beforeEach(function (): void {
     });
 
     config()->set('auth.providers.users.model', AgentUser::class);
-    Gate::define('manageMcpTokens', fn (object $user): bool => $user->getAuthIdentifier() === 1 || $user->getAuthIdentifier() === 'admin');
+    Gate::define('manageMcpTokens', fn (Model $user): bool => in_array($user->getAttribute('email'), ['person1@example.com', 'admin@example.com'], true));
 });
 
 afterEach(fn () => AgentUser::clearBootedModels());
@@ -85,7 +86,7 @@ it('matches people keyed by uuid against the string the trail holds', function (
         $table->timestamps();
     });
     config()->set('auth.providers.users.model', UuidAgentUser::class);
-    $admin = UuidAgentUser::query()->forceCreate(['id' => 'admin', 'name' => 'Admin', 'email' => 'admin@example.com', 'password' => 'x']);
+    $admin = UuidAgentUser::query()->create(['name' => 'Admin', 'email' => 'admin@example.com', 'password' => 'x']);
     $huda = UuidAgentUser::query()->create(['name' => 'Huda', 'email' => 'huda@example.com', 'password' => 'x']);
     $hers = actorOf(UuidAgentUser::class, $huda->id, 'list_orders');
 
