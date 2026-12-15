@@ -12,7 +12,7 @@ Every call an agent makes is recorded, whatever became of it. There are two ways
 | `refused` | The gate stopped it: scope, ability, rate limit, kill switch. A confirmation handshake is recorded here too, as the start of a destructive call rather than a non-event, and so is a call an `execution.middleware` class answered before the source ran. |
 | `failed` | The gate passed and the call went wrong: the source answered with a failure, or an exception was thrown by a middleware, the source or the shaping. |
 
-"This agent tried and was not allowed" is the entry that matters most, which is why refusals are written down.
+"This agent tried and was not allowed" is the entry that matters most, which is why refusals are written down. That includes a call to a tool the caller cannot see, directly or through `execute_tools`: it is a `refused` entry with `MCP_BRIDGE_UNKNOWN_TOOL`. For a tool that exists but is hidden from the caller, the entry names the tool and [`ToolCalled`](#the-event) fires as for any refusal. For a name no tool has, the entry holds the name as sent, cut to 255 characters, under the source `unknown`, and no event fires, since the event carries a tool definition and there is none.
 
 The trail is an Eloquent model, so the questions an operator asks are queries:
 
@@ -47,8 +47,8 @@ A database entry has these columns:
 | --- | --- |
 | `tool`, `source`, `server` | Which tool, from which source, on which server. |
 | `actor_type`, `actor_id` | The actor the call ran as. |
-| `token_type` | The morph class of the token that made the call, a package token or a Sanctum access token, so an id is never read against the wrong table. Null for a session user. |
-| `token_id` | Which of the actor's tokens made the call: the package token's id, or a Sanctum access token's when the call came without a package token. Null for a session user. One person's Claude and n8n tokens look alike by actor, and revoking the right one starts here. |
+| `token_type` | The morph class of the token that made the call, a package token, a Sanctum access token or a Passport access token, so an id is never read against the wrong table. Null for a session user. |
+| `token_id` | Which of the actor's tokens made the call: the package token's id, or a Sanctum or Passport access token's when the call came without a package token. Null for a session user. One person's Claude and n8n tokens look alike by actor, and revoking the right one starts here. |
 | `client` | The name the client declared in its `clientInfo`, which the stateless protocol carries on every request, or `tests` / `mcp-bridge:call` for those paths. |
 | `request_id` | A UUID per call, also sent to routes as `X-Request-Id`. |
 | `arguments` | The call's arguments, with secrets masked. |
@@ -132,6 +132,25 @@ Put the tables on another database with `database.connection`, and rename them w
 Matching is loose and case-insensitive, so `new_password`, `password_hint` and `api_token` are all caught. The first two are read at call time, so a change needs no manifest rebuild. The third shapes the compiled schema, so a change to it needs one: see [keeping the manifest current](/guide/operations#keeping-the-manifest-current).
 
 Redaction is by key name only. A secret an agent passes under an innocuous name is written as it came, so do not design a tool that takes a secret as an argument. The [`ToolCalled` event](#the-event) carries the raw arguments and is not redacted.
+
+## Withholding
+
+`security.withhold` (default `[]`) lists key names an agent never receives, matched exactly:
+
+```php
+// config/mcp-bridge.php
+'security' => [
+    'withhold' => ['address', 'date_of_birth'],
+],
+```
+
+- **In what the agent receives**, from every tool and from a confirmation's preview, a key equal to an entry is removed at any depth, and so is a dotted key whose last segment is, which is how a Filament field names a related record's attribute (`customer.address`).
+- **In the model source's schema**, a column it names is neither filterable nor sortable, because a filter or a sort on it answers what its value is. It stays writable: writing a value shows the agent nothing.
+- **In the audit trail**, nothing changes. The trail records what was sent, and a withheld field is not a secret; list a secret under `redact`.
+
+Use it instead of `redact` for a field that is not a secret: `redact` matches any key that contains an entry, so redacting `address` also takes `billing_address` and `ip_address`. A Filament resource withholds its own fields under [`sources.filament.resources.<resource>.withhold`](/sources/filament#example), which keeps them from being read at all.
+
+Read at call time for output and at compile time for the model schema, as `redact` is.
 
 ## Log context
 

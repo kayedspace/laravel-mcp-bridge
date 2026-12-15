@@ -127,12 +127,37 @@ class EditOrder extends EditRecord
                 ->action(fn () => null),
 
             Action::make('perRecord')
-                ->schema(fn (Order $record): array => [TextInput::make($record->status === 'live' ? 'live_only' : 'draft_only')])
-                ->action(fn () => null),
+                ->schema(fn (Order $record): array => [
+                    TextInput::make($record->status === 'live' ? 'live_only' : 'draft_only'),
+                    Hidden::make('stamp')->default('panel'),
+                    TextInput::make('user_id'),
+                ])
+                ->action(function (array $data): void {
+                    static::$log[] = ['perRecord', $data];
+                }),
+
+            Action::make('retitle')
+                ->fillForm(fn (Order $record): array => ['title' => $record->title, 'note' => 'From the record'])
+                ->schema([TextInput::make('title'), TextInput::make('note')])
+                ->action(function (array $data): void {
+                    static::$log[] = ['retitle', $data];
+                }),
+
+            // Choosing a country clears the city, as a person changing it would see.
+            Action::make('locate')
+                ->schema([
+                    Select::make('country')->options(['eg' => 'Egypt', 'sa' => 'Saudi Arabia'])->live()->afterStateUpdated(fn (Set $set) => $set('city', null)),
+                    TextInput::make('city'),
+                ])
+                ->action(function (array $data): void {
+                    static::$log[] = ['locate', $data];
+                }),
 
             Action::make('chain')
                 ->extraModalFooterActions([Action::make('next')])
-                ->action(fn () => null),
+                ->action(function (): void {
+                    static::$log[] = 'chain';
+                }),
 
             Action::make('clash')
                 ->schema([TextInput::make('id')])

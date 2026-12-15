@@ -126,14 +126,17 @@ Turning `require_policy` off removes the per-record check.
 
 ### sources.filament
 
-See [Filament resources](/sources/filament). Each resource entry takes `scopes`, `abilities` and `panel`, described there. The resource's table and infolist are read at compile time and stored as field names; the query, the policy checks and the panel's guard are asked on every call.
+See [Filament resources](/sources/filament). Each resource entry takes `scopes`, `abilities`, `panel`, `confirm`, `rate_limit`, `preview`, `withhold` and `exclude`, described there. The resource's table and infolist are read at compile time and stored as field names; the query, the policy checks and the panel's guard are asked on every call.
 
 | Key | Default | Effect |
 | --- | --- | --- |
 | `enabled` | `false` | Turns the Filament source on. Needs `filament/filament`. Compile time. |
 | `panel` | `null` | The panel resources are read through unless an entry names its own; `null` is Filament's default panel. Resolved at compile time and stored with each tool. |
-| `resources` | `[]` | Resource classes, each keyed to its `scopes`, `abilities` and optional `panel`. A resource without both `scopes` and `abilities` is refused. Compile time. |
-| `actions` | `[]` | Resource classes, each keyed to `'<page>:<action>' => ['scopes' => [...], 'abilities' => [...]]`, where `<page>` is `edit`, `view` or `table`. Only the actions listed become tools, each with its own authority, never the resource's. An entry without both `scopes` and `abilities` is refused. See [actions](/sources/filament#actions). Compile time. |
+| `expose` | `'listed'` | `listed` serves only the resources and actions listed below. `all` serves every resource on the panel and every action its pages offer, less what an entry excludes, each behind `scopes` and its model policy, as described in [serving the whole panel](/sources/filament#serving-the-whole-panel). Any other value is `listed`. Compile time. |
+| `scopes` | `['read' => null, 'write' => null]` | Under `expose = all`, the scope a list or get (`read`) or an action (`write`) takes when its entry names none. Unset, those tools are refused and `mcp-bridge:lint` reports `MCP_BRIDGE_LINT_FILAMENT_SCOPE`. Not read under `listed`. Compile time. |
+| `resources` | `[]` | Resource classes, each keyed to its `scopes`, `abilities` and optional `panel`, `confirm`, `rate_limit`, `preview`, `withhold` and `exclude`. A resource without both `scopes` and `abilities` is refused, unless `expose` is `all`, which supplies them. Compile time, except `withhold`, which is also read when a preview is. |
+| `actions` | `[]` | Resource classes, each keyed to `'<page>:<action>' => ['scopes' => [...], 'abilities' => [...]]`, where `<page>` is `index`, `edit`, `view` or `table`, or the entry is `create:create`, `edit:save` or `<page>:<relationship>:<action>` for a relation manager's action, and each entry may also carry `confirm`, `rate_limit`, `preview` and `exclude`. Under `listed`, only the actions listed become tools, each with its own authority, never the resource's, and an entry without both `scopes` and `abilities` is refused. Under `all`, an entry overrides or excludes one the panel offers. See [actions](/sources/filament#actions). Compile time. |
+| `rate_limit` | `null` | A limit such as `30/minute` for every Filament tool whose entry sets none (call time, compiled per tool). |
 
 ### sources.resource
 
@@ -196,7 +199,7 @@ See [modules](/guide/servers-and-modules#modules).
 | Key | Default | Effect |
 | --- | --- | --- |
 | `schema.rule_mappers` | `[]` | `MapsRules` classes asked before the built-in rule mapping. Compile time. |
-| `schema.context` | `null` | A `ProvidesSchemaContext` class, resolved from the container and run around every reading of a FormRequest's or data object's rules, where an application starts what its rules need, such as a stand-in tenant. See [rules that need request state](/concepts/schema#rules-that-need-request-state). Compile time. |
+| `schema.context` | `null` | A `ProvidesSchemaContext` class, resolved from the container and run around every reading of a FormRequest's or data object's rules, and around the Filament source's reading of its resources, where an application starts what its rules need, such as a stand-in tenant. See [rules that need request state](/concepts/schema#rules-that-need-request-state). Compile time. |
 | `schema.openapi` | `null` | An OpenAPI 3 document a route tool takes its inputs from when its validation rules are empty or could not be read: `scramble` for the document `dedoc/scramble` generates, or a file path or URL, JSON or YAML. Ignored when it is `scramble` and Scramble is not installed; `mcp-bridge:doctor` reports a document it cannot read. See [the OpenAPI fallback](/concepts/schema#the-openapi-fallback). Compile time. |
 
 A mapper lets an application say what its own validation rule means, instead of the rule becoming a note saying no schema can express it.
@@ -271,6 +274,7 @@ Two strategies for `auth` exist because two kinds of thing connect: a person act
 | `security.default_scopes` | `null` | `['read' => 'mcp:read', 'write' => 'mcp:write']` gives every tool that declares no `#[McpScope]` the read or the write scope, by its compiled read-only hint. It never counts as the scope a non-route tool must declare itself. Set without a non-empty `read` and `write`, the tools it would scope are refused with `MCP_BRIDGE_INVALID_DEFAULT_SCOPES`. See [scope levels](/guide/security#scope-levels). Compile time. |
 | `security.confirm_handle_ttl` | `5m` | How long a confirmation handle is good for. Call time. |
 | `security.redact` | `['password', 'token', 'secret', 'national_id']` | Keys containing one of these, ignoring case, are removed from output and masked in the audit (call time), and a model column containing one is left out of the model source's filters, sorts and writes (compile time). See [redaction](/guide/audit-and-events#redaction). |
+| `security.withhold` | `[]` | Key names removed from every tool's output and from confirmation previews, matched exactly or as the last segment of a dotted key (call time); a model column it names is left out of the model source's filters and sorts (compile time). The audit is unchanged. See [withholding](/guide/audit-and-events#withholding). |
 
 ## integrations
 

@@ -12,6 +12,7 @@ use KayedSpace\McpBridge\Data\AuditEntry;
 use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\Data\ToolResult;
 use KayedSpace\McpBridge\Enums\Outcome;
+use KayedSpace\McpBridge\Security\CurrentToken;
 
 /**
  * Turns a finished call into an audit entry.
@@ -34,45 +35,50 @@ class AuditRecorder
             return;
         }
 
-        $actor = $call->actor;
-        $id = $actor->getAuthIdentifier();
-
-        $this->store->record(new AuditEntry(
-            tool: $call->definition->name,
-            source: $call->definition->source,
-            server: $call->definition->server,
-            actorType: $actor::class,
-            actorId: is_scalar($id) ? (string) $id : null,
-            client: $call->clientName,
-            requestId: $call->requestId,
-            arguments: $this->redactor->mask($call->arguments),
-            outcome: $outcome,
-            errorCode: $result->errorCode,
+        $this->store->record($this->entry(
+            $call->definition->name, $call->definition->source, $call->definition->server, $call->actor, $call->arguments, $call->clientName, $call->requestId, $outcome, $result,
             status: $status,
             durationMs: $durationMs,
             confirmed: $call->confirm !== null,
-            tokenId: $this->tokenKey($token = $this->token($actor)),
-            tokenType: $token?->getMorphClass(),
         ));
     }
 
     /**
-     * The package's own token when the call came with one, else a Sanctum
-     * access token, else nothing: a session user has no token to name. A
-     * model can carry both traits, so an absent package token falls through
-     * to Sanctum rather than ending the search.
+     * A call to a name no tool has. There is no definition, so the name as
+     * sent stands in for one, cut to fit, under the source `unknown`.
+     *
+     * @param  array<string, mixed>  $arguments
      */
-    protected function token(Authenticatable $actor): ?Model
+    public function recordUnknown(string $name, string $server, Authenticatable $actor, array $arguments, ?string $client, string $requestId, ToolResult $result): void
     {
-        $mcp = method_exists($actor, 'currentMcpToken') ? $actor->currentMcpToken() : null;
-
-        if ($mcp instanceof Model) {
-            return $mcp;
+        if ($this->enabled()) {
+            $this->store->record($this->entry(mb_substr($name, 0, 255), 'unknown', $server, $actor, $arguments, $client, $requestId, Outcome::Refused, $result));
         }
+    }
 
-        $sanctum = method_exists($actor, 'currentAccessToken') ? $actor->currentAccessToken() : null;
+    /** @param  array<string, mixed>  $arguments */
+    protected function entry(string $tool, string $source, string $server, Authenticatable $actor, array $arguments, ?string $client, string $requestId, Outcome $outcome, ToolResult $result, ?int $status = null, int $durationMs = 0, bool $confirmed = false): AuditEntry
+    {
+        $id = $actor->getAuthIdentifier();
+        $token = CurrentToken::of($actor);
 
-        return $sanctum instanceof Model ? $sanctum : null;
+        return new AuditEntry(
+            tool: $tool,
+            source: $source,
+            server: $server,
+            actorType: $actor::class,
+            actorId: is_scalar($id) ? (string) $id : null,
+            client: $client,
+            requestId: $requestId,
+            arguments: $this->redactor->mask($arguments),
+            outcome: $outcome,
+            errorCode: $result->errorCode,
+            status: $status,
+            durationMs: $durationMs,
+            confirmed: $confirmed,
+            tokenId: $this->tokenKey($token),
+            tokenType: $token?->getMorphClass(),
+        );
     }
 
     protected function tokenKey(?Model $token): ?string

@@ -19,8 +19,8 @@ That is the whole gate, and it is what CI runs. Then check the three things CI
 cannot:
 
 1. **The dist archive.** `git archive --format=tar HEAD | tar -t` should list
-   `src`, `config`, `database`, `resources`, `composer.json`, the README and
-   the LICENSE, and nothing else. A development directory that slipped past
+   `src`, `config`, `database`, `resources`, `composer.json`, the README,
+   the CHANGELOG and the LICENSE, and nothing else. A development directory that slipped past
    `.gitattributes` ships to every consumer.
 2. **The manifest format.** If `ManifestRepository::VERSION` changed, a
    compiled manifest from the previous release will not be read. That is a
@@ -39,7 +39,9 @@ cannot:
 
 Until 1.0 the public API may change, which is stated in the README. Even so:
 
-- A new attribute, source, command or config key is a minor.
+- A new attribute, source, command or config key is a minor, or a patch when
+  every new default keeps the behaviour of the release before it and the
+  CHANGELOG says so for each one.
 - A changed default that exposes more than it did before is **breaking**, no
   matter how small. Exposure defaults are the promise this package makes.
 - A changed refusal, a stricter check or a narrower default is a minor, and
@@ -47,10 +49,14 @@ Until 1.0 the public API may change, which is stated in the README. Even so:
 
 ## The notes
 
-There is no changelog file. Release notes live on the GitHub release, built
-from pull request labels through `.github/release.yml`: `breaking`,
-`enhancement`, `bug`, `documentation`, `dependencies`. The first release has
-no notes about changes, because there is nothing before it to change from.
+`CHANGELOG.md` is the record. Each pull request adds its entries under the
+unreleased version as it goes, and cutting the release dates that section
+and adds its compare link. Every entry says whether a new setting keeps
+today's behaviour or fixes a bug or a security weakness.
+
+The GitHub release carries the same section, pasted from the file, with the
+pull request labels from `.github/release.yml` (`breaking`, `enhancement`,
+`bug`, `documentation`, `dependencies`) deciding nothing on their own.
 
 Write the summary for someone upgrading, not for someone reading the diff.
 What changes for an application that does nothing? What must they change?

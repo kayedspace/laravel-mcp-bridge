@@ -69,7 +69,10 @@ exposure is opt-in and authority is explicit:
   inherits all of it.
 - Every other source is opt-in per item in every mode, and must declare both
   `#[McpScope]` and `#[McpAbility]`. Model tools additionally need a policy
-  with a method for the operation.
+  with a method for the operation. The one source-level opt-in is Filament's
+  `expose = all`, which an application sets on purpose: every tool it serves
+  still needs a configured scope for its kind and a model policy method for
+  its ability, and is refused without either.
 - Scopes and abilities are checked when listing **and** again when calling,
   because hiding a tool is not enforcement.
 - A guard that cannot report token abilities fails closed.

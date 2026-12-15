@@ -6,6 +6,7 @@ namespace KayedSpace\McpBridge\Tests\Fixtures\Filament;
 
 use Illuminate\Database\Eloquent\Attributes\UsePolicy;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * @property int $id
@@ -23,4 +24,10 @@ class Order extends Model
     protected $guarded = [];
 
     protected $casts = ['hidden' => 'boolean'];
+
+    /** @return HasMany<OrderNote, $this> */
+    public function notes(): HasMany
+    {
+        return $this->hasMany(OrderNote::class);
+    }
 }

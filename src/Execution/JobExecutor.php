@@ -7,7 +7,6 @@ namespace KayedSpace\McpBridge\Execution;
 use BackedEnum;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Config\Repository;
-use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -23,6 +22,7 @@ use KayedSpace\McpBridge\Enums\WireIn;
 use KayedSpace\McpBridge\McpBridgeManager;
 use KayedSpace\McpBridge\Schema\ParameterMapper;
 use KayedSpace\McpBridge\Schema\ParameterSchema;
+use KayedSpace\McpBridge\Security\CurrentToken;
 use ReflectionClass;
 use RuntimeException;
 use Throwable;
@@ -250,18 +250,6 @@ class JobExecutor implements ExecutesTools
      * The token the job is queued with, so revoking it stops the job: the
      * package's own, else a Sanctum access token, as the audit names it.
      */
-    protected function token(Authenticatable $actor): ?Model
-    {
-        $mcp = method_exists($actor, 'currentMcpToken') ? $actor->currentMcpToken() : null;
-        $sanctum = method_exists($actor, 'currentAccessToken') ? $actor->currentAccessToken() : null;
-
-        return match (true) {
-            $mcp instanceof Model => $mcp,
-            $sanctum instanceof Model => $sanctum,
-            default => null,
-        };
-    }
-
     protected function reauthorizes(object $job, ToolCall $call): bool
     {
         $abilities = $call->definition->authority->abilities;
@@ -276,7 +264,7 @@ class JobExecutor implements ExecutesTools
             return false;
         }
 
-        $token = $this->token($call->actor);
+        $token = CurrentToken::of($call->actor);
         $tokenId = $token?->getKey();
 
         $middleware = new ReauthorizesJob(

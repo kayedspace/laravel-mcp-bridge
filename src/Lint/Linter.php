@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KayedSpace\McpBridge\Lint;
 
+use Illuminate\Config\Repository;
 use Illuminate\Database\Eloquent\Model;
 use KayedSpace\McpBridge\Attributes\AllowFields;
 use KayedSpace\McpBridge\Attributes\AllowFilter;
@@ -48,6 +49,7 @@ class Linter
         protected AuthorityRequirement $authority,
         protected ManifestCompiler $compiler,
         protected FormRequestReader $requests,
+        protected Repository $config,
     ) {}
 
     /**
@@ -63,6 +65,10 @@ class Linter
         foreach ($this->sources->enabled() as $key => $source) {
             if ($only !== null && $key !== $only) {
                 continue;
+            }
+
+            if ($key === 'filament') {
+                $findings = [...$findings, ...$this->filamentScopes()];
             }
 
             foreach ($source->discover() as $candidate) {
@@ -100,6 +106,37 @@ class Linter
                 'This application exposes no tools.',
                 'Add #[McpTool] to an action. mcp-bridge:tools --refused lists what was found and why it is not exposed.',
             );
+        }
+
+        return $findings;
+    }
+
+    /**
+     * Under `expose = all`, a scope left unset refuses every tool of its
+     * kind, each only a note or a warning, since nobody listed it. Said
+     * once, as the one setting it is.
+     *
+     * @return list<Finding>
+     */
+    protected function filamentScopes(): array
+    {
+        if ($this->config->get('mcp-bridge.sources.filament.expose') !== 'all') {
+            return [];
+        }
+
+        $findings = [];
+
+        foreach (['read' => 'list and get', 'write' => 'action'] as $kind => $tools) {
+            $scope = $this->config->get("mcp-bridge.sources.filament.scopes.{$kind}");
+
+            if (! is_string($scope) || $scope === '') {
+                $findings[] = Finding::error(
+                    'MCP_BRIDGE_LINT_FILAMENT_SCOPE',
+                    "sources.filament.scopes.{$kind}",
+                    "sources.filament.expose is all and sources.filament.scopes.{$kind} is not set, so no Filament {$tools} tool is served unless its entry names its own scopes.",
+                    "Set it to the scope a token needs for them, such as 'panel:{$kind}'.",
+                );
+            }
         }
 
         return $findings;
@@ -149,16 +186,33 @@ class Linter
             // anyone opted it in, so without this check an application with
             // the command source on failed its own lint over every Artisan
             // command the framework ships.
-            // A Filament resource or action is a candidate only because the
-            // configuration lists it, one at a time, so its refusal is
-            // always one somebody did not mean.
+            // A Filament resource or action the configuration lists is one
+            // somebody meant, so its refusal is an error. One that
+            // `expose = all` found on the panel was asked for by nobody: a
+            // resource that cannot be read is worth a warning, and an action
+            // that cannot run headless is the panel being a panel.
             if ($refusal->code === 'MCP_BRIDGE_SOURCE_REFUSED' && $candidate->source === 'filament') {
-                $findings[] = Finding::error(
-                    $refusal->code,
-                    $candidate->id,
-                    $refusal->message,
-                    'It is listed under sources.filament, so something has to change: the configuration or the resource.',
-                );
+                $listed = ($candidate->meta['listed'] ?? true) !== false;
+                // A page whose actions could not be listed hides every one of them.
+                $resource = in_array($candidate->meta['operation'] ?? null, ['list', 'get', 'page'], true);
+
+                if ($listed) {
+                    $findings[] = Finding::error(
+                        $refusal->code,
+                        $candidate->id,
+                        $refusal->message,
+                        'It is listed under sources.filament, so something has to change: the configuration or the resource.',
+                    );
+                } elseif ($resource) {
+                    $findings[] = Finding::warning(
+                        $refusal->code,
+                        $candidate->id,
+                        $refusal->message,
+                        'sources.filament.expose is all, so every resource on the panel is served. Give it what the message says it lacks: a policy method, schema.context to start what its table needs, or an entry with its own settings; or switch it off with an entry carrying exclude.',
+                    );
+                } elseif ($all) {
+                    $findings[] = Finding::note($refusal->code, $candidate->id, $refusal->message);
+                }
 
                 continue;
             }

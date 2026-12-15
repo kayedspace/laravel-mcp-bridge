@@ -22,7 +22,7 @@ and the text is a summary line, "Returned 2 of 2 items.", followed on the next l
 `OutputShaper` runs these in order on a successful result:
 
 1. **Unwrap** the `data` envelope that API Resources and collections add. A document whose other members are only `meta`, `links`, `included` or `jsonapi`, which covers Laravel's `JsonApiResource`, is unwrapped to its `data` too, so a JSON:API list is trimmed and budgeted as a list.
-2. **Redact.** Remove every key that contains an entry of `security.redact`. See [redaction](/guide/audit-and-events#redaction).
+2. **Redact and withhold.** Remove every key that contains an entry of `security.redact`, and every key named exactly in `security.withhold`. See [redaction](/guide/audit-and-events#redaction) and [withholding](/guide/audit-and-events#withholding).
 3. **Select.** If the tool declares [`#[McpOutput(fields: [...])]`](/reference/attributes#mcpoutput), keep only those keys, on a record or on every record of a list.
 4. **Trim.** Cut a list to `maxItems` from `#[McpOutput]`, or `output.max_items` (default 25).
 5. **Compact.** Drop `null` values when `output.drop_nulls` is on (default) and truncate strings longer than `output.max_string` (default 2000).

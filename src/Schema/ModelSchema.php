@@ -270,7 +270,12 @@ class ModelSchema
     /** @return list<string> */
     protected function filterable(Model $model): array
     {
-        return $this->exposed($model);
+        // A withheld column stays writable, since writing it shows the agent
+        // nothing, but a filter or a sort on it would answer what its value is.
+        return array_values(array_filter(
+            $this->exposed($model),
+            fn (string $attribute): bool => ! $this->redactor->isWithheld($attribute),
+        ));
     }
 
     /** @return list<string> */

@@ -14,7 +14,7 @@ A [source](/concepts/how-it-works#glossary) finds things your application alread
 | [`remote`](/sources/remote) | Tools from another MCP server | No | Configuration | `scopes` and `abilities` in config | `ops` |
 | [`openapi`](/sources/openapi) | Operations of an OpenAPI document, for an API this application calls | No | Configuration | `scopes` and `abilities` in config | `ops` |
 
-Only HTTP routes follow the `mode` setting. Every other source is opt-in per item in every mode, because it has no middleware or policy to inherit. The reasoning is on the [security page](/guide/security).
+Only HTTP routes follow the `mode` setting. Every other source is opt-in per item in every mode, because it has no middleware or policy to inherit; the Filament source's `expose = all` is the one source-level opt-in, and each tool it serves still needs a scope and a policy method. The reasoning is on the [security page](/guide/security).
 
 The table is in compile order, and third-party sources follow it by key. When two candidates want one tool name, the earlier source keeps it and the later candidate is refused, never the build: see [collisions](/concepts/naming#collisions). Model tools carry a `model_` prefix (`model_get_course`) and Filament tools a `filament_` prefix, so that they do not want the names of the routes in front of the same model: see [source prefixes](/concepts/naming#source-prefixes).
 

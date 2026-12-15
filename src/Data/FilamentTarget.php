@@ -9,15 +9,19 @@ namespace KayedSpace\McpBridge\Data;
  * work lives, because its guard is who Filament asks and its id is what the
  * resource's own checks read as the current panel.
  *
- * @phpstan-type FilamentTargetArray array{type: 'filament', resource: class-string, panel: string, operation: string}
+ * @phpstan-type FilamentTargetArray array{type: 'filament', resource: class-string, panel: string, operation: string, preview?: list<string>}
  */
 final readonly class FilamentTarget implements Target
 {
-    /** @param class-string $resource */
+    /**
+     * @param  class-string  $resource
+     * @param  list<string>  $preview  the fields a confirmation names beside the record's title, from the record or the arguments
+     */
     public function __construct(
         public string $resource,
         public string $panel,
         public string $operation,
+        public array $preview = [],
     ) {}
 
     public function type(): string
@@ -38,12 +42,12 @@ final readonly class FilamentTarget implements Target
             'resource' => $this->resource,
             'panel' => $this->panel,
             'operation' => $this->operation,
-        ];
+        ] + ($this->preview === [] ? [] : ['preview' => $this->preview]);
     }
 
     /** @param FilamentTargetArray $data */
     public static function fromArray(array $data): self
     {
-        return new self(resource: $data['resource'], panel: $data['panel'], operation: $data['operation']);
+        return new self(resource: $data['resource'], panel: $data['panel'], operation: $data['operation'], preview: $data['preview'] ?? []);
     }
 }

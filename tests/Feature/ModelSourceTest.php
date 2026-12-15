@@ -127,6 +127,17 @@ describe('the schema', function (): void {
     });
 });
 
+it('keeps a withheld attribute out of filters and sorts, and leaves it writable', function (): void {
+    Gate::policy(Member::class, MemberPolicy::class);
+    config()->set('mcp-bridge.security.withhold', ['email']);
+
+    $result = compileModels(['list', 'create']);
+
+    expect(toolNamed('model_list_members', $result)->input->get('filter.email'))->toBeNull()
+        ->and(toolNamed('model_list_members', $result)->input->get('sort.*')?->enum)->not->toContain('email', '-email')
+        ->and(toolNamed('model_create_member', $result)->input->get('email'))->not->toBeNull();
+});
+
 it('keeps hidden and redacted attributes out of filters, sorts and writes', function (): void {
     Gate::policy(Member::class, MemberPolicy::class);
 
@@ -194,6 +205,17 @@ describe('execution', function (): void {
 
         expect(array_column($result->payload['data'], 'id'))->toBe([6, 7, 8, 9, 10])
             ->and($result->payload['meta']['current_page'])->toBe(2);
+    });
+
+    it('withholds a field from a list and a record by its exact name', function (): void {
+        config()->set('mcp-bridge.security.withhold', ['title']);
+
+        $actor = new TokenUser(['courses:write'], 3);
+        $list = app(ToolRunner::class)->run(callTool(toolNamed('model_list_courses', compileModels()), [], $actor));
+        $record = app(ToolRunner::class)->run(callTool(toolNamed('model_get_course', compileModels()), ['id' => 1], $actor));
+
+        expect($list->structured['data'][0])->not->toHaveKey('title')->toHaveKey('id')
+            ->and($record->structured['data'])->not->toHaveKey('title');
     });
 
     it('redacts a list the way it redacts a record', function (): void {

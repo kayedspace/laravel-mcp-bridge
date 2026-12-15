@@ -3,13 +3,18 @@
 declare(strict_types=1);
 
 use Illuminate\Contracts\Auth\Access\Gate;
+use Illuminate\Support\Defer\DeferredCallbackCollection;
+use Illuminate\Support\Facades\Event;
+use KayedSpace\McpBridge\Events\ToolCalled;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
+use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Tests\Fixtures\CoursePrompt;
 use KayedSpace\McpBridge\Tests\Fixtures\HandbookResource;
 use KayedSpace\McpBridge\Tests\Fixtures\TestUser;
 use KayedSpace\McpBridge\Tests\Fixtures\TokenUser;
 use KayedSpace\McpBridge\Tests\Fixtures\WeatherTool;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 const PROTOCOL = '2026-07-28';
 
@@ -58,6 +63,13 @@ function rpc(string $method, array $params = [], ?string $name = null, string $p
 
     $response->assertOk();
 
+    // A tool answering with several responses streams them; the result is the last.
+    if ($response->baseResponse instanceof StreamedResponse) {
+        preg_match_all('/^data: (.+)$/m', $response->streamedContent(), $events);
+
+        return json_decode((string) end($events[1]), true);
+    }
+
     return $response->json();
 }
 
@@ -86,6 +98,38 @@ it('answers a hidden tool exactly as it answers one that does not exist', functi
     expect($hidden['result']['isError'])->toBeTrue()
         ->and($hidden['result']['content'][0]['text'])->toBe('No tool named [list_reports] is available to you. List the tools to see what you can call.')
         ->and(str_replace('no_such_tool', 'list_reports', json_encode($missing)))->toBe(json_encode($hidden));
+});
+
+it('answers and audits a name the caller cannot call alike on both sides of the search threshold', function () {
+    createAuditTable();
+    Event::fake([ToolCalled::class]);
+    app(Gate::class)->define('run-reports', fn (): bool => true);
+    test()->actingAs(new TestUser, 'mcp-bridge');
+
+    $direct = rpc('tools/call', ['name' => 'list_reports', 'arguments' => []], 'list_reports');
+
+    config(['mcp-bridge.tool_search_threshold' => 1]);
+
+    $searched = rpc('tools/call', ['name' => 'execute_tools', 'arguments' => ['calls' => [
+        ['name' => 'list_reports'],
+    ]]], 'execute_tools');
+    $missing = rpc('tools/call', ['name' => 'execute_tools', 'arguments' => ['calls' => [
+        ['name' => 'no_such_tool', 'arguments' => ['secret' => 'hunter2']],
+    ]]], 'execute_tools');
+    app(DeferredCallbackCollection::class)->invoke();
+
+    $words = $direct['result']['content'][0]['text'];
+
+    expect(json_decode($searched['result']['content'][0]['text'], true)['results'][0]['content'][0]['text'])->toBe($words)
+        ->and(json_decode($missing['result']['content'][0]['text'], true)['results'][0]['content'][0]['text'])->toBe(str_replace('list_reports', 'no_such_tool', $words))
+        ->and(McpAuditEntry::query()->orderBy('id')->get(['tool', 'source', 'outcome', 'error_code', 'client', 'arguments'])->toArray())->toBe([
+            ['tool' => 'list_reports', 'source' => 'route', 'outcome' => 'refused', 'error_code' => 'MCP_BRIDGE_UNKNOWN_TOOL', 'client' => 'pest', 'arguments' => []],
+            ['tool' => 'list_reports', 'source' => 'route', 'outcome' => 'refused', 'error_code' => 'MCP_BRIDGE_UNKNOWN_TOOL', 'client' => 'pest', 'arguments' => []],
+            ['tool' => 'no_such_tool', 'source' => 'unknown', 'outcome' => 'refused', 'error_code' => 'MCP_BRIDGE_UNKNOWN_TOOL', 'client' => 'pest', 'arguments' => ['secret' => '[redacted]']],
+        ]);
+
+    // A name with no definition has nothing for the event to carry.
+    Event::assertDispatchedTimes(ToolCalled::class, 2);
 });
 
 it('lists the compiled tools over the protocol', function () {

@@ -84,8 +84,11 @@ names the FormRequest that validates `$data` with `#[McpInput]`.
 
 A Filament resource becomes a list and a get tool, and a header or record
 action a change tool, once it is listed under `sources.filament.resources` or
-`sources.filament.actions` with its own scopes and abilities. They read through
-the resource's own query and policies. See the Filament source page of the
+`sources.filament.actions` with its own scopes and abilities, or for every
+resource and action on the panel with `sources.filament.expose = 'all'`, which
+takes `sources.filament.scopes.read` and `.write` and the model policy's
+`viewAny` (`create` for a create), and `'exclude' => true` per entry. They read
+through the resource's own query and policies. See the Filament source page of the
 documentation before enabling it.
 
 Model tools are named with the `model_` prefix (`model_list_courses`,
@@ -150,8 +153,9 @@ machine, or writes `.cursor/mcp.json` or `.vscode/mcp.json` for `cursor` and
 shipped servers accept package tokens; Sanctum is a configured switch. The
 user model needs the `HasMcpTokens` trait. A signed-in user issues their own
 tokens on the panel at `/mcp-bridge`, through the JSON token API when
-`api.enabled` is on, or on the Filament page when the plugin is registered.
-On a multi-tenant application, bind tokens to the tenant they were issued in
+`api.enabled` is on, or on the Filament page when the plugin is registered,
+which also lists their OAuth connections and gives administrators everyone's
+tokens and an activity page over the audit trail. On a multi-tenant application, bind tokens to the tenant they were issued in
 with the `ResolvesTenant` contract.
 
 ## Rules

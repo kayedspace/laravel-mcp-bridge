@@ -69,6 +69,7 @@ The agent reads the message. The code is in `mcp-bridge:call`, the audit trail a
 | `MCP_BRIDGE_FORBIDDEN` | "Not allowed: this tool requires the [x] ability." | The Gate denied the ability for this user. |
 | `MCP_BRIDGE_RATE_LIMITED` | "Retry after n seconds." | Per-tool limit. Raise `#[McpRateLimit]` or `sources.<key>.rate_limit`. |
 | `MCP_BRIDGE_INVALID_RATE_LIMIT` | "has a rate limit that cannot be read." | The manifest was built before the compiler refused such a limit. Run `mcp-bridge:lint`, fix the value it names, then `mcp-bridge:cache`. |
+| `MCP_BRIDGE_UNKNOWN_TOOL` | "No tool named [x] is available to you." | The tool is hidden from this caller, or no tool has that name: see step 5 above. |
 | `MCP_BRIDGE_DISABLED` | "is switched off." | The kill switch. `mcp-bridge:kill --revive`. |
 | `MCP_BRIDGE_CONFIRMATION_REQUIRED` | The preview text. | Not a failure. Call again with the `confirm` handle. |
 | `MCP_BRIDGE_CONFIRMATION_EXPIRED` | "That confirmation is no longer valid ..." | Used, expired, forged or arguments changed. Call again without the handle for a fresh preview. |

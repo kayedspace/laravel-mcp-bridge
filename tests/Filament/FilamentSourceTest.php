@@ -18,7 +18,10 @@ use KayedSpace\McpBridge\Lint\Linter;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Tests\Fixtures\AgentUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\PanelUser;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\ReplyLogResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\TicketResource;
+use KayedSpace\McpBridge\Tests\Fixtures\RulesTenant;
+use KayedSpace\McpBridge\Tests\Fixtures\StandInTenant;
 
 /**
  * A panel the resource belongs to, beside the test case's default `admin`
@@ -120,7 +123,7 @@ describe('discovery', function (): void {
             ->firstWhere('name', 'filament_list_tickets');
 
         expect($candidate?->output?->fields)->toBe(['id', 'title', 'status', 'author.name', 'secret', 'created_at'])
-            ->and(array_keys($candidate?->input->fields ?? []))->toEqualCanonicalizing(['page', 'per_page']);
+            ->and(array_keys($candidate?->input->fields ?? []))->toEqualCanonicalizing(['page', 'per_page', 'search']);
     });
 
     it('reads one record from the infolist, through its layout and into repeated entries', function (): void {
@@ -197,6 +200,38 @@ describe('discovery', function (): void {
         expect(app(Checkup::class)->filament())->toBeNull();
     });
 
+    it('refuses a resource whose table needs a tenant, compiles the rest, and lints it as an error when listed', function (): void {
+        app(PanelRegistry::class)->register(
+            Panel::make()->id('ops')->path('ops')->resources([TicketResource::class, ReplyLogResource::class]),
+        );
+        config()->set('mcp-bridge.sources.filament.resources', [
+            TicketResource::class => ['scopes' => ['tickets:read'], 'abilities' => ['view-tickets']],
+            ReplyLogResource::class => ['scopes' => ['tickets:read'], 'abilities' => ['view-tickets']],
+        ]);
+
+        $compiled = app(ManifestCompiler::class)->compile();
+
+        expect(collect($compiled->definitions)->pluck('name'))->toContain('filament_list_tickets')
+            ->not->toContain('filament_list_ticket_replies')
+            ->and($compiled->refusals['filament:'.ReplyLogResource::class.':list'][0]->message)
+            ->toContain('cannot be read without a request: No tenant is initialised.')
+            ->and(collect(app(Linter::class)->lint(only: 'filament'))->firstWhere('subject', 'filament:'.ReplyLogResource::class.':list')?->level)
+            ->toBe('error');
+    });
+
+    it('reads a resource inside schema.context, where the application starts what its table needs', function (): void {
+        app(PanelRegistry::class)->register(
+            Panel::make()->id('ops')->path('ops')->resources([TicketResource::class, ReplyLogResource::class]),
+        );
+        config()->set('mcp-bridge.sources.filament.resources', [
+            ReplyLogResource::class => ['scopes' => ['tickets:read'], 'abilities' => ['view-tickets']],
+        ]);
+        config()->set('mcp-bridge.schema.context', StandInTenant::class);
+
+        expect($this->mcpTool('filament_list_ticket_replies')->output?->fields)->toBe(['id', 'body'])
+            ->and(RulesTenant::$current)->toBeNull();
+    });
+
     it('compiles to the same plain array every time, which survives var_export', function (): void {
         $first = array_map(fn (ToolDefinition $definition): array => $definition->toArray(), app(ManifestCompiler::class)->compile()->definitions);
         $second = array_map(fn (ToolDefinition $definition): array => $definition->toArray(), app(ManifestCompiler::class)->compile()->definitions);
@@ -235,6 +270,20 @@ describe('calling', function (): void {
             ->and(array_column(listed($result), 'title'))->toBe(['Printer jam', 'Restricted'])
             ->and(listed($result)[0])->toMatchArray(['id' => 1, 'status' => 'open', 'author.name' => 'Admin'])
             ->and(listed($result)[0])->not->toHaveKeys(['secret', 'notes', 'internal_code', 'summary']);
+    });
+
+    it('never reads a field the resource withholds, and leaves out one withheld or redacted everywhere', function (): void {
+        configureTickets(['scopes' => ['tickets:read'], 'abilities' => ['view-tickets'], 'withhold' => ['status', 'id']]);
+        config()->set('mcp-bridge.security.withhold', ['name']);
+        config()->set('mcp-bridge.security.redact', ['title']);
+
+        $list = listed($this->callMcpTool('filament_list_tickets', [], ticketAgent()))[0];
+        $get = $this->callMcpTool('filament_get_ticket', ['id' => 1], ticketAgent())->structured['data'] ?? [];
+
+        // The key stays: a list row without it could not be read again.
+        expect($this->mcpTool('filament_list_tickets')->output?->fields)->not->toContain('status')->toContain('id')
+            ->and($list)->toHaveKey('id')->not->toHaveKeys(['status', 'author.name', 'title'])
+            ->and($get)->toHaveKey('notes')->not->toHaveKeys(['author.name', 'title']);
     });
 
     it('pages within the cap the schema offered', function (): void {

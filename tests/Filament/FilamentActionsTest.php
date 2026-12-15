@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\Schema;
 use KayedSpace\McpBridge\Contracts\AuthorizesTools;
 use KayedSpace\McpBridge\Data\ToolDefinition;
 use KayedSpace\McpBridge\Data\ToolResult;
+use KayedSpace\McpBridge\Enums\FieldType;
 use KayedSpace\McpBridge\Execution\FilamentActionRunner;
 use KayedSpace\McpBridge\Lint\Linter;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
@@ -25,8 +26,11 @@ use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Sources\SourceRegistry;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\LedgerResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Order;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderNote;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\EditOrder;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\ListOrders;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\ViewOrder;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\PanelUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\UnverifiedPanelUser;
 use Livewire\LivewireManager;
@@ -113,6 +117,14 @@ beforeEach(function (): void {
         $table->string('status')->default('draft');
         $table->string('headline')->nullable();
         $table->boolean('hidden')->default(false);
+        $table->timestamps();
+    });
+
+    Schema::create('order_notes', function (Blueprint $table): void {
+        $table->id();
+        $table->foreignId('order_id');
+        $table->foreignId('user_id')->nullable();
+        $table->string('body');
         $table->timestamps();
     });
 
@@ -209,12 +221,14 @@ describe('discovery', function (): void {
         'a wizard' => ['edit:onboard', 'is a wizard'],
         'a file upload' => ['edit:attach', 'asks for a file in [receipt]'],
         'a file upload inside a repeater' => ['edit:receipts', 'asks for a file in [lines'],
-        'a form built per record' => ['edit:perRecord', 'built per record'],
-        'further modal actions' => ['edit:chain', 'offers further actions'],
         'a nested modal action' => ['edit:next', 'has no [next] header action'],
         'a field named as the key' => ['edit:clash', 'a field named [id]'],
         'a bulk action' => ['table:purge', 'is a bulk action'],
-        'a page that is not edit or view' => ['index:touch', 'has no [index] edit or view page'],
+        'a record action named as a header action' => ['index:touch', 'has no [touch] header action'],
+        'a create button that links to the create page' => ['index:create', 'list [create:create]'],
+        'a create page asked for another action' => ['create:other', 'offers only its own form'],
+        'a relation manager on the table' => ['table:notes:create', 'relation managers sit on the edit and view pages'],
+        'a relationship with no manager' => ['edit:lines:create', 'has no relation manager for [lines]'],
         'no page at all' => ['publish', 'is not <page>:<action>'],
     ]);
 
@@ -406,6 +420,70 @@ describe('calling', function (): void {
             ->and(Order::query()->find($this->order->id))->toBeNull();
     });
 
+    it('lets an entry turn confirmation off for a destructive action, and on for a harmless one', function (): void {
+        configureOrderActions([
+            'edit:archive' => [...ORDER_AUTHORITY, 'confirm' => false],
+            'edit:publish' => [...ORDER_AUTHORITY, 'confirm' => true],
+        ]);
+
+        expect($this->callMcpTool('filament_archive_order', ['id' => $this->order->id], $this->owner)->isError)->toBeFalse()
+            ->and($this->order->fresh()?->status)->toBe('archived')
+            ->and($this->callMcpTool('filament_publish_order', ['id' => $this->order->id, 'headline' => 'x', 'status' => 'live'], $this->owner)->errorCode)
+            ->toBe('MCP_BRIDGE_CONFIRMATION_REQUIRED');
+    });
+
+    it('names the record and the preview fields in the confirmation, and never a withheld one', function (): void {
+        configureOrderActions([
+            'edit:archive' => ORDER_AUTHORITY,
+            'table:rename' => [...ORDER_AUTHORITY, 'confirm' => true, 'preview' => ['title']],
+        ]);
+        $order = order($this->owner, ['title' => 'Printer']);
+
+        $archive = $this->callMcpTool('filament_archive_order', ['id' => $order->id], $this->owner);
+        $rename = $this->callMcpTool('filament_rename_order', ['id' => $order->id, 'title' => 'Scanner'], $this->owner);
+
+        // The record by its title, and what the form will write.
+        expect($archive->structured['confirmation']['subject'] ?? null)->toBe(['title' => 'Printer'])
+            ->and($archive->text)->toContain('Printer')
+            ->and($rename->structured['confirmation']['subject'] ?? null)->toBe(['title' => 'Scanner']);
+
+        config()->set('mcp-bridge.security.withhold', ['title']);
+
+        expect($this->callMcpTool('filament_archive_order', ['id' => $order->id], $this->owner)->structured['confirmation'] ?? [])
+            ->not->toHaveKey('subject');
+    });
+
+    it('answers a record the caller cannot reach at the preview, rather than naming it', function (): void {
+        $hidden = order($this->owner, ['hidden' => true, 'title' => 'Secret plans']);
+        $theirs = order(orderAgent(admin: false), ['title' => 'Not yours']);
+
+        $result = $this->callMcpTool('filament_archive_order', ['id' => $hidden->id], $this->owner);
+
+        expect($result->errorCode)->toBe('MCP_BRIDGE_NOT_FOUND')
+            ->and($result->text)->not->toContain('Secret')
+            ->and($this->callMcpTool('filament_delete_order', ['id' => $theirs->id], orderAgent(admin: false))->text)->not->toContain('Not yours');
+    });
+
+    it('refuses a preview field the resource does not show or withholds', function (): void {
+        config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => ['scopes' => ['orders:read'], 'abilities' => ['change-orders'], 'withhold' => ['title']]]);
+        configureOrderActions([
+            'edit:archive' => [...ORDER_AUTHORITY, 'preview' => ['headline']],
+            'view:flag' => [...ORDER_AUTHORITY, 'preview' => ['title']],
+        ]);
+
+        $reasons = fn (string $entry): string => collect($this->mcpTools()->refusals['filament:'.OrderResource::class.':'.$entry] ?? [])->pluck('message')->implode(' ');
+
+        expect($reasons('edit:archive'))->toContain('its preview names [headline]')
+            ->and($reasons('view:flag'))->toContain('its preview names [title]');
+    });
+
+    it('limits a tool by its entry\'s own rate', function (): void {
+        configureOrderActions(['view:flag' => [...ORDER_AUTHORITY, 'rate_limit' => '1/minute']]);
+
+        expect($this->callMcpTool('filament_flag_order', ['id' => $this->order->id], $this->owner)->isError)->toBeFalse()
+            ->and($this->callMcpTool('filament_flag_order', ['id' => $this->order->id], $this->owner)->errorCode)->toBe('MCP_BRIDGE_RATE_LIMITED');
+    });
+
     it('tells a halt, a cancel, a reported failure and an exception apart from success', function (string $tool, string $code, string $status, ?string $text): void {
         $result = $this->callMcpTool($tool, ['id' => $this->order->id], $this->owner);
 
@@ -539,6 +617,373 @@ describe('reading through the table the panel shows', function (): void {
         readable(OrderResource::class);
 
         expect(answered($this->callMcpTool('filament_get_order', ['id' => $this->theirs->id], $this->clerk))['title'] ?? null)->toBe('Theirs');
+    });
+});
+
+describe('expose = all', function (): void {
+    beforeEach(function (): void {
+        config()->set('mcp-bridge.sources.filament.expose', 'all');
+        config()->set('mcp-bridge.sources.filament.scopes', ['read' => 'panel:read', 'write' => 'panel:write']);
+        config()->set('mcp-bridge.sources.filament.actions', []);
+    });
+
+    it('serves every resource on the panel and every action it offers, behind the scope for its kind and the model policy', function (): void {
+        $names = $this->mcpTools()->names();
+
+        expect($names)->toContain(
+            'filament_list_orders', 'filament_get_order', 'filament_publish_order', 'filament_flag_order', 'filament_rename_order',
+            'filament_save_order', 'filament_create_order', 'filament_archive_drafts_order', 'filament_create_order_notes', 'filament_delete_order_notes',
+        )
+            // A second resource on the same model is told apart by its own name.
+            ->and($names)->toContain('filament_list_ledgers', 'filament_get_ledger', 'filament_create_ledger')
+            // A link, a wizard, a bulk action: nothing an agent can run.
+            ->and($names)->not->toContain('filament_visit_order', 'filament_onboard_order', 'filament_purge_order', 'filament_edit_order')
+            ->and($this->mcpTool('filament_list_orders')->authority->scopes)->toBe(['panel:read'])
+            ->and($this->mcpTool('filament_list_orders')->authority->abilities)->toBe(['viewAny,'.Order::class])
+            ->and($this->mcpTool('filament_publish_order')->authority->scopes)->toBe(['panel:write'])
+            ->and($this->mcpTool('filament_publish_order')->authority->abilities)->toBe(['viewAny,'.Order::class])
+            ->and($this->mcpTool('filament_create_order')->authority->abilities)->toBe(['create,'.Order::class])
+            // One name, one tool: the edit page's delete, not the table's.
+            ->and($this->mcpTool('filament_delete_order')->candidateId)->toBe('filament:'.OrderResource::class.':edit:delete')
+            ->and(collect(app(Linter::class)->lint())->where('level', 'error')->all())->toBe([]);
+    });
+
+    it('lets an entry switch one off, and an excluded action takes its name with it', function (): void {
+        config()->set('mcp-bridge.sources.filament.resources', [LedgerResource::class => ['exclude' => true]]);
+        config()->set('mcp-bridge.sources.filament.actions', [OrderResource::class => ['edit:delete' => ['exclude' => true], 'edit:publish' => ['exclude' => true, ...ORDER_AUTHORITY]]]);
+
+        expect($this->mcpTools()->names())->not->toContain('filament_list_ledgers', 'filament_create_ledger', 'filament_delete_order', 'filament_publish_order')
+            ->and($this->mcpTools()->names())->toContain('filament_list_orders', 'filament_archive_order');
+    });
+
+    it('takes an entry\'s own scopes and abilities over the defaults', function (): void {
+        config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => ['scopes' => ['orders:read'], 'abilities' => ['view-orders']]]);
+        config()->set('mcp-bridge.sources.filament.actions', [OrderResource::class => ['edit:publish' => ORDER_AUTHORITY]]);
+
+        expect($this->mcpTool('filament_list_orders')->authority->scopes)->toBe(['orders:read'])
+            ->and($this->mcpTool('filament_list_orders')->authority->abilities)->toBe(['view-orders'])
+            ->and($this->mcpTool('filament_publish_order')->authority->abilities)->toBe(['change-orders'])
+            ->and($this->mcpTool('filament_archive_order')->authority->abilities)->toBe(['viewAny,'.Order::class]);
+    });
+
+    it('refuses a tool whose model policy lacks the method its ability comes from, and says how to fix it', function (): void {
+        Gate::policy(Order::class, get_class(new class
+        {
+            public function viewAny(): bool
+            {
+                return true;
+            }
+        }));
+
+        expect($this->mcpTools()->names())->not->toContain('filament_create_order', 'filament_create_ledger')
+            ->and($this->mcpTools()->refusals['filament:'.OrderResource::class.':create:create'][0]->message)
+            ->toContain('takes its ability from the [create] method')
+            ->toContain('write the policy method, or give the entry its own abilities');
+    });
+
+    it('refuses every tool of a kind whose scope is unset, and the lint says so once', function (): void {
+        config()->set('mcp-bridge.sources.filament.scopes', ['read' => 'panel:read']);
+
+        $errors = collect(app(Linter::class)->lint())->where('level', 'error');
+
+        expect($this->mcpTools()->names())->toContain('filament_list_orders')
+            ->and(collect($this->mcpTools()->names())->filter(fn (string $name): bool => ! str_starts_with($name, 'filament_list_') && ! str_starts_with($name, 'filament_get_'))->all())->toBe([])
+            ->and($this->mcpTools()->refusals['filament:'.OrderResource::class.':edit:publish'][0]->message)->toContain('sources.filament.scopes.write, which is not set')
+            ->and($errors->pluck('code')->all())->toBe(['MCP_BRIDGE_LINT_FILAMENT_SCOPE'])
+            ->and($errors->first()?->subject)->toBe('sources.filament.scopes.write');
+    });
+
+    it('neither lists nor runs an action for a token holding only the read scope', function (): void {
+        $reader = orderAgent(scopes: ['panel:read']);
+        $order = order($reader);
+        $gate = app(AuthorizesTools::class);
+
+        expect($gate->visible($this->mcpTool('filament_get_order'), $reader))->toBeTrue()
+            ->and($gate->visible($this->mcpTool('filament_publish_order'), $reader))->toBeFalse()
+            ->and($this->callMcpTool('filament_archive_order', ['id' => $order->id], $reader)->errorCode)->toBe('MCP_BRIDGE_SCOPE');
+    });
+
+    it('asks the model policy for a list, so a person it denies is never shown one', function (): void {
+        $clerk = orderAgent(admin: false, scopes: ['panel:read']);
+        $clerk->forceFill(['panel_access' => false])->save();
+        Gate::policy(Order::class, get_class(new class
+        {
+            public function viewAny(PanelUser $user): bool
+            {
+                return $user->is_admin;
+            }
+
+            public function create(): bool
+            {
+                return true;
+            }
+        }));
+
+        expect(app(AuthorizesTools::class)->visible($this->mcpTool('filament_list_orders'), $clerk))->toBeFalse()
+            ->and($this->callMcpTool('filament_list_orders', [], $clerk)->errorCode)->toBe('MCP_BRIDGE_FORBIDDEN');
+    });
+
+    it('keeps a resource\'s tools when one page\'s actions cannot be listed, and the lint names that page', function (): void {
+        ViewOrder::$actionsNeedRequest = true;
+
+        try {
+            $warnings = collect(app(Linter::class)->lint())->where('level', 'warning')->pluck('subject');
+
+            expect($this->mcpTools()->names())->toContain('filament_list_orders', 'filament_get_order', 'filament_publish_order')
+                ->and($this->mcpTools()->names())->not->toContain('filament_flag_order')
+                ->and($warnings)->toContain('filament:'.OrderResource::class.':view:*');
+        } finally {
+            ViewOrder::$actionsNeedRequest = false;
+        }
+    });
+
+    it('treats any other value as listed, so a typo never serves the whole panel', function (): void {
+        config()->set('mcp-bridge.sources.filament.expose', 'everything');
+
+        expect($this->mcpTools()->names())->toBe([]);
+    });
+});
+
+describe('every shape a person can drive', function (): void {
+    beforeEach(function (): void {
+        Auth::shouldUse('mcp-bridge');
+
+        $this->owner = orderAgent();
+        $this->order = order($this->owner, ['title' => 'Printer']);
+    });
+
+    it('runs a list page header action, which takes no record', function (): void {
+        configureOrderActions(['index:archiveDrafts' => ORDER_AUTHORITY]);
+        $live = order($this->owner, ['status' => 'live']);
+
+        expect($this->mcpTool('filament_archive_drafts_order')->input->get('id'))->toBeNull()
+            ->and($this->confirmMcpTool('filament_archive_drafts_order', [], $this->owner)->isError)->toBeFalse()
+            ->and($this->order->fresh()?->status)->toBe('archived')
+            ->and($live->fresh()?->status)->toBe('live');
+    });
+
+    it('creates through a modal create button, the record filled from the signed-in user', function (): void {
+        config()->set('mcp-bridge.sources.filament.actions', [LedgerResource::class => ['index:create' => ORDER_AUTHORITY]]);
+
+        $result = $this->callMcpTool('filament_create_order', ['title' => 'From the list'], $this->owner);
+        $made = Order::query()->where('title', 'From the list')->first();
+
+        expect($result->isError)->toBeFalse()
+            ->and(answered($result)['record'] ?? null)->toBe($made?->id)
+            ->and($made?->user_id)->toBe($this->owner->id);
+    });
+
+    it('creates through the create page\'s form, and refuses what the form refuses', function (): void {
+        configureOrderActions(['create:create' => ORDER_AUTHORITY]);
+
+        $result = $this->callMcpTool('filament_create_order', ['title' => 'Made on the page', 'status' => 'live'], $this->owner);
+        $made = Order::query()->where('title', 'Made on the page')->first();
+        $invalid = $this->callMcpTool('filament_create_order', ['title' => str_repeat('x', 60)], $this->owner);
+
+        expect($result->isError)->toBeFalse()
+            ->and(answered($result))->toMatchArray(['action' => 'create', 'status' => 'success', 'record' => $made?->id])
+            ->and(answered($result)['redirect'] ?? '')->toContain('/desk/orders/')
+            ->and($made?->user_id)->toBe($this->owner->id)
+            ->and($made?->status)->toBe('live')
+            ->and($invalid->errorCode)->toBe('MCP_BRIDGE_VALIDATION')
+            ->and(array_keys($invalid->structured['errors'] ?? []))->toBe(['title']);
+    });
+
+    it('saves the edit page\'s form with only what changes, and never hands the record to the caller', function (): void {
+        configureOrderActions(['edit:save' => ORDER_AUTHORITY]);
+        $editor = orderAgent();
+        Gate::policy(Order::class, get_class(new class
+        {
+            public function viewAny(): bool
+            {
+                return true;
+            }
+
+            public function view(): bool
+            {
+                return true;
+            }
+
+            public function update(): bool
+            {
+                return true;
+            }
+        }));
+
+        $input = $this->mcpTool('filament_save_order')->input;
+        $result = $this->callMcpTool('filament_save_order', ['id' => $this->order->id, 'title' => 'Renamed'], $editor);
+
+        expect($input->get('title')?->required)->toBeFalse()
+            ->and($result->isError)->toBeFalse()
+            ->and($this->order->fresh()?->title)->toBe('Renamed')
+            ->and($this->order->fresh()?->status)->toBe('draft')
+            ->and($this->order->fresh()?->user_id)->toBe($this->owner->id);
+    });
+
+    it('runs a relation manager\'s header and record actions, on the owner\'s page, for a person it shows them to', function (): void {
+        configureOrderActions(['edit:notes:create' => ORDER_AUTHORITY, 'edit:notes:delete' => ORDER_AUTHORITY]);
+
+        $created = $this->callMcpTool('filament_create_order_notes', ['id' => $this->order->id, 'body' => 'Call the courier'], $this->owner);
+        $note = OrderNote::query()->first();
+        $other = order($this->owner, ['title' => 'Other']);
+        $elsewhere = OrderNote::query()->create(['order_id' => $other->id, 'body' => 'Not this order']);
+
+        expect($created->isError)->toBeFalse()
+            ->and($note?->order_id)->toBe($this->order->id)
+            ->and($note?->user_id)->toBe($this->owner->id)
+            ->and($this->mcpTool('filament_delete_order_notes')->input->get('note_id'))->not->toBeNull()
+            // A related record is found through the owner's relation, never another order's.
+            ->and($this->confirmMcpTool('filament_delete_order_notes', ['id' => $this->order->id, 'note_id' => $elsewhere->id], $this->owner)->errorCode)->toBe('MCP_BRIDGE_NOT_FOUND')
+            ->and($this->confirmMcpTool('filament_delete_order_notes', ['id' => $this->order->id, 'note_id' => $note?->id], $this->owner)->isError)->toBeFalse()
+            ->and(OrderNote::query()->find($note?->id))->toBeNull();
+
+        $clerk = orderAgent(admin: false);
+        $theirs = order($clerk);
+
+        expect($this->callMcpTool('filament_create_order_notes', ['id' => $theirs->id, 'body' => 'x'], $clerk)->errorCode)->toBe('MCP_BRIDGE_FORBIDDEN');
+    });
+
+    it('takes a form built per record as one object, held to the form that record gets', function (): void {
+        configureOrderActions(['edit:perRecord' => ORDER_AUTHORITY]);
+
+        $ok = $this->callMcpTool('filament_per_record_order', ['id' => $this->order->id, 'data' => ['draft_only' => 'yes']], $this->owner);
+        $other = $this->callMcpTool('filament_per_record_order', ['id' => $this->order->id, 'data' => ['live_only' => 'no']], $this->owner);
+        $hidden = $this->callMcpTool('filament_per_record_order', ['id' => $this->order->id, 'data' => ['stamp' => 'agent', 'user_id' => 9]], $this->owner);
+
+        expect($this->mcpTool('filament_per_record_order')->input->get('data')?->description)->toContain('draft_only')
+            ->and($ok->isError)->toBeFalse()
+            ->and(EditOrder::$log[0][1])->toMatchArray(['draft_only' => 'yes', 'stamp' => 'panel'])
+            ->and($other->errorCode)->toBe('MCP_BRIDGE_VALIDATION')
+            ->and(array_keys($other->structured['errors'] ?? []))->toBe(['data.live_only'])
+            ->and(array_keys($hidden->structured['errors'] ?? []))->toEqualCanonicalizing(['data.stamp', 'data.user_id']);
+    });
+
+    it('fills the form as the action fills it, then lays the agent\'s answers over it', function (): void {
+        configureOrderActions(['edit:retitle' => ORDER_AUTHORITY]);
+
+        $this->callMcpTool('filament_retitle_order', ['id' => $this->order->id, 'title' => 'New'], $this->owner);
+
+        expect(EditOrder::$log[0][1])->toBe(['title' => 'New', 'note' => 'From the record']);
+    });
+
+    it('gives a live form its answers in the form\'s order, so a reset an earlier field makes does not wipe a later answer', function (): void {
+        configureOrderActions(['edit:locate' => ORDER_AUTHORITY]);
+
+        $this->callMcpTool('filament_locate_order', ['id' => $this->order->id, 'city' => 'Cairo', 'country' => 'eg'], $this->owner);
+
+        expect(EditOrder::$log[0][1])->toBe(['country' => 'eg', 'city' => 'Cairo']);
+    });
+
+    it('runs an action whose modal offers further actions, as its own submit', function (): void {
+        configureOrderActions(['edit:chain' => ORDER_AUTHORITY]);
+
+        expect($this->callMcpTool('filament_chain_order', ['id' => $this->order->id], $this->owner)->isError)->toBeFalse()
+            ->and(EditOrder::$log)->toBe(['chain']);
+    });
+});
+
+describe('narrowing a list as its table does', function (): void {
+    beforeEach(function (): void {
+        Auth::shouldUse('mcp-bridge');
+        readable(OrderResource::class);
+
+        $this->admin = orderAgent();
+        $this->clerk = orderAgent(admin: false);
+
+        foreach ([['Bravo', 'live', 'Hi'], ['Alpha', 'draft', null], ['Charlie', 'archived', null], ['Delta', 'live', null]] as $i => [$title, $status, $headline]) {
+            order($i % 2 === 0 ? $this->admin : $this->clerk, ['title' => $title, 'status' => $status, 'headline' => $headline])
+                ->forceFill(['created_at' => now()->subDays(10 - $i)])->save();
+        }
+    });
+
+    /** @return list<mixed> */
+    function ordered(ToolResult $result): array
+    {
+        $rows = $result->structured['data'] ?? [];
+
+        return array_column(is_array($rows) ? $rows : [], 'title');
+    }
+
+    it('offers the table\'s search, sortable columns, tabs and filters, typed from the table', function (): void {
+        $input = $this->mcpTool('filament_list_orders')->input;
+
+        expect($input->get('search'))->not->toBeNull()
+            ->and($input->get('sort')?->enum)->toBe(['title', 'status', '-title', '-status'])
+            ->and($input->get('tab')?->enum)->toBe(['all', 'live', 'archived'])
+            ->and($input->get('filter.status')?->enum)->toBe(['draft', 'live', 'archived'])
+            ->and($input->get('filter.headline')?->type)->toBe(FieldType::Boolean)
+            ->and($input->get('filter.created.from')?->format)->toBe('date')
+            ->and($input->get('filter.created.until'))->not->toBeNull()
+            // Offered, and asked about the caller when they call.
+            ->and($input->get('filter.owner'))->not->toBeNull();
+    });
+
+    it('searches, orders both ways and filters through the table, its defaults left in place', function (): void {
+        expect(ordered($this->callMcpTool('filament_list_orders', ['sort' => 'title'], $this->admin)))->toBe(['Alpha', 'Bravo', 'Charlie', 'Delta'])
+            ->and(ordered($this->callMcpTool('filament_list_orders', ['sort' => '-title'], $this->admin)))->toBe(['Delta', 'Charlie', 'Bravo', 'Alpha'])
+            ->and(ordered($this->callMcpTool('filament_list_orders', ['search' => 'arl'], $this->admin)))->toBe(['Charlie'])
+            ->and(ordered($this->callMcpTool('filament_list_orders', ['filter' => ['status' => 'live'], 'sort' => 'title'], $this->admin)))->toBe(['Bravo', 'Delta'])
+            ->and(ordered($this->callMcpTool('filament_list_orders', ['filter' => ['headline' => true]], $this->admin)))->toBe(['Bravo'])
+            ->and(ordered($this->callMcpTool('filament_list_orders', ['filter' => ['created' => ['from' => now()->subDays(8)->toDateString()]], 'sort' => 'title'], $this->admin)))->toBe(['Charlie', 'Delta'])
+            ->and(ordered($this->callMcpTool('filament_list_orders', ['tab' => 'live', 'sort' => '-title'], $this->admin)))->toBe(['Delta', 'Bravo'])
+            // The table's own scope still holds under every input.
+            ->and(ordered($this->callMcpTool('filament_list_orders', ['sort' => 'title'], $this->clerk)))->toBe(['Alpha', 'Delta']);
+    });
+
+    it('refuses by name a filter, a tab or a sort the table does not offer this person, rather than ignoring it', function (): void {
+        $owner = $this->callMcpTool('filament_list_orders', ['filter' => ['owner' => (string) $this->admin->id]], $this->clerk);
+        $tab = $this->callMcpTool('filament_list_orders', ['tab' => 'archived'], $this->clerk);
+
+        expect($owner->errorCode)->toBe('MCP_BRIDGE_VALIDATION')
+            ->and(array_keys($owner->structured['errors'] ?? []))->toBe(['filter.owner'])
+            ->and($tab->errorCode)->toBe('MCP_BRIDGE_VALIDATION')
+            ->and(array_keys($tab->structured['errors'] ?? []))->toBe(['tab'])
+            ->and(ordered($this->callMcpTool('filament_list_orders', ['filter' => ['owner' => (string) $this->admin->id], 'sort' => 'title'], $this->admin)))->toBe(['Bravo', 'Charlie']);
+    });
+
+    it('pages a sort with ties without repeating or skipping a row', function (): void {
+        $seen = [];
+
+        foreach ([1, 2, 3, 4] as $page) {
+            $seen = [...$seen, ...ordered($this->callMcpTool('filament_list_orders', ['sort' => 'status', 'per_page' => 1, 'page' => $page], $this->admin))];
+        }
+
+        expect($seen)->toHaveCount(4)->and(array_unique($seen))->toHaveCount(4);
+    });
+
+    it('offers no sort on, search across or filter on a withheld field, and refuses one sent anyway', function (): void {
+        config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => [...ORDER_AUTHORITY, 'withhold' => ['title']]]);
+        config()->set('mcp-bridge.security.withhold', ['headline']);
+
+        $input = $this->mcpTool('filament_list_orders')->input;
+        $sorted = $this->callMcpTool('filament_list_orders', ['sort' => 'title'], $this->admin);
+
+        expect($input->get('sort')?->enum)->toBe(['status', '-status'])
+            ->and($input->get('search'))->toBeNull()
+            ->and($input->get('filter.headline'))->toBeNull()
+            ->and($input->get('filter.status'))->not->toBeNull()
+            ->and($sorted->errorCode)->toBe('MCP_BRIDGE_VALIDATION')
+            ->and(array_keys($sorted->structured['errors'] ?? []))->toBe(['sort']);
+    });
+
+    it('applies the table\'s default filter and sort, and clears a default the way a person can', function (): void {
+        order($this->admin, ['title' => 'Echo', 'status' => 'void']);
+
+        expect(ordered($this->callMcpTool('filament_list_orders', [], $this->admin)))->toBe(['Alpha', 'Bravo', 'Charlie', 'Delta'])
+            ->and(ordered($this->callMcpTool('filament_list_orders', ['filter' => ['not_void' => false]], $this->admin)))->toBe(['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo']);
+    });
+
+    it('keeps the list when its tabs cannot be read without a request, without the tab input', function (): void {
+        ListOrders::$tabsNeedRequest = true;
+
+        try {
+            $list = $this->mcpTool('filament_list_orders');
+        } finally {
+            ListOrders::$tabsNeedRequest = false;
+        }
+
+        expect($list->input->get('tab'))->toBeNull()
+            ->and($list->input->get('sort'))->not->toBeNull();
     });
 });
 

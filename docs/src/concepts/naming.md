@@ -31,6 +31,7 @@ Snake case is what an MCP tool name conventionally looks like. The other two are
 | Command | Namespace and action, with the action mapped through the verbs. | `stats:recalculate` becomes `recalculate_stats`. |
 | Job or action | The class name, minus a trailing `Job`, `Action` or `Command`. | `SendInvoiceJob` becomes `send_invoice`. |
 | Model | The source prefix, the operation verb and the model name. | `model_list_courses`, `model_get_course`, `model_create_course`, `model_update_course`, `model_delete_course`. |
+| Filament | The source prefix, the operation or action, and the resource's model name; a relation manager's action adds the relationship. Under `expose = all`, a resource over a model another resource also shows is named for itself when its name differs from the model's. | `filament_list_orders`, `filament_refund_order`, `filament_create_order_notes`; `filament_list_ledgers` for a `LedgerResource` over `Order`. |
 | Remote | `<prefix>_<remote tool name>`; the prefix defaults to the server key. | `billing_list_invoices`. |
 | OpenAPI | `<prefix>_<operationId>`, snake-cased; the prefix defaults to the document key. An operation without an `operationId` is named from its method and path, as a route without a name is. | `listInvoices` in the `billing` document becomes `billing_list_invoices`. |
 

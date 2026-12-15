@@ -80,6 +80,16 @@ It filters by token, outcome and exact tool name. A token filter naming someone 
 
 The panel follows the system theme or a choice kept in the browser, and starts in dark. The switch is in the header.
 
+## Language and direction
+
+Every word on the panel and on the [Filament pages](/guide/filament) comes from the package's translation files, in the application's locale. English ships. To translate them, or to change the English, publish the files to `lang/vendor/mcp-bridge` and add a folder per locale:
+
+```bash
+php artisan vendor:publish --tag=mcp-bridge-translations
+```
+
+The panel's `lang` follows the locale and its `dir` comes from the `direction` line of `panel.php`, so a locale that sets it to `rtl` lays the panel out right to left. The Filament pages follow Filament's own direction.
+
 ## Users without the trait
 
 A user model without `HasMcpTokens` still sees its tokens and activity. It is told why it cannot issue one, and is refused if it tries, the way `mcp-bridge:token` refuses.

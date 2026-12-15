@@ -12,16 +12,22 @@ namespace KayedSpace\McpBridge\Data;
  * open it, and `table` names the record actions of the resource's index
  * table rather than a page of its own.
  *
- * @phpstan-type FilamentActionTargetArray array{type: 'filament_action', resource: class-string, panel: string, page: string, action: string}
+ * @phpstan-type FilamentActionTargetArray array{type: 'filament_action', resource: class-string, panel: string, page: string, action: string, preview?: list<string>, relation?: string}
  */
 final readonly class FilamentActionTarget implements Target
 {
-    /** @param class-string $resource */
+    /**
+     * @param  class-string  $resource
+     * @param  list<string>  $preview  the fields a confirmation names beside the record's title, from the record or the arguments
+     * @param  string|null  $relation  the relationship whose relation manager, on the page, offers the action
+     */
     public function __construct(
         public string $resource,
         public string $panel,
         public string $page,
         public string $action,
+        public array $preview = [],
+        public ?string $relation = null,
     ) {}
 
     public function type(): string
@@ -31,7 +37,9 @@ final readonly class FilamentActionTarget implements Target
 
     public function describe(): string
     {
-        return "the [{$this->action}] action on {$this->resource}'s [{$this->page}] page in the [{$this->panel}] panel";
+        $where = $this->relation === null ? '' : " [{$this->relation}] relation manager on the";
+
+        return "the [{$this->action}] action on {$this->resource}'s{$where} [{$this->page}] page in the [{$this->panel}] panel";
     }
 
     /** @return FilamentActionTargetArray */
@@ -43,12 +51,12 @@ final readonly class FilamentActionTarget implements Target
             'panel' => $this->panel,
             'page' => $this->page,
             'action' => $this->action,
-        ];
+        ] + ($this->preview === [] ? [] : ['preview' => $this->preview]) + ($this->relation === null ? [] : ['relation' => $this->relation]);
     }
 
     /** @param FilamentActionTargetArray $data */
     public static function fromArray(array $data): self
     {
-        return new self(resource: $data['resource'], panel: $data['panel'], page: $data['page'], action: $data['action']);
+        return new self(resource: $data['resource'], panel: $data['panel'], page: $data['page'], action: $data['action'], preview: $data['preview'] ?? [], relation: $data['relation'] ?? null);
     }
 }

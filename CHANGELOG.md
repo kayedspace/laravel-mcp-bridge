@@ -1,0 +1,110 @@
+# Changelog
+
+Every release of `kayedspace/laravel-mcp-bridge`, newest first, in the shape of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [semantic versioning](https://semver.org/); until 1.0 a patch release may add settings, as long as every new default keeps the behaviour of the release before it.
+
+Each entry says what it means for an application that upgrades and does nothing: a new setting keeps today's behaviour unless the entry says it fixes a bug or a security weakness.
+
+## [0.2.2] - 2026-12-16
+
+### Added
+
+- `security.withhold`: key names an agent never receives from any tool, matched exactly, or as the last segment of a dotted key. A model column it names is left out of filters and sorts. Unlike `security.redact`, which takes any key containing an entry, withholding `address` leaves `billing_address` alone. Default `[]` keeps today's behaviour.
+- `sources.filament.resources.<resource>.withhold`: fields of one resource that its list and get tools never read. Default keeps today's behaviour.
+- Filament entries take `confirm` (`true` or `false`, over the inferred safety), `rate_limit` and `preview`, and `sources.filament.rate_limit` sets a limit for every Filament tool. Unset, each keeps today's behaviour.
+- A confirmation names what the call acts on when the source can tell: the Filament source gives the record's title and the entry's `preview` fields under `confirmation.subject`, found as the caller, so a record they cannot reach is answered as not found. A source opts in by implementing the new `Contracts\PreviewsCalls`.
+- `sources.filament.expose`: `all` serves every resource on the panel and every action its pages offer, each behind `sources.filament.scopes.read` or `.write` and the model policy's `viewAny` (or `create`, for a create), refused when either is missing; an entry overrides those or carries `exclude`. Default `listed` keeps today's behaviour: only listed resources and actions are served.
+- An ability may be written as the `can:` middleware writes one, `viewAny,App\Models\Order`, which asks that model's policy. Before, such a string was one ability name that no application defines, so nothing that works today changes.
+- Filament actions in every shape a person can click: list page header actions (`index:<action>`), the create and edit pages' own forms (`create:create`, `edit:save`, partial), relation manager header and record actions (`edit:<relationship>:<action>`), forms built per record (one `data` object, held on the call to the form that record gets), and modals that offer further footer actions (served as their own submit). A created record's key comes back as `record`. Each is opt-in per entry, as before.
+- `McpBridgePlugin::make()->pages([...])` registers only the pages given. Without it, every page is registered, as today.
+- The token pages' queries are protected hooks an application overrides in a subclass: `tokensQuery()` on both, and `owners()` and `issuableTo()` on the page for everyone's tokens.
+- With `GrantsMcpScopes` bound, a level issued from the page for everyone's tokens is narrowed to the scopes the person holds, and a level they hold none of is refused under the field. Unbound, nothing changes.
+- With `laravel/passport` installed, the Filament token pages list OAuth connections under the tokens: client, person, connected, last call and expiry, with a revoke that revokes the access token and its refresh tokens together, scoped as the tokens are.
+- A Filament activity page, "MCP activity", over the audit trail: who, tool, outcome, client and when, scoped through the owner model's own query. It is among the plugin's default pages, so on upgrade whoever the `manageMcpTokens` gate allows sees a new navigation item; register the pages you want with `pages()` to leave it out.
+- The token panel and the Filament pages read every label from `mcp-bridge::` translation files, published with `vendor:publish --tag=mcp-bridge-translations`, and the panel lays itself out right to left when the locale's `direction` line says `rtl`. English is unchanged.
+
+### Changed
+
+- The page for everyone's tokens picks the person from a search over the panel guard's user model, through its own query and global scopes, instead of an id or email typed in. It compares a key only with text that could be one, so a word never reaches a `uuid` column on PostgreSQL. It lists only tokens whose owner that query returns, so an administrator of one tenant no longer sees or revokes the tokens of another tenant's people when the user model is scoped. Security weakness.
+
+- Filament list tools take the table's `search`, `sort`, `tab` and `filter.<name>` inputs, read from the table definition and applied through Filament's own filtered and sorted query. A filter, tab or column hidden from the caller answers a validation error naming it. A list called without them now applies the table's default filters, default sort and default tab, as the page does: before, it ignored default filter values and the default sort, so it could list rows the page does not show. Bug.
+- The Filament source reads its resources inside `schema.context`, the class an application already uses to start a stand-in tenant for FormRequest rules, so a table or form that reads settings or the database can be read when the manifest compiles. Default keeps today's behaviour: with no context set, nothing changes.
+
+### Fixed
+
+- A call to a tool the caller cannot see, or to a name no tool has, left no trace, so a token trying names went unseen. Both are now recorded in the audit trail as refusals with `MCP_BRIDGE_UNKNOWN_TOOL`, a name no tool has under the source `unknown`, and a hidden tool's call also fires `ToolCalled`, so an existing listener receives refusals it did not before. Security weakness.
+
+- Past `tool_search_threshold`, `execute_tools` answered a hidden tool with "is not available" and an unknown name with "was not found in the catalog", which told a token which names exist. It now answers both as a direct call does. Security weakness.
+
+- A call made with a Passport 13 token was audited with no token, because Passport 13 hands back an access token that is not a model. Its type and id are now recorded. Bug.
+- A job queued by a Passport 13 caller ran after the token was revoked, for the same reason, and a revoked Passport token was taken for a live one. The worker now refuses it. Security weakness.
+
+- A Filament form is given its answers one field at a time, in the form's order, so a live field that clears a later one no longer clears the agent's answer to it. Bug.
+- A Filament action on an existing record no longer fills a `security.fill_from_auth` field with the caller's id, which handed the record to whoever ran the action; only a call that makes a record fills it. Bug.
+- A Filament resource whose `getPages()` threw while the manifest compiled failed the whole build. It is now refused on its own, with the exception's message, like any other resource that cannot be read. Bug.
+
+## [0.2.1] - 2026-12-14
+
+A fix release. Nothing to change in your application, your configuration or your database.
+
+### Fixed
+
+- A route call no longer leaves the caller signed in on other guards. A route tool gives the caller to every guard in `security.guards`, and with `security.route_guards` on to the guards the route's `auth:` middleware names. Only the default guard was put back afterwards, so the others kept the caller signed in for the rest of the process. Each of those guards now holds whoever it held before the call. Security weakness. (#6)
+- A route call no longer changes which guard is the default. The route's `auth:` middleware left its guard as the application's default after the call. Every tool call now restores the default guard as well as the user. Bug. (#6)
+
+## [0.2.0] - 2026-12-14
+
+Filament resources and actions as tools, multi-tenant token binding, person-level scopes, OAuth through Passport, a JSON token API, an OpenAPI fallback for route schemas, and JSON:API output. Several changes refuse what 0.1 allowed; read "Upgrading" first.
+
+### Upgrading
+
+- Run the three new migrations: the owner key type, token binding and audit context. An application that calls `ignoreMigrations()` republishes them first.
+- Rebuild the manifest (`php artisan mcp-bridge:cache`, or `optimize`). The manifest format is version 3, and a manifest cached by 0.1 is not read.
+- `mcp-bridge:call` needs `--as=<id or email>`; it no longer calls as user 1.
+
+### Changed: refuses what 0.1 allowed
+
+- An action or job parameter typed as the user model is refused until `#[McpParam(fromAuth:)]` or `security.fill_from_auth` says what it means. Before, the agent chose the id. Security weakness.
+- An action whose `rules()` cannot be read is refused rather than run unvalidated. Security weakness.
+- `mcp-bridge:lint` reports unreadable rules as an error (`MCP_BRIDGE_LINT_RULES_UNREADABLE`).
+- The Filament `McpTokens` page needs the `viewMcpBridge` gate outside the local environment, and its issue form starts with no scopes selected.
+
+### Changed: exposes more than 0.1
+
+- An action or job parameter typed as `Authenticatable` is served, always filled with the caller.
+- Route and model tools whose FormRequest reads the bound model, the user or a tenant gain the fields those rules describe.
+- Actions carrying `#[McpInput]` are served.
+
+### Changed: what agents see
+
+- A hidden or unknown tool answers with a tool error in the same words for both, instead of a JSON-RPC `-32602` error.
+- JSON:API responses are shaped as rows with the related records those rows reference, limited and redacted like any list.
+- Confirmation handles, idempotency keys and rate-limit windows include the caller's model class, so they reset once on deploy.
+- A `tokens.max_lifetime` that is not a duration throws when a token is issued, instead of applying no cap.
+
+### Added
+
+- The `filament` source: resources as `filament_list_*` and `filament_get_*` read tools, and listed actions (`'<page>:<action>'` on `edit`, `view` or `table`) as change tools, run as the caller on the panel's guard through the resource's query and policies.
+- `ManageMcpTokens`, a Filament page for administrators holding the `manageMcpTokens` gate.
+- `security.default_scopes`, `GrantsMcpScopes`, `tokens.max_lifetime`, `database.morph_key_type`.
+- OAuth through Passport, documented and tested end to end.
+- A JSON token API behind `api.enabled`, off by default.
+- Token binding to a tenant through `ResolvesTenant`, a multi-tenancy guide and the `assertTokenRefusedAt()` test helper.
+- `schema.context` and stand-ins for FormRequest rules that read the route, the user or a tenant; `schema.openapi` as a fallback for routes with no readable rules.
+- `output.jsonapi`, `security.route_guards`, `mcp-bridge:tools --as --scopes`, and `AddsAuditContext`.
+
+### Fixed
+
+- `upload_file` was listed to, and callable by, accounts the `accessMcp` gate turns away. Security weakness.
+- Revoking a package or Sanctum token now stops jobs it already queued, and `sanctum.expiration` is honoured. Security weakness.
+- The shipped `throttle:mcp` limiters keyed by user id alone, so two user models sharing an id shared a window. Bug.
+- Nothing kept the token panel out of discovery in opt-out mode. Security weakness.
+- Actions shaped `handle(Model $record, array $data, User $actor)` could not be called. Bug.
+
+## [0.1.0] - 2026-11-01
+
+The first release: routes, Artisan commands, jobs, actions, models, resources, remote MCP servers and OpenAPI documents as MCP tools on top of `laravel/mcp`, with scopes and abilities checked at listing and at call, confirmation for destructive work, rate limits, an audit trail, package tokens, a token panel at `/mcp-bridge`, and the `mcp-bridge:*` commands.
+
+[0.2.2]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/kayedspace/laravel-mcp-bridge/releases/tag/v0.1.0

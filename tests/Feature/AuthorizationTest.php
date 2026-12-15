@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use KayedSpace\McpBridge\Contracts\AuthorizesTools;
+use KayedSpace\McpBridge\Data\Authority;
 use KayedSpace\McpBridge\Data\ToolDefinition;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Security\ActorResolver;
@@ -101,6 +102,43 @@ it('refuses a call whose gate ability is denied', function () {
 
     expect($refusal->errorCode)->toBe('MCP_BRIDGE_FORBIDDEN')
         ->and($refusal->text)->toContain('run-reports');
+});
+
+describe('an ability written as the can middleware writes one', function () {
+    beforeEach(function () {
+        $this->model = get_class(new class {});
+        $this->policy = new class
+        {
+            public static bool $allows = true;
+
+            public function viewAny(Authenticatable $user): bool
+            {
+                return self::$allows;
+            }
+        };
+
+        Gate::policy($this->model, $this->policy::class);
+    });
+
+    it('asks the policy of the class after the comma, when listing and when calling', function () {
+        $tool = definition(authority: new Authority(scopes: ['*'], abilities: ["viewAny,{$this->model}"]));
+        $gate = app(AuthorizesTools::class);
+
+        expect($gate->visible($tool, new TokenUser(['*'])))->toBeTrue()
+            ->and($gate->check(callTool($tool, actor: new TokenUser(['*']))))->toBeNull();
+
+        $this->policy::$allows = false;
+
+        expect($gate->visible($tool, new TokenUser(['*'])))->toBeFalse()
+            ->and($gate->check(callTool($tool, actor: new TokenUser(['*'])))?->errorCode)->toBe('MCP_BRIDGE_FORBIDDEN');
+    });
+
+    it('denies one naming no class, whatever a before callback says', function () {
+        Gate::before(fn (): bool => true);
+        $tool = definition(authority: new Authority(scopes: ['*'], abilities: ['viewAny,App\\Models\\Nothing']));
+
+        expect(app(AuthorizesTools::class)->visible($tool, new TokenUser(['*'])))->toBeFalse();
+    });
 });
 
 it('enforces a per tool rate limit', function () {

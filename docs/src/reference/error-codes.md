@@ -23,6 +23,7 @@ Returned by the gate before the source runs.
 
 | Code | Meaning |
 | --- | --- |
+| `MCP_BRIDGE_UNKNOWN_TOOL` | No tool by that name is available to the caller: it is hidden from them, or does not exist. The two are answered in the same words, directly and through `execute_tools`, and both are audited. |
 | `MCP_BRIDGE_DISABLED` | The tool, its source or its server is switched off with `mcp-bridge:kill`. "Do not retry." |
 | `MCP_BRIDGE_SCOPE` | The actor's token lacks a required scope ("needs the scope"), the caller is unauthenticated, the actor holds no token ("holds no token"), or the guard cannot report token abilities. See [fails closed](/guide/security#a-guard-that-cannot-report-abilities-fails-closed). |
 | `MCP_BRIDGE_ACCESS` | The application's `accessMcp` gate denied this account, so it may use none of this server's tools. "Do not retry." |
@@ -67,8 +68,9 @@ Returned after a source ran, mapped by `ErrorMapper`.
 
 | Code | Level | Meaning |
 | --- | --- | --- |
-| `MCP_BRIDGE_SOURCE_REFUSED` | error | Something that is meant to be exposed will not be. Every refused Filament resource or action is reported, because listing it in `sources.filament` is what asked for it. |
+| `MCP_BRIDGE_SOURCE_REFUSED` | error, warning or note | Something that is meant to be exposed will not be. A Filament resource or action listed in `sources.filament` is an error, because listing it is what asked for it. Under `sources.filament.expose = all`, a resource found on the panel that cannot be read is a warning, and an action found there that cannot be served is a note, shown with `--all`. |
 | `MCP_BRIDGE_LINT_COLLISION` | error | Two candidates compile to one tool name. |
+| `MCP_BRIDGE_LINT_FILAMENT_SCOPE` | error | `sources.filament.expose` is `all` and `sources.filament.scopes.read` or `.write` is not set, so no Filament tool of that kind is served unless its entry names its own scopes. Reported once, naming the key. See [serving the whole panel](/sources/filament#serving-the-whole-panel). |
 | `MCP_BRIDGE_INVALID_RATE_LIMIT` | error | A rate limit that cannot be read, so the tool is not served. |
 | `MCP_BRIDGE_INVALID_DEFAULT_SCOPES` | error | `security.default_scopes` cannot be read, so the tools it would scope are not served. |
 | `MCP_BRIDGE_LINT_INTERACTIVE` | error | A command calls a prompt, and an agent cannot answer one. |
@@ -78,7 +80,7 @@ Returned after a source ran, mapped by `ErrorMapper`.
 | `MCP_BRIDGE_LINT_EMPTY` | warning | The application exposes no tools. The hint: "Add #[McpTool] to an action. mcp-bridge:tools --refused lists what was found and why it is not exposed." |
 | `MCP_BRIDGE_LINT_NO_RULES` | warning | A model `create` or `update` tool with no `#[McpInput]` rules, so the database is its only validator. |
 | `MCP_BRIDGE_LINT_HIDDEN_DOC` | note | A documented parameter the agent never sees. |
-| `MCP_BRIDGE_LINT_FIELDS_OMITTED` | note | A Filament tool left out a column or entry whose visibility or value only a request can decide, or that is hidden, or an aggregate the table adds to its own query. The tool works without it. See [the fields come from the resource](/sources/filament#the-fields-come-from-the-resource). |
+| `MCP_BRIDGE_LINT_FIELDS_OMITTED` | note | A Filament tool left out a column or entry whose visibility or value only a request can decide, or that is hidden, or an aggregate the table adds to its own query; or a list input it does not offer: a `QueryBuilder` filter, a sort on a withheld or redacted field, or search across one. The tool works without it. See [the fields come from the resource](/sources/filament#the-fields-come-from-the-resource). |
 | `MCP_BRIDGE_LINT_TIMEOUT_ADVISORY` | note | A `#[McpTimeout]` on a source that runs in-process, where it tells the agent what to expect and interrupts nothing. |
 | `MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE` | warning | An attribute on a source that does not read it: `#[McpQueue]` off a job, `#[McpInput]` on a job or command, a query attribute on a job, action or command, `#[McpTool(operations:)]` off a model, `#[McpTool(description:)]` on a model, or a `#[McpParam]` naming a field the tool does not have. It changes nothing where it sits. |
 | `MCP_BRIDGE_NOT_EXPOSED`, `MCP_BRIDGE_IGNORED` | note | Deliberate choices, shown only with `--all`. |

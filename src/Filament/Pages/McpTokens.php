@@ -19,15 +19,20 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Concerns\InteractsWithTable;
 use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Table;
+use Filament\Widgets\WidgetConfiguration;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\App;
 use KayedSpace\McpBridge\Exceptions\TokenCannotBeBound;
+use KayedSpace\McpBridge\Filament\Widgets\McpConnections;
 use KayedSpace\McpBridge\Http\Middleware\Authorize;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Models\McpToken;
+use Laravel\Passport\Passport;
+use Laravel\Passport\Token;
 use RuntimeException;
 
 /**
@@ -44,13 +49,21 @@ class McpTokens extends Page implements HasTable
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedKey;
 
-    protected static ?string $navigationLabel = 'MCP tokens';
-
-    protected static ?string $title = 'MCP tokens';
-
     protected static ?string $slug = 'mcp-tokens';
 
     protected string $view = 'mcp-bridge::filament.pages.mcp-tokens';
+
+    // Methods rather than properties: a property cannot call the translator.
+    /** A subclass's own `$navigationLabel` wins over the translation, as on any Filament page. */
+    public static function getNavigationLabel(): string
+    {
+        return static::$navigationLabel ?? __('mcp-bridge::filament.tokens.title');
+    }
+
+    public function getTitle(): string|Htmlable
+    {
+        return static::$title ?? __('mcp-bridge::filament.tokens.title');
+    }
 
     /** The token panel's own rule, `viewMcpBridge`, so the two screens agree on who manages tokens. */
     public static function canAccess(): bool
@@ -63,25 +76,57 @@ class McpTokens extends Page implements HasTable
     public function table(Table $table): Table
     {
         return $table
-            ->query(fn (): Builder => McpToken::query()->whereMorphedTo('tokenable', $this->user())->latest())
+            ->query(fn (): Builder => $this->tokensQuery()->latest())
             ->columns([
-                TextColumn::make('name'),
-                TextColumn::make('scopes'),
-                TextColumn::make('client')->placeholder('any'),
-                TextColumn::make('last_used_at')->dateTime()->placeholder('never'),
-                TextColumn::make('expires_at')->dateTime()->placeholder('never'),
-                TextColumn::make('revoked_at')->dateTime()->placeholder('active'),
+                TextColumn::make('name')->label(__('mcp-bridge::filament.tokens.columns.name')),
+                TextColumn::make('scopes')->label(__('mcp-bridge::filament.tokens.columns.scopes')),
+                TextColumn::make('client')->label(__('mcp-bridge::filament.tokens.columns.client'))->placeholder(__('mcp-bridge::filament.tokens.placeholders.client')),
+                TextColumn::make('last_used_at')->label(__('mcp-bridge::filament.tokens.columns.last_used_at'))->dateTime()->placeholder(__('mcp-bridge::filament.tokens.placeholders.never')),
+                TextColumn::make('expires_at')->label(__('mcp-bridge::filament.tokens.columns.expires_at'))->dateTime()->placeholder(__('mcp-bridge::filament.tokens.placeholders.never')),
+                TextColumn::make('revoked_at')->label(__('mcp-bridge::filament.tokens.columns.revoked_at'))->dateTime()->placeholder(__('mcp-bridge::filament.tokens.placeholders.active')),
             ])
             ->recordActions([
                 Action::make('revoke')
+                    ->label(__('mcp-bridge::filament.tokens.actions.revoke'))
                     ->color('danger')
                     ->requiresConfirmation()
-                    ->modalDescription('An agent connected with this token stops at its next request, and work it already queued stops too.')
+                    ->modalDescription(__('mcp-bridge::filament.tokens.actions.revoke_description'))
                     ->visible(fn (McpToken $record): bool => $record->isUsable())
                     ->action(fn (McpToken $record) => $record->revoke()),
             ])
-            ->emptyStateHeading('No tokens yet')
-            ->emptyStateDescription('Issue one, and give it only the scopes the agent needs.');
+            ->emptyStateHeading(__('mcp-bridge::filament.tokens.empty.heading'))
+            ->emptyStateDescription(__('mcp-bridge::filament.tokens.empty.description'));
+    }
+
+    /**
+     * The tokens this page lists, and so the only ones it can revoke: a row
+     * action finds its record through this query. Override it in a
+     * subclass, registered with `McpBridgePlugin::make()->pages()`, to
+     * narrow it further.
+     *
+     * @return Builder<McpToken>
+     */
+    protected function tokensQuery(): Builder
+    {
+        return McpToken::query()->whereMorphedTo('tokenable', $this->user());
+    }
+
+    /**
+     * The OAuth connections the footer lists and revokes, when Passport is
+     * installed: the signed-in person's own access tokens. Public, because
+     * the widget asks; override it as tokensQuery() is.
+     *
+     * @return Builder<Token>
+     */
+    public function connectionsQuery(): Builder
+    {
+        return Passport::token()->newQuery()->where('user_id', $this->user()->getKey());
+    }
+
+    /** @return list<WidgetConfiguration> */
+    protected function getFooterWidgets(): array
+    {
+        return class_exists(Passport::class) ? [McpConnections::make(['page' => static::class])] : [];
     }
 
     /** @return list<Action> */
@@ -89,7 +134,7 @@ class McpTokens extends Page implements HasTable
     {
         return [
             Action::make('issue')
-                ->label('Issue a token')
+                ->label(__('mcp-bridge::filament.tokens.actions.issue'))
                 ->icon(Heroicon::OutlinedPlus)
                 ->schema($this->issueFields())
                 ->action(
@@ -106,7 +151,7 @@ class McpTokens extends Page implements HasTable
                                 client: is_string($data['client'] ?? null) && $data['client'] !== '' ? $data['client'] : null,
                             )->plainText;
                         } catch (TokenCannotBeBound $refused) {
-                            Notification::make()->title('No token issued')->body($refused->getMessage())->danger()->send();
+                            Notification::make()->title(__('mcp-bridge::filament.tokens.notifications.refused'))->body($refused->getMessage())->danger()->send();
 
                             return;
                         }
@@ -114,7 +159,7 @@ class McpTokens extends Page implements HasTable
                         // The only moment the plain token exists. Persistent, so it
                         // is not gone before it was copied.
                         Notification::make()
-                            ->title('Token issued. It is shown once.')
+                            ->title(__('mcp-bridge::filament.tokens.notifications.issued'))
                             ->body($plain)
                             ->success()
                             ->persistent()
@@ -128,20 +173,23 @@ class McpTokens extends Page implements HasTable
     {
         return [
             TextInput::make('name')
+                ->label(__('mcp-bridge::filament.tokens.fields.name'))
                 ->required()
-                ->placeholder('Claude')
-                ->helperText('What this token is for, so it can be told apart later.'),
+                ->placeholder(__('mcp-bridge::filament.tokens.fields.name_placeholder'))
+                ->helperText(__('mcp-bridge::filament.tokens.fields.name_help')),
             $this->scopeField(),
             TextInput::make('client')
-                ->placeholder('claude-code')
-                ->helperText('Which agent this is for, recorded in the audit trail.'),
+                ->label(__('mcp-bridge::filament.tokens.fields.client'))
+                ->placeholder(__('mcp-bridge::filament.tokens.fields.client_placeholder'))
+                ->helperText(__('mcp-bridge::filament.tokens.fields.client_help')),
             DateTimePicker::make('expires_at')
+                ->label(__('mcp-bridge::filament.tokens.fields.expires_at'))
                 ->default(fn (): DateTimeInterface => McpToken::capped(Carbon::now()->addDays(90)) ?? Carbon::now()->addDays(90))
                 ->required(fn (): bool => McpToken::capped(null) !== null)
                 ->maxDate(fn (): ?DateTimeInterface => McpToken::capped(null))
                 ->helperText(fn (): string => McpToken::capped(null) === null
-                    ? 'Leave empty for a token that never expires, which is a decision rather than a default.'
-                    : 'Required: tokens here expire, and no later than the maximum this application allows.'),
+                    ? __('mcp-bridge::filament.tokens.fields.expires_open_help')
+                    : __('mcp-bridge::filament.tokens.fields.expires_capped_help')),
         ];
     }
 
@@ -152,9 +200,10 @@ class McpTokens extends Page implements HasTable
     protected function scopeField(): Component
     {
         return TagsInput::make('scopes')
+            ->label(__('mcp-bridge::filament.tokens.fields.scopes'))
             ->suggestions(fn (): array => App::make(ManifestRepository::class)->scopes())
-            ->placeholder('courses:read')
-            ->helperText('Give the agent only what it needs. * holds every scope; an empty list holds none, which is enough for tools that declare no scope.');
+            ->placeholder(__('mcp-bridge::filament.tokens.fields.scopes_placeholder'))
+            ->helperText(__('mcp-bridge::filament.tokens.fields.scopes_help'));
     }
 
     /** @param  array<mixed>  $data */

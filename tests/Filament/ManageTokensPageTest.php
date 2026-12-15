@@ -3,15 +3,22 @@
 declare(strict_types=1);
 
 use Filament\Panel;
+use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
+use KayedSpace\McpBridge\Contracts\GrantsMcpScopes;
 use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Data\ToolDefinition;
+use KayedSpace\McpBridge\Filament\McpBridgePlugin;
 use KayedSpace\McpBridge\Filament\Pages\ManageMcpTokens;
+use KayedSpace\McpBridge\Filament\Pages\McpTokens;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Models\McpToken;
 use KayedSpace\McpBridge\Tests\Fixtures\AgentUser;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\TeamTokens;
 use KayedSpace\McpBridge\Tests\Fixtures\Tenancy\TenantResolver;
+use KayedSpace\McpBridge\Tests\Fixtures\UuidAgentUser;
 use Livewire\Livewire;
 
 $installed = class_exists(Panel::class);
@@ -65,7 +72,7 @@ it('issues a token for another user at a level, and shows it once', function (st
 
     Livewire::actingAs($admin)
         ->test(ManageMcpTokens::class)
-        ->callAction('issue', data: ['user' => 'person2@example.com', 'name' => 'Claude', 'level' => $level])
+        ->callAction('issue', data: ['user' => 2, 'name' => 'Claude', 'level' => $level])
         ->assertHasNoActionErrors()
         ->assertNotified();
 
@@ -91,7 +98,7 @@ it('shows a tenant administrator only that tenant\'s tokens, and binds what they
         ->test(ManageMcpTokens::class)
         ->assertCanSeeTableRecords([$ours->accessToken])
         ->assertCanNotSeeTableRecords([$theirs->accessToken])
-        ->callAction('issue', data: ['user' => 'person2@example.com', 'name' => 'Claude', 'level' => 'view', 'binding' => 'b'])
+        ->callAction('issue', data: ['user' => 2, 'name' => 'Claude', 'level' => 'view', 'binding' => 'b'])
         ->assertHasNoActionErrors();
 
     expect(McpToken::query()->latest('id')->first()?->binding)->toBe('a');
@@ -100,10 +107,106 @@ it('shows a tenant administrator only that tenant\'s tokens, and binds what they
 it('refuses a user who does not exist', function (): void {
     Livewire::actingAs(person(1))
         ->test(ManageMcpTokens::class)
-        ->callAction('issue', data: ['user' => 'nobody@example.com', 'name' => 'Claude', 'level' => 'view'])
+        ->callAction('issue', data: ['user' => 999, 'name' => 'Claude', 'level' => 'view'])
         ->assertHasActionErrors(['user']);
 
     expect(McpToken::query()->count())->toBe(0);
+})->skip(! $installed, 'filament/filament is not installed');
+
+describe('on an application whose users are scoped', function (): void {
+    afterEach(fn () => AgentUser::clearBootedModels());
+
+    it('lists only tokens whose owner the owner model\'s own query shows, and cannot revoke the others', function (): void {
+        $admin = person(1);
+        $shown = person(2)->createMcpToken('shown', ['ops:read'])->accessToken;
+        $hidden = person(3)->createMcpToken('hidden', ['ops:read'])->accessToken;
+        AgentUser::addGlobalScope('tenant', fn (Builder $query) => $query->where('id', '!=', 3));
+
+        $page = Livewire::actingAs($admin)
+            ->test(ManageMcpTokens::class)
+            ->assertCanSeeTableRecords([$shown])
+            ->assertCanNotSeeTableRecords([$hidden]);
+
+        try {
+            $page->callTableAction('revoke', $hidden);
+        } catch (Throwable) {
+            // Filament may refuse a record its table cannot find; either way it stays.
+        }
+
+        expect($hidden->fresh()?->isUsable())->toBeTrue();
+    });
+
+    it('offers only the people the owner query shows and the page may issue for, comparing a key only with text that could be one', function (): void {
+        $admin = person(1);
+        person(2);
+        person(3);
+        person(4);
+        AgentUser::addGlobalScope('tenant', fn (Builder $query) => $query->where('id', '!=', 3));
+
+        // A subclass's own title wins over the package's translated one.
+        $page = Livewire::actingAs($admin)->test(TeamTokens::class)->assertSee('Team tokens');
+        $search = fn (string $text): array => (fn (): array => $this->search($text))->call($page->instance());
+
+        expect(array_keys($search('person')))->toBe([1, 2])
+            ->and(array_keys($search('2')))->toBe([2])
+            ->and($search('Person 3'))->toBe([])
+            ->and($search('person4'))->toBe([]);
+
+        $page->callAction('issue', data: ['user' => 4, 'name' => 'Claude', 'level' => 'view'])
+            ->assertHasActionErrors(['user']);
+
+        expect(McpToken::query()->count())->toBe(0);
+    });
+})->skip(! $installed, 'filament/filament is not installed');
+
+it('searches people keyed by uuid without comparing a word with the key', function (): void {
+    Schema::create('uuid_users', function ($table): void {
+        $table->uuid('id')->primary();
+        $table->string('name');
+        $table->string('email');
+        $table->string('password');
+        $table->timestamps();
+    });
+    $huda = UuidAgentUser::query()->create(['name' => 'Huda', 'email' => 'huda@example.com', 'password' => 'x']);
+    $admin = person(1);
+    config()->set('auth.providers.users.model', UuidAgentUser::class);
+
+    $page = Livewire::actingAs($admin)->test(ManageMcpTokens::class)->instance();
+    $search = fn (string $text): array => (fn (): array => $this->search($text))->call($page);
+
+    expect($search('huda'))->toBe([$huda->id => 'huda@example.com'])
+        ->and($search($huda->id))->toBe([$huda->id => 'huda@example.com'])
+        ->and($search('42'))->toBe([]);
+})->skip(! $installed, 'filament/filament is not installed');
+
+it('narrows a level to the scopes the person holds, and refuses a level they hold none of', function (): void {
+    app()->instance(GrantsMcpScopes::class, new class implements GrantsMcpScopes
+    {
+        public function for(Authenticatable $user, string $server): ?array
+        {
+            return $user->getAuthIdentifier() === 2 ? ['ops:read'] : [];
+        }
+    });
+    $admin = person(1);
+    person(2);
+    person(3);
+
+    Livewire::actingAs($admin)
+        ->test(ManageMcpTokens::class)
+        ->callAction('issue', data: ['user' => 2, 'name' => 'Claude', 'level' => 'change'])
+        ->assertHasNoActionErrors()
+        ->callAction('issue', data: ['user' => 3, 'name' => 'Claude', 'level' => 'view'])
+        ->assertHasActionErrors(['level']);
+
+    expect(McpToken::query()->sole()->scopes)->toBe(['ops:read']);
+})->skip(! $installed, 'filament/filament is not installed');
+
+it('registers only the pages the plugin is given', function (): void {
+    $panel = Panel::make()->id('chosen');
+
+    McpBridgePlugin::make()->pages([McpTokens::class])->register($panel);
+
+    expect($panel->getPages())->toBe([McpTokens::class]);
 })->skip(! $installed, 'filament/filament is not installed');
 
 it('leaves out of the view level a scope a change tool also asks for', function (): void {

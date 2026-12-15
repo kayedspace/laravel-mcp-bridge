@@ -71,7 +71,7 @@ The model names its policy with `#[UsePolicy]`: `KayedSpace\McpBridge\Policies\M
 
 ## Filament
 
-`KayedSpace\McpBridge\Filament\McpBridgePlugin::make()` is a Filament plugin that adds two pages: `KayedSpace\McpBridge\Filament\Pages\McpTokens`, where a signed-in user issues and revokes their own package tokens, and `ManageMcpTokens`, where whoever the `manageMcpTokens` gate allows manages everyone's. Register it with `$panel->plugin(McpBridgePlugin::make())`. See [Filament](/guide/filament).
+`KayedSpace\McpBridge\Filament\McpBridgePlugin::make()` is a Filament plugin that adds three pages: `KayedSpace\McpBridge\Filament\Pages\McpTokens`, where a signed-in user issues and revokes their own package tokens, `ManageMcpTokens`, where whoever the `manageMcpTokens` gate allows manages everyone's, and `McpActivity`, where they read the audit trail. Register it with `$panel->plugin(McpBridgePlugin::make())`; `->pages([...])` registers only the pages given, such as a subclass that overrides `tokensQuery()`, `connectionsQuery()`, `owners()`, `issuableTo()` or, on the activity page, `entriesQuery()`. With Passport installed, both pages show `KayedSpace\McpBridge\Filament\Widgets\McpConnections` in their footer. See [Filament](/guide/filament#narrowing-the-pages-for-your-application).
 
 ## Events
 
@@ -105,8 +105,9 @@ Bind your own implementation in a service provider. Defaults are bound by the pa
 | `Contracts\ConnectsRemoteServers` | `Remote\RemoteServers` | Reach remote MCP servers another way, or fake them in tests. |
 | `Contracts\LocatesModules` | Not bound: the provider builds `ModuleRegistry` with `NwidartLocator`, `PathRepositoryLocator` and `DirectoryLocator` | Add a locator for an in-house module layout, by rebinding `ModuleRegistry`. See [adding a module locator](#adding-a-module-locator). |
 | `Contracts\MapsRules` | Not bound: listed in `schema.rule_mappers` | Say what a validation rule means. See [mapping your own validation rules](#mapping-your-own-validation-rules). |
+| `Contracts\PreviewsCalls` | Implemented by a source | Say what a call would act on, for its confirmation. One method: `preview(ToolCall $call): SourceResult`, whose payload carries `subject`; a failed result is answered instead of the confirmation. The Filament source implements it. |
 | `Contracts\ResolvesTenant` | Not bound: binding it turns token binding on | Bind each package token to the tenant it was issued in, so the guard refuses it anywhere else. One method: `current(): int\|string\|null`, the current tenant's key or `null`. See [binding tokens to a tenant](/guide/multi-tenancy#binding-tokens-to-a-tenant). |
-| `Contracts\ProvidesSchemaContext` | Not bound: named in `schema.context` | Start what rules need while they are read, such as a stand-in tenant. One method: `__invoke(Closure $read): mixed`. See [rules that need request state](/concepts/schema#rules-that-need-request-state). |
+| `Contracts\ProvidesSchemaContext` | Not bound: named in `schema.context` | Start what rules and Filament resources need while they are read, such as a stand-in tenant. One method: `__invoke(Closure $read): mixed`. See [rules that need request state](/concepts/schema#rules-that-need-request-state). |
 
 ## Middleware around a call
 

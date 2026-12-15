@@ -66,7 +66,7 @@ Nine sources can produce tools. Each one is switched on in `config/mcp-bridge.ph
 | `job` | Queued jobs, dispatched as the agent's user | Per class, with a scope and an ability | `/mcp/ops` |
 | `action` | Single-purpose action classes | Per class, with a scope and an ability | `/mcp/ops` |
 | `model` | Eloquent models, through their policies | Per model, with a scope, an ability and a policy method | `/mcp/ops` |
-| `filament` | Filament resources as read tools, and their actions as change tools | Per resource and per action in config, with scopes and abilities | `/mcp/ops` |
+| `filament` | Filament resources as read tools, and their actions as change tools | Per resource and per action in config, with scopes and abilities; or the whole panel with `expose = all`, behind a scope per kind and the model's policy | `/mcp/ops` |
 | `remote` | Tools re-exported from another MCP server | Per server | `/mcp/ops` |
 | `openapi` | Operations of an API the application calls | Per document | `/mcp/ops` |
 
@@ -156,7 +156,7 @@ The [security guide](https://laravel-mcp-bridge.kayed.dev/guide/security) covers
 
 ## Operating it
 
-Tokens are scoped and expire after 90 days by default. Issue them from the CLI, from the panel at `/mcp-bridge`, behind a gate you define, from Filament, or from your own front end through the JSON token API. Sanctum and Passport tokens work too. In a multi-tenant application a token can be bound to the tenant it was issued in, so it is refused everywhere else.
+Tokens are scoped and expire after 90 days by default. Issue them from the CLI, from the panel at `/mcp-bridge`, behind a gate you define, from Filament, or from your own front end through the JSON token API. Sanctum and Passport tokens work too. The Filament plugin also lists each person's OAuth connections beside their tokens, and gives administrators everyone's tokens and the audit trail of what agents did. In a multi-tenant application a token can be bound to the tenant it was issued in, so it is refused everywhere else.
 
 Every call writes one audit row, with sensitive arguments masked, and fires a `ToolCalled` event for metrics and alerts. When an agent misbehaves, switch a tool off without a deploy:
 

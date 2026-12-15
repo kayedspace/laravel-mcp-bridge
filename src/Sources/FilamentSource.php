@@ -19,6 +19,8 @@ use Filament\Tables\Table;
 use Illuminate\Config\Repository;
 use Illuminate\Support\Str;
 use KayedSpace\McpBridge\Attributes\Paginate;
+use KayedSpace\McpBridge\Audit\Redactor;
+use KayedSpace\McpBridge\Contracts\PreviewsCalls;
 use KayedSpace\McpBridge\Contracts\Source;
 use KayedSpace\McpBridge\Data\Declared;
 use KayedSpace\McpBridge\Data\Field;
@@ -39,6 +41,8 @@ use KayedSpace\McpBridge\Execution\FilamentActionRunner;
 use KayedSpace\McpBridge\Execution\FilamentExecutor;
 use KayedSpace\McpBridge\Query\QueryDefinition;
 use KayedSpace\McpBridge\Query\QuerySchema;
+use KayedSpace\McpBridge\Schema\FormRequestReader;
+use KayedSpace\McpBridge\Security\PolicyRequirement;
 use ReflectionProperty;
 use Throwable;
 
@@ -60,7 +64,7 @@ use Throwable;
  *
  * @phpstan-import-type FieldArray from Field
  */
-class FilamentSource implements Source
+class FilamentSource implements PreviewsCalls, Source
 {
     /** The aggregates a column asks Filament to add to the table's own query, which a tool call never runs. */
     protected const AGGREGATES = [
@@ -72,12 +76,18 @@ class FilamentSource implements Source
         'relationshipToSum',
     ];
 
+    /** @var array<string, string> what each resource's tools are named for, set per discovery */
+    protected array $nouns = [];
+
     public function __construct(
         protected ToolNamer $namer,
         protected QuerySchema $queries,
         protected FilamentExecutor $executor,
         protected Repository $config,
         protected FilamentActionReader $actions,
+        protected FormRequestReader $requests,
+        protected Redactor $redactor,
+        protected PolicyRequirement $policies,
     ) {}
 
     public function key(): string
@@ -85,22 +95,92 @@ class FilamentSource implements Source
         return 'filament';
     }
 
+    /**
+     * Read inside `schema.context`, as rules are: the manifest compiles with
+     * nobody signed in and no tenant, and a table, infolist or form that
+     * reads settings or the database finds the state the application
+     * starts there. A resource that still cannot be read costs its own
+     * tools, never the build.
+     */
     public function discover(): iterable
     {
-        $candidates = [];
+        return $this->requests->inContext(fn (): array => $this->candidates());
+    }
 
-        foreach ($this->configured() as $resource => $settings) {
+    /** @return list<ToolCandidate> */
+    protected function candidates(): array
+    {
+        $candidates = [];
+        $configured = $this->configured();
+        // Each resource, and whether configuration names it.
+        $resources = array_fill_keys(array_keys($configured), true);
+
+        if ($this->exposesAll()) {
+            foreach ($this->panel([])?->getResources() ?? [] as $resource) {
+                $resources[$resource] ??= false;
+            }
+        }
+
+        $this->nouns = $this->nouns([...array_keys($resources), ...array_keys($this->configuredActions())]);
+
+        foreach ($resources as $resource => $listed) {
+            if ($this->excluded($configured[$resource] ?? [])) {
+                continue;
+            }
+
             foreach (['list', 'get'] as $operation) {
-                $candidate = $this->candidate($resource, $settings, $operation);
+                $candidate = $this->candidate($resource, $configured[$resource] ?? [], $operation, $listed);
 
                 $candidates[$candidate->id] = $candidate;
             }
         }
 
-        foreach ($this->configuredActions() as $resource => $entries) {
-            foreach ($entries as $entry => $settings) {
-                $candidate = $this->actionCandidate($resource, $entry, $settings);
+        $entries = [];
 
+        foreach ($this->configuredActions() as $resource => $listed) {
+            foreach ($listed as $entry => $settings) {
+                $entries[$resource][$entry] = [$settings, true];
+            }
+        }
+
+        if ($this->exposesAll()) {
+            foreach ($resources as $resource => $listed) {
+                if (! $this->excluded($configured[$resource] ?? []) && is_subclass_of($resource, Resource::class)) {
+                    $offered = $this->actions->offered($resource);
+
+                    foreach ($offered['entries'] as $entry) {
+                        $entries[$resource][$entry] ??= [[], false];
+                    }
+
+                    // A page whose actions cannot be listed serves none of
+                    // them, and says so rather than going quiet.
+                    foreach ($offered['problems'] as $page => $message) {
+                        $candidates["filament:{$resource}:{$page}:*"] = new ToolCandidate(
+                            source: $this->key(),
+                            id: "filament:{$resource}:{$page}:*",
+                            target: new FilamentActionTarget($resource, $this->panel($configured[$resource] ?? [])?->getId() ?? '', $page, '*'),
+                            meta: ['opted_in' => true, 'ignored' => false, 'listed' => false, 'class' => $resource, 'operation' => 'page', 'page' => $page, 'problems' => [
+                                "has a [{$page}] page whose actions cannot be listed without a request, so none of them is served: {$message}",
+                            ]],
+                        );
+                    }
+                }
+            }
+        }
+
+        // Grouped by the name each would take, so one name is one tool.
+        $named = [];
+
+        foreach ($entries as $resource => $list) {
+            foreach ($list as $entry => [$settings, $listed]) {
+                $candidate = $this->actionCandidate($resource, $entry, $settings, $listed);
+
+                $named[$candidate->suggestedName ?? $candidate->id][] = $candidate;
+            }
+        }
+
+        foreach ($named as $group) {
+            foreach ($this->served($group) as $candidate) {
                 $candidates[$candidate->id] = $candidate;
             }
         }
@@ -108,6 +188,123 @@ class FilamentSource implements Source
         ksort($candidates);
 
         return array_values($candidates);
+    }
+
+    /**
+     * Which of the actions that want one name are served. One somebody
+     * listed is served as listed, and two listed ones collide as they
+     * always have. Among those `expose = all` found, the one a page shows
+     * most prominently wins, from those that can run: the edit page's,
+     * then the view page's, the create page's, the table's and the list
+     * page's header. An entry carrying `exclude` takes the name out rather
+     * than handing it to the next page's action.
+     *
+     * @param  list<ToolCandidate>  $group
+     * @return list<ToolCandidate>
+     */
+    protected function served(array $group): array
+    {
+        $listed = array_values(array_filter($group, fn (ToolCandidate $candidate): bool => ($candidate->meta['listed'] ?? false) === true && ($candidate->meta['excluded'] ?? false) !== true));
+
+        if ($listed !== []) {
+            return $listed;
+        }
+
+        $rank = fn (ToolCandidate $candidate): array => [
+            ($candidate->meta['problems'] ?? []) === [] ? 0 : 1,
+            array_search($candidate->meta['page'] ?? null, ['edit', 'view', 'create', 'table', 'index'], true),
+        ];
+
+        usort($group, fn (ToolCandidate $a, ToolCandidate $b): int => $rank($a) <=> $rank($b));
+
+        return isset($group[0]) && ($group[0]->meta['excluded'] ?? false) !== true ? [$group[0]] : [];
+    }
+
+    /**
+     * What each resource's tools are named for: its model, unless, under
+     * `expose = all`, another resource here shows the same model, when a
+     * resource named for something else is named for itself, so both are
+     * served. Listed resources keep the names they have always had.
+     *
+     * @param  list<string>  $resources
+     * @return array<string, string>
+     */
+    protected function nouns(array $resources): array
+    {
+        $models = [];
+
+        foreach (array_unique($resources) as $resource) {
+            if (is_subclass_of($resource, Resource::class)) {
+                try {
+                    $models[$resource] = $resource::getModel();
+                } catch (Throwable) {
+                    // Refused when its candidate is read.
+                }
+            }
+        }
+
+        $nouns = [];
+
+        foreach ($models as $resource => $model) {
+            $own = Str::beforeLast(class_basename($resource), 'Resource');
+            $shared = count(array_keys($models, $model, true)) > 1;
+
+            $nouns[$resource] = $this->exposesAll() && $shared && $own !== '' && $own !== class_basename($model) ? $own : $model;
+        }
+
+        return $nouns;
+    }
+
+    protected function exposesAll(): bool
+    {
+        // Anything but `all` is the listed default, so a typo never widens.
+        return $this->config->get('mcp-bridge.sources.filament.expose') === 'all';
+    }
+
+    /** @param array<array-key, mixed> $settings */
+    protected function excluded(array $settings): bool
+    {
+        return ($settings['exclude'] ?? false) === true;
+    }
+
+    /**
+     * Under `expose = all`, the authority an entry does not name itself:
+     * the scope for its kind, and its model policy's ability, written as
+     * the `can:` middleware writes one. Unset or unanswered, the tool is
+     * refused with the setting or the method it lacks.
+     *
+     * @param  array<array-key, mixed>  $settings
+     * @return array{0: array<array-key, mixed>, 1: list<string>}
+     */
+    protected function defaultAuthority(string $resource, array $settings, string $kind, string $ability, string $id): array
+    {
+        if (! $this->exposesAll() || ! is_subclass_of($resource, Resource::class)) {
+            return [$settings, []];
+        }
+
+        $problems = [];
+
+        if ($this->strings($settings['scopes'] ?? null) === []) {
+            $scope = $this->config->get("mcp-bridge.sources.filament.scopes.{$kind}");
+
+            if (is_string($scope) && $scope !== '') {
+                $settings['scopes'] = [$scope];
+            } else {
+                $problems[] = "takes its scope from sources.filament.scopes.{$kind}, which is not set";
+            }
+        }
+
+        if ($this->strings($settings['abilities'] ?? null) === []) {
+            $model = $resource::getModel();
+
+            if ($this->policies->silentOn($model, $ability, $id) === null) {
+                $settings['abilities'] = ["{$ability},{$model}"];
+            } else {
+                $problems[] = "takes its ability from the [{$ability}] method of [{$model}]'s policy, which has none: write the policy method, or give the entry its own abilities";
+            }
+        }
+
+        return [$settings, $problems];
     }
 
     public function schema(ToolCandidate $candidate): InputSchema
@@ -119,10 +316,12 @@ class FilamentSource implements Source
 
             // The same paging a model list offers, so `page` and `per_page`
             // mean one thing whichever source a list came from.
-            return $this->queries->forDefinition(
+            $schema = $this->queries->forDefinition(
                 new QueryDefinition(pagination: new Paginate(perPage: min(15, $max), max: $max)),
                 $max,
             );
+
+            return $schema->with(...$this->tableFields($candidate));
         }
 
         $key = $candidate->meta['key'] ?? null;
@@ -131,16 +330,38 @@ class FilamentSource implements Source
             return InputSchema::empty();
         }
 
-        $label = $candidate->meta['label'] ?? 'record';
+        $label = is_string($candidate->meta['label'] ?? null) ? $candidate->meta['label'] : 'record';
+        $relation = is_string($candidate->meta['relation'] ?? null) ? $candidate->meta['relation'] : null;
+        $schema = InputSchema::empty();
 
-        $schema = InputSchema::empty()->with(new Field(
-            path: $key,
-            type: ($candidate->meta['key_type'] ?? null) === 'int' ? FieldType::Integer : FieldType::String,
-            required: true,
-            description: 'Which '.(is_string($label) ? $label : 'record').($operation === 'action' ? ' to run the action on.' : ' to read.'),
-            wire: new Wire(in: WireIn::Body, name: $key),
-            origin: ['filament:key'],
-        ));
+        // A create, or an action from the list page, names no record.
+        if (($candidate->meta['record'] ?? true) !== false) {
+            $schema = $schema->with(new Field(
+                path: $key,
+                type: ($candidate->meta['key_type'] ?? null) === 'int' ? FieldType::Integer : FieldType::String,
+                required: true,
+                description: 'Which '.$label.match (true) {
+                    $relation !== null => " whose {$relation} to act on.",
+                    $operation === 'action' => ' to run the action on.',
+                    default => ' to read.',
+                },
+                wire: new Wire(in: WireIn::Body, name: $key),
+                origin: ['filament:key'],
+            ));
+        }
+
+        $related = $candidate->meta['related'] ?? null;
+
+        if (is_array($related) && is_string($related['name'] ?? null)) {
+            $schema = $schema->with(new Field(
+                path: $related['name'],
+                type: ($related['type'] ?? null) === 'int' ? FieldType::Integer : FieldType::String,
+                required: true,
+                description: 'Which of its '.($relation ?? 'related records').' to run the action on.',
+                wire: new Wire(in: WireIn::Body, name: $related['name']),
+                origin: ['filament:related'],
+            ));
+        }
 
         $fields = $operation === 'action' ? ($candidate->meta['fields'] ?? []) : [];
 
@@ -150,6 +371,55 @@ class FilamentSource implements Source
         }
 
         return $schema;
+    }
+
+    /**
+     * The list's table inputs, named as a person reads the table: `search`,
+     * `sort`, `tab` and `filter`. The table's own default applies to each
+     * one left out, as it does on the page.
+     *
+     * @return list<Field>
+     */
+    protected function tableFields(ToolCandidate $candidate): array
+    {
+        $table = $candidate->meta['table'] ?? [];
+
+        if (! is_array($table)) {
+            return [];
+        }
+
+        $label = is_string($candidate->meta['label'] ?? null) ? $candidate->meta['label'] : 'record';
+        $fields = [];
+
+        if (($table['search'] ?? false) === true) {
+            $fields[] = new Field(path: 'search', type: FieldType::String, description: "Text to search the {$label} table for, as its search box does.", wire: new Wire(in: WireIn::Body, name: 'search'), origin: ['filament:table']);
+        }
+
+        $sorts = $this->strings($table['sorts'] ?? null);
+
+        if ($sorts !== []) {
+            $fields[] = new Field(
+                path: 'sort',
+                type: FieldType::String,
+                description: 'One column to order by, as its header does; a leading - orders it descending. Without one, the table\'s own order.',
+                enum: [...$sorts, ...array_map(fn (string $sort): string => "-{$sort}", $sorts)],
+                wire: new Wire(in: WireIn::Body, name: 'sort'),
+                origin: ['filament:table'],
+            );
+        }
+
+        $tabs = $this->strings($table['tabs'] ?? null);
+
+        if ($tabs !== []) {
+            $fields[] = new Field(path: 'tab', type: FieldType::String, description: "Which tab of the list page to read. Without one, the first: [{$tabs[0]}].", enum: $tabs, wire: new Wire(in: WireIn::Body, name: 'tab'), origin: ['filament:table']);
+        }
+
+        foreach (is_array($table['filters'] ?? null) ? $table['filters'] : [] as $field) {
+            /** @var FieldArray $field written by the action reader, and only ever read back here */
+            $fields[] = Field::fromArray($field);
+        }
+
+        return $fields;
     }
 
     public function validate(ToolCandidate $candidate): array
@@ -164,6 +434,11 @@ class FilamentSource implements Source
     public function execute(ToolCall $call): SourceResult
     {
         return $this->executor->execute($call);
+    }
+
+    public function preview(ToolCall $call): SourceResult
+    {
+        return $this->executor->preview($call);
     }
 
     /**
@@ -218,27 +493,48 @@ class FilamentSource implements Source
     }
 
     /** @param array<array-key, mixed> $settings */
-    protected function actionCandidate(string $resource, string $entry, array $settings): ToolCandidate
+    protected function actionCandidate(string $resource, string $entry, array $settings, bool $listed = true): ToolCandidate
     {
         // The panel a resource is read through is the panel its actions run
         // in, so the two cannot drift apart.
         $panel = $this->panel($this->configured()[$resource] ?? []);
         $problems = $this->problems($resource, $panel, $this->configured()[$resource] ?? []);
-        [$page, $action] = array_pad(explode(':', $entry, 2), 2, '');
-        $read = ['fields' => [], 'destructive' => true, 'label' => null, 'description' => null];
+        $excluded = $this->excluded($settings);
+        $segments = explode(':', $entry);
+        [$page, $relation, $action] = count($segments) === 3 ? $segments : [$segments[0], null, $segments[1] ?? ''];
+        $read = ['fields' => [], 'destructive' => true, 'label' => null, 'description' => null, 'record' => true, 'related' => null];
         $model = null;
         $key = null;
 
-        if ($page === '' || $action === '') {
-            $problems[] = "lists [{$entry}], which is not <page>:<action>, such as edit:close or table:close";
+        if ($page === '' || $action === '' || $relation === '' || count($segments) > 3) {
+            $problems[] = "lists [{$entry}], which is not <page>:<action> or <page>:<relationship>:<action>, such as edit:close, table:close or edit:replies:create";
+        }
+
+        if ($problems === [] && ! $excluded) {
+            // A create asks the policy what the create page asks it.
+            $ability = $page === 'create' || ($page === 'index' && $action === 'create') ? 'create' : 'viewAny';
+            [$settings, $problems] = $this->defaultAuthority($resource, $settings, 'write', $ability, "filament:{$resource}:{$entry}");
         }
 
         if ($problems === [] && is_subclass_of($resource, Resource::class)) {
             try {
                 $model = new ($resource::getModel());
                 $key = FilamentExecutor::keyName($resource);
-                $read = $this->actions->read($resource, $page, $action);
+                $read = $this->actions->read($resource, $page, $action, $relation);
                 $problems = $read['problems'];
+
+                // What a confirmation may name: what the resource shows of
+                // the record the tool acts on, or what the action asks for.
+                // A relation manager's action acts on a related record, not
+                // the one the resource shows.
+                $shown = [...($read['record'] && $relation === null ? $this->read($resource, 'get')['fields'] : []), ...array_map(
+                    fn (array $field): string => explode('.', $field['path'], 2)[0],
+                    $read['fields'],
+                )];
+
+                if ($problems === [] && ($unknown = $this->unknownPreview($settings, $shown, $resource)) !== null) {
+                    $problems[] = $unknown;
+                }
             } catch (Throwable $exception) {
                 $problems[] = 'cannot be read without a request: '.$exception->getMessage();
             }
@@ -247,21 +543,34 @@ class FilamentSource implements Source
         $label = $model === null ? 'record' : Str::lower(Str::headline(class_basename($model)));
         $where = $panel === null ? 'its panel' : "the [{$panel->getId()}] panel";
         $shown = $read['label'] ?? Str::headline($action);
-        $description = "Run the \"{$shown}\" action on one {$label}, as ".($page === 'table' ? "the {$label} table" : "the {$page} page")." in {$where} offers it."
-            .($read['description'] === null ? '' : ' '.rtrim($read['description'], '. ').'.');
+        $related = $relation === null ? null : Str::lower(Str::headline($relation));
+        $description = match (true) {
+            $relation !== null => "Run the \"{$shown}\" action on one {$label}'s {$related}, as the {$related} table on its {$page} page in {$where} offers it.",
+            $page === 'create' => "Create one {$label} with the form of its create page in {$where}.",
+            $page === 'edit' && $action === 'save' => "Change one {$label} with the form of its edit page in {$where}. Send only the fields to change; the rest keep their values.",
+            $page === 'index' => "Run the \"{$shown}\" action from the {$label} list page in {$where}.",
+            default => "Run the \"{$shown}\" action on one {$label}, as ".($page === 'table' ? "the {$label} table" : "the {$page} page")." in {$where} offers it.",
+        }.($read['description'] === null ? '' : ' '.rtrim($read['description'], '. ').'.');
 
         /** @var class-string $resource a missing class is refused by validate(), and the target is only ever read back */
         return new ToolCandidate(
             source: $this->key(),
             id: "filament:{$resource}:{$entry}",
-            target: new FilamentActionTarget($resource, $panel?->getId() ?? '', $page, $action),
-            suggestedName: $model === null ? null : $this->namer->forModel($model::class, $action),
+            target: new FilamentActionTarget($resource, $panel?->getId() ?? '', $page, $action, $this->strings($settings['preview'] ?? null), $relation),
+            suggestedName: match (true) {
+                $model === null => null,
+                $relation !== null => $this->namer->forModel($this->nouns[$resource] ?? $model::class, $action, $this->namer->forModel($this->nouns[$resource] ?? $model::class, $action).'_'.Str::snake($relation)),
+                default => $this->namer->forModel($this->nouns[$resource] ?? $model::class, $action),
+            },
             description: $description,
             // Destructive unless the action was read and shown not to be.
             safety: $read['destructive'] ? Safety::destructive() : new Safety(readOnly: false, destructive: false, idempotent: false, openWorld: false),
             meta: [
                 'opted_in' => true,
                 'ignored' => false,
+                // Named in configuration, so a refusal is one somebody did
+                // not mean; found by `expose = all`, the panel being a panel.
+                'listed' => $listed,
                 'class' => $resource,
                 'operation' => 'action',
                 'page' => $page,
@@ -271,21 +580,64 @@ class FilamentSource implements Source
                 'key_type' => $model !== null && $key === $model->getKeyName() ? $model->getKeyType() : 'string',
                 'label' => $label,
                 'fields' => $read['fields'],
+                'record' => $read['record'],
+                'related' => $read['related'],
+                'relation' => $related,
+                'excluded' => $excluded,
                 'problems' => $problems,
             ],
-            declared: new Declared(
-                scopes: $this->strings($settings['scopes'] ?? null),
-                abilities: $this->strings($settings['abilities'] ?? null),
-            ),
+            declared: $this->declared($settings),
         );
     }
 
+    /**
+     * What one entry says of its tool, beside the fields it shows.
+     *
+     * @param  array<array-key, mixed>  $settings
+     * @param  list<string>  $outputFields
+     */
+    protected function declared(array $settings, array $outputFields = []): Declared
+    {
+        $rateLimit = $settings['rate_limit'] ?? null;
+
+        return new Declared(
+            scopes: $this->strings($settings['scopes'] ?? null),
+            abilities: $this->strings($settings['abilities'] ?? null),
+            confirm: is_bool($settings['confirm'] ?? null) ? $settings['confirm'] : null,
+            rateLimit: is_string($rateLimit) && $rateLimit !== '' ? $rateLimit : null,
+            outputFields: $outputFields,
+        );
+    }
+
+    /**
+     * Why an entry's `preview` cannot be honoured, or null when it can. A
+     * field the resource does not show, or withholds, would put in front of
+     * the person agreeing something the panel never shows them.
+     *
+     * @param  array<array-key, mixed>  $settings
+     * @param  list<string>  $shown
+     */
+    protected function unknownPreview(array $settings, array $shown, string $resource): ?string
+    {
+        $withheld = $this->strings(($this->configured()[$resource] ?? [])['withhold'] ?? null);
+        $unknown = array_values(array_diff($this->strings($settings['preview'] ?? null), array_diff($shown, $withheld)));
+
+        return $unknown === []
+            ? null
+            : 'its preview names ['.implode(', ', $unknown).'], which is not a field this resource shows of a record or a field its form asks for, or is withheld';
+    }
+
     /** @param array<array-key, mixed> $settings */
-    protected function candidate(string $resource, array $settings, string $operation): ToolCandidate
+    protected function candidate(string $resource, array $settings, string $operation, bool $listed = true): ToolCandidate
     {
         $panel = $this->panel($settings);
         $problems = $this->problems($resource, $panel, $settings);
+
+        if ($problems === []) {
+            [$settings, $problems] = $this->defaultAuthority($resource, $settings, 'read', 'viewAny', "filament:{$resource}:{$operation}");
+        }
         $read = ['fields' => [], 'omitted' => []];
+        $table = [];
         $model = null;
         $key = null;
 
@@ -296,17 +648,27 @@ class FilamentSource implements Source
                 $model = new ($resource::getModel());
                 $key = FilamentExecutor::keyName($resource);
                 $read = $this->read($resource, $operation);
+
+                if ($operation === 'list') {
+                    [$table, $omitted] = $this->tableInputs($resource, $settings);
+                    $read['omitted'] = [...$read['omitted'], ...$omitted];
+                }
+
+                // A list, and a get on a resource that shows records nowhere
+                // but its table, answer through the list page's table query,
+                // so without that page there is nothing to answer through.
+                $pages = $resource::getPages();
+
+                if (($operation === 'list' || (! isset($pages['view']) && ! isset($pages['edit']))) && FilamentActionRunner::pageClass($resource, 'table') === null) {
+                    $problems[] = 'has no list page, whose table decides which records the panel shows';
+                }
+
+                // A list acts on no one record, so it has nothing to name.
+                if (($unknown = $this->unknownPreview($settings, $operation === 'get' ? $read['fields'] : [], $resource)) !== null) {
+                    $problems[] = $unknown;
+                }
             } catch (Throwable $exception) {
                 $problems[] = 'cannot be read without a request: '.$exception->getMessage();
-            }
-
-            // A list, and a get on a resource that shows records nowhere
-            // but its table, answer through the list page's table query,
-            // so without that page there is nothing to answer through.
-            $pages = $resource::getPages();
-
-            if ($problems === [] && ($operation === 'list' || (! isset($pages['view']) && ! isset($pages['edit']))) && FilamentActionRunner::pageClass($resource, 'table') === null) {
-                $problems[] = 'has no list page, whose table decides which records the panel shows';
             }
 
             if ($problems === [] && $read['fields'] === []) {
@@ -322,13 +684,16 @@ class FilamentSource implements Source
         return new ToolCandidate(
             source: $this->key(),
             id: "filament:{$resource}:{$operation}",
-            target: new FilamentTarget($resource, $panel?->getId() ?? '', $operation),
-            suggestedName: $model === null ? null : $this->namer->forModel($model::class, $operation),
+            target: new FilamentTarget($resource, $panel?->getId() ?? '', $operation, $operation === 'get' ? $this->strings($settings['preview'] ?? null) : []),
+            suggestedName: $model === null ? null : $this->namer->forModel($this->nouns[$resource] ?? $model::class, $operation),
             description: $this->describe($label, $operation, $panel, $key),
             safety: Safety::readOnly(),
             meta: [
                 'opted_in' => true,
                 'ignored' => false,
+                // Named in configuration, so a refusal is one somebody did
+                // not mean; found by `expose = all`, the panel being a panel.
+                'listed' => $listed,
                 'class' => $resource,
                 'operation' => $operation,
                 'panel' => $panel?->getId(),
@@ -336,15 +701,68 @@ class FilamentSource implements Source
                 'key_type' => $model !== null && $key === $model->getKeyName() ? $model->getKeyType() : 'string',
                 'label' => $label,
                 'omitted' => $read['omitted'],
+                'table' => $table,
                 'problems' => $problems,
             ],
-            declared: new Declared(
-                scopes: $this->strings($settings['scopes'] ?? null),
-                abilities: $this->strings($settings['abilities'] ?? null),
-                // The key first, so every row of a list carries what `get` takes.
-                outputFields: $key === null ? [] : array_values(array_unique([$key, ...$read['fields']])),
-            ),
+            // The key first, so every row of a list carries what `get` takes.
+            // A withheld field is never read, so it cannot reach an answer by
+            // any later path.
+            declared: $this->declared($settings, $key === null ? [] : array_values(array_diff(
+                array_unique([$key, ...$read['fields']]),
+                array_diff($this->strings($settings['withhold'] ?? null), [$key]),
+            ))),
         );
+    }
+
+    /**
+     * The table's search, sorts, tabs and filters as a list takes them. A
+     * sort on a field kept from agents, or a search across one, would answer
+     * what its value is a row at a time, so neither is offered on one.
+     *
+     * @param  class-string<resource>  $resource
+     * @param  array<array-key, mixed>  $settings
+     * @return array{0: array{search: bool, sorts: list<string>, tabs: list<string>, filters: list<FieldArray>}, 1: array<string, string>}
+     */
+    protected function tableInputs(string $resource, array $settings): array
+    {
+        try {
+            $read = $this->actions->table($resource);
+        } catch (Throwable $exception) {
+            return [['search' => false, 'sorts' => [], 'tabs' => [], 'filters' => []], ['table' => 'cannot be read without a request: '.$exception->getMessage()]];
+        }
+
+        $withheld = $this->strings($settings['withhold'] ?? null);
+        $kept = fn (string $column): bool => ! in_array($column, $withheld, true)
+            && ! $this->redactor->isWithheld($column)
+            && ! $this->redactor->isSecret($column);
+        $omitted = $read['omitted'];
+        $sorts = array_values(array_filter($read['sorts'], $kept));
+
+        foreach (array_diff($read['sorts'], $sorts) as $column) {
+            $omitted["sort.{$column}"] = 'a sort on a withheld or redacted field';
+        }
+
+        $search = $read['search'] !== [] && array_filter($read['search'], fn (string $column): bool => ! $kept($column) || ($column === '*' && ($withheld !== [] || $this->config->array('mcp-bridge.security.withhold', []) !== []))) === [];
+
+        if ($read['search'] !== [] && ! $search) {
+            $omitted['search'] = 'the table searches a withheld or redacted field';
+        }
+
+        // A select or ternary filter on a kept-back attribute is the same
+        // oracle as a sort on it.
+        $filters = [];
+
+        foreach ($read['filters'] as $field) {
+            $name = explode('.', $field['wire']['name'] ?? '', 2)[0];
+
+            if ($kept($name) && $kept($read['attributes'][$name] ?? $name)) {
+                $filters[] = $field;
+            } else {
+                $omitted["filter.{$name}"] = 'a filter on a withheld or redacted field';
+            }
+        }
+
+        return [['search' => $search, 'sorts' => $sorts, 'tabs' => $read['tabs'], 'filters' => $filters], $omitted];
     }
 
     /**

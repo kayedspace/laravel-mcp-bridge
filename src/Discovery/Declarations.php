@@ -69,7 +69,7 @@ final readonly class Declarations
         return new Declared(
             scopes: $this->scopes,
             abilities: $this->abilities,
-            confirm: $this->confirm !== null,
+            confirm: $this->confirm !== null ? true : null,
             confirmMessage: $this->confirm?->message,
             rateLimit: $this->rateLimit?->toLimit(),
             timeout: $this->timeout?->seconds,

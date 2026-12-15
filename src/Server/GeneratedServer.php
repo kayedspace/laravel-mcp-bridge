@@ -21,7 +21,6 @@ use Laravel\Mcp\Server\Contracts\Transport;
 use Laravel\Mcp\Server\Prompt;
 use Laravel\Mcp\Server\Resource;
 use Laravel\Mcp\Server\Tool;
-use Laravel\Mcp\Server\Tools\ToolSearch;
 
 /**
  * The server laravel/mcp serves, filled from the compiled manifest for
@@ -110,19 +109,22 @@ class GeneratedServer extends Server
      * spends its context on a catalog instead of the work, and an agent picks
      * worse from forty descriptions than from the five it searched for.
      *
-     * laravel/mcp already implements this. Nesting the tools under its
-     * `ToolSearch` key replaces the flat list with a search tool and an
-     * execute tool, so the catalog is queried rather than recited.
+     * laravel/mcp already implements this, with a search tool and an
+     * execute tool, so the catalog is queried rather than recited. Its
+     * catalog is built here rather than under its `ToolSearch` key, which
+     * the server context would build as laravel/mcp's own, so a name the
+     * caller cannot call gets the same answer, and the same trail, as a
+     * direct call to it.
      *
      * @param  list<Tool>  $tools
-     * @return array<int|string, list<Tool>|Tool>
+     * @return list<Tool>
      */
     protected function searchable(Repository $config, array $tools): array
     {
         $threshold = $config->integer('mcp-bridge.tool_search_threshold', 40);
 
         return $threshold > 0 && count($tools) > $threshold
-            ? [ToolSearch::class => $tools]
+            ? (new ToolSearch($tools))->tools()
             : $tools;
     }
 

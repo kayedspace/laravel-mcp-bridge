@@ -64,7 +64,7 @@
         "nwidart/laravel-modules": "Discover and group tools per module in a modular application.",
         "lorisleiva/laravel-actions": "Expose action classes as tools using their own rules() and authorize().",
         "spatie/laravel-data": "Read a Data class's validation rules as a tool's input schema, named by #[McpInput] or type-hinted by an action or job.",
-        "filament/filament": "A panel page where a signed-in user issues and revokes their own agent tokens: McpBridgePlugin.",
+        "filament/filament": "Serve Filament resources and their actions as tools, and panel pages for agent tokens, OAuth connections and activity: McpBridgePlugin.",
         "laravel/doctor": "This package's checks beside the framework's in php artisan doctor."
     },
     "autoload": {

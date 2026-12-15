@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Facades\Date;
 use KayedSpace\McpBridge\Exceptions\JobNoLongerAuthorized;
 use KayedSpace\McpBridge\Models\McpToken;
+use KayedSpace\McpBridge\Security\ScopeGate;
 
 /**
  * Job middleware that asks again, when the job runs, whether the agent that
@@ -64,7 +65,7 @@ final readonly class ReauthorizesJob
         }
 
         foreach ($this->abilities as $ability) {
-            if (! $this->gate()->forUser($actor)->allows($ability)) {
+            if (! ScopeGate::allows($this->gate(), $actor, $ability)) {
                 throw JobNoLongerAuthorized::abilityLost($this->tool, $ability);
             }
         }
@@ -100,7 +101,9 @@ final readonly class ReauthorizesJob
         return match (true) {
             $token === null => false,
             $token instanceof McpToken => $token->isUsable(),
-            default => ! $this->expired($token->getAttribute('expires_at'))
+            // Passport marks a revoked token rather than deleting it.
+            default => $token->getAttribute('revoked') !== true
+                && ! $this->expired($token->getAttribute('expires_at'))
                 && ! $this->expired($this->sanctumExpiry($token)),
         };
     }
