@@ -4,7 +4,7 @@ Every release of `kayedspace/laravel-mcp-bridge`, newest first, in the shape of 
 
 Each entry says what it means for an application that upgrades and does nothing: a new setting keeps today's behaviour unless the entry says it fixes a bug or a security weakness.
 
-## [0.2.3] - Unreleased
+## [0.2.3] - 2026-12-16
 
 ### Added
 
