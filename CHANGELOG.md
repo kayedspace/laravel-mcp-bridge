@@ -1,0 +1,74 @@
+# Changelog
+
+Every release of `kayedspace/laravel-mcp-bridge`, newest first, in the shape of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [semantic versioning](https://semver.org/); until 1.0 a patch release may add settings, as long as every new default keeps the behaviour of the release before it.
+
+Each entry says what it means for an application that upgrades and does nothing: a new setting keeps today's behaviour unless the entry says it fixes a bug or a security weakness.
+
+## [0.2.2] - Unreleased
+
+## [0.2.1] - 2026-12-14
+
+A fix release. Nothing to change in your application, your configuration or your database.
+
+### Fixed
+
+- A route call no longer leaves the caller signed in on other guards. A route tool gives the caller to every guard in `security.guards`, and with `security.route_guards` on to the guards the route's `auth:` middleware names. Only the default guard was put back afterwards, so the others kept the caller signed in for the rest of the process. Each of those guards now holds whoever it held before the call. Security weakness. (#6)
+- A route call no longer changes which guard is the default. The route's `auth:` middleware left its guard as the application's default after the call. Every tool call now restores the default guard as well as the user. Bug. (#6)
+
+## [0.2.0] - 2026-12-14
+
+Filament resources and actions as tools, multi-tenant token binding, person-level scopes, OAuth through Passport, a JSON token API, an OpenAPI fallback for route schemas, and JSON:API output. Several changes refuse what 0.1 allowed; read "Upgrading" first.
+
+### Upgrading
+
+- Run the three new migrations: the owner key type, token binding and audit context. An application that calls `ignoreMigrations()` republishes them first.
+- Rebuild the manifest (`php artisan mcp-bridge:cache`, or `optimize`). The manifest format is version 3, and a manifest cached by 0.1 is not read.
+- `mcp-bridge:call` needs `--as=<id or email>`; it no longer calls as user 1.
+
+### Changed: refuses what 0.1 allowed
+
+- An action or job parameter typed as the user model is refused until `#[McpParam(fromAuth:)]` or `security.fill_from_auth` says what it means. Before, the agent chose the id. Security weakness.
+- An action whose `rules()` cannot be read is refused rather than run unvalidated. Security weakness.
+- `mcp-bridge:lint` reports unreadable rules as an error (`MCP_BRIDGE_LINT_RULES_UNREADABLE`).
+- The Filament `McpTokens` page needs the `viewMcpBridge` gate outside the local environment, and its issue form starts with no scopes selected.
+
+### Changed: exposes more than 0.1
+
+- An action or job parameter typed as `Authenticatable` is served, always filled with the caller.
+- Route and model tools whose FormRequest reads the bound model, the user or a tenant gain the fields those rules describe.
+- Actions carrying `#[McpInput]` are served.
+
+### Changed: what agents see
+
+- A hidden or unknown tool answers with a tool error in the same words for both, instead of a JSON-RPC `-32602` error.
+- JSON:API responses are shaped as rows with the related records those rows reference, limited and redacted like any list.
+- Confirmation handles, idempotency keys and rate-limit windows include the caller's model class, so they reset once on deploy.
+- A `tokens.max_lifetime` that is not a duration throws when a token is issued, instead of applying no cap.
+
+### Added
+
+- The `filament` source: resources as `filament_list_*` and `filament_get_*` read tools, and listed actions (`'<page>:<action>'` on `edit`, `view` or `table`) as change tools, run as the caller on the panel's guard through the resource's query and policies.
+- `ManageMcpTokens`, a Filament page for administrators holding the `manageMcpTokens` gate.
+- `security.default_scopes`, `GrantsMcpScopes`, `tokens.max_lifetime`, `database.morph_key_type`.
+- OAuth through Passport, documented and tested end to end.
+- A JSON token API behind `api.enabled`, off by default.
+- Token binding to a tenant through `ResolvesTenant`, a multi-tenancy guide and the `assertTokenRefusedAt()` test helper.
+- `schema.context` and stand-ins for FormRequest rules that read the route, the user or a tenant; `schema.openapi` as a fallback for routes with no readable rules.
+- `output.jsonapi`, `security.route_guards`, `mcp-bridge:tools --as --scopes`, and `AddsAuditContext`.
+
+### Fixed
+
+- `upload_file` was listed to, and callable by, accounts the `accessMcp` gate turns away. Security weakness.
+- Revoking a package or Sanctum token now stops jobs it already queued, and `sanctum.expiration` is honoured. Security weakness.
+- The shipped `throttle:mcp` limiters keyed by user id alone, so two user models sharing an id shared a window. Bug.
+- Nothing kept the token panel out of discovery in opt-out mode. Security weakness.
+- Actions shaped `handle(Model $record, array $data, User $actor)` could not be called. Bug.
+
+## [0.1.0] - 2026-11-01
+
+The first release: routes, Artisan commands, jobs, actions, models, resources, remote MCP servers and OpenAPI documents as MCP tools on top of `laravel/mcp`, with scopes and abilities checked at listing and at call, confirmation for destructive work, rate limits, an audit trail, package tokens, a token panel at `/mcp-bridge`, and the `mcp-bridge:*` commands.
+
+[0.2.2]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/kayedspace/laravel-mcp-bridge/releases/tag/v0.1.0
