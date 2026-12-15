@@ -30,6 +30,7 @@ use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderNote;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\EditOrder;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\ListOrders;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\ViewOrder;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\PanelUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\UnverifiedPanelUser;
 use Livewire\LivewireManager;
@@ -616,6 +617,130 @@ describe('reading through the table the panel shows', function (): void {
         readable(OrderResource::class);
 
         expect(answered($this->callMcpTool('filament_get_order', ['id' => $this->theirs->id], $this->clerk))['title'] ?? null)->toBe('Theirs');
+    });
+});
+
+describe('expose = all', function (): void {
+    beforeEach(function (): void {
+        config()->set('mcp-bridge.sources.filament.expose', 'all');
+        config()->set('mcp-bridge.sources.filament.scopes', ['read' => 'panel:read', 'write' => 'panel:write']);
+        config()->set('mcp-bridge.sources.filament.actions', []);
+    });
+
+    it('serves every resource on the panel and every action it offers, behind the scope for its kind and the model policy', function (): void {
+        $names = $this->mcpTools()->names();
+
+        expect($names)->toContain(
+            'filament_list_orders', 'filament_get_order', 'filament_publish_order', 'filament_flag_order', 'filament_rename_order',
+            'filament_save_order', 'filament_create_order', 'filament_archive_drafts_order', 'filament_create_order_notes', 'filament_delete_order_notes',
+        )
+            // A second resource on the same model is told apart by its own name.
+            ->and($names)->toContain('filament_list_ledgers', 'filament_get_ledger', 'filament_create_ledger')
+            // A link, a wizard, a bulk action: nothing an agent can run.
+            ->and($names)->not->toContain('filament_visit_order', 'filament_onboard_order', 'filament_purge_order', 'filament_edit_order')
+            ->and($this->mcpTool('filament_list_orders')->authority->scopes)->toBe(['panel:read'])
+            ->and($this->mcpTool('filament_list_orders')->authority->abilities)->toBe(['viewAny,'.Order::class])
+            ->and($this->mcpTool('filament_publish_order')->authority->scopes)->toBe(['panel:write'])
+            ->and($this->mcpTool('filament_publish_order')->authority->abilities)->toBe(['viewAny,'.Order::class])
+            ->and($this->mcpTool('filament_create_order')->authority->abilities)->toBe(['create,'.Order::class])
+            // One name, one tool: the edit page's delete, not the table's.
+            ->and($this->mcpTool('filament_delete_order')->candidateId)->toBe('filament:'.OrderResource::class.':edit:delete')
+            ->and(collect(app(Linter::class)->lint())->where('level', 'error')->all())->toBe([]);
+    });
+
+    it('lets an entry switch one off, and an excluded action takes its name with it', function (): void {
+        config()->set('mcp-bridge.sources.filament.resources', [LedgerResource::class => ['exclude' => true]]);
+        config()->set('mcp-bridge.sources.filament.actions', [OrderResource::class => ['edit:delete' => ['exclude' => true], 'edit:publish' => ['exclude' => true, ...ORDER_AUTHORITY]]]);
+
+        expect($this->mcpTools()->names())->not->toContain('filament_list_ledgers', 'filament_create_ledger', 'filament_delete_order', 'filament_publish_order')
+            ->and($this->mcpTools()->names())->toContain('filament_list_orders', 'filament_archive_order');
+    });
+
+    it('takes an entry\'s own scopes and abilities over the defaults', function (): void {
+        config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => ['scopes' => ['orders:read'], 'abilities' => ['view-orders']]]);
+        config()->set('mcp-bridge.sources.filament.actions', [OrderResource::class => ['edit:publish' => ORDER_AUTHORITY]]);
+
+        expect($this->mcpTool('filament_list_orders')->authority->scopes)->toBe(['orders:read'])
+            ->and($this->mcpTool('filament_list_orders')->authority->abilities)->toBe(['view-orders'])
+            ->and($this->mcpTool('filament_publish_order')->authority->abilities)->toBe(['change-orders'])
+            ->and($this->mcpTool('filament_archive_order')->authority->abilities)->toBe(['viewAny,'.Order::class]);
+    });
+
+    it('refuses a tool whose model policy lacks the method its ability comes from, and says how to fix it', function (): void {
+        Gate::policy(Order::class, get_class(new class
+        {
+            public function viewAny(): bool
+            {
+                return true;
+            }
+        }));
+
+        expect($this->mcpTools()->names())->not->toContain('filament_create_order', 'filament_create_ledger')
+            ->and($this->mcpTools()->refusals['filament:'.OrderResource::class.':create:create'][0]->message)
+            ->toContain('takes its ability from the [create] method')
+            ->toContain('write the policy method, or give the entry its own abilities');
+    });
+
+    it('refuses every tool of a kind whose scope is unset, and the lint says so once', function (): void {
+        config()->set('mcp-bridge.sources.filament.scopes', ['read' => 'panel:read']);
+
+        $errors = collect(app(Linter::class)->lint())->where('level', 'error');
+
+        expect($this->mcpTools()->names())->toContain('filament_list_orders')
+            ->and(collect($this->mcpTools()->names())->filter(fn (string $name): bool => ! str_starts_with($name, 'filament_list_') && ! str_starts_with($name, 'filament_get_'))->all())->toBe([])
+            ->and($this->mcpTools()->refusals['filament:'.OrderResource::class.':edit:publish'][0]->message)->toContain('sources.filament.scopes.write, which is not set')
+            ->and($errors->pluck('code')->all())->toBe(['MCP_BRIDGE_LINT_FILAMENT_SCOPE'])
+            ->and($errors->first()?->subject)->toBe('sources.filament.scopes.write');
+    });
+
+    it('neither lists nor runs an action for a token holding only the read scope', function (): void {
+        $reader = orderAgent(scopes: ['panel:read']);
+        $order = order($reader);
+        $gate = app(AuthorizesTools::class);
+
+        expect($gate->visible($this->mcpTool('filament_get_order'), $reader))->toBeTrue()
+            ->and($gate->visible($this->mcpTool('filament_publish_order'), $reader))->toBeFalse()
+            ->and($this->callMcpTool('filament_archive_order', ['id' => $order->id], $reader)->errorCode)->toBe('MCP_BRIDGE_SCOPE');
+    });
+
+    it('asks the model policy for a list, so a person it denies is never shown one', function (): void {
+        $clerk = orderAgent(admin: false, scopes: ['panel:read']);
+        $clerk->forceFill(['panel_access' => false])->save();
+        Gate::policy(Order::class, get_class(new class
+        {
+            public function viewAny(PanelUser $user): bool
+            {
+                return $user->is_admin;
+            }
+
+            public function create(): bool
+            {
+                return true;
+            }
+        }));
+
+        expect(app(AuthorizesTools::class)->visible($this->mcpTool('filament_list_orders'), $clerk))->toBeFalse()
+            ->and($this->callMcpTool('filament_list_orders', [], $clerk)->errorCode)->toBe('MCP_BRIDGE_FORBIDDEN');
+    });
+
+    it('keeps a resource\'s tools when one page\'s actions cannot be listed, and the lint names that page', function (): void {
+        ViewOrder::$actionsNeedRequest = true;
+
+        try {
+            $warnings = collect(app(Linter::class)->lint())->where('level', 'warning')->pluck('subject');
+
+            expect($this->mcpTools()->names())->toContain('filament_list_orders', 'filament_get_order', 'filament_publish_order')
+                ->and($this->mcpTools()->names())->not->toContain('filament_flag_order')
+                ->and($warnings)->toContain('filament:'.OrderResource::class.':view:*');
+        } finally {
+            ViewOrder::$actionsNeedRequest = false;
+        }
+    });
+
+    it('treats any other value as listed, so a typo never serves the whole panel', function (): void {
+        config()->set('mcp-bridge.sources.filament.expose', 'everything');
+
+        expect($this->mcpTools()->names())->toBe([]);
     });
 });
 

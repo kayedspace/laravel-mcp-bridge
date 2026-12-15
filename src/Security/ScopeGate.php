@@ -172,12 +172,31 @@ class ScopeGate implements AuthorizesTools
     protected function deniedAbility(ToolDefinition $definition, ?Authenticatable $actor): ?string
     {
         foreach ($definition->authority->abilities as $ability) {
-            if (! $this->gate->forUser($actor)->allows($ability)) {
+            if (! self::allows($this->gate, $actor, $ability)) {
                 return "Not allowed: this tool requires the [{$ability}] ability. Do not retry.";
             }
         }
 
         return null;
+    }
+
+    /**
+     * An ability as the `can:` middleware writes one: `viewAny,App\Models\Order`
+     * asks the Order policy's viewAny. No route binds a model to a tool, so
+     * only class names may follow the comma, and anything else denies.
+     */
+    public static function allows(Gate $gate, ?Authenticatable $actor, string $ability): bool
+    {
+        $arguments = array_map('trim', explode(',', $ability));
+        $name = array_shift($arguments);
+
+        foreach ($arguments as $argument) {
+            if (! class_exists($argument)) {
+                return false;
+            }
+        }
+
+        return $gate->forUser($actor)->allows($name, $arguments);
     }
 
     /** @return int|null seconds to wait, or null when the call may proceed */

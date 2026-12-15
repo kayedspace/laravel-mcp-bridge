@@ -69,6 +69,7 @@ Returned after a source ran, mapped by `ErrorMapper`.
 | --- | --- | --- |
 | `MCP_BRIDGE_SOURCE_REFUSED` | error, warning or note | Something that is meant to be exposed will not be. A Filament resource or action listed in `sources.filament` is an error, because listing it is what asked for it. Under `sources.filament.expose = all`, a resource found on the panel that cannot be read is a warning, and an action found there that cannot be served is a note, shown with `--all`. |
 | `MCP_BRIDGE_LINT_COLLISION` | error | Two candidates compile to one tool name. |
+| `MCP_BRIDGE_LINT_FILAMENT_SCOPE` | error | `sources.filament.expose` is `all` and `sources.filament.scopes.read` or `.write` is not set, so no Filament tool of that kind is served unless its entry names its own scopes. Reported once, naming the key. See [serving the whole panel](/sources/filament#serving-the-whole-panel). |
 | `MCP_BRIDGE_INVALID_RATE_LIMIT` | error | A rate limit that cannot be read, so the tool is not served. |
 | `MCP_BRIDGE_INVALID_DEFAULT_SCOPES` | error | `security.default_scopes` cannot be read, so the tools it would scope are not served. |
 | `MCP_BRIDGE_LINT_INTERACTIVE` | error | A command calls a prompt, and an agent cannot answer one. |

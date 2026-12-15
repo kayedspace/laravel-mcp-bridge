@@ -126,14 +126,16 @@ Turning `require_policy` off removes the per-record check.
 
 ### sources.filament
 
-See [Filament resources](/sources/filament). Each resource entry takes `scopes`, `abilities`, `panel`, `confirm`, `rate_limit`, `preview` and `withhold`, described there. The resource's table and infolist are read at compile time and stored as field names; the query, the policy checks and the panel's guard are asked on every call.
+See [Filament resources](/sources/filament). Each resource entry takes `scopes`, `abilities`, `panel`, `confirm`, `rate_limit`, `preview`, `withhold` and `exclude`, described there. The resource's table and infolist are read at compile time and stored as field names; the query, the policy checks and the panel's guard are asked on every call.
 
 | Key | Default | Effect |
 | --- | --- | --- |
 | `enabled` | `false` | Turns the Filament source on. Needs `filament/filament`. Compile time. |
 | `panel` | `null` | The panel resources are read through unless an entry names its own; `null` is Filament's default panel. Resolved at compile time and stored with each tool. |
-| `resources` | `[]` | Resource classes, each keyed to its `scopes`, `abilities` and optional `panel`, `confirm`, `rate_limit`, `preview` and `withhold`. A resource without both `scopes` and `abilities` is refused. Compile time, except `withhold`, which is also read when a preview is. |
-| `actions` | `[]` | Resource classes, each keyed to `'<page>:<action>' => ['scopes' => [...], 'abilities' => [...]]`, where `<page>` is `index`, `edit`, `view` or `table`, or the entry is `create:create`, `edit:save` or `<page>:<relationship>:<action>` for a relation manager's action, and each entry may also carry `confirm`, `rate_limit` and `preview`. Only the actions listed become tools, each with its own authority, never the resource's. An entry without both `scopes` and `abilities` is refused. See [actions](/sources/filament#actions). Compile time. |
+| `expose` | `'listed'` | `listed` serves only the resources and actions listed below. `all` serves every resource on the panel and every action its pages offer, less what an entry excludes, each behind `scopes` and its model policy, as described in [serving the whole panel](/sources/filament#serving-the-whole-panel). Any other value is `listed`. Compile time. |
+| `scopes` | `['read' => null, 'write' => null]` | Under `expose = all`, the scope a list or get (`read`) or an action (`write`) takes when its entry names none. Unset, those tools are refused and `mcp-bridge:lint` reports `MCP_BRIDGE_LINT_FILAMENT_SCOPE`. Not read under `listed`. Compile time. |
+| `resources` | `[]` | Resource classes, each keyed to its `scopes`, `abilities` and optional `panel`, `confirm`, `rate_limit`, `preview`, `withhold` and `exclude`. A resource without both `scopes` and `abilities` is refused, unless `expose` is `all`, which supplies them. Compile time, except `withhold`, which is also read when a preview is. |
+| `actions` | `[]` | Resource classes, each keyed to `'<page>:<action>' => ['scopes' => [...], 'abilities' => [...]]`, where `<page>` is `index`, `edit`, `view` or `table`, or the entry is `create:create`, `edit:save` or `<page>:<relationship>:<action>` for a relation manager's action, and each entry may also carry `confirm`, `rate_limit`, `preview` and `exclude`. Under `listed`, only the actions listed become tools, each with its own authority, never the resource's, and an entry without both `scopes` and `abilities` is refused. Under `all`, an entry overrides or excludes one the panel offers. See [actions](/sources/filament#actions). Compile time. |
 | `rate_limit` | `null` | A limit such as `30/minute` for every Filament tool whose entry sets none (call time, compiled per tool). |
 
 ### sources.resource

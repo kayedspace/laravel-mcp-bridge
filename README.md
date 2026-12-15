@@ -66,7 +66,7 @@ Nine sources can produce tools. Each one is switched on in `config/mcp-bridge.ph
 | `job` | Queued jobs, dispatched as the agent's user | Per class, with a scope and an ability | `/mcp/ops` |
 | `action` | Single-purpose action classes | Per class, with a scope and an ability | `/mcp/ops` |
 | `model` | Eloquent models, through their policies | Per model, with a scope, an ability and a policy method | `/mcp/ops` |
-| `filament` | Filament resources as read tools, and their actions as change tools | Per resource and per action in config, with scopes and abilities | `/mcp/ops` |
+| `filament` | Filament resources as read tools, and their actions as change tools | Per resource and per action in config, with scopes and abilities; or the whole panel with `expose = all`, behind a scope per kind and the model's policy | `/mcp/ops` |
 | `remote` | Tools re-exported from another MCP server | Per server | `/mcp/ops` |
 | `openapi` | Operations of an API the application calls | Per document | `/mcp/ops` |
 

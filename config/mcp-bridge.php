@@ -99,6 +99,15 @@ return [
         'filament' => [
             'enabled' => false,
             'panel' => null, // the panel resources are read through; null is Filament's default panel
+            // `listed` serves only what is listed below. `all` serves every resource on the panel
+            // and every action it offers, each behind the scope below for its kind and the
+            // model policy's `viewAny` (or `create`, for a create); an entry overrides either,
+            // and `'exclude' => true` switches one off.
+            'expose' => 'listed',
+            'scopes' => [
+                'read' => null,  // for list and get under `all`, such as 'panel:read'
+                'write' => null, // for actions under `all`, such as 'panel:write'
+            ],
             'resources' => [
                 // App\Filament\Resources\OrderResource::class => [
                 //     'scopes' => ['orders:read'],
@@ -109,6 +118,7 @@ return [
                 //     'rate_limit' => '30/minute',
                 //     'preview' => ['status'], // named in a confirmation beside the record's title
                 // ],
+                // App\Filament\Resources\AuditResource::class => ['exclude' => true], // under `all`
             ],
             // Actions as change tools, each `<page>:<action>`: a header action of the index,
             // edit or view page, `table:<action>` for a record action of the index table,
@@ -119,6 +129,7 @@ return [
                 // App\Filament\Resources\OrderResource::class => [
                 //     'edit:refund' => ['scopes' => ['orders:write'], 'abilities' => ['refund-orders']],
                 //     'table:archive' => ['scopes' => ['orders:write'], 'abilities' => ['archive-orders'], 'preview' => ['status']],
+                //     'edit:delete' => ['exclude' => true], // under `all`
                 // ],
             ],
             'rate_limit' => null, // for every Filament tool whose entry sets none

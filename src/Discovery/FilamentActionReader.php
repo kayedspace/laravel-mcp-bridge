@@ -153,6 +153,109 @@ class FilamentActionReader
     }
 
     /**
+     * Every action the resource's pages offer, as entries, for
+     * `expose = all`. Read from the definitions alone: nobody is signed in,
+     * so no visibility or authorisation closure is asked here, and a call
+     * asks each one again. A page that cannot be read costs its own entries,
+     * and says why.
+     *
+     * @param  class-string<resource>  $resource
+     * @return array{entries: list<string>, problems: array<string, string>}
+     */
+    public function offered(string $resource): array
+    {
+        $entries = [];
+        $problems = [];
+        $model = $resource::getModel();
+
+        foreach (['index', 'create', 'edit', 'view'] as $page) {
+            $class = FilamentActionRunner::pageClass($resource, $page);
+
+            if ($class === null) {
+                continue;
+            }
+
+            try {
+                $livewire = $this->livewire->new($class);
+
+                if ($livewire instanceof CreateRecord) {
+                    $entries[] = 'create:create';
+
+                    continue;
+                }
+
+                if ($livewire instanceof EditRecord || $livewire instanceof ViewRecord) {
+                    $livewire->record = new $model;
+                } elseif (! $livewire instanceof ListRecords) {
+                    continue;
+                }
+
+                if ($livewire instanceof EditRecord) {
+                    $entries[] = 'edit:save';
+                }
+
+                $livewire->bootedInteractsWithActions();
+
+                foreach ($this->names($livewire->getCachedHeaderActions()) as $name) {
+                    $entries[] = "{$page}:{$name}";
+                }
+
+                if ($livewire instanceof ListRecords) {
+                    $livewire->bootedInteractsWithTable();
+
+                    foreach ($this->names($livewire->getTable()->getRecordActions()) as $name) {
+                        $entries[] = "table:{$name}";
+                    }
+
+                    continue;
+                }
+
+                foreach (FilamentActionRunner::relationManagers($resource) as $manager) {
+                    $relation = $manager::getRelationshipName();
+                    $table = $this->livewire->new($manager);
+
+                    if (! $table instanceof RelationManager) {
+                        continue;
+                    }
+
+                    $table->ownerRecord = new $model;
+                    $table->pageClass = $class;
+                    $table->bootedInteractsWithTable();
+
+                    // A manager is read-only on a view page unless it says
+                    // otherwise, and then its table offers no actions.
+                    foreach ($this->names([...$table->getTable()->getHeaderActions(), ...$table->getTable()->getRecordActions()]) as $name) {
+                        $entries[] = "{$page}:{$relation}:{$name}";
+                    }
+                }
+            } catch (Throwable $exception) {
+                $problems[$page] = $exception->getMessage();
+            }
+        }
+
+        return ['entries' => array_values(array_unique($entries)), 'problems' => $problems];
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $actions
+     * @return list<string>
+     */
+    protected function names(array $actions): array
+    {
+        $names = [];
+
+        foreach ($actions as $action) {
+            if ($action instanceof ActionGroup) {
+                $names = [...$names, ...array_map('strval', array_keys($action->getFlatActions()))];
+            } elseif ($action instanceof Action && is_string($action->getName())) {
+                $names[] = $action->getName();
+            }
+        }
+
+        return $names;
+    }
+
+    /**
      * A create or edit page's own form, which its Create or Save button
      * submits. Read through the page, so the page's own form() and the
      * fields shown only on one operation resolve as they do there. An edit

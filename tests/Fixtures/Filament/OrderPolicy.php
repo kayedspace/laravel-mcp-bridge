@@ -17,6 +17,11 @@ class OrderPolicy
         return true;
     }
 
+    public function create(PanelUser $user): bool
+    {
+        return $user->panel_access;
+    }
+
     public function update(PanelUser $user, Order $order): bool
     {
         return $user->id === $order->user_id;

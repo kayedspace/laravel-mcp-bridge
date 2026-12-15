@@ -21,7 +21,7 @@ A record the query does not return is not found, with the same answer as a recor
 
 The source is off by default, and needs `filament/filament` `^5.0`. Without Filament it is not registered and compiles to no tools; `mcp-bridge:doctor` says so when the source is on.
 
-A resource carries no attribute of this package's, so, as for an [OpenAPI document](/sources/openapi), opting in and authority are configuration. Each resource is listed under `sources.filament.resources` with the `scopes` and `abilities` a caller needs, and a resource listed without both is refused like any other non-HTTP candidate, with "needs both #[McpScope] and #[McpAbility]". The gate checks both when listing tools and again on every call, as for every source; the [security page](/guide/security) has the full rule.
+A resource carries no attribute of this package's, so, as for an [OpenAPI document](/sources/openapi), opting in and authority are configuration. Each resource is listed under `sources.filament.resources` with the `scopes` and `abilities` a caller needs, and a resource listed without both is refused like any other non-HTTP candidate, with "needs both #[McpScope] and #[McpAbility]". The gate checks both when listing tools and again on every call, as for every source; the [security page](/guide/security) has the full rule. To serve the whole panel instead, see [serving the whole panel](#serving-the-whole-panel).
 
 A resource is also refused when:
 
@@ -35,6 +35,47 @@ A resource is also refused when:
 | No list page, for `list`, or for `get` on a resource with no view or edit page | The list page's table decides which records the panel shows, so without it there is nothing to answer through. |
 
 `mcp-bridge:tools --refused` lists these with their reasons.
+
+### Serving the whole panel
+
+With `sources.filament.expose` set to `all`, every resource on the panel is served, and every action its pages offer, as a person would find them there. Each takes the authority its entry does not name:
+
+```php
+// config/mcp-bridge.php
+'filament' => [
+    'enabled' => true,
+    'expose' => 'all',
+    'scopes' => ['read' => 'panel:read', 'write' => 'panel:write'],
+    'resources' => [
+        App\Filament\Resources\AuditLogResource::class => ['exclude' => true],
+        App\Filament\Resources\OrderResource::class => ['withhold' => ['customer.address']],
+    ],
+    'actions' => [
+        App\Filament\Resources\OrderResource::class => [
+            'edit:delete' => ['exclude' => true],
+            'edit:refund' => ['scopes' => ['orders:refund'], 'abilities' => ['refund-orders']],
+        ],
+    ],
+],
+```
+
+| Tool | Scope | Ability |
+| --- | --- | --- |
+| `list`, `get` | `scopes.read` | `viewAny,<Model>`, the model policy's `viewAny` |
+| A create (`create:create`, a list page's `create`) | `scopes.write` | `create,<Model>` |
+| Any other action | `scopes.write` | `viewAny,<Model>` |
+
+The ability is written as Laravel's `can:` middleware writes one, so the person's own policy decides whether they see the tool at all, and every call then asks what the page and the action ask, as for a listed one. A token holding only the read scope sees no action.
+
+What `all` finds, and how it is told apart:
+
+- **Every action a page offers**: the list page's header actions and its table's record actions, the create page's form, the edit page's form and header actions, the view page's header actions, and each relation manager's header and record actions on the edit and view pages. Actions inside a group count; bulk actions never do. Nothing is asked of a visibility or authorisation closure, since nobody is signed in: a call asks them all.
+- **One name, one tool.** An action on more than one page, such as a delete in the edit page's header and in the table, is served once, from the first page that can run it: edit, view, create, table, then the list page's header. An action that cannot run, such as one that opens a URL, never takes the name from one that can.
+- **Two resources over one model**, such as `OrderResource` and `LedgerResource` over `Order`, are told apart by the resource's own name when it differs from the model's: `filament_list_orders` and `filament_list_ledgers`. Listed resources keep the names they have always had.
+- **An entry overrides**: under `resources` or `actions`, it may name its own `scopes`, `abilities`, `confirm`, `rate_limit`, `preview` and `withhold`. A resource or action somebody listed is served as listed, before anything `all` found.
+- **`'exclude' => true` switches one off.** On a resource, its list, its get and every action `all` would find on it; on an action, the tool by that name, which is not handed to the same action on another page. An action listed with its own settings is still served when its resource is excluded.
+
+A tool is refused, with what it lacks, when the scope for its kind is unset or the model's policy has no method for its ability: write the method, or give the entry its own abilities. `mcp-bridge:lint` reports an unset scope once, as `MCP_BRIDGE_LINT_FILAMENT_SCOPE`. Since nobody listed what `all` found, a resource that cannot be served is a warning, and so is a page whose actions cannot be listed without a request; an action that cannot run is a note, shown by `mcp-bridge:lint --all`. Any other value of `expose` is `listed`.
 
 ### Compiling with nobody signed in
 
@@ -67,7 +108,8 @@ Gate::define('view-tickets', fn (User $user): bool => $user->is_staff);
 
 | Resource key | Meaning |
 | --- | --- |
-| `scopes`, `abilities` | The authority a caller of this application needs. Required. |
+| `scopes`, `abilities` | The authority a caller of this application needs. Required, unless `expose` is `all`, which supplies [defaults](#serving-the-whole-panel). |
+| `exclude` | `true` keeps the resource from being served, and under `expose = all` every action found on it. |
 | `panel` | The panel this resource is read through. Defaults to `sources.filament.panel`, and to Filament's default panel when that is `null`. |
 | `confirm` | `true` or `false`: ask for [confirmation](/guide/security#destructive-calls-and-confirmation) whatever the tool's safety says. Unset, a tool asks when it is destructive and `security.destructive` is `confirm`. |
 | `rate_limit` | A limit for this resource's tools, such as `30/minute`, over `sources.filament.rate_limit`. |
@@ -274,7 +316,9 @@ The panel's middleware does not run, as for a read: multi-factor authentication 
 What a run relies on, checked against Filament 5.12.6 and Livewire 4.4.13. Every member named here is in `FilamentActionRunner::CONTRACT`, and the tests fail by name if a release drops one.
 
 - **Mounting.** A page is made with `LivewireManager::new()` and mounted with Livewire's `mount` lifecycle hook, never rendered. Mount runs the page's own access check: `ListRecords` asks `canViewAny()`, `CreateRecord` `canCreate()`, `EditRecord` `canEdit()` and `ViewRecord` `canView()`. A relation manager is made the same way, with its locked `ownerRecord` and `pageClass` set as the page sets them when it renders one, after the owner page itself has mounted.
-- **Resolving an action.** A header action resolves from the page's `mountedActions` with no context; a table record action, on the list page or a relation manager, with `table: true` and the record's key, which Filament finds through the table's own query. 5.12 resolves an action the person is not authorised for and leaves the refusal to the modal, so the runner asks `isAuthorized()` and `isDisabled()` itself before anything runs.
+- **Resolving an action.** A header action resolves from the page's `mountedActions` with no context; a table record action, on the list page or a relation manager, with `table: true` and the record's key, which Filament finds through the table's own query. From 5.12, resolving the mounted actions throws when one is disabled or not authorised for the signed-in person, and `callMountedAction()` does nothing for one that is not available, so the runner asks `isAuthorized()` and `isDisabled()` first and answers `MCP_BRIDGE_FORBIDDEN` rather than a failure to resolve. Reading an action at compile time mounts none, so it needs nobody signed in.
+- **Page forms and relation managers.** `CreateRecord::create()`, `EditRecord::save()`, a relation manager's locked `$ownerRecord` and `$pageClass`, its static `canViewForRecord()` and `getRelationshipName()`, and `RelationGroup::getManagers()` for a group of them.
+- **Finding what a panel offers**, under `expose = all`: a page's `getCachedHeaderActions()` once `bootedInteractsWithActions()` has cached them, and a table's `getHeaderActions()` and `getRecordActions()`, with each `ActionGroup` read through `getFlatActions()`. Only definitions are read: no visibility or authorisation closure is asked, since nobody is signed in.
 - **Order of a run.** `callBeforeFormFilled()`, `mount()` (which runs `fillForm()` and the defaults), `callAfterFormFilled()`, the answers, then `callMountedAction()`, which validates and runs `before()`, `action()` and `after()`. `ActionCalled` fires only when the action ran to its end, which is how a run tells success from a halt, a cancel and a validation failure alike.
 - **Page forms.** `CreateRecord::create()` and `EditRecord::save()` catch a `Halt` themselves, so success is the `RecordSaved` event for this page. Their form's state is at `data`.
 - **Lists.** The list page's `tableFilters`, `tableSearch`, `tableSort` (`column:direction`) and `activeTab` are set as a person sets them, and the records come from `getFilteredSortedTableQuery()`. `getFilters()` without hidden ones, `getSortableVisibleColumn()` and a tab's `isHidden()` say what this person is offered.

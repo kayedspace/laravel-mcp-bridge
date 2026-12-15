@@ -115,7 +115,7 @@ class ToolNamer
      * A model operation names itself the way a resource route does:
      * list_courses, get_course, create_course.
      *
-     * @param  class-string  $class
+     * @param  string  $class  a model class, or the bare noun a tool is named for when a class would be ambiguous
      */
     public function forModel(string $class, string $operation, ?string $explicit = null): string
     {

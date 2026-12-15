@@ -84,8 +84,11 @@ names the FormRequest that validates `$data` with `#[McpInput]`.
 
 A Filament resource becomes a list and a get tool, and a header or record
 action a change tool, once it is listed under `sources.filament.resources` or
-`sources.filament.actions` with its own scopes and abilities. They read through
-the resource's own query and policies. See the Filament source page of the
+`sources.filament.actions` with its own scopes and abilities, or for every
+resource and action on the panel with `sources.filament.expose = 'all'`, which
+takes `sources.filament.scopes.read` and `.write` and the model policy's
+`viewAny` (`create` for a create), and `'exclude' => true` per entry. They read
+through the resource's own query and policies. See the Filament source page of the
 documentation before enabling it.
 
 Model tools are named with the `model_` prefix (`model_list_courses`,

@@ -7,6 +7,7 @@ namespace KayedSpace\McpBridge\Execution;
 use Closure;
 use Composer\InstalledVersions;
 use Filament\Actions\Action;
+use Filament\Actions\ActionGroup;
 use Filament\Actions\Concerns\InteractsWithActions;
 use Filament\Actions\Enums\ActionStatus;
 use Filament\Actions\Events\ActionCalled;
@@ -14,6 +15,7 @@ use Filament\Forms\Components\BaseFileUpload;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Select;
 use Filament\Notifications\NotificationMailbox;
+use Filament\Pages\Concerns\InteractsWithHeaderActions;
 use Filament\Resources\Events\RecordSaved;
 use Filament\Resources\Pages\CreateRecord;
 use Filament\Resources\Pages\EditRecord;
@@ -87,12 +89,21 @@ class FilamentActionRunner
         // What a list or a get answers from: the query the list page's table
         // runs, its page's override and every modifyQueryUsing() included,
         // and the state a list's search, sort, tab and filters are set on.
-        Table::class => ['getQuery', 'getColumns', 'getFilters', 'getFilter', 'isSearchable', 'getExtraSearchableColumns', 'getSortableVisibleColumn'],
+        Table::class => ['getQuery', 'getColumns', 'getFilters', 'getFilter', 'isSearchable', 'getExtraSearchableColumns', 'getSortableVisibleColumn', 'getHeaderActions', 'getRecordActions'],
         Column::class => ['isSortable', 'isGloballySearchable', 'isToggledHidden', 'isToggledHiddenByDefault'],
         ListRecords::class => ['$tableFilters', '$tableSearch', '$tableSort', '$activeTab', 'getCachedTabs', 'getFilteredSortedTableQuery'],
         BaseFilter::class => ['getFormSchema'],
         SelectFilter::class => ['$options', 'queriesRelationships', 'getAttribute'],
         InteractsWithSchemas::class => ['updatedInteractsWithSchemas'],
+        // The pages' own forms and the relation managers on a record's page.
+        CreateRecord::class => ['create'],
+        EditRecord::class => ['save'],
+        RelationManager::class => ['$ownerRecord', '$pageClass', 'canViewForRecord', 'getRelationshipName'],
+        RelationGroup::class => ['getManagers'],
+        RecordSaved::class => [],
+        // What `expose = all` reads to find the actions a panel offers.
+        InteractsWithHeaderActions::class => ['getCachedHeaderActions'],
+        ActionGroup::class => ['getFlatActions'],
         Action::class => ['mount', 'isDisabled', 'isAuthorized', 'getStatus', 'callBeforeFormFilled', 'callAfterFormFilled', 'isWizard', 'getLabel', 'getModalDescription', '$url', '$extraModalFooterActions', '$schema', '$isConfirmationRequired', '$color', '$defaultColor'],
         Component::class => ['getStatePath', 'getContainer', '$isHidden', '$isVisible'],
         Select::class => ['$isMultiple', '$relationship', '$options'],
@@ -731,17 +742,36 @@ class FilamentActionRunner
      */
     public static function relationManager(string $resource, string $relationship): ?string
     {
-        foreach ($resource::getRelations() as $entry) {
-            foreach ($entry instanceof RelationGroup ? $entry->getManagers() : [$entry] as $manager) {
-                $class = $manager instanceof RelationManagerConfiguration ? $manager->relationManager : $manager;
-
-                if (is_subclass_of($class, RelationManager::class) && $class::getRelationshipName() === $relationship) {
-                    return $class;
-                }
+        foreach (self::relationManagers($resource) as $class) {
+            if ($class::getRelationshipName() === $relationship) {
+                return $class;
             }
         }
 
         return null;
+    }
+
+    /**
+     * The resource's relation managers, each group opened.
+     *
+     * @param  class-string<resource>  $resource
+     * @return list<class-string<RelationManager>>
+     */
+    public static function relationManagers(string $resource): array
+    {
+        $managers = [];
+
+        foreach ($resource::getRelations() as $entry) {
+            foreach ($entry instanceof RelationGroup ? $entry->getManagers() : [$entry] as $manager) {
+                $class = $manager instanceof RelationManagerConfiguration ? $manager->relationManager : $manager;
+
+                if (is_subclass_of($class, RelationManager::class)) {
+                    $managers[] = $class;
+                }
+            }
+        }
+
+        return $managers;
     }
 
     /**

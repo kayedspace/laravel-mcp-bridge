@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Facades\Date;
 use KayedSpace\McpBridge\Exceptions\JobNoLongerAuthorized;
 use KayedSpace\McpBridge\Models\McpToken;
+use KayedSpace\McpBridge\Security\ScopeGate;
 
 /**
  * Job middleware that asks again, when the job runs, whether the agent that
@@ -64,7 +65,7 @@ final readonly class ReauthorizesJob
         }
 
         foreach ($this->abilities as $ability) {
-            if (! $this->gate()->forUser($actor)->allows($ability)) {
+            if (! ScopeGate::allows($this->gate(), $actor, $ability)) {
                 throw JobNoLongerAuthorized::abilityLost($this->tool, $ability);
             }
         }

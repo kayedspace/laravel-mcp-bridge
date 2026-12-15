@@ -5,7 +5,7 @@ Every tool is something an agent can reach into your application with. So exposu
 ## The rules
 
 1. **Only HTTP routes follow the configured `mode`.** A route arrives wrapped in middleware, a guard and usually a policy, and a tool call inherits all of it.
-2. **Every other source is opt-in per item, in every mode**, and must declare both `#[McpScope]` and `#[McpAbility]`. Model tools additionally need a policy with a method for the operation.
+2. **Every other source is opt-in per item, in every mode**, and must declare both `#[McpScope]` and `#[McpAbility]`. Model tools additionally need a policy with a method for the operation. The one source-level opt-in is the Filament source's [`expose = all`](/sources/filament#serving-the-whole-panel), which the application sets on purpose: each tool it serves still needs a configured scope for its kind and a policy method for its ability, and is refused without either.
 3. **Scopes and abilities are checked when listing and again when calling**, because hiding a tool is not enforcement. A call to a tool the caller cannot see is answered as a tool error, "No tool named [...] is available to you", in the same words as a name that does not exist, so the answer never says which names are worth asking for. That refusal is not in the audit trail, since no tool was reached to record it. One exception to the identical words: past `tool_search_threshold` the tools are reached through laravel/mcp's `execute_tools`, which answers a hidden tool with "is not available" and an unknown one with "was not found in the catalog". The call is refused either way.
 4. **A guard that cannot report token abilities fails closed.**
 5. **Confirmation handles are single use**, bound to the tool, the actor and the exact arguments.
@@ -41,7 +41,7 @@ Every refusal above happens at build time, so a tool that should not exist never
 | Job | `#[McpTool]` on the class, in every mode. | Mandatory. | Constructor buildable from JSON. |
 | Action | `#[McpTool]` on the class, in every mode. | Mandatory. | Signature buildable from JSON, or `rules()`. |
 | Model | `#[McpTool]` on the model, in every mode. | Mandatory. | A registered policy with a method for each operation. |
-| Filament | Listed in `sources.filament.resources`, or per action in `sources.filament.actions`, in every mode. | `scopes` and `abilities` in that resource's or action's entry, mandatory; an action never borrows its resource's. | A panel without tenancy that registers the resource. Every call is let into the panel as Filament's own middleware would, then asks `canViewAny()` or `canView()` through the panel's guard and reads through the resource's own query. An action also finds its record through that query, asks the page's own `canEdit()` or `canView()` and its own `authorize()`, and is marked destructive, so confirmed, when Filament would have asked the person to confirm it. |
+| Filament | Listed in `sources.filament.resources`, or per action in `sources.filament.actions`, in every mode; or every resource and action on the panel when `sources.filament.expose` is `all`, less what an entry excludes. | `scopes` and `abilities` in that resource's or action's entry, mandatory; an action never borrows its resource's. Under `all`, an entry without them takes `sources.filament.scopes.read` or `.write` and the model policy's `viewAny` (`create` for a create), and is refused when either is missing. | A panel without tenancy that registers the resource. Every call is let into the panel as Filament's own middleware would, then asks `canViewAny()` or `canView()` through the panel's guard and reads through the resource's own query. An action also finds its record through that query, asks the page's own `canEdit()` or `canView()` and its own `authorize()`, and is marked destructive, so confirmed, when Filament would have asked the person to confirm it. |
 | Resource | Listed in `sources.resource.expose`, on servers that list `resource` in `sources`. The `records` template goes instead to every server that carries a model `get` tool. | `sources.resource.scopes`, checked on listing and on reading: `*` is any authenticated caller, `[]` is nobody. The server's middleware runs first, and a `records` read also passes the `get` tool's own gate. | None. |
 | Remote | Configured under `sources.remote.servers`, narrowed by `only` and `except`. | `scopes` and `abilities` in that config block, mandatory. | None. |
 | OpenAPI | Configured under `sources.openapi.documents`, narrowed by `only` and `except`. | `scopes` and `abilities` in that config block, mandatory. | A JSON request body, or none. |
@@ -86,6 +86,8 @@ class RecalculateStats extends Command { /* unchanged */ }
 ```
 
 `#[McpScope]` names a token scope. `#[McpAbility]` names a Gate ability, so your application's own Gate answers "who may", not this package. Both are repeatable, and every one listed must hold.
+
+An ability may name a policy the way Laravel's `can:` middleware does: `viewAny,App\Models\Order` asks the `Order` policy's `viewAny` method, with no record. Only class names may follow the comma, since no route binds a model to a tool, and one that names no class is denied.
 
 The two halves live where they always live in Laravel. The ability is a Gate definition in a service provider, and the scope is on the token the agent connects with:
 
