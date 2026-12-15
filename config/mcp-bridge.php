@@ -110,8 +110,10 @@ return [
                 //     'preview' => ['status'], // named in a confirmation beside the record's title
                 // ],
             ],
-            // Actions as change tools, each `<page>:<action>`: the header action of an
-            // edit or view page, or `table:<action>` for a record action of the index table.
+            // Actions as change tools, each `<page>:<action>`: a header action of the index,
+            // edit or view page, `table:<action>` for a record action of the index table,
+            // `create:create` and `edit:save` for the pages' own forms, and
+            // `edit:<relationship>:<action>` for a relation manager's action.
             // Each needs its own scopes and abilities; a resource's read authority is not theirs.
             'actions' => [
                 // App\Filament\Resources\OrderResource::class => [

@@ -10,10 +10,19 @@ use Filament\Actions\Action;
 use Filament\Actions\Concerns\InteractsWithActions;
 use Filament\Actions\Enums\ActionStatus;
 use Filament\Actions\Events\ActionCalled;
+use Filament\Forms\Components\BaseFileUpload;
+use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Select;
 use Filament\Notifications\NotificationMailbox;
+use Filament\Resources\Events\RecordSaved;
+use Filament\Resources\Pages\CreateRecord;
+use Filament\Resources\Pages\EditRecord;
 use Filament\Resources\Pages\ListRecords;
 use Filament\Resources\Pages\Page;
+use Filament\Resources\Pages\ViewRecord;
+use Filament\Resources\RelationManagers\RelationGroup;
+use Filament\Resources\RelationManagers\RelationManager;
+use Filament\Resources\RelationManagers\RelationManagerConfiguration;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Component;
 use Filament\Schemas\Concerns\InteractsWithSchemas;
@@ -172,21 +181,35 @@ class FilamentActionRunner
             return SourceResult::failed(500, ['message' => "The resource no longer has the [{$target->page}] page this action was on."]);
         }
 
-        $key = $call->argument(FilamentExecutor::keyName($resource));
-
-        // Through the resource's own query first, as `get` does, so a record
-        // it does not show is not found, with the answer a missing one gets,
-        // before any page or action is asked about it.
-        $record = is_int($key) || is_string($key) ? $resource::resolveRecordRouteBinding($key) : null;
-
-        if (! $record instanceof Model) {
-            return self::notFound();
-        }
-
         $previousRedirector = $this->container->make('redirect');
 
         try {
-            return $this->onPage($target, $page, $record, $key, $call);
+            // Nothing to find first: the page's own mount asks whether the
+            // person may create, or see the list.
+            if ($target->page === 'create') {
+                return $this->onForm($page, null, $call);
+            }
+
+            if ($target->page === 'index') {
+                return $this->onPage($target, $page, null, null, $call);
+            }
+
+            $key = $call->argument(FilamentExecutor::keyName($resource));
+
+            // Through the resource's own query first, as `get` does, so a
+            // record it does not show is not found, with the answer a missing
+            // one gets, before any page or action is asked about it.
+            $record = is_int($key) || is_string($key) ? $resource::resolveRecordRouteBinding($key) : null;
+
+            if (! $record instanceof Model) {
+                return self::notFound();
+            }
+
+            return match (true) {
+                $target->relation !== null => $this->onRelation($target, $resource, $page, $key, $call),
+                $target->page === 'edit' && $target->action === 'save' => $this->onForm($page, $key, $call),
+                default => $this->onPage($target, $page, $record, $key, $call),
+            };
         } finally {
             // Livewire swaps the redirector for the component it boots and
             // puts it back when it dehydrates one, which a page that is
@@ -196,10 +219,10 @@ class FilamentActionRunner
     }
 
     /** @param class-string<Page> $class */
-    protected function onPage(FilamentActionTarget $target, string $class, Model $record, int|string $key, ToolCall $call): SourceResult
+    protected function onPage(FilamentActionTarget $target, string $class, ?Model $record, int|string|null $key, ToolCall $call): SourceResult
     {
         $table = $target->page === 'table';
-        $page = $this->mount($class, $table ? [] : ['record' => $key]);
+        $page = $this->mount($class, $table || $key === null ? [] : ['record' => $key]);
 
         if ($page instanceof SourceResult) {
             return $page;
@@ -207,7 +230,7 @@ class FilamentActionRunner
 
         $context = [];
 
-        if ($table) {
+        if ($table && $record !== null) {
             $recordKey = $record->getKey();
 
             // The table finds the record through its own query, filters
@@ -220,9 +243,80 @@ class FilamentActionRunner
             $context = ['table' => true, 'recordKey' => (string) $recordKey];
         }
 
-        $page->mountedActions[] = ['name' => $target->action, 'arguments' => [], 'context' => $context];
-        $index = array_key_last($page->mountedActions);
-        $action = $page->getMountedAction();
+        return $this->runAction($page, $target->action, $context, $call, $record === null);
+    }
+
+    /**
+     * A relation manager's action, on the owner's edit or view page: the
+     * page is mounted first, for the access check its mount makes, then the
+     * relation manager, which the page would only render for a person
+     * `canViewForRecord()` allows. A record action finds the related record
+     * through the relation manager's own table query.
+     *
+     * @param  class-string<resource>  $resource
+     * @param  class-string<Page>  $ownerClass
+     */
+    protected function onRelation(FilamentActionTarget $target, string $resource, string $ownerClass, int|string $key, ToolCall $call): SourceResult
+    {
+        $manager = $target->relation === null ? null : self::relationManager($resource, $target->relation);
+
+        if ($manager === null) {
+            return SourceResult::failed(500, ['message' => "The resource no longer has the [{$target->relation}] relation manager this action was on."]);
+        }
+
+        $owner = $this->mount($ownerClass, ['record' => $key]);
+
+        if ($owner instanceof SourceResult) {
+            return $owner;
+        }
+
+        $ownerRecord = $owner instanceof EditRecord || $owner instanceof ViewRecord ? $owner->getRecord() : null;
+
+        if (! $ownerRecord instanceof Model || ! $manager::canViewForRecord($ownerRecord, $ownerClass)) {
+            return SourceResult::failed(403, ['message' => 'This user may not see these related records. Do not retry.']);
+        }
+
+        $livewire = $this->livewire->new($manager);
+
+        if (! $livewire instanceof RelationManager) {
+            return SourceResult::failed(500, ['message' => "[{$manager}] is not a relation manager."]);
+        }
+
+        // Locked properties the page passes it when it renders the manager.
+        $livewire->ownerRecord = $ownerRecord;
+        $livewire->pageClass = $ownerClass;
+        trigger('mount', $livewire, [], null, null, []);
+
+        $context = ['table' => true];
+        $related = null;
+
+        foreach ($call->definition->input->fields as $path => $field) {
+            if (in_array('filament:related', $field->origin, true)) {
+                $related = $call->argument($path);
+
+                if ((! is_int($related) && ! is_string($related)) || $livewire->getTableRecord((string) $related) === null) {
+                    return self::notFound();
+                }
+
+                $context['recordKey'] = (string) $related;
+            }
+        }
+
+        return $this->runAction($livewire, $target->action, $context, $call, $related === null);
+    }
+
+    /**
+     * Mounts the action on the component the way its modal opens, then runs
+     * it with the agent's answers.
+     *
+     * @param  array<string, mixed>  $context
+     * @param  bool  $recordless  whether the action makes a record rather than changing one
+     */
+    protected function runAction(Page|RelationManager $livewire, string $name, array $context, ToolCall $call, bool $recordless): SourceResult
+    {
+        $livewire->mountedActions[] = ['name' => $name, 'arguments' => [], 'context' => $context];
+        $index = array_key_last($livewire->mountedActions);
+        $action = $livewire->getMountedAction();
 
         // Asked here, whatever the release does on its own: some releases
         // resolve an action the person is not authorised for and leave the
@@ -231,10 +325,134 @@ class FilamentActionRunner
             return SourceResult::failed(403, ['message' => 'This action is not available to this user for this record. Do not retry.']);
         }
 
-        $schema = (new ReflectionMethod($page, 'getMountedActionSchema'))->invokeArgs($page, ['mountedAction' => $action]);
+        $schema = (new ReflectionMethod($livewire, 'getMountedActionSchema'))->invokeArgs($livewire, ['mountedAction' => $action]);
         $schema = $schema instanceof Schema ? $schema : null;
+        $prefix = "mountedActions.{$index}.data.";
+        $data = $call->definition->input->get('data')?->origin === ['filament:data']
+            ? $this->perRecordData($schema, $prefix, $call, $recordless)
+            : $this->data($call, $recordless);
 
-        return $this->call($page, $action, $schema, "mountedActions.{$index}.data.", $this->data($call));
+        return $data instanceof SourceResult ? $data : $this->call($livewire, $action, $schema, $prefix, $data);
+    }
+
+    /**
+     * The answers to a form built for this record, taken as one object and
+     * held to what that form is: a field it does not have, a Hidden one, a
+     * file and one filled from the signed-in user are refused by name, as
+     * an unknown argument is refused everywhere else.
+     *
+     * @return array<string, mixed>|SourceResult
+     */
+    protected function perRecordData(?Schema $schema, string $prefix, ToolCall $call, bool $recordless): array|SourceResult
+    {
+        $sent = $call->argument('data');
+        $sent = is_array($sent) ? $sent : [];
+        $fields = [];
+
+        foreach ($schema?->getFlatFields(withHidden: true) ?? [] as $component) {
+            $path = (string) $component->getStatePath();
+            $top = explode('.', str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path, 2)[0];
+            $fields[$top] = ($fields[$top] ?? true) && ! $component instanceof Hidden && ! $component instanceof BaseFileUpload;
+        }
+
+        $configured = $this->container->make('config')->get('mcp-bridge.security.fill_from_auth', []);
+        $fromAuth = [];
+
+        foreach (is_array($configured) ? $configured : [] as $name) {
+            if (is_string($name)) {
+                $fromAuth[] = $name;
+            }
+        }
+
+        $errors = [];
+
+        foreach (array_keys($sent) as $name) {
+            if (in_array($name, $fromAuth, true)) {
+                $errors["data.{$name}"] = ["[{$name}] is filled from the signed-in user, never sent."];
+            } elseif (! ($fields[$name] ?? false)) {
+                $errors["data.{$name}"] = ["This form has no [{$name}] field an agent can fill for this record."];
+            }
+        }
+
+        if ($errors !== []) {
+            return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => $errors]);
+        }
+
+        foreach ($fromAuth as $name) {
+            if ($recordless && isset($fields[$name])) {
+                $sent[$name] = $call->filledFromActor();
+            }
+        }
+
+        /** @var array<string, mixed> $sent keys checked above */
+        return $sent;
+    }
+
+    /**
+     * A create or edit page's own form, filled and submitted as its Create
+     * or Save button does. An edit fills the agent's answers over the
+     * record's, so a call names only what it changes. Filament catches a
+     * halt inside create() and save() itself, so success is the saved event
+     * for this page and nothing else.
+     *
+     * @param  class-string<Page>  $class
+     */
+    protected function onForm(string $class, int|string|null $key, ToolCall $call): SourceResult
+    {
+        $page = $this->mount($class, $key === null ? [] : ['record' => $key]);
+
+        if ($page instanceof SourceResult) {
+            return $page;
+        }
+
+        if (! $page instanceof CreateRecord && ! $page instanceof EditRecord) {
+            return SourceResult::failed(500, ['message' => "[{$class}] is not a create or edit page."]);
+        }
+
+        $saved = false;
+        $listener = function (mixed $record = null, mixed $data = null, mixed $page = null) use (&$saved, $class): void {
+            if ($page instanceof $class) {
+                $saved = true;
+            }
+        };
+
+        $mailbox = class_exists(NotificationMailbox::class) ? $this->container->make(NotificationMailbox::class) : null;
+        $notifications = $mailbox === null ? null : $this->captureNotifications();
+        $this->events->listen(RecordSaved::class, $listener);
+
+        try {
+            $schema = $page->getSchema('form');
+
+            if ($schema instanceof Schema) {
+                $this->fill($page, $schema, 'data.', $this->data($call, $key === null));
+            }
+
+            $page instanceof CreateRecord ? $page->create() : $page->save();
+        } catch (Halt|Cancel) {
+            return $this->stopped($notifications);
+        } catch (ValidationException $exception) {
+            return $this->invalid($exception, 'data.');
+        } finally {
+            $this->forget($listener, RecordSaved::class);
+
+            if ($mailbox !== null) {
+                $this->container->instance(NotificationMailbox::class, $mailbox);
+            }
+        }
+
+        if (! $saved) {
+            return $this->stopped($notifications);
+        }
+
+        $redirect = $this->store->get($page, 'redirect');
+
+        return SourceResult::ok(['data' => array_filter([
+            'action' => $page instanceof CreateRecord ? 'create' : 'save',
+            'status' => 'success',
+            'record' => $page->getRecord()?->getKey(),
+            'notifications' => $this->notifications($notifications),
+            'redirect' => is_string($redirect) ? $redirect : null,
+        ], fn (mixed $value): bool => $value !== null && $value !== [])]);
     }
 
     /**
@@ -244,21 +462,32 @@ class FilamentActionRunner
      *
      * @return array<string, mixed>
      */
-    protected function data(ToolCall $call): array
+    protected function data(ToolCall $call, bool $recordless): array
     {
         $fields = [];
+        $visible = $call->visibleArguments();
 
         foreach ($call->definition->input->fields as $field) {
-            if (in_array('filament:form', $field->origin, true)) {
-                $fields[explode('.', $field->path, 2)[0]] = true;
+            if (! in_array('filament:form', $field->origin, true)) {
+                continue;
+            }
+
+            $top = explode('.', $field->path, 2)[0];
+            $fields[$top] = true;
+
+            // An action on a record leaves a field filled from the actor
+            // alone: what allowed it was asked "may update", never "may
+            // reassign". Only a record being made is filled with the actor.
+            if (! $recordless && $field->filledFrom === 'auth') {
+                unset($visible[$top]);
             }
         }
 
-        return array_intersect_key($call->visibleArguments(), $fields);
+        return array_intersect_key($visible, $fields);
     }
 
     /** @param array<string, mixed> $data */
-    protected function call(Page $page, Action $action, ?Schema $schema, string $prefix, array $data): SourceResult
+    protected function call(Page|RelationManager $page, Action $action, ?Schema $schema, string $prefix, array $data): SourceResult
     {
         $called = false;
 
@@ -266,9 +495,12 @@ class FilamentActionRunner
         // its `after` hook, and never reached by a halt or a cancel. What
         // callMountedAction() returns is null for those and for success
         // alike.
-        $listener = function (mixed $fired) use (&$called, $action): void {
+        $made = null;
+        $listener = function (mixed $fired) use (&$called, &$made, $action): void {
             if ($fired === $action) {
                 $called = true;
+                // Read now: the action lets go of its record once it unmounts.
+                $made = $action->getRecord();
             }
         };
 
@@ -292,42 +524,17 @@ class FilamentActionRunner
                 $action->callAfterFormFilled();
             }
 
-            if ($schema !== null && $data !== []) {
-                $state = $schema->getRawState();
-                $defaults = [];
-
-                foreach ($state instanceof Arrayable ? $state->toArray() : $state as $name => $value) {
-                    if (is_string($name)) {
-                        $defaults[$name] = $value;
-                    }
-                }
-
-                // Filled through the schema rather than written to the
-                // property, so each component hydrates its own state the way
-                // it does from a record: a Repeater turns a plain list into
-                // its keyed items, and the rules point at them.
-                $schema->fill([...$defaults, ...$data]);
-
-                // fill() runs hydration hooks only. afterStateUpdated is what
-                // a person typing into the field would have fired.
-                foreach (array_keys($data) as $name) {
-                    $page->updatedInteractsWithSchemas($prefix.$name);
-                }
+            if ($schema !== null) {
+                $this->fill($page, $schema, $prefix, $data);
             }
 
             $page->callMountedAction();
         } catch (Halt|Cancel) {
             return $this->stopped($notifications);
         } catch (ValidationException $exception) {
-            $errors = [];
-
-            foreach ($exception->errors() as $path => $messages) {
-                $errors[str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path] = $messages;
-            }
-
-            return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => $errors]);
+            return $this->invalid($exception, $prefix);
         } finally {
-            $this->forget($listener);
+            $this->forget($listener, ActionCalled::class);
 
             if ($mailbox !== null) {
                 $this->container->instance(NotificationMailbox::class, $mailbox);
@@ -348,9 +555,12 @@ class FilamentActionRunner
         // have sent a person next.
         $redirect = $this->store->get($page, 'redirect');
 
+        // A record the action made, such as a create's, is named so the
+        // agent can read it next.
         return SourceResult::ok(['data' => array_filter([
             'action' => $action->getName(),
             'status' => 'success',
+            'record' => $made instanceof Model && $made->wasRecentlyCreated ? $made->getKey() : null,
             'notifications' => $this->notifications($notifications),
             'redirect' => is_string($redirect) ? $redirect : null,
         ], fn (mixed $value): bool => $value !== null && $value !== [])]);
@@ -435,21 +645,103 @@ class FilamentActionRunner
      * listeners only all at once, and the application's own are among them,
      * so the rest are put back as they were registered.
      */
-    protected function forget(Closure $listener): void
+    protected function forget(Closure $listener, string $event): void
     {
         if (! method_exists($this->events, 'getRawListeners')) {
             return;
         }
 
-        $registered = $this->events->getRawListeners()[ActionCalled::class] ?? [];
+        $registered = $this->events->getRawListeners()[$event] ?? [];
 
-        $this->events->forget(ActionCalled::class);
+        $this->events->forget($event);
 
         foreach (is_array($registered) ? $registered : [] as $kept) {
             if ($kept !== $listener && (is_string($kept) || is_array($kept) || $kept instanceof Closure)) {
-                $this->events->listen(ActionCalled::class, $kept);
+                $this->events->listen($event, $kept);
             }
         }
+    }
+
+    /**
+     * The form's answers, filled the way a person gives them: first through
+     * the schema, so each component hydrates its own state the way it does
+     * from a record (a Repeater turns a plain list into its keyed items),
+     * then field by field in the form's order, each answer set and its
+     * afterStateUpdated fired before the next. A live field that resets a
+     * later one therefore resets it before the later answer is given, not
+     * after.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    protected function fill(Page|RelationManager $livewire, Schema $schema, string $prefix, array $data): void
+    {
+        if ($data === []) {
+            return;
+        }
+
+        $state = $schema->getRawState();
+        $current = [];
+
+        foreach ($state instanceof Arrayable ? $state->toArray() : $state as $name => $value) {
+            if (is_string($name)) {
+                $current[$name] = $value;
+            }
+        }
+
+        $schema->fill([...$current, ...$data]);
+
+        $order = [];
+
+        foreach ($schema->getFlatFields(withHidden: true) as $component) {
+            $path = (string) $component->getStatePath();
+            $order[] = explode('.', str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path, 2)[0];
+        }
+
+        foreach (array_unique([...array_intersect($order, array_keys($data)), ...array_keys($data)]) as $name) {
+            // A list stays as fill() hydrated it; writing it again would undo that.
+            if (! is_array($data[$name])) {
+                // A handle on the same component: data_set() widens what it is given.
+                $component = $livewire;
+                data_set($component, $prefix.$name, $data[$name]);
+            }
+
+            $livewire->updatedInteractsWithSchemas($prefix.$name);
+        }
+    }
+
+    /** Filament's validation, under the names the tool takes. */
+    protected function invalid(ValidationException $exception, string $prefix): SourceResult
+    {
+        $errors = [];
+
+        foreach ($exception->errors() as $path => $messages) {
+            $errors[str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path] = $messages;
+        }
+
+        return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => $errors]);
+    }
+
+    /**
+     * The relation manager registered on the resource for a relationship,
+     * by the name Filament gives it, inside a group or configured with
+     * make() alike.
+     *
+     * @param  class-string<resource>  $resource
+     * @return class-string<RelationManager>|null
+     */
+    public static function relationManager(string $resource, string $relationship): ?string
+    {
+        foreach ($resource::getRelations() as $entry) {
+            foreach ($entry instanceof RelationGroup ? $entry->getManagers() : [$entry] as $manager) {
+                $class = $manager instanceof RelationManagerConfiguration ? $manager->relationManager : $manager;
+
+                if (is_subclass_of($class, RelationManager::class) && $class::getRelationshipName() === $relationship) {
+                    return $class;
+                }
+            }
+        }
+
+        return null;
     }
 
     /**

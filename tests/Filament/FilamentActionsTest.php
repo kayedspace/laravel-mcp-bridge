@@ -26,6 +26,7 @@ use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Sources\SourceRegistry;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\LedgerResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Order;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderNote;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\EditOrder;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\ListOrders;
@@ -115,6 +116,14 @@ beforeEach(function (): void {
         $table->string('status')->default('draft');
         $table->string('headline')->nullable();
         $table->boolean('hidden')->default(false);
+        $table->timestamps();
+    });
+
+    Schema::create('order_notes', function (Blueprint $table): void {
+        $table->id();
+        $table->foreignId('order_id');
+        $table->foreignId('user_id')->nullable();
+        $table->string('body');
         $table->timestamps();
     });
 
@@ -211,12 +220,14 @@ describe('discovery', function (): void {
         'a wizard' => ['edit:onboard', 'is a wizard'],
         'a file upload' => ['edit:attach', 'asks for a file in [receipt]'],
         'a file upload inside a repeater' => ['edit:receipts', 'asks for a file in [lines'],
-        'a form built per record' => ['edit:perRecord', 'built per record'],
-        'further modal actions' => ['edit:chain', 'offers further actions'],
         'a nested modal action' => ['edit:next', 'has no [next] header action'],
         'a field named as the key' => ['edit:clash', 'a field named [id]'],
         'a bulk action' => ['table:purge', 'is a bulk action'],
-        'a page that is not edit or view' => ['index:touch', 'has no [index] edit or view page'],
+        'a record action named as a header action' => ['index:touch', 'has no [touch] header action'],
+        'a create button that links to the create page' => ['index:create', 'list [create:create]'],
+        'a create page asked for another action' => ['create:other', 'offers only its own form'],
+        'a relation manager on the table' => ['table:notes:create', 'relation managers sit on the edit and view pages'],
+        'a relationship with no manager' => ['edit:lines:create', 'has no relation manager for [lines]'],
         'no page at all' => ['publish', 'is not <page>:<action>'],
     ]);
 
@@ -605,6 +616,144 @@ describe('reading through the table the panel shows', function (): void {
         readable(OrderResource::class);
 
         expect(answered($this->callMcpTool('filament_get_order', ['id' => $this->theirs->id], $this->clerk))['title'] ?? null)->toBe('Theirs');
+    });
+});
+
+describe('every shape a person can drive', function (): void {
+    beforeEach(function (): void {
+        Auth::shouldUse('mcp-bridge');
+
+        $this->owner = orderAgent();
+        $this->order = order($this->owner, ['title' => 'Printer']);
+    });
+
+    it('runs a list page header action, which takes no record', function (): void {
+        configureOrderActions(['index:archiveDrafts' => ORDER_AUTHORITY]);
+        $live = order($this->owner, ['status' => 'live']);
+
+        expect($this->mcpTool('filament_archive_drafts_order')->input->get('id'))->toBeNull()
+            ->and($this->confirmMcpTool('filament_archive_drafts_order', [], $this->owner)->isError)->toBeFalse()
+            ->and($this->order->fresh()?->status)->toBe('archived')
+            ->and($live->fresh()?->status)->toBe('live');
+    });
+
+    it('creates through a modal create button, the record filled from the signed-in user', function (): void {
+        config()->set('mcp-bridge.sources.filament.actions', [LedgerResource::class => ['index:create' => ORDER_AUTHORITY]]);
+
+        $result = $this->callMcpTool('filament_create_order', ['title' => 'From the list'], $this->owner);
+        $made = Order::query()->where('title', 'From the list')->first();
+
+        expect($result->isError)->toBeFalse()
+            ->and(answered($result)['record'] ?? null)->toBe($made?->id)
+            ->and($made?->user_id)->toBe($this->owner->id);
+    });
+
+    it('creates through the create page\'s form, and refuses what the form refuses', function (): void {
+        configureOrderActions(['create:create' => ORDER_AUTHORITY]);
+
+        $result = $this->callMcpTool('filament_create_order', ['title' => 'Made on the page', 'status' => 'live'], $this->owner);
+        $made = Order::query()->where('title', 'Made on the page')->first();
+        $invalid = $this->callMcpTool('filament_create_order', ['title' => str_repeat('x', 60)], $this->owner);
+
+        expect($result->isError)->toBeFalse()
+            ->and(answered($result))->toMatchArray(['action' => 'create', 'status' => 'success', 'record' => $made?->id])
+            ->and(answered($result)['redirect'] ?? '')->toContain('/desk/orders/')
+            ->and($made?->user_id)->toBe($this->owner->id)
+            ->and($made?->status)->toBe('live')
+            ->and($invalid->errorCode)->toBe('MCP_BRIDGE_VALIDATION')
+            ->and(array_keys($invalid->structured['errors'] ?? []))->toBe(['title']);
+    });
+
+    it('saves the edit page\'s form with only what changes, and never hands the record to the caller', function (): void {
+        configureOrderActions(['edit:save' => ORDER_AUTHORITY]);
+        $editor = orderAgent();
+        Gate::policy(Order::class, get_class(new class
+        {
+            public function viewAny(): bool
+            {
+                return true;
+            }
+
+            public function view(): bool
+            {
+                return true;
+            }
+
+            public function update(): bool
+            {
+                return true;
+            }
+        }));
+
+        $input = $this->mcpTool('filament_save_order')->input;
+        $result = $this->callMcpTool('filament_save_order', ['id' => $this->order->id, 'title' => 'Renamed'], $editor);
+
+        expect($input->get('title')?->required)->toBeFalse()
+            ->and($result->isError)->toBeFalse()
+            ->and($this->order->fresh()?->title)->toBe('Renamed')
+            ->and($this->order->fresh()?->status)->toBe('draft')
+            ->and($this->order->fresh()?->user_id)->toBe($this->owner->id);
+    });
+
+    it('runs a relation manager\'s header and record actions, on the owner\'s page, for a person it shows them to', function (): void {
+        configureOrderActions(['edit:notes:create' => ORDER_AUTHORITY, 'edit:notes:delete' => ORDER_AUTHORITY]);
+
+        $created = $this->callMcpTool('filament_create_order_notes', ['id' => $this->order->id, 'body' => 'Call the courier'], $this->owner);
+        $note = OrderNote::query()->first();
+        $other = order($this->owner, ['title' => 'Other']);
+        $elsewhere = OrderNote::query()->create(['order_id' => $other->id, 'body' => 'Not this order']);
+
+        expect($created->isError)->toBeFalse()
+            ->and($note?->order_id)->toBe($this->order->id)
+            ->and($note?->user_id)->toBe($this->owner->id)
+            ->and($this->mcpTool('filament_delete_order_notes')->input->get('note_id'))->not->toBeNull()
+            // A related record is found through the owner's relation, never another order's.
+            ->and($this->confirmMcpTool('filament_delete_order_notes', ['id' => $this->order->id, 'note_id' => $elsewhere->id], $this->owner)->errorCode)->toBe('MCP_BRIDGE_NOT_FOUND')
+            ->and($this->confirmMcpTool('filament_delete_order_notes', ['id' => $this->order->id, 'note_id' => $note?->id], $this->owner)->isError)->toBeFalse()
+            ->and(OrderNote::query()->find($note?->id))->toBeNull();
+
+        $clerk = orderAgent(admin: false);
+        $theirs = order($clerk);
+
+        expect($this->callMcpTool('filament_create_order_notes', ['id' => $theirs->id, 'body' => 'x'], $clerk)->errorCode)->toBe('MCP_BRIDGE_FORBIDDEN');
+    });
+
+    it('takes a form built per record as one object, held to the form that record gets', function (): void {
+        configureOrderActions(['edit:perRecord' => ORDER_AUTHORITY]);
+
+        $ok = $this->callMcpTool('filament_per_record_order', ['id' => $this->order->id, 'data' => ['draft_only' => 'yes']], $this->owner);
+        $other = $this->callMcpTool('filament_per_record_order', ['id' => $this->order->id, 'data' => ['live_only' => 'no']], $this->owner);
+        $hidden = $this->callMcpTool('filament_per_record_order', ['id' => $this->order->id, 'data' => ['stamp' => 'agent', 'user_id' => 9]], $this->owner);
+
+        expect($this->mcpTool('filament_per_record_order')->input->get('data')?->description)->toContain('draft_only')
+            ->and($ok->isError)->toBeFalse()
+            ->and(EditOrder::$log[0][1])->toMatchArray(['draft_only' => 'yes', 'stamp' => 'panel'])
+            ->and($other->errorCode)->toBe('MCP_BRIDGE_VALIDATION')
+            ->and(array_keys($other->structured['errors'] ?? []))->toBe(['data.live_only'])
+            ->and(array_keys($hidden->structured['errors'] ?? []))->toEqualCanonicalizing(['data.stamp', 'data.user_id']);
+    });
+
+    it('fills the form as the action fills it, then lays the agent\'s answers over it', function (): void {
+        configureOrderActions(['edit:retitle' => ORDER_AUTHORITY]);
+
+        $this->callMcpTool('filament_retitle_order', ['id' => $this->order->id, 'title' => 'New'], $this->owner);
+
+        expect(EditOrder::$log[0][1])->toBe(['title' => 'New', 'note' => 'From the record']);
+    });
+
+    it('gives a live form its answers in the form\'s order, so a reset an earlier field makes does not wipe a later answer', function (): void {
+        configureOrderActions(['edit:locate' => ORDER_AUTHORITY]);
+
+        $this->callMcpTool('filament_locate_order', ['id' => $this->order->id, 'city' => 'Cairo', 'country' => 'eg'], $this->owner);
+
+        expect(EditOrder::$log[0][1])->toBe(['country' => 'eg', 'city' => 'Cairo']);
+    });
+
+    it('runs an action whose modal offers further actions, as its own submit', function (): void {
+        configureOrderActions(['edit:chain' => ORDER_AUTHORITY]);
+
+        expect($this->callMcpTool('filament_chain_order', ['id' => $this->order->id], $this->owner)->isError)->toBeFalse()
+            ->and(EditOrder::$log)->toBe(['chain']);
     });
 });
 

@@ -8,6 +8,7 @@ use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
 use Filament\Actions\DeleteAction;
 use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
@@ -17,8 +18,10 @@ use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\CreateOrder;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\EditOrder;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\ListOrders;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\RelationManagers\NotesRelationManager;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\ViewOrder;
 
 /**
@@ -42,6 +45,9 @@ class OrderResource extends Resource
     {
         return $schema->components([
             TextInput::make('title')->required()->maxLength(50),
+            Select::make('status')->options(['draft' => 'Draft', 'live' => 'Live'])->default('draft'),
+            // Named in security.fill_from_auth: the agent never sends it.
+            TextInput::make('user_id')->numeric(),
         ]);
     }
 
@@ -86,10 +92,16 @@ class OrderResource extends Resource
             ]);
     }
 
+    public static function getRelations(): array
+    {
+        return [NotesRelationManager::class];
+    }
+
     public static function getPages(): array
     {
         return [
             'index' => ListOrders::route('/'),
+            'create' => CreateOrder::route('/create'),
             'view' => ViewOrder::route('/{record}'),
             'edit' => EditOrder::route('/{record}/edit'),
         ];

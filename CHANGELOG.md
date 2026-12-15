@@ -12,15 +12,17 @@ Each entry says what it means for an application that upgrades and does nothing:
 - `sources.filament.resources.<resource>.withhold`: fields of one resource that its list and get tools never read. Default keeps today's behaviour.
 - Filament entries take `confirm` (`true` or `false`, over the inferred safety), `rate_limit` and `preview`, and `sources.filament.rate_limit` sets a limit for every Filament tool. Unset, each keeps today's behaviour.
 - A confirmation names what the call acts on when the source can tell: the Filament source gives the record's title and the entry's `preview` fields under `confirmation.subject`, found as the caller, so a record they cannot reach is answered as not found. A source opts in by implementing the new `Contracts\PreviewsCalls`.
+- Filament actions in every shape a person can click: list page header actions (`index:<action>`), the create and edit pages' own forms (`create:create`, `edit:save`, partial), relation manager header and record actions (`edit:<relationship>:<action>`), forms built per record (one `data` object, held on the call to the form that record gets), and modals that offer further footer actions (served as their own submit). A created record's key comes back as `record`. Each is opt-in per entry, as before.
 
 ### Changed
 
 - Filament list tools take the table's `search`, `sort`, `tab` and `filter.<name>` inputs, read from the table definition and applied through Filament's own filtered and sorted query. A filter, tab or column hidden from the caller answers a validation error naming it. A list called without them now applies the table's default filters, default sort and default tab, as the page does: before, it ignored default filter values and the default sort, so it could list rows the page does not show. Bug.
-
 - The Filament source reads its resources inside `schema.context`, the class an application already uses to start a stand-in tenant for FormRequest rules, so a table or form that reads settings or the database can be read when the manifest compiles. Default keeps today's behaviour: with no context set, nothing changes.
 
 ### Fixed
 
+- A Filament form is given its answers one field at a time, in the form's order, so a live field that clears a later one no longer clears the agent's answer to it. Bug.
+- A Filament action on an existing record no longer fills a `security.fill_from_auth` field with the caller's id, which handed the record to whoever ran the action; only a call that makes a record fills it. Bug.
 - A Filament resource whose `getPages()` threw while the manifest compiled failed the whole build. It is now refused on its own, with the exception's message, like any other resource that cannot be read. Bug.
 
 ## [0.2.1] - 2026-12-14

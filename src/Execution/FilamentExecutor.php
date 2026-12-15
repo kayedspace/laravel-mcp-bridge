@@ -296,8 +296,9 @@ class FilamentExecutor implements ExecutesTools
         $record = null;
 
         // A tool that takes no record, such as a create, names only what the
-        // arguments say.
-        if ($keyField !== null && in_array('filament:key', $keyField->origin, true)) {
+        // arguments say, and so does a relation manager's action, whose
+        // record is a related one the resource's title does not name.
+        if ($keyField !== null && in_array('filament:key', $keyField->origin, true) && ! ($target instanceof FilamentActionTarget && $target->relation !== null)) {
             $key = $call->argument($keyName);
             $record = is_int($key) || is_string($key) ? $resource::resolveRecordRouteBinding($key) : null;
 

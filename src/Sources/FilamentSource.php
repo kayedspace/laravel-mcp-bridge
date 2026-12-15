@@ -151,16 +151,38 @@ class FilamentSource implements PreviewsCalls, Source
             return InputSchema::empty();
         }
 
-        $label = $candidate->meta['label'] ?? 'record';
+        $label = is_string($candidate->meta['label'] ?? null) ? $candidate->meta['label'] : 'record';
+        $relation = is_string($candidate->meta['relation'] ?? null) ? $candidate->meta['relation'] : null;
+        $schema = InputSchema::empty();
 
-        $schema = InputSchema::empty()->with(new Field(
-            path: $key,
-            type: ($candidate->meta['key_type'] ?? null) === 'int' ? FieldType::Integer : FieldType::String,
-            required: true,
-            description: 'Which '.(is_string($label) ? $label : 'record').($operation === 'action' ? ' to run the action on.' : ' to read.'),
-            wire: new Wire(in: WireIn::Body, name: $key),
-            origin: ['filament:key'],
-        ));
+        // A create, or an action from the list page, names no record.
+        if (($candidate->meta['record'] ?? true) !== false) {
+            $schema = $schema->with(new Field(
+                path: $key,
+                type: ($candidate->meta['key_type'] ?? null) === 'int' ? FieldType::Integer : FieldType::String,
+                required: true,
+                description: 'Which '.$label.match (true) {
+                    $relation !== null => " whose {$relation} to act on.",
+                    $operation === 'action' => ' to run the action on.',
+                    default => ' to read.',
+                },
+                wire: new Wire(in: WireIn::Body, name: $key),
+                origin: ['filament:key'],
+            ));
+        }
+
+        $related = $candidate->meta['related'] ?? null;
+
+        if (is_array($related) && is_string($related['name'] ?? null)) {
+            $schema = $schema->with(new Field(
+                path: $related['name'],
+                type: ($related['type'] ?? null) === 'int' ? FieldType::Integer : FieldType::String,
+                required: true,
+                description: 'Which of its '.($relation ?? 'related records').' to run the action on.',
+                wire: new Wire(in: WireIn::Body, name: $related['name']),
+                origin: ['filament:related'],
+            ));
+        }
 
         $fields = $operation === 'action' ? ($candidate->meta['fields'] ?? []) : [];
 
@@ -298,25 +320,28 @@ class FilamentSource implements PreviewsCalls, Source
         // in, so the two cannot drift apart.
         $panel = $this->panel($this->configured()[$resource] ?? []);
         $problems = $this->problems($resource, $panel, $this->configured()[$resource] ?? []);
-        [$page, $action] = array_pad(explode(':', $entry, 2), 2, '');
-        $read = ['fields' => [], 'destructive' => true, 'label' => null, 'description' => null];
+        $segments = explode(':', $entry);
+        [$page, $relation, $action] = count($segments) === 3 ? $segments : [$segments[0], null, $segments[1] ?? ''];
+        $read = ['fields' => [], 'destructive' => true, 'label' => null, 'description' => null, 'record' => true, 'related' => null];
         $model = null;
         $key = null;
 
-        if ($page === '' || $action === '') {
-            $problems[] = "lists [{$entry}], which is not <page>:<action>, such as edit:close or table:close";
+        if ($page === '' || $action === '' || $relation === '' || count($segments) > 3) {
+            $problems[] = "lists [{$entry}], which is not <page>:<action> or <page>:<relationship>:<action>, such as edit:close, table:close or edit:replies:create";
         }
 
         if ($problems === [] && is_subclass_of($resource, Resource::class)) {
             try {
                 $model = new ($resource::getModel());
                 $key = FilamentExecutor::keyName($resource);
-                $read = $this->actions->read($resource, $page, $action);
+                $read = $this->actions->read($resource, $page, $action, $relation);
                 $problems = $read['problems'];
 
                 // What a confirmation may name: what the resource shows of
-                // one record, or what the action asks for.
-                $shown = [...$this->read($resource, 'get')['fields'], ...array_map(
+                // the record the tool acts on, or what the action asks for.
+                // A relation manager's action acts on a related record, not
+                // the one the resource shows.
+                $shown = [...($read['record'] && $relation === null ? $this->read($resource, 'get')['fields'] : []), ...array_map(
                     fn (array $field): string => explode('.', $field['path'], 2)[0],
                     $read['fields'],
                 )];
@@ -332,15 +357,25 @@ class FilamentSource implements PreviewsCalls, Source
         $label = $model === null ? 'record' : Str::lower(Str::headline(class_basename($model)));
         $where = $panel === null ? 'its panel' : "the [{$panel->getId()}] panel";
         $shown = $read['label'] ?? Str::headline($action);
-        $description = "Run the \"{$shown}\" action on one {$label}, as ".($page === 'table' ? "the {$label} table" : "the {$page} page")." in {$where} offers it."
-            .($read['description'] === null ? '' : ' '.rtrim($read['description'], '. ').'.');
+        $related = $relation === null ? null : Str::lower(Str::headline($relation));
+        $description = match (true) {
+            $relation !== null => "Run the \"{$shown}\" action on one {$label}'s {$related}, as the {$related} table on its {$page} page in {$where} offers it.",
+            $page === 'create' => "Create one {$label} with the form of its create page in {$where}.",
+            $page === 'edit' && $action === 'save' => "Change one {$label} with the form of its edit page in {$where}. Send only the fields to change; the rest keep their values.",
+            $page === 'index' => "Run the \"{$shown}\" action from the {$label} list page in {$where}.",
+            default => "Run the \"{$shown}\" action on one {$label}, as ".($page === 'table' ? "the {$label} table" : "the {$page} page")." in {$where} offers it.",
+        }.($read['description'] === null ? '' : ' '.rtrim($read['description'], '. ').'.');
 
         /** @var class-string $resource a missing class is refused by validate(), and the target is only ever read back */
         return new ToolCandidate(
             source: $this->key(),
             id: "filament:{$resource}:{$entry}",
-            target: new FilamentActionTarget($resource, $panel?->getId() ?? '', $page, $action, $this->strings($settings['preview'] ?? null)),
-            suggestedName: $model === null ? null : $this->namer->forModel($model::class, $action),
+            target: new FilamentActionTarget($resource, $panel?->getId() ?? '', $page, $action, $this->strings($settings['preview'] ?? null), $relation),
+            suggestedName: match (true) {
+                $model === null => null,
+                $relation !== null => $this->namer->forModel($model::class, $action, $this->namer->forModel($model::class, $action).'_'.Str::snake($relation)),
+                default => $this->namer->forModel($model::class, $action),
+            },
             description: $description,
             // Destructive unless the action was read and shown not to be.
             safety: $read['destructive'] ? Safety::destructive() : new Safety(readOnly: false, destructive: false, idempotent: false, openWorld: false),
@@ -358,6 +393,9 @@ class FilamentSource implements PreviewsCalls, Source
                 'key_type' => $model !== null && $key === $model->getKeyName() ? $model->getKeyType() : 'string',
                 'label' => $label,
                 'fields' => $read['fields'],
+                'record' => $read['record'],
+                'related' => $read['related'],
+                'relation' => $related,
                 'problems' => $problems,
             ],
             declared: $this->declared($settings),
