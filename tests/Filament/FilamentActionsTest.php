@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\Schema;
 use KayedSpace\McpBridge\Contracts\AuthorizesTools;
 use KayedSpace\McpBridge\Data\ToolDefinition;
 use KayedSpace\McpBridge\Data\ToolResult;
+use KayedSpace\McpBridge\Enums\FieldType;
 use KayedSpace\McpBridge\Execution\FilamentActionRunner;
 use KayedSpace\McpBridge\Lint\Linter;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
@@ -453,13 +454,13 @@ describe('calling', function (): void {
     it('refuses a preview field the resource does not show or withholds', function (): void {
         config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => ['scopes' => ['orders:read'], 'abilities' => ['change-orders'], 'withhold' => ['title']]]);
         configureOrderActions([
-            'edit:archive' => [...ORDER_AUTHORITY, 'preview' => ['status']],
+            'edit:archive' => [...ORDER_AUTHORITY, 'preview' => ['headline']],
             'view:flag' => [...ORDER_AUTHORITY, 'preview' => ['title']],
         ]);
 
         $reasons = fn (string $entry): string => collect($this->mcpTools()->refusals['filament:'.OrderResource::class.':'.$entry] ?? [])->pluck('message')->implode(' ');
 
-        expect($reasons('edit:archive'))->toContain('its preview names [status]')
+        expect($reasons('edit:archive'))->toContain('its preview names [headline]')
             ->and($reasons('view:flag'))->toContain('its preview names [title]');
     });
 
@@ -603,6 +604,85 @@ describe('reading through the table the panel shows', function (): void {
         readable(OrderResource::class);
 
         expect(answered($this->callMcpTool('filament_get_order', ['id' => $this->theirs->id], $this->clerk))['title'] ?? null)->toBe('Theirs');
+    });
+});
+
+describe('narrowing a list as its table does', function (): void {
+    beforeEach(function (): void {
+        Auth::shouldUse('mcp-bridge');
+        readable(OrderResource::class);
+
+        $this->admin = orderAgent();
+        $this->clerk = orderAgent(admin: false);
+
+        foreach ([['Bravo', 'live', 'Hi'], ['Alpha', 'draft', null], ['Charlie', 'archived', null], ['Delta', 'live', null]] as $i => [$title, $status, $headline]) {
+            order($i % 2 === 0 ? $this->admin : $this->clerk, ['title' => $title, 'status' => $status, 'headline' => $headline])
+                ->forceFill(['created_at' => now()->subDays(10 - $i)])->save();
+        }
+    });
+
+    /** @return list<mixed> */
+    function ordered(ToolResult $result): array
+    {
+        $rows = $result->structured['data'] ?? [];
+
+        return array_column(is_array($rows) ? $rows : [], 'title');
+    }
+
+    it('offers the table\'s search, sortable columns, tabs and filters, typed from the table', function (): void {
+        $input = $this->mcpTool('filament_list_orders')->input;
+
+        expect($input->get('search'))->not->toBeNull()
+            ->and($input->get('sort')?->enum)->toBe(['title', 'status', '-title', '-status'])
+            ->and($input->get('tab')?->enum)->toBe(['all', 'live', 'archived'])
+            ->and($input->get('filter.status')?->enum)->toBe(['draft', 'live', 'archived'])
+            ->and($input->get('filter.headline')?->type)->toBe(FieldType::Boolean)
+            ->and($input->get('filter.created.from')?->format)->toBe('date')
+            ->and($input->get('filter.created.until'))->not->toBeNull()
+            // Offered, and asked about the caller when they call.
+            ->and($input->get('filter.owner'))->not->toBeNull();
+    });
+
+    it('searches, orders both ways and filters through the table, its defaults left in place', function (): void {
+        expect(ordered($this->callMcpTool('filament_list_orders', ['sort' => 'title'], $this->admin)))->toBe(['Alpha', 'Bravo', 'Charlie', 'Delta'])
+            ->and(ordered($this->callMcpTool('filament_list_orders', ['sort' => '-title'], $this->admin)))->toBe(['Delta', 'Charlie', 'Bravo', 'Alpha'])
+            ->and(ordered($this->callMcpTool('filament_list_orders', ['search' => 'arl'], $this->admin)))->toBe(['Charlie'])
+            ->and(ordered($this->callMcpTool('filament_list_orders', ['filter' => ['status' => 'live'], 'sort' => 'title'], $this->admin)))->toBe(['Bravo', 'Delta'])
+            ->and(ordered($this->callMcpTool('filament_list_orders', ['filter' => ['headline' => true]], $this->admin)))->toBe(['Bravo'])
+            ->and(ordered($this->callMcpTool('filament_list_orders', ['filter' => ['created' => ['from' => now()->subDays(8)->toDateString()]], 'sort' => 'title'], $this->admin)))->toBe(['Charlie', 'Delta'])
+            ->and(ordered($this->callMcpTool('filament_list_orders', ['tab' => 'live', 'sort' => '-title'], $this->admin)))->toBe(['Delta', 'Bravo'])
+            // The table's own scope still holds under every input.
+            ->and(ordered($this->callMcpTool('filament_list_orders', ['sort' => 'title'], $this->clerk)))->toBe(['Alpha', 'Delta']);
+    });
+
+    it('refuses by name a filter, a tab or a sort the table does not offer this person, rather than ignoring it', function (): void {
+        $owner = $this->callMcpTool('filament_list_orders', ['filter' => ['owner' => (string) $this->admin->id]], $this->clerk);
+        $tab = $this->callMcpTool('filament_list_orders', ['tab' => 'archived'], $this->clerk);
+
+        expect($owner->errorCode)->toBe('MCP_BRIDGE_VALIDATION')
+            ->and(array_keys($owner->structured['errors'] ?? []))->toBe(['filter.owner'])
+            ->and($tab->errorCode)->toBe('MCP_BRIDGE_VALIDATION')
+            ->and(array_keys($tab->structured['errors'] ?? []))->toBe(['tab'])
+            ->and(ordered($this->callMcpTool('filament_list_orders', ['filter' => ['owner' => (string) $this->admin->id], 'sort' => 'title'], $this->admin)))->toBe(['Bravo', 'Charlie']);
+    });
+
+    it('pages a sort with ties without repeating or skipping a row', function (): void {
+        $seen = [];
+
+        foreach ([1, 2, 3, 4] as $page) {
+            $seen = [...$seen, ...ordered($this->callMcpTool('filament_list_orders', ['sort' => 'status', 'per_page' => 1, 'page' => $page], $this->admin))];
+        }
+
+        expect($seen)->toHaveCount(4)->and(array_unique($seen))->toHaveCount(4);
+    });
+
+    it('offers no sort on, and no search across, a withheld field', function (): void {
+        config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => [...ORDER_AUTHORITY, 'withhold' => ['title']]]);
+
+        $input = $this->mcpTool('filament_list_orders')->input;
+
+        expect($input->get('sort')?->enum)->toBe(['status', '-status'])
+            ->and($input->get('search'))->toBeNull();
     });
 });
 

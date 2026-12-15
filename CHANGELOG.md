@@ -15,6 +15,8 @@ Each entry says what it means for an application that upgrades and does nothing:
 
 ### Changed
 
+- Filament list tools take the table's `search`, `sort`, `tab` and `filter.<name>` inputs, read from the table definition and applied through Filament's own filtered and sorted query. A filter, tab or column hidden from the caller answers a validation error naming it. A list called without them now applies the table's default filters, default sort and default tab, as the page does: before, it ignored default filter values and the default sort, so it could list rows the page does not show. Bug.
+
 - The Filament source reads its resources inside `schema.context`, the class an application already uses to start a stand-in tenant for FormRequest rules, so a table or form that reads settings or the database can be read when the manifest compiles. Default keeps today's behaviour: with no context set, nothing changes.
 
 ### Fixed

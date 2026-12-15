@@ -19,6 +19,7 @@ use Filament\Tables\Table;
 use Illuminate\Config\Repository;
 use Illuminate\Support\Str;
 use KayedSpace\McpBridge\Attributes\Paginate;
+use KayedSpace\McpBridge\Audit\Redactor;
 use KayedSpace\McpBridge\Contracts\PreviewsCalls;
 use KayedSpace\McpBridge\Contracts\Source;
 use KayedSpace\McpBridge\Data\Declared;
@@ -81,6 +82,7 @@ class FilamentSource implements PreviewsCalls, Source
         protected Repository $config,
         protected FilamentActionReader $actions,
         protected FormRequestReader $requests,
+        protected Redactor $redactor,
     ) {}
 
     public function key(): string
@@ -135,10 +137,12 @@ class FilamentSource implements PreviewsCalls, Source
 
             // The same paging a model list offers, so `page` and `per_page`
             // mean one thing whichever source a list came from.
-            return $this->queries->forDefinition(
+            $schema = $this->queries->forDefinition(
                 new QueryDefinition(pagination: new Paginate(perPage: min(15, $max), max: $max)),
                 $max,
             );
+
+            return $schema->with(...$this->tableFields($candidate));
         }
 
         $key = $candidate->meta['key'] ?? null;
@@ -166,6 +170,55 @@ class FilamentSource implements PreviewsCalls, Source
         }
 
         return $schema;
+    }
+
+    /**
+     * The list's table inputs, named as a person reads the table: `search`,
+     * `sort`, `tab` and `filter`. The table's own default applies to each
+     * one left out, as it does on the page.
+     *
+     * @return list<Field>
+     */
+    protected function tableFields(ToolCandidate $candidate): array
+    {
+        $table = $candidate->meta['table'] ?? [];
+
+        if (! is_array($table)) {
+            return [];
+        }
+
+        $label = is_string($candidate->meta['label'] ?? null) ? $candidate->meta['label'] : 'record';
+        $fields = [];
+
+        if (($table['search'] ?? false) === true) {
+            $fields[] = new Field(path: 'search', type: FieldType::String, description: "Text to search the {$label} table for, as its search box does.", wire: new Wire(in: WireIn::Body, name: 'search'), origin: ['filament:table']);
+        }
+
+        $sorts = $this->strings($table['sorts'] ?? null);
+
+        if ($sorts !== []) {
+            $fields[] = new Field(
+                path: 'sort',
+                type: FieldType::String,
+                description: 'One column to order by, as its header does; a leading - orders it descending. Without one, the table\'s own order.',
+                enum: [...$sorts, ...array_map(fn (string $sort): string => "-{$sort}", $sorts)],
+                wire: new Wire(in: WireIn::Body, name: 'sort'),
+                origin: ['filament:table'],
+            );
+        }
+
+        $tabs = $this->strings($table['tabs'] ?? null);
+
+        if ($tabs !== []) {
+            $fields[] = new Field(path: 'tab', type: FieldType::String, description: "Which tab of the list page to read. Without one, the first: [{$tabs[0]}].", enum: $tabs, wire: new Wire(in: WireIn::Body, name: 'tab'), origin: ['filament:table']);
+        }
+
+        foreach (is_array($table['filters'] ?? null) ? $table['filters'] : [] as $field) {
+            /** @var FieldArray $field written by the action reader, and only ever read back here */
+            $fields[] = Field::fromArray($field);
+        }
+
+        return $fields;
     }
 
     public function validate(ToolCandidate $candidate): array
@@ -354,6 +407,7 @@ class FilamentSource implements PreviewsCalls, Source
         $panel = $this->panel($settings);
         $problems = $this->problems($resource, $panel, $settings);
         $read = ['fields' => [], 'omitted' => []];
+        $table = [];
         $model = null;
         $key = null;
 
@@ -364,6 +418,11 @@ class FilamentSource implements PreviewsCalls, Source
                 $model = new ($resource::getModel());
                 $key = FilamentExecutor::keyName($resource);
                 $read = $this->read($resource, $operation);
+
+                if ($operation === 'list') {
+                    [$table, $omitted] = $this->tableInputs($resource, $settings);
+                    $read['omitted'] = [...$read['omitted'], ...$omitted];
+                }
 
                 // A list, and a get on a resource that shows records nowhere
                 // but its table, answer through the list page's table query,
@@ -411,6 +470,7 @@ class FilamentSource implements PreviewsCalls, Source
                 'key_type' => $model !== null && $key === $model->getKeyName() ? $model->getKeyType() : 'string',
                 'label' => $label,
                 'omitted' => $read['omitted'],
+                'table' => $table,
                 'problems' => $problems,
             ],
             // The key first, so every row of a list carries what `get` takes.
@@ -421,6 +481,38 @@ class FilamentSource implements PreviewsCalls, Source
                 array_diff($this->strings($settings['withhold'] ?? null), [$key]),
             ))),
         );
+    }
+
+    /**
+     * The table's search, sorts, tabs and filters as a list takes them. A
+     * sort on a field kept from agents, or a search across one, would answer
+     * what its value is a row at a time, so neither is offered on one.
+     *
+     * @param  class-string<resource>  $resource
+     * @param  array<array-key, mixed>  $settings
+     * @return array{0: array{search: bool, sorts: list<string>, tabs: list<string>, filters: list<FieldArray>}, 1: array<string, string>}
+     */
+    protected function tableInputs(string $resource, array $settings): array
+    {
+        $read = $this->actions->table($resource);
+        $withheld = $this->strings($settings['withhold'] ?? null);
+        $kept = fn (string $column): bool => ! in_array($column, $withheld, true)
+            && ! $this->redactor->isWithheld($column)
+            && ! $this->redactor->isSecret($column);
+        $omitted = $read['omitted'];
+        $sorts = array_values(array_filter($read['sorts'], $kept));
+
+        foreach (array_diff($read['sorts'], $sorts) as $column) {
+            $omitted["sort.{$column}"] = 'a sort on a withheld or redacted field';
+        }
+
+        $search = $read['search'] !== [] && array_filter($read['search'], fn (string $column): bool => ! $kept($column) || ($column === '*' && ($withheld !== [] || $this->config->array('mcp-bridge.security.withhold', []) !== []))) === [];
+
+        if ($read['search'] !== [] && ! $search) {
+            $omitted['search'] = 'the table searches a withheld or redacted field';
+        }
+
+        return [['search' => $search, 'sorts' => $sorts, 'tabs' => $read['tabs'], 'filters' => $read['filters']], $omitted];
     }
 
     /**

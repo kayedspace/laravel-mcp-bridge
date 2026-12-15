@@ -12,6 +12,7 @@ use Filament\Actions\Enums\ActionStatus;
 use Filament\Actions\Events\ActionCalled;
 use Filament\Forms\Components\Select;
 use Filament\Notifications\NotificationMailbox;
+use Filament\Resources\Pages\ListRecords;
 use Filament\Resources\Pages\Page;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Component;
@@ -19,8 +20,11 @@ use Filament\Schemas\Concerns\InteractsWithSchemas;
 use Filament\Schemas\Schema;
 use Filament\Support\Exceptions\Cancel;
 use Filament\Support\Exceptions\Halt;
+use Filament\Tables\Columns\Column;
 use Filament\Tables\Concerns\InteractsWithTable;
 use Filament\Tables\Contracts\HasTable;
+use Filament\Tables\Filters\BaseFilter;
+use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Contracts\Events\Dispatcher;
@@ -28,6 +32,7 @@ use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Support\Arr;
 use Illuminate\Validation\ValidationException;
 use KayedSpace\McpBridge\Data\FilamentActionTarget;
 use KayedSpace\McpBridge\Data\SourceResult;
@@ -71,8 +76,13 @@ class FilamentActionRunner
         InteractsWithActions::class => ['$mountedActions', 'bootedInteractsWithActions', 'getAction', 'getMountedAction', 'getMountedActionSchema', 'callMountedAction'],
         InteractsWithTable::class => ['bootedInteractsWithTable', 'getTableRecord', 'getTable'],
         // What a list or a get answers from: the query the list page's table
-        // runs, its page's override and every modifyQueryUsing() included.
-        Table::class => ['getQuery'],
+        // runs, its page's override and every modifyQueryUsing() included,
+        // and the state a list's search, sort, tab and filters are set on.
+        Table::class => ['getQuery', 'getColumns', 'getFilters', 'getFilter', 'isSearchable', 'getExtraSearchableColumns', 'getSortableVisibleColumn'],
+        Column::class => ['isSortable', 'isGloballySearchable'],
+        ListRecords::class => ['$tableFilters', '$tableSearch', '$tableSort', '$activeTab', 'getCachedTabs', 'getFilteredSortedTableQuery'],
+        BaseFilter::class => ['getFormSchema'],
+        SelectFilter::class => ['$options', 'queriesRelationships'],
         InteractsWithSchemas::class => ['updatedInteractsWithSchemas'],
         Action::class => ['mount', 'isDisabled', 'isAuthorized', 'getStatus', 'callBeforeFormFilled', 'callAfterFormFilled', 'isWizard', 'getLabel', 'getModalDescription', '$url', '$extraModalFooterActions', '$schema', '$isConfirmationRequired', '$color', '$defaultColor'],
         Component::class => ['getStatePath', 'getContainer', '$isHidden', '$isVisible'],
@@ -479,10 +489,15 @@ class FilamentActionRunner
      * what decides which records the panel shows this person, and the
      * resource's getEloquentQuery() alone is only where it starts.
      *
+     * With a list call, the table's search, sort, tab and filters are set
+     * from its arguments, over the defaults the page mounted with, and the
+     * query is the one the table shows: Filament's own filtered and sorted
+     * query, so a filter or a sort means what it means on the page.
+     *
      * @param  class-string<resource>  $resource
      * @return Builder<Model>|SourceResult
      */
-    public function tableQuery(string $resource): Builder|SourceResult
+    public function tableQuery(string $resource, ?ToolCall $call = null): Builder|SourceResult
     {
         $class = self::pageClass($resource, 'table');
 
@@ -499,7 +514,23 @@ class FilamentActionRunner
                 return $page;
             }
 
-            $query = $page instanceof HasTable ? $page->getTable()->getQuery() : null;
+            if (! $page instanceof HasTable) {
+                return SourceResult::failed(500, ['message' => 'The resource\'s list page has no table query to read records through.']);
+            }
+
+            if ($call === null) {
+                $query = $page->getTable()->getQuery();
+            } elseif (! $page instanceof ListRecords) {
+                return SourceResult::failed(500, ['message' => 'The resource\'s index page is not a list page whose table a list can be narrowed through.']);
+            } else {
+                $refused = $this->narrow($page, $call);
+
+                if ($refused !== null) {
+                    return $refused;
+                }
+
+                $query = $page->getFilteredSortedTableQuery();
+            }
 
             return $query instanceof Builder
                 ? $query
@@ -507,6 +538,77 @@ class FilamentActionRunner
         } finally {
             $this->container->instance('redirect', $previousRedirector);
         }
+    }
+
+    /**
+     * Sets what the list call asked for on the mounted page, after asking
+     * the page whether this person may: a filter hidden from them, a column
+     * they cannot see or a tab they are not shown is refused by name rather
+     * than quietly ignored, since a list that ignored a filter would answer
+     * as though it had applied it.
+     */
+    protected function narrow(ListRecords $page, ToolCall $call): ?SourceResult
+    {
+        $table = $page->getTable();
+        $errors = [];
+        $search = $call->argument('search');
+        $sort = $call->argument('sort');
+        $tab = $call->argument('tab');
+
+        if (is_string($search) && $search !== '') {
+            $table->isSearchable()
+                ? $page->tableSearch = $search
+                : $errors['search'] = ['This table cannot be searched.'];
+        }
+
+        if (is_string($sort) && $sort !== '') {
+            $column = ltrim($sort, '-');
+
+            $table->getSortableVisibleColumn($column) === null
+                ? $errors['sort'] = ["This table cannot be ordered by [{$column}] for this user."]
+                : $page->tableSort = $column.':'.(str_starts_with($sort, '-') ? 'desc' : 'asc');
+        }
+
+        if ((is_string($tab) && $tab !== '') || is_int($tab)) {
+            $shown = $page->getCachedTabs()[$tab] ?? null;
+
+            $shown instanceof Component && ! $shown->isHidden()
+                ? $page->activeTab = (string) $tab
+                : $errors['tab'] = ["This list has no [{$tab}] tab for this user."];
+        }
+
+        $filters = $page->tableFilters ?? [];
+
+        foreach ($call->definition->input->fields as $path => $field) {
+            $value = $call->argument($path);
+
+            if (! in_array('filament:filter', $field->origin, true) || str_contains($path, '*') || $value === null || $field->wire === null) {
+                continue;
+            }
+
+            $name = explode('.', $field->wire->name, 2)[0];
+            $within = explode('.', $field->wire->name, 2)[1] ?? null;
+
+            if ($table->getFilter($name) === null) {
+                $errors[$path] = ["This table has no [{$name}] filter for this user."];
+
+                continue;
+            }
+
+            // Over what the filter mounted with, so a field the agent left
+            // out keeps its default.
+            $state = is_array($filters[$name] ?? null) ? $filters[$name] : [];
+            $within === null ? $state = $value : Arr::set($state, $within, $value);
+            $filters[$name] = $state;
+        }
+
+        if ($errors !== []) {
+            return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => $errors]);
+        }
+
+        $page->tableFilters = $filters;
+
+        return null;
     }
 
     /**

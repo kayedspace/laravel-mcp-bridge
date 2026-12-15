@@ -10,7 +10,7 @@ For each configured resource, two tools:
 
 | Tool | Reads | Fields | Authorised by |
 | --- | --- | --- | --- |
-| `list` | The query the list page's table runs for this person, a page at a time: the page's `getTableQuery()`, which it may override, with every `modifyQueryUsing()` scope and the default tab applied | The table's columns | `Resource::canViewAny()` |
+| `list` | The query the list page's table runs for this person, a page at a time: the page's `getTableQuery()`, which it may override, with every `modifyQueryUsing()` scope, the table's filters, search and sort, and the active tab applied by Filament itself | The table's columns | `Resource::canViewAny()` |
 | `get` | `Resource::resolveRecordRouteBinding()`, which goes through `getEloquentQuery()` as the record's own page does; for a resource with no view or edit page, also the table's query, since its table is the only place the panel shows a record | The infolist's entries, or the table's columns when the resource has no infolist | `Resource::canView($record)` |
 
 Both are read-only. Nothing creates, edits or deletes a record through them; what changes a record is an [action](#actions), and only one you list.
@@ -113,7 +113,24 @@ Before anything is read, the actor must be let into the panel, as Filament's own
 
 Then, as every page of a resource does on mount, the call asks `Resource::canAccess()`, which is `canViewAny()` unless the resource overrides it. After that `list` asks `canViewAny()` and `get` asks `canView($record)`, and a denial answers `MCP_BRIDGE_FORBIDDEN`. A resource with no policy for the operation is allowed, because that is what Filament does; write the policy method if the panel should refuse.
 
-`list` returns the records in the table query's own order, or by key when the query sets none, so that pages do not overlap. It takes `page` and `per_page`, as a [model list](/sources/model) does: `per_page` is capped at `output.max_items` (`25`) and defaults to `15`. The answer carries `current_page`, `per_page` and `total` under `pagination`. `get` takes the resource's record route key, which is the model's route key unless the resource sets `$recordRouteKeyName`.
+`list` returns the records in the table's own order, with the key last so that rows tying on the sort never land on two pages or none. It takes `page` and `per_page`, as a [model list](/sources/model) does: `per_page` is capped at `output.max_items` (`25`) and defaults to `15`. The answer carries `current_page`, `per_page` and `total` under `pagination`.
+
+### Narrowing a list as its table does
+
+A list also takes what the table lets a person narrow and order it by, read from the table when the manifest compiles:
+
+| Input | Offered when | Takes |
+| --- | --- | --- |
+| `search` | The table has a search box | Text, searched as the search box searches it |
+| `sort` | A column is `sortable()` | One column name, or `-` and the name for descending: `-created_at` |
+| `tab` | The list page has `getTabs()` | One tab key |
+| `filter.<name>` | The table has filters | A filter with one field takes its value: `filter.status` for a `SelectFilter`, a boolean for a `TernaryFilter`. A filter with several takes each by name: `filter.created.from` |
+
+A `SelectFilter`'s options become an enum when they are written down or name an enum, and never when a closure or a relationship works them out. A `QueryBuilder` filter is left out, since its nested constraints are not one input, and the lint names it.
+
+Each runs through Filament's own path on the mounted list page: the agent's values are set as the person's would be, over the defaults the page mounted with, and the query is the table's filtered and sorted query. A filter's default, the table's default sort and the default tab therefore apply to a list that leaves them out, as they do on the page.
+
+Whether a person may use one is asked on every call, as them. A filter hidden from them, a column they cannot see or a tab not shown to them answers `MCP_BRIDGE_VALIDATION` naming the input, never a list that quietly ignored it. A sort on a field the resource withholds, or that `security.redact` or `security.withhold` names, is not offered, and neither is search when the table searches such a field, because either would answer the hidden value a row at a time. `get` takes the resource's record route key, which is the model's route key unless the resource sets `$recordRouteKeyName`.
 
 ## Configuration
 

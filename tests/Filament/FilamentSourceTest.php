@@ -123,7 +123,7 @@ describe('discovery', function (): void {
             ->firstWhere('name', 'filament_list_tickets');
 
         expect($candidate?->output?->fields)->toBe(['id', 'title', 'status', 'author.name', 'secret', 'created_at'])
-            ->and(array_keys($candidate?->input->fields ?? []))->toEqualCanonicalizing(['page', 'per_page']);
+            ->and(array_keys($candidate?->input->fields ?? []))->toEqualCanonicalizing(['page', 'per_page', 'search']);
     });
 
     it('reads one record from the infolist, through its layout and into repeated entries', function (): void {

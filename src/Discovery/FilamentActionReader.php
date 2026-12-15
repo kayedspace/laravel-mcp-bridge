@@ -33,8 +33,12 @@ use Filament\Resources\Pages\Page;
 use Filament\Resources\Pages\ViewRecord;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Component;
+use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
+use Filament\Tables\Filters\QueryBuilder;
+use Filament\Tables\Filters\SelectFilter;
+use Filament\Tables\Filters\TernaryFilter;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Model;
 use KayedSpace\McpBridge\Data\Field;
@@ -116,6 +120,122 @@ class FilamentActionReader
         } catch (Throwable $exception) {
             return [...$read, 'problems' => ['cannot be read without a request: '.$exception->getMessage()]];
         }
+    }
+
+    /**
+     * What the list page's table lets a person narrow and order it by: the
+     * columns its search box searches, its sortable columns, its tabs and
+     * its filters' forms. Read from the page unmounted, as an action is, so
+     * nobody is asked about; whether this person may use a filter, a column
+     * or a tab is asked again on every call, where the answer is theirs.
+     *
+     * @param  class-string<resource>  $resource
+     * @return array{search: list<string>, sorts: list<string>, tabs: list<string>, filters: list<FieldArray>, omitted: array<string, string>}
+     */
+    public function table(string $resource): array
+    {
+        $read = ['search' => [], 'sorts' => [], 'tabs' => [], 'filters' => [], 'omitted' => []];
+        $class = FilamentActionRunner::pageClass($resource, 'table');
+
+        if ($class === null || $this->runner->missing() !== null) {
+            return $read;
+        }
+
+        $page = $this->livewire->new($class);
+
+        if (! $page instanceof ListRecords) {
+            return $read;
+        }
+
+        $page->bootedInteractsWithTable();
+        $table = $page->getTable();
+
+        foreach ($table->getColumns() as $name => $column) {
+            if ($column->isGloballySearchable()) {
+                $read['search'][] = $name;
+            }
+
+            if ($column->isSortable()) {
+                $read['sorts'][] = $name;
+            }
+        }
+
+        // A closure among the extra columns searches what only it knows,
+        // so it is named `*`, which no withheld field can be told apart from.
+        $read['search'] = $table->isSearchable()
+            ? array_values(array_unique([...$read['search'], ...array_map(
+                fn (mixed $column): string => is_string($column) ? $column : '*',
+                $table->getExtraSearchableColumns(),
+            )]))
+            : [];
+        $read['tabs'] = array_map(strval(...), array_keys($page->getCachedTabs()));
+
+        foreach ($table->getFilters(withHidden: true) as $name => $filter) {
+            if ($filter instanceof QueryBuilder) {
+                $read['omitted']["filter.{$name}"] = 'a query builder filter, whose nested constraints no input can describe';
+
+                continue;
+            }
+
+            $problems = [];
+            $schema = Schema::make($page)->statePath('tableFilters')->components([
+                Group::make()->schema($filter->getFormSchema())->statePath($name),
+            ]);
+            $fields = $this->fields($schema, $problems, 'tableFilters.');
+
+            if ($problems !== []) {
+                $read['omitted']["filter.{$name}"] = implode('; ', $problems);
+
+                continue;
+            }
+
+            $tops = array_values(array_filter($fields, fn (Field $field): bool => ! str_contains($field->path, '*')));
+
+            foreach ($fields as $field) {
+                $read['filters'][] = $this->filterField($filter, $name, $field, count($tops) === 1 ? $tops[0]->path : null)->toArray();
+            }
+        }
+
+        return $read;
+    }
+
+    /**
+     * One field of a filter's form as a list input under `filter`. A filter
+     * with one field takes its value directly, `filter.status`, the way a
+     * person thinks of it; one with several takes each by name. The wire
+     * carries the field's place in Filament's filter state.
+     *
+     * @param  string|null  $only  the filter's one field, when it has only one
+     */
+    protected function filterField(object $filter, string $name, Field $field, ?string $only): Field
+    {
+        $path = $only === null ? "filter.{$field->path}" : "filter.{$name}".substr($field->path, strlen($only));
+        $member = str_contains($field->path, '*');
+        $field = $field->with(required: false, wire: new Wire(in: WireIn::Body, name: $field->path), origin: ['filament:filter']);
+
+        $field = match (true) {
+            // Asked true or false; blank leaves the filter off.
+            $filter instanceof TernaryFilter && ! $member => $field->with(type: FieldType::Boolean, enum: []),
+            // A select filter's options live on the filter, written down or
+            // as an enum, and only those are read, never a closure's or a
+            // relationship's.
+            $filter instanceof SelectFilter && ! $filter instanceof TernaryFilter && ($member || $field->type !== FieldType::Array) && ! $filter->queriesRelationships() => $field->with(enum: $this->filterOptions($filter)),
+            default => $field,
+        };
+
+        return Field::fromArray([...$field->toArray(), 'path' => $path]);
+    }
+
+    /** @return list<string> */
+    protected function filterOptions(SelectFilter $filter): array
+    {
+        $options = $this->setting($filter, 'options');
+
+        if (is_string($options) && enum_exists($options)) {
+            return array_map(fn (UnitEnum $case): string => $case instanceof BackedEnum ? (string) $case->value : $case->name, $options::cases());
+        }
+
+        return is_array($options) ? array_map(strval(...), array_keys($options)) : [];
     }
 
     /**
@@ -242,19 +362,19 @@ class FilamentActionReader
      * @param  list<string>  $problems
      * @return list<Field>
      */
-    protected function fields(Schema $schema, array &$problems): array
+    protected function fields(Schema $schema, array &$problems, string $prefix = self::PREFIX): array
     {
         $rules = [];
 
         foreach ($schema->getValidationRules() as $path => $pathRules) {
-            $rules[str_starts_with($path, self::PREFIX) ? substr($path, strlen(self::PREFIX)) : $path] = $pathRules;
+            $rules[str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path] = $pathRules;
         }
 
         $components = [];
 
         foreach ($schema->getFlatFields(withHidden: true) as $component) {
             $path = (string) $component->getStatePath();
-            $components[str_starts_with($path, self::PREFIX) ? substr($path, strlen(self::PREFIX)) : $path] = $component;
+            $components[str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path] = $component;
         }
 
         $fields = [];

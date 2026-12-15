@@ -202,7 +202,7 @@ class FilamentExecutor implements ExecutesTools
         $resource::authorizeViewAny();
 
         $fields = $this->fields($call);
-        $query = $this->actions->tableQuery($resource);
+        $query = $this->actions->tableQuery($resource, $call);
 
         if ($query instanceof SourceResult) {
             return $query;
@@ -210,9 +210,16 @@ class FilamentExecutor implements ExecutesTools
 
         $query->with($this->relations($query->getModel(), $fields));
 
-        // A page needs an order to be a page: without one, a database may
-        // hand the same row to two pages and another to none.
-        if ($query->getQuery()->orders === null || $query->getQuery()->orders === []) {
+        // A page needs an order to be a page: without the key last, a
+        // database may hand a row that ties on the sort to two pages and
+        // another to none.
+        $key = $query->getModel()->getKeyName();
+        $ordered = array_filter(
+            $query->getQuery()->orders ?? [],
+            fn (mixed $order): bool => is_array($order) && in_array($order['column'] ?? null, [$key, $query->getModel()->getQualifiedKeyName()], true),
+        );
+
+        if ($ordered === []) {
             $query->orderBy($query->getModel()->getQualifiedKeyName());
         }
 

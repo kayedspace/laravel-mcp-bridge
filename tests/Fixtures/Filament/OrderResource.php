@@ -7,10 +7,14 @@ namespace KayedSpace\McpBridge\Tests\Fixtures\Filament;
 use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
 use Filament\Actions\DeleteAction;
+use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\TextInput;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\Filter;
+use Filament\Tables\Filters\SelectFilter;
+use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\EditOrder;
@@ -44,7 +48,24 @@ class OrderResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
-            ->columns([TextColumn::make('title')])
+            ->columns([
+                TextColumn::make('title')->searchable()->sortable(),
+                TextColumn::make('status')->sortable(),
+            ])
+            ->filters([
+                SelectFilter::make('status')->options(['draft' => 'Draft', 'live' => 'Live', 'archived' => 'Archived']),
+                TernaryFilter::make('headline')->nullable(),
+                Filter::make('created')
+                    ->schema([DatePicker::make('from'), DatePicker::make('until')])
+                    ->query(fn (Builder $query, array $data): Builder => $query
+                        ->when($data['from'] ?? null, fn (Builder $query, string $date): Builder => $query->whereDate('created_at', '>=', $date))
+                        ->when($data['until'] ?? null, fn (Builder $query, string $date): Builder => $query->whereDate('created_at', '<=', $date))),
+                // Offered to an admin only, as the page would show it.
+                SelectFilter::make('owner')
+                    ->attribute('user_id')
+                    ->options(fn (): array => PanelUser::query()->pluck('name', 'id')->all())
+                    ->visible(fn (): bool => (bool) auth()->user()?->getAttribute('is_admin')),
+            ])
             // A clerk sees their own orders and an admin every one: a scope
             // only the table applies, beyond the resource's query.
             ->modifyQueryUsing(fn (Builder $query): Builder => auth()->user()?->getAttribute('is_admin') ? $query : $query->where('user_id', auth()->id()))
