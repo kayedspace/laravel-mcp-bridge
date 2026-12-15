@@ -305,7 +305,7 @@ A modal that offers further actions in its footer, such as a create modal's "Cre
 
 Filament offers no public way to run an action outside a Livewire request, so the source relies on a handful of Livewire and Filament members that are public but undocumented, and one that is protected. They are listed in one place, `FilamentActionRunner::CONTRACT`, and the package's tests pin each by name, visibility and parameter names. If an upgrade removes one, actions are refused when the manifest compiles, and a manifest compiled before the upgrade answers `MCP_BRIDGE_SERVER_ERROR` naming the missing member and the installed versions rather than running.
 
-Tested against Filament 5.12.6 with Livewire 4.4.13, `laravel/mcp` 1.4.0 and Laravel 13.47. The [Filament 5.12 findings](#filament-5-12-findings) below say what a run relies on in that release.
+Tested from Filament 5.12.1 with Livewire 4.4.9 to the newest 5.x Composer allows, as [getting started](/guide/getting-started#what-it-is-tested-against) lists. The [Filament 5.12 findings](#filament-5-12-findings) below say what a run relies on in that release.
 
 ### What a call does not do
 

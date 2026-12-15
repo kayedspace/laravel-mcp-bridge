@@ -91,6 +91,14 @@ An entry that is not a prompt class, or no longer exists after a rename, is drop
 
 Past a certain number of tools on one server, listing every one stops helping: the client spends its context on a catalogue instead of the work, and an agent picks worse from forty descriptions than from the five it searched for. When a server holds more than `tool_search_threshold` tools (default `40`), the flat list is replaced by `laravel/mcp`'s search and execute pair, `search_tools` and `execute_tools`, so the catalogue is queried rather than recited. `0` turns it off. The [built-in tools](/sources/#built-in-tools) count towards the threshold.
 
+The threshold counts every tool on the server, not the ones a caller can see, so a server of 120 tools uses search even for a token that sees ten. Count a server with `mcp-bridge:tools --server=ops`, and what one caller sees with `--as` and `--scopes`. A Filament panel served with [`expose = all`](/sources/filament#serving-the-whole-panel) gives two tools per resource, a list and a get, and one per action, so a panel of thirty resources with a few actions each is past a hundred. Past that size:
+
+- **Leave search on.** It is the default, and it scales: the client holds two tools however many the server has.
+- **Give the panel its own server**, with `sources.filament.server`, so route tools stay a short flat list on `/mcp` and only the panel's server is searched.
+- **Exclude what agents do not need**, with an entry's `exclude`, rather than raising the threshold until every description lands in the client's context.
+
+Search shows a caller only what they may call: `search_tools` leaves out a tool hidden from them, and `execute_tools` answers a hidden or unknown name in the same words as a direct call, and [audits it](/guide/audit-and-events#what-gets-recorded) the same way.
+
 ### Cache hints
 
 The 2026-07-28 revision lets a server say how long a client may reuse a list it already has. `protocol.cache_hints` sets that for `server/discover`, `tools/list`, `prompts/list`, `resources/list` and `resources/templates/list`:

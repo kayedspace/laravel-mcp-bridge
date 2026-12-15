@@ -26,6 +26,22 @@ The guard reads the token's owner through your user model. With the tenant alrea
 
 If your application sets a middleware priority list (`$middleware->priority()` in `bootstrap/app.php`), put the tenancy middleware ahead of `Authenticate` there too, because Laravel sorts the middleware it lists by that order.
 
+### OAuth on a tenant's host
+
+With [OAuth](/guide/users-agents#oauth-with-passport), the person signs in and approves the client on the tenant's own host, and the client registers and trades its code for a token there too, so the tenant has to be identified on those routes as on the servers. Passport puts `passport.middleware` on every one of its routes; `Mcp::oauthRoutes()` registers the discovery and registration routes wherever it is called, so call it inside a group:
+
+```php
+// config/passport.php
+'middleware' => [App\Http\Middleware\IdentifyTenant::class],
+
+// routes/ai.php
+Route::middleware(App\Http\Middleware\IdentifyTenant::class)->group(function (): void {
+    Mcp::oauthRoutes();
+});
+```
+
+Without it, a client registered on one tenant's host is stored wherever no tenant is set, and a token issued there belongs to no tenant. The discovery documents name the URLs of the host they are asked on, so each tenant's clients are sent to its own consent screen.
+
 ## No MCP on a host without a tenant
 
 A host that identifies no tenant, such as a central or marketing domain, leaves the tenant scope doing nothing, so a token from any tenant authenticates there and its calls see every tenant. The MCP servers are routed on every host, so make the tenancy middleware on them refuse a host it does not know rather than carry on without a tenant, with a `404`. Most tenancy packages throw an exception for an unknown domain; render it as a `404` in your exception handler, so the refusal is an answer rather than a server error.

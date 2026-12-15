@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Facades\Schema;
+use KayedSpace\McpBridge\Doctor\Checkup;
 use KayedSpace\McpBridge\Doctor\Diagnostics\CacheStoreIsShared;
 use KayedSpace\McpBridge\Doctor\Diagnostics\GuardsAreDefined;
 use KayedSpace\McpBridge\Doctor\Diagnostics\KillSwitchIsClear;
@@ -10,6 +11,8 @@ use KayedSpace\McpBridge\Doctor\Diagnostics\ManifestIsCurrent;
 use KayedSpace\McpBridge\Doctor\Diagnostics\StdioActorResolves;
 use KayedSpace\McpBridge\Doctor\Diagnostics\TablesExist;
 use KayedSpace\McpBridge\Security\KillSwitch;
+use KayedSpace\McpBridge\Tests\Fixtures\AgentUser;
+use KayedSpace\McpBridge\Tests\Fixtures\UuidAgentUser;
 use Laravel\Doctor\Doctor;
 use Laravel\Doctor\Results\Status;
 
@@ -71,4 +74,32 @@ it('appears in php artisan doctor beside the framework checks', function (): voi
     $this->artisan('doctor', ['--only' => 'kayedspace/laravel-mcp-bridge', '--format' => 'json'])
         ->expectsOutputToContain('MCP server guards are defined')
         ->assertSuccessful();
+});
+
+it('reports a token owner column that cannot hold the users\' keys', function (): void {
+    config()->set('auth.providers.users.model', AgentUser::class);
+    createTokensTable();
+
+    expect(app(Checkup::class)->ownerKeyType()?->ok)->toBeTrue();
+
+    // Users keyed by uuid, and the integer column the tables are made with.
+    config()->set('auth.providers.users.model', UuidAgentUser::class);
+    $check = app(Checkup::class)->ownerKeyType();
+
+    expect($check?->ok)->toBeFalse()
+        ->and($check?->detail)->toContain('UuidAgentUser keys are uuid')
+        ->and($check?->detail)->toContain('database.morph_key_type to uuid');
+
+    // What the setting does on an empty table.
+    config()->set('mcp-bridge.database.morph_key_type', 'uuid');
+    (require __DIR__.'/../../database/migrations/2026_12_14_000000_set_mcp_bridge_owner_key_type.php')->up();
+
+    expect(app(Checkup::class)->ownerKeyType()?->ok)->toBeTrue();
+});
+
+it('says nothing of the owner column when the guard\'s users are not models', function (): void {
+    createTokensTable();
+    config()->set('auth.providers.users.model', null);
+
+    expect(app(Checkup::class)->ownerKeyType())->toBeNull();
 });

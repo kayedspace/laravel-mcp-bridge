@@ -129,7 +129,16 @@ Claude.ai custom connectors and ChatGPT connectors prefer to sign the user in wi
    'custom_schemes' => ['cursor', 'vscode'],
    ```
 
+5. With an [`accessMcp` gate](#decide-who-may-connect), ask it at the consent screen too, so an account it turns away cannot approve a client. Passport puts `passport.middleware` on all of its routes; publish its configuration with `php artisan vendor:publish --tag=passport-config` and add the package's middleware:
+
+   ```php
+   // config/passport.php
+   'middleware' => [KayedSpace\McpBridge\Http\Middleware\EnsureMcpAccess::class],
+   ```
+
 The user then adds your MCP address in their client, signs in to your application, and approves the connection. Nothing is pasted.
+
+To accept package tokens and OAuth tokens on the same server, name both guards: `auth:mcp-bridge,api`. Laravel tries them in order; the package's guard takes only tokens it issued and leaves any other bearer token to Passport's.
 
 With the [Filament plugin](/guide/filament#oauth-connections) on, the person sees the connection under their tokens and can revoke it there, which revokes its refresh token too.
 

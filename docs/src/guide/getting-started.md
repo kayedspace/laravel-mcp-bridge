@@ -4,7 +4,21 @@ This page takes an existing Laravel application from nothing to an agent calling
 
 ## Requirements
 
-PHP 8.3 or later, Laravel 12.41.1 or later (or 13.x) and [`laravel/mcp`](https://github.com/laravel/mcp) `^1.1`, which Composer installs for you. The package speaks MCP revision 2026-07-28, which is stateless: nothing here depends on a session.
+PHP 8.3 or later, Laravel 12.41.1 or later (or 13.x) and [`laravel/mcp`](https://github.com/laravel/mcp) 1.2.1 or later, which Composer installs for you; earlier releases have a client that follows a remote server's redirects, which the [remote source](/sources/remote) reaches. The package speaks MCP revision 2026-07-28, which is stateless: nothing here depends on a session.
+
+### What it is tested against
+
+Every change runs PHP 8.3, 8.4 and 8.5 against Laravel 12 and 13, once with the newest versions Composer allows and once with the lowest, each with and without the optional integrations, and once on PostgreSQL 18. The lowest versions installed are:
+
+| Package | Laravel 13 | Laravel 12 |
+| --- | --- | --- |
+| `laravel/framework` | 13.46.0 | 12.77.0 |
+| `laravel/mcp` | 1.2.1 | 1.2.1 |
+| `filament/filament` | 5.12.1 | 5.12.1 |
+| `livewire/livewire` | 4.4.9 | 4.4.9 |
+| `laravel/passport` | 13.7.1 | 13.7.1 |
+
+The development dependencies need Laravel 12.77, so the declared floor of 12.41.1 is not itself run. The [Filament source](/sources/filament#filament-versions) relies on members of Filament and Livewire that their tests pin, and is tested from Filament 5.12.1.
 
 ## Install
 

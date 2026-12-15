@@ -10,7 +10,7 @@ All commands are registered when the application runs in the console. Two groups
 | [`mcp-bridge:tools`](#mcp-bridge-tools) | List the exposed tools, or what was refused. |
 | [`mcp-bridge:lint`](#mcp-bridge-lint) | Check what would be exposed, with a CI exit code. |
 | [`mcp-bridge:call`](#mcp-bridge-call) | Call a tool as an agent would. |
-| [`mcp-bridge:export`](#mcp-bridge-export) | Write the compiled tools as JSON or Markdown. |
+| [`mcp-bridge:export`](#mcp-bridge-export) | Write the compiled tools as JSON or Markdown, or compare them with an earlier export. |
 | [`mcp-bridge:describe`](#mcp-bridge-describe) | Show a tool's description as the agent reads it. |
 | [`mcp-bridge:doctor`](#mcp-bridge-doctor) | Check configuration, guards, limiters, cache store, manifest, tables. |
 | [`mcp-bridge:connect`](#mcp-bridge-connect) | Print ready-to-paste client setup. |
@@ -108,10 +108,17 @@ php artisan mcp-bridge:call delete_course --arg=course=7 --as=ops@example.com --
 ## mcp-bridge:export
 
 ```bash
-php artisan mcp-bridge:export [--format=json] [--path=]
+php artisan mcp-bridge:export [--format=json] [--path=] [--diff=]
 ```
 
 Compiles fresh and writes every tool as JSON (the default) or Markdown (`--format=markdown`) to standard output, or to `--path`. The Markdown lists each tool's description, source, target, safety, scopes and visible inputs. Read it the way an agent would.
+
+`--diff` compares the compiled tools with an earlier JSON export instead of writing them: `+` a tool that is new, `-` one that is gone, `~` one that changed, with the keys that differ (`description`, `input`, `authority` and so on). It exits `0` when nothing differs, `1` when something does and `2` when the file is not an export, so a CI step can fail a pull request that changes what agents can reach:
+
+```bash
+php artisan mcp-bridge:export --path=tools.json   # committed
+php artisan mcp-bridge:export --diff=tools.json   # in CI
+```
 
 ## mcp-bridge:describe
 
@@ -143,6 +150,7 @@ Runs these checks and prints `ok` or `look at this` for each:
 - the compiled manifest: fine when the file exists or `discovery.cache` is off. Outside production a missing file is fine too ("compiled on demand; run mcp-bridge:cache in your deploy"); in production it fails until the file is written;
 - the `tokens`, `audit` and `kills` tables exist ("run migrate");
 - when `ResolvesTenant` is bound, the tokens table has its `binding` column, without which every token is refused ("run migrate");
+- "Token owner key type": the tokens table's `tokenable_id` can hold the keys of the `mcp-bridge` guard's user model (an integer column for integer keys, a text or `uuid` column for uuids, a text column for ulids), because otherwise every token issued fails; it names the [`database.morph_key_type`](/reference/configuration#database) value to set;
 - what the kill switch has turned off.
 
 Exits non-zero when anything needs attention.

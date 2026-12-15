@@ -9,6 +9,9 @@ use Filament\Facades\Filament;
 use Illuminate\Cache\RateLimiter;
 use Illuminate\Config\Repository;
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Database\Eloquent\Concerns\HasUlids;
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Routing\Route;
 use Illuminate\Routing\Router;
 use KayedSpace\McpBridge\Contracts\AddsAuditContext;
@@ -307,7 +310,54 @@ class Checkup
             }
         }
 
-        return array_values(array_filter([...$checks, $this->tokenBinding(), $this->auditContext()]));
+        return array_values(array_filter([...$checks, $this->tokenBinding(), $this->auditContext(), $this->ownerKeyType()]));
+    }
+
+    /**
+     * A token is attached to its owner by key, so the owner column has to
+     * hold the key the guard's users have: an integer column cannot store a
+     * uuid, a uuid column cannot store a ulid, and PostgreSQL will not
+     * compare a uuid column with an integer key. Every token issued would
+     * fail. Null when the guard's users are not Eloquent models or the table
+     * cannot be read, which the table check already reports.
+     */
+    public function ownerKeyType(): ?Check
+    {
+        $provider = $this->config->get('auth.guards.mcp-bridge.provider');
+        $model = is_string($provider) ? $this->config->get("auth.providers.{$provider}.model") : null;
+
+        if (! is_string($model) || ! is_a($model, Model::class, true)) {
+            return null;
+        }
+
+        try {
+            $token = new McpToken;
+            $column = strtolower($token->getConnection()->getSchemaBuilder()->getColumnType($token->getTable(), 'tokenable_id'));
+        } catch (Throwable) {
+            return null;
+        }
+
+        $traits = class_uses_recursive($model);
+        $owner = new $model;
+        $key = match (true) {
+            in_array(HasUlids::class, $traits, true) => 'ulid',
+            in_array(HasUuids::class, $traits, true) => 'uuid',
+            $owner->getKeyType() === 'int' => 'int',
+            default => 'string',
+        };
+        $integer = preg_match('/^(tiny|small|medium|big)?int(eger)?\d*$/', $column) === 1;
+        $fits = match ($key) {
+            'int' => $integer,
+            'ulid' => ! $integer && $column !== 'uuid',
+            default => ! $integer,
+        };
+        $setting = $key === 'string' ? 'uuid or ulid' : $key;
+
+        return new Check(
+            'Token owner key type',
+            $fits,
+            $fits ? '' : "the tokens table's tokenable_id is {$column} and ".class_basename($model)." keys are {$key}: set database.morph_key_type to {$setting} and run migrate while the table is empty, or change the column yourself",
+        );
     }
 
     /**
