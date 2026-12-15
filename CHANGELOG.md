@@ -8,6 +8,7 @@ Each entry says what it means for an application that upgrades and does nothing:
 
 ### Added
 
+- `mcp-bridge:doctor` checks that the tokens table's owner column can hold the keys of the guard's user model, and names the `database.morph_key_type` value that fixes it when it cannot.
 - `mcp-bridge:export --diff=<file>` compares the compiled tools with an earlier JSON export and exits `1` when a tool was added, removed or changed, for a CI step that should notice what agents can reach. Without the option the command behaves as before.
 
 ## [0.2.2] - 2026-12-16
