@@ -36,6 +36,12 @@ A resource is also refused when:
 
 `mcp-bridge:tools --refused` lists these with their reasons.
 
+### Compiling with nobody signed in
+
+The manifest compiles at `optimize` and `mcp-bridge:cache`, with nobody signed in and no tenant. A resource whose `table()`, `infolist()`, tabs or forms read settings or the database finds nothing there. The source reads every resource inside [`schema.context`](/concepts/schema#rules-that-need-request-state), the class where the application starts what its rules need, such as a stand-in tenant, so the same class serves both.
+
+A resource that still throws while it is read is refused with the exception's message, as `cannot be read without a request: ...`. Its tools are left out and every other tool compiles: one resource never fails the build.
+
 ## Example
 
 ```php
@@ -205,7 +211,7 @@ The fields are read once, when the manifest compiles, from every field of the ac
 
 Filament offers no public way to run an action outside a Livewire request, so the source relies on a handful of Livewire and Filament members that are public but undocumented, and one that is protected. They are listed in one place, `FilamentActionRunner::CONTRACT`, and the package's tests pin each by name, visibility and parameter names. If an upgrade removes one, actions are refused when the manifest compiles, and a manifest compiled before the upgrade answers `MCP_BRIDGE_SERVER_ERROR` naming the missing member and the installed versions rather than running.
 
-Tested against Filament 5.11.0 with Livewire 4.4.8.
+Tested against Filament 5.12.6 with Livewire 4.4.13, `laravel/mcp` 1.4.0 and Laravel 13.47. The [Filament 5.12 findings](#filament-5-12-findings) below say what a run relies on in that release.
 
 ### What a call does not do
 

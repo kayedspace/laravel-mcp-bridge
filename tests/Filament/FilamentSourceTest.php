@@ -18,7 +18,10 @@ use KayedSpace\McpBridge\Lint\Linter;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Tests\Fixtures\AgentUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\PanelUser;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\ReplyLogResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\TicketResource;
+use KayedSpace\McpBridge\Tests\Fixtures\RulesTenant;
+use KayedSpace\McpBridge\Tests\Fixtures\StandInTenant;
 
 /**
  * A panel the resource belongs to, beside the test case's default `admin`
@@ -195,6 +198,38 @@ describe('discovery', function (): void {
         config()->set('mcp-bridge.sources.filament.enabled', false);
 
         expect(app(Checkup::class)->filament())->toBeNull();
+    });
+
+    it('refuses a resource whose table needs a tenant, compiles the rest, and lints it as an error when listed', function (): void {
+        app(PanelRegistry::class)->register(
+            Panel::make()->id('ops')->path('ops')->resources([TicketResource::class, ReplyLogResource::class]),
+        );
+        config()->set('mcp-bridge.sources.filament.resources', [
+            TicketResource::class => ['scopes' => ['tickets:read'], 'abilities' => ['view-tickets']],
+            ReplyLogResource::class => ['scopes' => ['tickets:read'], 'abilities' => ['view-tickets']],
+        ]);
+
+        $compiled = app(ManifestCompiler::class)->compile();
+
+        expect(collect($compiled->definitions)->pluck('name'))->toContain('filament_list_tickets')
+            ->not->toContain('filament_list_ticket_replies')
+            ->and($compiled->refusals['filament:'.ReplyLogResource::class.':list'][0]->message)
+            ->toContain('cannot be read without a request: No tenant is initialised.')
+            ->and(collect(app(Linter::class)->lint(only: 'filament'))->firstWhere('subject', 'filament:'.ReplyLogResource::class.':list')?->level)
+            ->toBe('error');
+    });
+
+    it('reads a resource inside schema.context, where the application starts what its table needs', function (): void {
+        app(PanelRegistry::class)->register(
+            Panel::make()->id('ops')->path('ops')->resources([TicketResource::class, ReplyLogResource::class]),
+        );
+        config()->set('mcp-bridge.sources.filament.resources', [
+            ReplyLogResource::class => ['scopes' => ['tickets:read'], 'abilities' => ['view-tickets']],
+        ]);
+        config()->set('mcp-bridge.schema.context', StandInTenant::class);
+
+        expect($this->mcpTool('filament_list_ticket_replies')->output?->fields)->toBe(['id', 'body'])
+            ->and(RulesTenant::$current)->toBeNull();
     });
 
     it('compiles to the same plain array every time, which survives var_export', function (): void {

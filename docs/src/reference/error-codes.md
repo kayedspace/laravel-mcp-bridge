@@ -67,7 +67,7 @@ Returned after a source ran, mapped by `ErrorMapper`.
 
 | Code | Level | Meaning |
 | --- | --- | --- |
-| `MCP_BRIDGE_SOURCE_REFUSED` | error | Something that is meant to be exposed will not be. Every refused Filament resource or action is reported, because listing it in `sources.filament` is what asked for it. |
+| `MCP_BRIDGE_SOURCE_REFUSED` | error, warning or note | Something that is meant to be exposed will not be. A Filament resource or action listed in `sources.filament` is an error, because listing it is what asked for it. Under `sources.filament.expose = all`, a resource found on the panel that cannot be read is a warning, and an action found there that cannot be served is a note, shown with `--all`. |
 | `MCP_BRIDGE_LINT_COLLISION` | error | Two candidates compile to one tool name. |
 | `MCP_BRIDGE_INVALID_RATE_LIMIT` | error | A rate limit that cannot be read, so the tool is not served. |
 | `MCP_BRIDGE_INVALID_DEFAULT_SCOPES` | error | `security.default_scopes` cannot be read, so the tools it would scope are not served. |

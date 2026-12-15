@@ -149,16 +149,32 @@ class Linter
             // anyone opted it in, so without this check an application with
             // the command source on failed its own lint over every Artisan
             // command the framework ships.
-            // A Filament resource or action is a candidate only because the
-            // configuration lists it, one at a time, so its refusal is
-            // always one somebody did not mean.
+            // A Filament resource or action the configuration lists is one
+            // somebody meant, so its refusal is an error. One that
+            // `expose = all` found on the panel was asked for by nobody: a
+            // resource that cannot be read is worth a warning, and an action
+            // that cannot run headless is the panel being a panel.
             if ($refusal->code === 'MCP_BRIDGE_SOURCE_REFUSED' && $candidate->source === 'filament') {
-                $findings[] = Finding::error(
-                    $refusal->code,
-                    $candidate->id,
-                    $refusal->message,
-                    'It is listed under sources.filament, so something has to change: the configuration or the resource.',
-                );
+                $listed = ($candidate->meta['listed'] ?? true) !== false;
+                $resource = in_array($candidate->meta['operation'] ?? null, ['list', 'get'], true);
+
+                if ($listed) {
+                    $findings[] = Finding::error(
+                        $refusal->code,
+                        $candidate->id,
+                        $refusal->message,
+                        'It is listed under sources.filament, so something has to change: the configuration or the resource.',
+                    );
+                } elseif ($resource) {
+                    $findings[] = Finding::warning(
+                        $refusal->code,
+                        $candidate->id,
+                        $refusal->message,
+                        'sources.filament.expose is all, so every resource on the panel is read. Set schema.context to start what it needs, or switch it off with an entry carrying exclude.',
+                    );
+                } elseif ($all) {
+                    $findings[] = Finding::note($refusal->code, $candidate->id, $refusal->message);
+                }
 
                 continue;
             }

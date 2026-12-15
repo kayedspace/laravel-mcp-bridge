@@ -6,6 +6,16 @@ Each entry says what it means for an application that upgrades and does nothing:
 
 ## [0.2.2] - Unreleased
 
+### Added
+
+### Changed
+
+- The Filament source reads its resources inside `schema.context`, the class an application already uses to start a stand-in tenant for FormRequest rules, so a table or form that reads settings or the database can be read when the manifest compiles. Default keeps today's behaviour: with no context set, nothing changes.
+
+### Fixed
+
+- A Filament resource whose `getPages()` threw while the manifest compiled failed the whole build. It is now refused on its own, with the exception's message, like any other resource that cannot be read. Bug.
+
 ## [0.2.1] - 2026-12-14
 
 A fix release. Nothing to change in your application, your configuration or your database.

@@ -39,6 +39,7 @@ use KayedSpace\McpBridge\Execution\FilamentActionRunner;
 use KayedSpace\McpBridge\Execution\FilamentExecutor;
 use KayedSpace\McpBridge\Query\QueryDefinition;
 use KayedSpace\McpBridge\Query\QuerySchema;
+use KayedSpace\McpBridge\Schema\FormRequestReader;
 use ReflectionProperty;
 use Throwable;
 
@@ -78,6 +79,7 @@ class FilamentSource implements Source
         protected FilamentExecutor $executor,
         protected Repository $config,
         protected FilamentActionReader $actions,
+        protected FormRequestReader $requests,
     ) {}
 
     public function key(): string
@@ -85,7 +87,20 @@ class FilamentSource implements Source
         return 'filament';
     }
 
+    /**
+     * Read inside `schema.context`, as rules are: the manifest compiles with
+     * nobody signed in and no tenant, and a table, infolist or form that
+     * reads settings or the database finds the state the application
+     * starts there. A resource that still cannot be read costs its own
+     * tools, never the build.
+     */
     public function discover(): iterable
+    {
+        return $this->requests->inContext(fn (): array => $this->candidates());
+    }
+
+    /** @return list<ToolCandidate> */
+    protected function candidates(): array
     {
         $candidates = [];
 
@@ -262,6 +277,8 @@ class FilamentSource implements Source
             meta: [
                 'opted_in' => true,
                 'ignored' => false,
+                // Named in configuration, so a refusal is one somebody did not mean.
+                'listed' => true,
                 'class' => $resource,
                 'operation' => 'action',
                 'page' => $page,
@@ -296,17 +313,17 @@ class FilamentSource implements Source
                 $model = new ($resource::getModel());
                 $key = FilamentExecutor::keyName($resource);
                 $read = $this->read($resource, $operation);
+
+                // A list, and a get on a resource that shows records nowhere
+                // but its table, answer through the list page's table query,
+                // so without that page there is nothing to answer through.
+                $pages = $resource::getPages();
+
+                if (($operation === 'list' || (! isset($pages['view']) && ! isset($pages['edit']))) && FilamentActionRunner::pageClass($resource, 'table') === null) {
+                    $problems[] = 'has no list page, whose table decides which records the panel shows';
+                }
             } catch (Throwable $exception) {
                 $problems[] = 'cannot be read without a request: '.$exception->getMessage();
-            }
-
-            // A list, and a get on a resource that shows records nowhere
-            // but its table, answer through the list page's table query,
-            // so without that page there is nothing to answer through.
-            $pages = $resource::getPages();
-
-            if ($problems === [] && ($operation === 'list' || (! isset($pages['view']) && ! isset($pages['edit']))) && FilamentActionRunner::pageClass($resource, 'table') === null) {
-                $problems[] = 'has no list page, whose table decides which records the panel shows';
             }
 
             if ($problems === [] && $read['fields'] === []) {
@@ -329,6 +346,8 @@ class FilamentSource implements Source
             meta: [
                 'opted_in' => true,
                 'ignored' => false,
+                // Named in configuration, so a refusal is one somebody did not mean.
+                'listed' => true,
                 'class' => $resource,
                 'operation' => $operation,
                 'panel' => $panel?->getId(),

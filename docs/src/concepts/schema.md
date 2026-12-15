@@ -61,7 +61,7 @@ Inputs travel to the route the way the verb implies: `GET` and `DELETE` inputs g
 
 The manifest is compiled once for every user and every tenant, with no live request, so a FormRequest is read the way the framework builds one, minus the validation: from a blank request, on its route bound to blank instances of the models the action type-hints, with a blank instance of the guard provider's user model, and `rules()` called through the container. A rule that reads `$this->route('course')->id` or `$this->user()->getKey()` therefore reads, with a null where the value would be.
 
-What the application itself starts, such as a tenant, it starts in `schema.context`: a class implementing `KayedSpace\McpBridge\Contracts\ProvidesSchemaContext`, resolved from the container and run around every reading.
+What the application itself starts, such as a tenant, it starts in `schema.context`: a class implementing `KayedSpace\McpBridge\Contracts\ProvidesSchemaContext`, resolved from the container and run around every reading. The [Filament source](/sources/filament#compiling-with-nobody-signed-in) reads its resources' tables, infolists, tabs and forms inside the same context.
 
 ```php
 use Closure;

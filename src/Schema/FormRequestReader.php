@@ -171,9 +171,16 @@ class FormRequestReader
     }
 
     /**
-     * @param  Closure(): mixed  $read
+     * Public because the Filament source reads a resource's table, infolist
+     * and forms in the same context, and one application context should
+     * mean one place that starts it.
+     *
+     * @template TReturn
+     *
+     * @param  Closure(): TReturn  $read
+     * @return TReturn
      */
-    protected function inContext(Closure $read): mixed
+    public function inContext(Closure $read): mixed
     {
         $class = $this->config->get('mcp-bridge.schema.context');
 

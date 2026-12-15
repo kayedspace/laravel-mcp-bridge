@@ -196,7 +196,7 @@ See [modules](/guide/servers-and-modules#modules).
 | Key | Default | Effect |
 | --- | --- | --- |
 | `schema.rule_mappers` | `[]` | `MapsRules` classes asked before the built-in rule mapping. Compile time. |
-| `schema.context` | `null` | A `ProvidesSchemaContext` class, resolved from the container and run around every reading of a FormRequest's or data object's rules, where an application starts what its rules need, such as a stand-in tenant. See [rules that need request state](/concepts/schema#rules-that-need-request-state). Compile time. |
+| `schema.context` | `null` | A `ProvidesSchemaContext` class, resolved from the container and run around every reading of a FormRequest's or data object's rules, and around the Filament source's reading of its resources, where an application starts what its rules need, such as a stand-in tenant. See [rules that need request state](/concepts/schema#rules-that-need-request-state). Compile time. |
 | `schema.openapi` | `null` | An OpenAPI 3 document a route tool takes its inputs from when its validation rules are empty or could not be read: `scramble` for the document `dedoc/scramble` generates, or a file path or URL, JSON or YAML. Ignored when it is `scramble` and Scramble is not installed; `mcp-bridge:doctor` reports a document it cannot read. See [the OpenAPI fallback](/concepts/schema#the-openapi-fallback). Compile time. |
 
 A mapper lets an application say what its own validation rule means, instead of the rule becoming a note saying no schema can express it.
