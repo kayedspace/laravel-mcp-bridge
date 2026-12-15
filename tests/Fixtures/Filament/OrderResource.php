@@ -27,6 +27,8 @@ class OrderResource extends Resource
 {
     protected static ?string $model = Order::class;
 
+    protected static ?string $recordTitleAttribute = 'title';
+
     public static function getEloquentQuery(): Builder
     {
         return parent::getEloquentQuery()->where('hidden', false);

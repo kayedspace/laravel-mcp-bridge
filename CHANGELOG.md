@@ -10,6 +10,8 @@ Each entry says what it means for an application that upgrades and does nothing:
 
 - `security.withhold`: key names an agent never receives from any tool, matched exactly, or as the last segment of a dotted key. A model column it names is left out of filters and sorts. Unlike `security.redact`, which takes any key containing an entry, withholding `address` leaves `billing_address` alone. Default `[]` keeps today's behaviour.
 - `sources.filament.resources.<resource>.withhold`: fields of one resource that its list and get tools never read. Default keeps today's behaviour.
+- Filament entries take `confirm` (`true` or `false`, over the inferred safety), `rate_limit` and `preview`, and `sources.filament.rate_limit` sets a limit for every Filament tool. Unset, each keeps today's behaviour.
+- A confirmation names what the call acts on when the source can tell: the Filament source gives the record's title and the entry's `preview` fields under `confirmation.subject`, found as the caller, so a record they cannot reach is answered as not found. A source opts in by implementing the new `Contracts\PreviewsCalls`.
 
 ### Changed
 

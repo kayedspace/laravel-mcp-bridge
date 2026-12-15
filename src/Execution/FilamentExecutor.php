@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace KayedSpace\McpBridge\Execution;
 
 use BackedEnum;
+use Closure;
 use Filament\Facades\Filament;
 use Filament\Models\Contracts\FilamentUser;
 use Filament\Panel;
@@ -18,6 +19,7 @@ use Illuminate\Contracts\Auth\Guard;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\Support\Arrayable;
+use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -67,6 +69,33 @@ class FilamentExecutor implements ExecutesTools
 
     public function execute(ToolCall $call): SourceResult
     {
+        return $this->within($call, function (FilamentTarget|FilamentActionTarget $target, string $resource) use ($call): SourceResult {
+            if ($target instanceof FilamentActionTarget) {
+                return $this->actions->run($target, $resource, $call);
+            }
+
+            return $target->operation === 'get'
+                ? $this->get($resource, $call)
+                : $this->list($resource, $call);
+        });
+    }
+
+    /**
+     * What a confirmation names: the record's title and the configured
+     * preview fields, read as the actor through the checks the call itself
+     * will meet, so a record the actor could not act on is answered as not
+     * found here rather than named.
+     */
+    public function preview(ToolCall $call): SourceResult
+    {
+        return $this->within($call, fn (FilamentTarget|FilamentActionTarget $target, string $resource): SourceResult => $this->subject($target, $resource, $call));
+    }
+
+    /**
+     * @param  Closure(FilamentTarget|FilamentActionTarget, class-string<resource>): SourceResult  $work
+     */
+    protected function within(ToolCall $call, Closure $work): SourceResult
+    {
         $target = $call->definition->target;
 
         if (! $target instanceof FilamentTarget && ! $target instanceof FilamentActionTarget) {
@@ -98,7 +127,7 @@ class FilamentExecutor implements ExecutesTools
             Filament::setCurrentPanel($panel);
             $guard->setUser($call->actor);
 
-            return $this->bridge->actingAs($call->actor, function () use ($target, $resource, $panel, $call): SourceResult {
+            return $this->bridge->actingAs($call->actor, function () use ($target, $resource, $panel, $work): SourceResult {
                 // The panel guard as the default too, for the call: an
                 // action's authorize() and the closures that decide what it
                 // shows ask Gate and auth(), which read the default guard,
@@ -114,13 +143,7 @@ class FilamentExecutor implements ExecutesTools
                         throw new AuthorizationException;
                     }
 
-                    if ($target instanceof FilamentActionTarget) {
-                        return $this->actions->run($target, $resource, $call);
-                    }
-
-                    return $target->operation === 'get'
-                        ? $this->get($resource, $call)
-                        : $this->list($resource, $call);
+                    return $work($target, $resource);
                 } finally {
                     $this->auth->shouldUse(is_string($previousDefault) ? $previousDefault : null);
                 }
@@ -254,6 +277,95 @@ class FilamentExecutor implements ExecutesTools
         $resource::authorizeView($record);
 
         return SourceResult::ok(['data' => $this->row($record, $fields)]);
+    }
+
+    /**
+     * @param  class-string<resource>  $resource
+     */
+    protected function subject(FilamentTarget|FilamentActionTarget $target, string $resource, ToolCall $call): SourceResult
+    {
+        $keyName = self::keyName($resource);
+        $keyField = $call->definition->input->get($keyName);
+        $record = null;
+
+        // A tool that takes no record, such as a create, names only what the
+        // arguments say.
+        if ($keyField !== null && in_array('filament:key', $keyField->origin, true)) {
+            $key = $call->argument($keyName);
+            $record = is_int($key) || is_string($key) ? $resource::resolveRecordRouteBinding($key) : null;
+
+            if (! $record instanceof Model) {
+                return FilamentActionRunner::notFound();
+            }
+
+            // Where the call itself finds the record: an action's page, and
+            // for a read, the record's page or, without one, the table.
+            $pages = $resource::getPages();
+            $page = $target instanceof FilamentActionTarget
+                ? $target->page
+                : (isset($pages['view']) || isset($pages['edit']) ? 'view' : 'table');
+
+            if ($page === 'table') {
+                $query = $this->actions->tableQuery($resource);
+
+                if ($query instanceof SourceResult) {
+                    return $query;
+                }
+
+                if (! $query->whereKey($record->getKey())->exists()) {
+                    return FilamentActionRunner::notFound();
+                }
+            } elseif ($page === 'edit') {
+                $resource::authorizeEdit($record);
+            } else {
+                $resource::authorizeView($record);
+            }
+        }
+
+        $subject = [];
+        $titleAttribute = $resource::getRecordTitleAttribute();
+
+        // Keyed by the attribute it comes from, so a withheld or redacted
+        // title leaves the preview the way the field itself would. Without
+        // one, Filament's title is the model's label, which names no record.
+        if ($record !== null && $titleAttribute !== null && ! in_array($titleAttribute, $this->withheld($resource), true)) {
+            $title = $resource::getRecordTitle($record);
+            $subject[$titleAttribute] = trim(strip_tags($title instanceof Htmlable ? $title->toHtml() : (string) $title));
+        }
+
+        $fromRecord = [];
+
+        foreach ($target->preview as $field) {
+            $input = $call->definition->input->get($field);
+
+            if ($input !== null && in_array('filament:form', $input->origin, true)) {
+                $subject[$field] = $call->visibleArguments()[$field] ?? null;
+            } elseif ($record !== null) {
+                $fromRecord[] = $field;
+            }
+        }
+
+        if ($record !== null && $fromRecord !== []) {
+            $record->loadMissing($this->relations($record, $fromRecord));
+
+            foreach ($fromRecord as $field) {
+                $subject[$field] = $this->value($record, explode('.', $field));
+            }
+        }
+
+        return SourceResult::ok(['subject' => $subject]);
+    }
+
+    /**
+     * The resource's own `withhold`, read when called, as `security.withhold` is.
+     *
+     * @return array<array-key, mixed>
+     */
+    protected function withheld(string $resource): array
+    {
+        $entry = $this->config->array('mcp-bridge.sources.filament.resources', [])[$resource] ?? null;
+
+        return is_array($entry) && is_array($entry['withhold'] ?? null) ? $entry['withhold'] : [];
     }
 
     /** @return list<string> */

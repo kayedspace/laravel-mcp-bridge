@@ -126,14 +126,15 @@ Turning `require_policy` off removes the per-record check.
 
 ### sources.filament
 
-See [Filament resources](/sources/filament). Each resource entry takes `scopes`, `abilities`, `panel` and `withhold`, described there. The resource's table and infolist are read at compile time and stored as field names; the query, the policy checks and the panel's guard are asked on every call.
+See [Filament resources](/sources/filament). Each resource entry takes `scopes`, `abilities`, `panel`, `confirm`, `rate_limit`, `preview` and `withhold`, described there. The resource's table and infolist are read at compile time and stored as field names; the query, the policy checks and the panel's guard are asked on every call.
 
 | Key | Default | Effect |
 | --- | --- | --- |
 | `enabled` | `false` | Turns the Filament source on. Needs `filament/filament`. Compile time. |
 | `panel` | `null` | The panel resources are read through unless an entry names its own; `null` is Filament's default panel. Resolved at compile time and stored with each tool. |
-| `resources` | `[]` | Resource classes, each keyed to its `scopes`, `abilities` and optional `panel`. A resource without both `scopes` and `abilities` is refused. Compile time. |
-| `actions` | `[]` | Resource classes, each keyed to `'<page>:<action>' => ['scopes' => [...], 'abilities' => [...]]`, where `<page>` is `edit`, `view` or `table`. Only the actions listed become tools, each with its own authority, never the resource's. An entry without both `scopes` and `abilities` is refused. See [actions](/sources/filament#actions). Compile time. |
+| `resources` | `[]` | Resource classes, each keyed to its `scopes`, `abilities` and optional `panel`, `confirm`, `rate_limit`, `preview` and `withhold`. A resource without both `scopes` and `abilities` is refused. Compile time, except `withhold`, which is also read when a preview is. |
+| `actions` | `[]` | Resource classes, each keyed to `'<page>:<action>' => ['scopes' => [...], 'abilities' => [...]]`, where `<page>` is `edit`, `view` or `table`, and each entry may also carry `confirm`, `rate_limit` and `preview`. Only the actions listed become tools, each with its own authority, never the resource's. An entry without both `scopes` and `abilities` is refused. See [actions](/sources/filament#actions). Compile time. |
+| `rate_limit` | `null` | A limit such as `30/minute` for every Filament tool whose entry sets none (call time, compiled per tool). |
 
 ### sources.resource
 

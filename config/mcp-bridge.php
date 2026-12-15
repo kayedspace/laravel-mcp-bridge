@@ -104,6 +104,10 @@ return [
                 //     'scopes' => ['orders:read'],
                 //     'abilities' => ['view-orders'],
                 //     'panel' => 'admin', // overrides sources.filament.panel for this resource
+                //     'withhold' => ['customer.address'], // fields list and get never read
+                //     'confirm' => false, // true or false over the inferred safety; unset infers
+                //     'rate_limit' => '30/minute',
+                //     'preview' => ['status'], // named in a confirmation beside the record's title
                 // ],
             ],
             // Actions as change tools, each `<page>:<action>`: the header action of an
@@ -112,9 +116,10 @@ return [
             'actions' => [
                 // App\Filament\Resources\OrderResource::class => [
                 //     'edit:refund' => ['scopes' => ['orders:write'], 'abilities' => ['refund-orders']],
-                //     'table:archive' => ['scopes' => ['orders:write'], 'abilities' => ['archive-orders']],
+                //     'table:archive' => ['scopes' => ['orders:write'], 'abilities' => ['archive-orders'], 'preview' => ['status']],
                 // ],
             ],
+            'rate_limit' => null, // for every Filament tool whose entry sets none
         ],
         'resource' => [
             'enabled' => true,

@@ -406,6 +406,70 @@ describe('calling', function (): void {
             ->and(Order::query()->find($this->order->id))->toBeNull();
     });
 
+    it('lets an entry turn confirmation off for a destructive action, and on for a harmless one', function (): void {
+        configureOrderActions([
+            'edit:archive' => [...ORDER_AUTHORITY, 'confirm' => false],
+            'edit:publish' => [...ORDER_AUTHORITY, 'confirm' => true],
+        ]);
+
+        expect($this->callMcpTool('filament_archive_order', ['id' => $this->order->id], $this->owner)->isError)->toBeFalse()
+            ->and($this->order->fresh()?->status)->toBe('archived')
+            ->and($this->callMcpTool('filament_publish_order', ['id' => $this->order->id, 'headline' => 'x', 'status' => 'live'], $this->owner)->errorCode)
+            ->toBe('MCP_BRIDGE_CONFIRMATION_REQUIRED');
+    });
+
+    it('names the record and the preview fields in the confirmation, and never a withheld one', function (): void {
+        configureOrderActions([
+            'edit:archive' => ORDER_AUTHORITY,
+            'table:rename' => [...ORDER_AUTHORITY, 'confirm' => true, 'preview' => ['title']],
+        ]);
+        $order = order($this->owner, ['title' => 'Printer']);
+
+        $archive = $this->callMcpTool('filament_archive_order', ['id' => $order->id], $this->owner);
+        $rename = $this->callMcpTool('filament_rename_order', ['id' => $order->id, 'title' => 'Scanner'], $this->owner);
+
+        // The record by its title, and what the form will write.
+        expect($archive->structured['confirmation']['subject'] ?? null)->toBe(['title' => 'Printer'])
+            ->and($archive->text)->toContain('Printer')
+            ->and($rename->structured['confirmation']['subject'] ?? null)->toBe(['title' => 'Scanner']);
+
+        config()->set('mcp-bridge.security.withhold', ['title']);
+
+        expect($this->callMcpTool('filament_archive_order', ['id' => $order->id], $this->owner)->structured['confirmation'] ?? [])
+            ->not->toHaveKey('subject');
+    });
+
+    it('answers a record the caller cannot reach at the preview, rather than naming it', function (): void {
+        $hidden = order($this->owner, ['hidden' => true, 'title' => 'Secret plans']);
+        $theirs = order(orderAgent(admin: false), ['title' => 'Not yours']);
+
+        $result = $this->callMcpTool('filament_archive_order', ['id' => $hidden->id], $this->owner);
+
+        expect($result->errorCode)->toBe('MCP_BRIDGE_NOT_FOUND')
+            ->and($result->text)->not->toContain('Secret')
+            ->and($this->callMcpTool('filament_delete_order', ['id' => $theirs->id], orderAgent(admin: false))->text)->not->toContain('Not yours');
+    });
+
+    it('refuses a preview field the resource does not show or withholds', function (): void {
+        config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => ['scopes' => ['orders:read'], 'abilities' => ['change-orders'], 'withhold' => ['title']]]);
+        configureOrderActions([
+            'edit:archive' => [...ORDER_AUTHORITY, 'preview' => ['status']],
+            'view:flag' => [...ORDER_AUTHORITY, 'preview' => ['title']],
+        ]);
+
+        $reasons = fn (string $entry): string => collect($this->mcpTools()->refusals['filament:'.OrderResource::class.':'.$entry] ?? [])->pluck('message')->implode(' ');
+
+        expect($reasons('edit:archive'))->toContain('its preview names [status]')
+            ->and($reasons('view:flag'))->toContain('its preview names [title]');
+    });
+
+    it('limits a tool by its entry\'s own rate', function (): void {
+        configureOrderActions(['view:flag' => [...ORDER_AUTHORITY, 'rate_limit' => '1/minute']]);
+
+        expect($this->callMcpTool('filament_flag_order', ['id' => $this->order->id], $this->owner)->isError)->toBeFalse()
+            ->and($this->callMcpTool('filament_flag_order', ['id' => $this->order->id], $this->owner)->errorCode)->toBe('MCP_BRIDGE_RATE_LIMITED');
+    });
+
     it('tells a halt, a cancel, a reported failure and an exception apart from success', function (string $tool, string $code, string $status, ?string $text): void {
         $result = $this->callMcpTool($tool, ['id' => $this->order->id], $this->owner);
 

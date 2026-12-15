@@ -19,6 +19,7 @@ use Filament\Tables\Table;
 use Illuminate\Config\Repository;
 use Illuminate\Support\Str;
 use KayedSpace\McpBridge\Attributes\Paginate;
+use KayedSpace\McpBridge\Contracts\PreviewsCalls;
 use KayedSpace\McpBridge\Contracts\Source;
 use KayedSpace\McpBridge\Data\Declared;
 use KayedSpace\McpBridge\Data\Field;
@@ -61,7 +62,7 @@ use Throwable;
  *
  * @phpstan-import-type FieldArray from Field
  */
-class FilamentSource implements Source
+class FilamentSource implements PreviewsCalls, Source
 {
     /** The aggregates a column asks Filament to add to the table's own query, which a tool call never runs. */
     protected const AGGREGATES = [
@@ -181,6 +182,11 @@ class FilamentSource implements Source
         return $this->executor->execute($call);
     }
 
+    public function preview(ToolCall $call): SourceResult
+    {
+        return $this->executor->preview($call);
+    }
+
     /**
      * `resources` lists resource classes, each with its settings. A class
      * listed with none is still a candidate, so the refusal for its missing
@@ -254,6 +260,17 @@ class FilamentSource implements Source
                 $key = FilamentExecutor::keyName($resource);
                 $read = $this->actions->read($resource, $page, $action);
                 $problems = $read['problems'];
+
+                // What a confirmation may name: what the resource shows of
+                // one record, or what the action asks for.
+                $shown = [...$this->read($resource, 'get')['fields'], ...array_map(
+                    fn (array $field): string => explode('.', $field['path'], 2)[0],
+                    $read['fields'],
+                )];
+
+                if ($problems === [] && ($unknown = $this->unknownPreview($settings, $shown, $resource)) !== null) {
+                    $problems[] = $unknown;
+                }
             } catch (Throwable $exception) {
                 $problems[] = 'cannot be read without a request: '.$exception->getMessage();
             }
@@ -269,7 +286,7 @@ class FilamentSource implements Source
         return new ToolCandidate(
             source: $this->key(),
             id: "filament:{$resource}:{$entry}",
-            target: new FilamentActionTarget($resource, $panel?->getId() ?? '', $page, $action),
+            target: new FilamentActionTarget($resource, $panel?->getId() ?? '', $page, $action, $this->strings($settings['preview'] ?? null)),
             suggestedName: $model === null ? null : $this->namer->forModel($model::class, $action),
             description: $description,
             // Destructive unless the action was read and shown not to be.
@@ -290,11 +307,45 @@ class FilamentSource implements Source
                 'fields' => $read['fields'],
                 'problems' => $problems,
             ],
-            declared: new Declared(
-                scopes: $this->strings($settings['scopes'] ?? null),
-                abilities: $this->strings($settings['abilities'] ?? null),
-            ),
+            declared: $this->declared($settings),
         );
+    }
+
+    /**
+     * What one entry says of its tool, beside the fields it shows.
+     *
+     * @param  array<array-key, mixed>  $settings
+     * @param  list<string>  $outputFields
+     */
+    protected function declared(array $settings, array $outputFields = []): Declared
+    {
+        $rateLimit = $settings['rate_limit'] ?? null;
+
+        return new Declared(
+            scopes: $this->strings($settings['scopes'] ?? null),
+            abilities: $this->strings($settings['abilities'] ?? null),
+            confirm: is_bool($settings['confirm'] ?? null) ? $settings['confirm'] : null,
+            rateLimit: is_string($rateLimit) && $rateLimit !== '' ? $rateLimit : null,
+            outputFields: $outputFields,
+        );
+    }
+
+    /**
+     * Why an entry's `preview` cannot be honoured, or null when it can. A
+     * field the resource does not show, or withholds, would put in front of
+     * the person agreeing something the panel never shows them.
+     *
+     * @param  array<array-key, mixed>  $settings
+     * @param  list<string>  $shown
+     */
+    protected function unknownPreview(array $settings, array $shown, string $resource): ?string
+    {
+        $withheld = $this->strings(($this->configured()[$resource] ?? [])['withhold'] ?? null);
+        $unknown = array_values(array_diff($this->strings($settings['preview'] ?? null), array_diff($shown, $withheld)));
+
+        return $unknown === []
+            ? null
+            : 'its preview names ['.implode(', ', $unknown).'], which is not a field this resource shows of a record or a field its form asks for, or is withheld';
     }
 
     /** @param array<array-key, mixed> $settings */
@@ -322,6 +373,11 @@ class FilamentSource implements Source
                 if (($operation === 'list' || (! isset($pages['view']) && ! isset($pages['edit']))) && FilamentActionRunner::pageClass($resource, 'table') === null) {
                     $problems[] = 'has no list page, whose table decides which records the panel shows';
                 }
+
+                // A list acts on no one record, so it has nothing to name.
+                if (($unknown = $this->unknownPreview($settings, $operation === 'get' ? $read['fields'] : [], $resource)) !== null) {
+                    $problems[] = $unknown;
+                }
             } catch (Throwable $exception) {
                 $problems[] = 'cannot be read without a request: '.$exception->getMessage();
             }
@@ -339,7 +395,7 @@ class FilamentSource implements Source
         return new ToolCandidate(
             source: $this->key(),
             id: "filament:{$resource}:{$operation}",
-            target: new FilamentTarget($resource, $panel?->getId() ?? '', $operation),
+            target: new FilamentTarget($resource, $panel?->getId() ?? '', $operation, $operation === 'get' ? $this->strings($settings['preview'] ?? null) : []),
             suggestedName: $model === null ? null : $this->namer->forModel($model::class, $operation),
             description: $this->describe($label, $operation, $panel, $key),
             safety: Safety::readOnly(),
@@ -357,17 +413,13 @@ class FilamentSource implements Source
                 'omitted' => $read['omitted'],
                 'problems' => $problems,
             ],
-            declared: new Declared(
-                scopes: $this->strings($settings['scopes'] ?? null),
-                abilities: $this->strings($settings['abilities'] ?? null),
-                // The key first, so every row of a list carries what `get`
-                // takes. A withheld field is never read, so it cannot reach
-                // an answer by any later path.
-                outputFields: $key === null ? [] : array_values(array_diff(
-                    array_unique([$key, ...$read['fields']]),
-                    array_diff($this->strings($settings['withhold'] ?? null), [$key]),
-                )),
-            ),
+            // The key first, so every row of a list carries what `get` takes.
+            // A withheld field is never read, so it cannot reach an answer by
+            // any later path.
+            declared: $this->declared($settings, $key === null ? [] : array_values(array_diff(
+                array_unique([$key, ...$read['fields']]),
+                array_diff($this->strings($settings['withhold'] ?? null), [$key]),
+            ))),
         );
     }
 

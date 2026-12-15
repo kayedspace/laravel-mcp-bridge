@@ -358,7 +358,9 @@ Safety is inferred where it can be done with confidence and declared everywhere 
 
 Override any of it with `laravel/mcp`'s `#[IsReadOnly]`, `#[IsDestructive]`, `#[IsIdempotent]` and `#[IsOpenWorld]`, which this package consumes and never redeclares.
 
-A destructive tool needs confirmation when `security.destructive` is `confirm` (the default). `#[McpConfirm]` asks for confirmation regardless of that setting, and carries the message the user sees.
+A destructive tool needs confirmation when `security.destructive` is `confirm` (the default). `#[McpConfirm]` asks for confirmation regardless of that setting, and carries the message the user sees. A Filament entry's `confirm` says it either way, `true` or `false`, and beats both, because a Filament action is usually a closure with nothing to carry an attribute: `confirm: false` lets one destructive action run without asking where the rest still ask. Only `security.destructive = deny` is beyond its reach, since a tool that is never exposed asks nothing.
+
+A source that can tell what a call would act on says so in the confirmation. The Filament source names the record by its title, when the resource has a `recordTitleAttribute`, and the fields its entry lists under `preview`, under `confirmation.subject` and at the front of the text. It finds the record as the call would, as the caller, so a record they could not act on is answered as not found rather than named, and `security.redact` and `security.withhold` apply to the preview as to any answer.
 
 `security.destructive` has three behaviours:
 

@@ -16,7 +16,7 @@ namespace KayedSpace\McpBridge\Data;
  * @phpstan-import-type QueuedArray from Queued
  *
  * @phpstan-type ParamArray array{name: string, description: string|null, example: mixed, enum: list<string>, type: string|null, hidden: bool, from_auth: bool|null}
- * @phpstan-type DeclaredArray array{scopes: list<string>, abilities: list<string>, confirm: bool, confirm_message: string|null, rate_limit: string|null, timeout: int|null, deprecated_message: string|null, deprecated_until: string|null, output_fields: list<string>, output_max_items: int|null, examples: list<ExampleArray>, safety: array<string, bool>, queue: QueuedArray|null, params: list<ParamArray>}
+ * @phpstan-type DeclaredArray array{scopes: list<string>, abilities: list<string>, confirm: bool|null, confirm_message: string|null, rate_limit: string|null, timeout: int|null, deprecated_message: string|null, deprecated_until: string|null, output_fields: list<string>, output_max_items: int|null, examples: list<ExampleArray>, safety: array<string, bool>, queue: QueuedArray|null, params: list<ParamArray>}
  */
 final readonly class Declared
 {
@@ -27,11 +27,12 @@ final readonly class Declared
      * @param  list<array{input: array<string, mixed>, description: string|null}>  $examples
      * @param  array<string, bool>  $safety  explicit overrides, keyed read_only, destructive, idempotent, open_world
      * @param  list<ParamArray>  $params  every #[McpParam], as data, so the compiler can shape a field on any source
+     * @param  bool|null  $confirm  null leaves it to the tool's safety and `security.destructive`; a value says so outright
      */
     public function __construct(
         public array $scopes = [],
         public array $abilities = [],
-        public bool $confirm = false,
+        public ?bool $confirm = null,
         public ?string $confirmMessage = null,
         public ?string $rateLimit = null,
         public ?int $timeout = null,

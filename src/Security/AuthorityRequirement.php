@@ -127,7 +127,11 @@ class AuthorityRequirement
             $scopes = [$safety->readOnly ? $defaults['read'] : $defaults['write']];
         }
 
-        $confirm = $declared->confirm || (
+        // A declared answer wins either way: a configuration entry may turn
+        // confirmation off for one destructive tool, as it may turn it on
+        // for a harmless one. Only `security.destructive = deny`, asked
+        // before this, is beyond its reach.
+        $confirm = $declared->confirm ?? (
             $candidate->safety?->destructive === true
             && $this->config->string('mcp-bridge.security.destructive', 'confirm') === 'confirm'
         );

@@ -69,6 +69,9 @@ Gate::define('view-tickets', fn (User $user): bool => $user->is_staff);
 | --- | --- |
 | `scopes`, `abilities` | The authority a caller of this application needs. Required. |
 | `panel` | The panel this resource is read through. Defaults to `sources.filament.panel`, and to Filament's default panel when that is `null`. |
+| `confirm` | `true` or `false`: ask for [confirmation](/guide/security#destructive-calls-and-confirmation) whatever the tool's safety says. Unset, a tool asks when it is destructive and `security.destructive` is `confirm`. |
+| `rate_limit` | A limit for this resource's tools, such as `30/minute`, over `sources.filament.rate_limit`. |
+| `preview` | Fields of the record a confirmation names beside its title. Only a field `get` shows and the resource does not withhold; anything else refuses the tool. |
 | `withhold` | Field names, exactly as the table or infolist names them (`customer.address`), that list and get never read and no answer or preview of this resource's tools ever carries. The record key cannot be withheld, since `get` takes it. `security.withhold` applies on top, to every tool. |
 
 ## The fields come from the resource
@@ -120,6 +123,7 @@ Then, as every page of a resource does on mount, the call asks `Resource::canAcc
 | `sources.filament.panel` | `null` | The panel every resource is read through unless its own entry names one. `null` is Filament's default panel. |
 | `sources.filament.resources` | `[]` | Resource classes, each with its `scopes`, `abilities` and optional `panel`. |
 | `sources.filament.actions` | `[]` | Resource classes, each with the `'<page>:<action>'` entries to serve and their `scopes` and `abilities`. See [actions](#actions). |
+| `sources.filament.rate_limit` | `null` | A rate limit for every Filament tool whose entry sets none. |
 
 The shipped `ops` server lists `filament` among its sources, so these tools land on `/mcp/ops`, behind `auth:mcp-bridge`. Set `sources.filament.server` to place them elsewhere; the full order is in [where a tool lands](/guide/servers-and-modules#where-a-tool-lands).
 
@@ -142,6 +146,12 @@ Nothing is served unless you list it. Each action is opted in by resource, page 
         ],
     ],
 ],
+```
+
+An action entry takes `confirm`, `rate_limit` and `preview` as a resource entry does. Its `preview` may also name a field of the action's form, which shows what the agent will write:
+
+```php
+'table:rename' => ['scopes' => ['orders:write'], 'abilities' => ['rename-orders'], 'confirm' => true, 'preview' => ['title']],
 ```
 
 The page is `edit` or `view` for a header action on that page, or `table` for a record action in the list page's table. An action's authority is never the resource's: a resource listed under `resources` for reading gives none of its actions anything, and an entry without both `scopes` and `abilities` is refused like any other non-HTTP candidate. The resource needs no entry under `resources` for its actions to be served.
@@ -184,6 +194,8 @@ Filament's `requiresConfirmation()` is a modal in the browser and never reaches 
 - decides either of those with a closure, such as `requiresConfirmation(fn (Order $record) => $record->total > 100)`, because the settings are read as given when the manifest compiles, with no record to ask the closure about;
 - is a `DeleteAction`, `ForceDeleteAction`, `DetachAction` or `DissociateAction`;
 - or cannot be read at all, in which case it is refused anyway.
+
+An entry's `confirm` overrides this in either direction, and its `preview` puts the record's title and the fields it names in front of the person agreeing.
 
 ### The form comes from the action
 

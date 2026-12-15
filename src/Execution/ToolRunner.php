@@ -11,7 +11,9 @@ use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Log\Context\Repository as Context;
 use Illuminate\Pipeline\Pipeline;
 use KayedSpace\McpBridge\Audit\AuditRecorder;
+use KayedSpace\McpBridge\Audit\Redactor;
 use KayedSpace\McpBridge\Contracts\AuthorizesTools;
+use KayedSpace\McpBridge\Contracts\PreviewsCalls;
 use KayedSpace\McpBridge\Contracts\Source;
 use KayedSpace\McpBridge\Data\SourceResult;
 use KayedSpace\McpBridge\Data\ToolCall;
@@ -51,6 +53,7 @@ class ToolRunner
         protected Context $context,
         protected Repository $config,
         protected ExceptionHandler $exceptions,
+        protected Redactor $redactor,
     ) {}
 
     public function run(ToolCall $call): ToolResult
@@ -80,6 +83,10 @@ class ToolRunner
         }
 
         $refused = $this->gate->check($call);
+
+        if ($refused?->errorCode === 'MCP_BRIDGE_CONFIRMATION_REQUIRED' && $source instanceof PreviewsCalls) {
+            $refused = $this->previewed($source, $call, $refused);
+        }
 
         if ($refused !== null) {
             // Recorded too: "this agent tried and was not allowed" is the
@@ -124,6 +131,48 @@ class ToolRunner
         $this->idempotency->record($call, $shaped);
 
         return $shaped;
+    }
+
+    /**
+     * The confirmation, saying what the call would act on when the source
+     * can tell. A preview the caller is refused, or a record it cannot see,
+     * is answered instead of the handle, so nobody is asked to agree to a
+     * call that would fail on the record it names. What the preview shows
+     * is shaped like any answer: a redacted or withheld key never reaches
+     * the person through it.
+     */
+    protected function previewed(PreviewsCalls $source, ToolCall $call, ToolResult $confirmation): ToolResult
+    {
+        try {
+            $preview = $source->preview($call);
+        } catch (Throwable $exception) {
+            $this->exceptions->report($exception);
+
+            return $confirmation;
+        }
+
+        if (! $preview->successful()) {
+            return $this->errors->map($preview, $call->definition);
+        }
+
+        $subject = is_array($preview->payload) && is_array($preview->payload['subject'] ?? null)
+            ? $this->redactor->remove($preview->payload['subject'])
+            : [];
+
+        if ($subject === []) {
+            return $confirmation;
+        }
+
+        $structured = $confirmation->structured ?? [];
+        $structured['confirmation'] = [...(is_array($structured['confirmation'] ?? null) ? $structured['confirmation'] : []), 'subject' => $subject];
+
+        return new ToolResult(
+            text: 'It acts on '.json_encode($subject, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE).'. '.$confirmation->text,
+            structured: $structured,
+            isError: $confirmation->isError,
+            errorCode: $confirmation->errorCode,
+            meta: $confirmation->meta,
+        );
     }
 
     /**
