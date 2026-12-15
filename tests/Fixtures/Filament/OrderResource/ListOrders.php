@@ -8,14 +8,22 @@ use Filament\Resources\Pages\ListRecords;
 use Filament\Schemas\Components\Tabs\Tab;
 use Illuminate\Database\Eloquent\Builder;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource;
+use RuntimeException;
 
 class ListOrders extends ListRecords
 {
     protected static string $resource = OrderResource::class;
 
+    /** Set by a test, for tabs that cannot be read without a request, as a badge counting a tenant's rows cannot. */
+    public static bool $tabsNeedRequest = false;
+
     /** @return array<string, Tab> */
     public function getTabs(): array
     {
+        if (static::$tabsNeedRequest) {
+            throw new RuntimeException('No tenant is initialised.');
+        }
+
         return [
             'all' => Tab::make(),
             'live' => Tab::make()->modifyQueryUsing(fn (Builder $query): Builder => $query->where('status', 'live')),

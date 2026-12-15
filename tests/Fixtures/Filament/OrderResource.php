@@ -52,7 +52,10 @@ class OrderResource extends Resource
                 TextColumn::make('title')->searchable()->sortable(),
                 TextColumn::make('status')->sortable(),
             ])
+            ->defaultSort('title')
             ->filters([
+                // On unless the person clears it.
+                Filter::make('not_void')->toggle()->default()->query(fn (Builder $query): Builder => $query->where('status', '!=', 'void')),
                 SelectFilter::make('status')->options(['draft' => 'Draft', 'live' => 'Live', 'archived' => 'Archived']),
                 TernaryFilter::make('headline')->nullable(),
                 Filter::make('created')

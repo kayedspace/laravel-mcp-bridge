@@ -129,12 +129,15 @@ class FilamentActionReader
      * nobody is asked about; whether this person may use a filter, a column
      * or a tab is asked again on every call, where the answer is theirs.
      *
+     * Each part is read on its own, so a tab badge or a filter that needs a
+     * request costs that input, never the list.
+     *
      * @param  class-string<resource>  $resource
-     * @return array{search: list<string>, sorts: list<string>, tabs: list<string>, filters: list<FieldArray>, omitted: array<string, string>}
+     * @return array{search: list<string>, sorts: list<string>, tabs: list<string>, filters: list<FieldArray>, attributes: array<string, string>, omitted: array<string, string>}
      */
     public function table(string $resource): array
     {
-        $read = ['search' => [], 'sorts' => [], 'tabs' => [], 'filters' => [], 'omitted' => []];
+        $read = ['search' => [], 'sorts' => [], 'tabs' => [], 'filters' => [], 'attributes' => [], 'omitted' => []];
         $class = FilamentActionRunner::pageClass($resource, 'table');
 
         if ($class === null || $this->runner->missing() !== null) {
@@ -150,25 +153,39 @@ class FilamentActionReader
         $page->bootedInteractsWithTable();
         $table = $page->getTable();
 
-        foreach ($table->getColumns() as $name => $column) {
-            if ($column->isGloballySearchable()) {
-                $read['search'][] = $name;
+        try {
+            foreach ($table->getColumns() as $name => $column) {
+                if ($column->isGloballySearchable()) {
+                    $read['search'][] = $name;
+                }
+
+                // Filament ignores a sort on a column the person has not
+                // shown, and a list must never quietly ignore an input.
+                if ($column->isSortable() && $column->isToggledHiddenByDefault()) {
+                    $read['omitted']["sort.{$name}"] = 'a sort on a column hidden until the person shows it, which Filament does not apply';
+                } elseif ($column->isSortable()) {
+                    $read['sorts'][] = $name;
+                }
             }
 
-            if ($column->isSortable()) {
-                $read['sorts'][] = $name;
-            }
+            // A closure among the extra columns searches what only it knows,
+            // so it is named `*`, which no withheld field can be told apart from.
+            $read['search'] = $table->isSearchable()
+                ? array_values(array_unique([...$read['search'], ...array_map(
+                    fn (mixed $column): string => is_string($column) ? $column : '*',
+                    $table->getExtraSearchableColumns(),
+                )]))
+                : [];
+        } catch (Throwable $exception) {
+            [$read['search'], $read['sorts']] = [[], []];
+            $read['omitted']['sort'] = 'the columns cannot be read without a request: '.$exception->getMessage();
         }
 
-        // A closure among the extra columns searches what only it knows,
-        // so it is named `*`, which no withheld field can be told apart from.
-        $read['search'] = $table->isSearchable()
-            ? array_values(array_unique([...$read['search'], ...array_map(
-                fn (mixed $column): string => is_string($column) ? $column : '*',
-                $table->getExtraSearchableColumns(),
-            )]))
-            : [];
-        $read['tabs'] = array_map(strval(...), array_keys($page->getCachedTabs()));
+        try {
+            $read['tabs'] = array_map(strval(...), array_keys($page->getCachedTabs()));
+        } catch (Throwable $exception) {
+            $read['omitted']['tab'] = 'the tabs cannot be read without a request: '.$exception->getMessage();
+        }
 
         foreach ($table->getFilters(withHidden: true) as $name => $filter) {
             if ($filter instanceof QueryBuilder) {
@@ -178,10 +195,20 @@ class FilamentActionReader
             }
 
             $problems = [];
-            $schema = Schema::make($page)->statePath('tableFilters')->components([
-                Group::make()->schema($filter->getFormSchema())->statePath($name),
-            ]);
-            $fields = $this->fields($schema, $problems, 'tableFilters.');
+
+            try {
+                $schema = Schema::make($page)->statePath('tableFilters')->components([
+                    Group::make()->schema($filter->getFormSchema())->statePath($name),
+                ]);
+                $fields = $this->fields($schema, $problems, 'tableFilters.');
+
+                if ($filter instanceof SelectFilter) {
+                    $read['attributes'][$name] = $filter->getAttribute();
+                }
+            } catch (Throwable $exception) {
+                $problems = ['cannot be read without a request: '.$exception->getMessage()];
+                $fields = [];
+            }
 
             if ($problems !== []) {
                 $read['omitted']["filter.{$name}"] = implode('; ', $problems);
@@ -211,7 +238,8 @@ class FilamentActionReader
     {
         $path = $only === null ? "filter.{$field->path}" : "filter.{$name}".substr($field->path, strlen($only));
         $member = str_contains($field->path, '*');
-        $field = $field->with(required: false, wire: new Wire(in: WireIn::Body, name: $field->path), origin: ['filament:filter']);
+        // Nullable, because null is how a person clears a filter's default.
+        $field = $field->with(required: false, nullable: true, wire: new Wire(in: WireIn::Body, name: $field->path), origin: ['filament:filter']);
 
         $field = match (true) {
             // Asked true or false; blank leaves the filter off.

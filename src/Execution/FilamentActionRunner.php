@@ -79,10 +79,10 @@ class FilamentActionRunner
         // runs, its page's override and every modifyQueryUsing() included,
         // and the state a list's search, sort, tab and filters are set on.
         Table::class => ['getQuery', 'getColumns', 'getFilters', 'getFilter', 'isSearchable', 'getExtraSearchableColumns', 'getSortableVisibleColumn'],
-        Column::class => ['isSortable', 'isGloballySearchable'],
+        Column::class => ['isSortable', 'isGloballySearchable', 'isToggledHidden', 'isToggledHiddenByDefault'],
         ListRecords::class => ['$tableFilters', '$tableSearch', '$tableSort', '$activeTab', 'getCachedTabs', 'getFilteredSortedTableQuery'],
         BaseFilter::class => ['getFormSchema'],
-        SelectFilter::class => ['$options', 'queriesRelationships'],
+        SelectFilter::class => ['$options', 'queriesRelationships', 'getAttribute'],
         InteractsWithSchemas::class => ['updatedInteractsWithSchemas'],
         Action::class => ['mount', 'isDisabled', 'isAuthorized', 'getStatus', 'callBeforeFormFilled', 'callAfterFormFilled', 'isWizard', 'getLabel', 'getModalDescription', '$url', '$extraModalFooterActions', '$schema', '$isConfirmationRequired', '$color', '$defaultColor'],
         Component::class => ['getStatePath', 'getContainer', '$isHidden', '$isVisible'],
@@ -561,18 +561,21 @@ class FilamentActionRunner
                 : $errors['search'] = ['This table cannot be searched.'];
         }
 
+        // Only what the schema offered: a sort it left out, on a withheld
+        // field say, is one Filament would happily apply.
         if (is_string($sort) && $sort !== '') {
             $column = ltrim($sort, '-');
+            $sortable = $table->getSortableVisibleColumn($column);
 
-            $table->getSortableVisibleColumn($column) === null
-                ? $errors['sort'] = ["This table cannot be ordered by [{$column}] for this user."]
-                : $page->tableSort = $column.':'.(str_starts_with($sort, '-') ? 'desc' : 'asc');
+            in_array($sort, $call->definition->input->get('sort')->enum ?? [], true) && $sortable !== null && ! $sortable->isToggledHidden()
+                ? $page->tableSort = $column.':'.(str_starts_with($sort, '-') ? 'desc' : 'asc')
+                : $errors['sort'] = ["This table cannot be ordered by [{$column}] for this user."];
         }
 
         if ((is_string($tab) && $tab !== '') || is_int($tab)) {
             $shown = $page->getCachedTabs()[$tab] ?? null;
 
-            $shown instanceof Component && ! $shown->isHidden()
+            in_array((string) $tab, $call->definition->input->get('tab')->enum ?? [], true) && $shown instanceof Component && ! $shown->isHidden()
                 ? $page->activeTab = (string) $tab
                 : $errors['tab'] = ["This list has no [{$tab}] tab for this user."];
         }
@@ -580,11 +583,12 @@ class FilamentActionRunner
         $filters = $page->tableFilters ?? [];
 
         foreach ($call->definition->input->fields as $path => $field) {
-            $value = $call->argument($path);
-
-            if (! in_array('filament:filter', $field->origin, true) || str_contains($path, '*') || $value === null || $field->wire === null) {
+            // Present, null included: null clears a default, as a person can.
+            if (! in_array('filament:filter', $field->origin, true) || str_contains($path, '*') || $field->wire === null || ! Arr::has($call->arguments, $path)) {
                 continue;
             }
+
+            $value = $call->argument($path);
 
             $name = explode('.', $field->wire->name, 2)[0];
             $within = explode('.', $field->wire->name, 2)[1] ?? null;

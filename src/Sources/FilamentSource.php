@@ -494,7 +494,12 @@ class FilamentSource implements PreviewsCalls, Source
      */
     protected function tableInputs(string $resource, array $settings): array
     {
-        $read = $this->actions->table($resource);
+        try {
+            $read = $this->actions->table($resource);
+        } catch (Throwable $exception) {
+            return [['search' => false, 'sorts' => [], 'tabs' => [], 'filters' => []], ['table' => 'cannot be read without a request: '.$exception->getMessage()]];
+        }
+
         $withheld = $this->strings($settings['withhold'] ?? null);
         $kept = fn (string $column): bool => ! in_array($column, $withheld, true)
             && ! $this->redactor->isWithheld($column)
@@ -512,7 +517,21 @@ class FilamentSource implements PreviewsCalls, Source
             $omitted['search'] = 'the table searches a withheld or redacted field';
         }
 
-        return [['search' => $search, 'sorts' => $sorts, 'tabs' => $read['tabs'], 'filters' => $read['filters']], $omitted];
+        // A select or ternary filter on a kept-back attribute is the same
+        // oracle as a sort on it.
+        $filters = [];
+
+        foreach ($read['filters'] as $field) {
+            $name = explode('.', $field['wire']['name'] ?? '', 2)[0];
+
+            if ($kept($name) && $kept($read['attributes'][$name] ?? $name)) {
+                $filters[] = $field;
+            } else {
+                $omitted["filter.{$name}"] = 'a filter on a withheld or redacted field';
+            }
+        }
+
+        return [['search' => $search, 'sorts' => $sorts, 'tabs' => $read['tabs'], 'filters' => $filters], $omitted];
     }
 
     /**

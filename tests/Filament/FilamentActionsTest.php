@@ -28,6 +28,7 @@ use KayedSpace\McpBridge\Tests\Fixtures\Filament\LedgerResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Order;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\EditOrder;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\ListOrders;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\PanelUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\UnverifiedPanelUser;
 use Livewire\LivewireManager;
@@ -676,13 +677,39 @@ describe('narrowing a list as its table does', function (): void {
         expect($seen)->toHaveCount(4)->and(array_unique($seen))->toHaveCount(4);
     });
 
-    it('offers no sort on, and no search across, a withheld field', function (): void {
+    it('offers no sort on, search across or filter on a withheld field, and refuses one sent anyway', function (): void {
         config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => [...ORDER_AUTHORITY, 'withhold' => ['title']]]);
+        config()->set('mcp-bridge.security.withhold', ['headline']);
 
         $input = $this->mcpTool('filament_list_orders')->input;
+        $sorted = $this->callMcpTool('filament_list_orders', ['sort' => 'title'], $this->admin);
 
         expect($input->get('sort')?->enum)->toBe(['status', '-status'])
-            ->and($input->get('search'))->toBeNull();
+            ->and($input->get('search'))->toBeNull()
+            ->and($input->get('filter.headline'))->toBeNull()
+            ->and($input->get('filter.status'))->not->toBeNull()
+            ->and($sorted->errorCode)->toBe('MCP_BRIDGE_VALIDATION')
+            ->and(array_keys($sorted->structured['errors'] ?? []))->toBe(['sort']);
+    });
+
+    it('applies the table\'s default filter and sort, and clears a default the way a person can', function (): void {
+        order($this->admin, ['title' => 'Echo', 'status' => 'void']);
+
+        expect(ordered($this->callMcpTool('filament_list_orders', [], $this->admin)))->toBe(['Alpha', 'Bravo', 'Charlie', 'Delta'])
+            ->and(ordered($this->callMcpTool('filament_list_orders', ['filter' => ['not_void' => false]], $this->admin)))->toBe(['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo']);
+    });
+
+    it('keeps the list when its tabs cannot be read without a request, without the tab input', function (): void {
+        ListOrders::$tabsNeedRequest = true;
+
+        try {
+            $list = $this->mcpTool('filament_list_orders');
+        } finally {
+            ListOrders::$tabsNeedRequest = false;
+        }
+
+        expect($list->input->get('tab'))->toBeNull()
+            ->and($list->input->get('sort'))->not->toBeNull();
     });
 });
 
