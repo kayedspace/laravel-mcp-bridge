@@ -25,6 +25,8 @@ use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Http\Middleware\Authorize;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Models\McpToken;
+use Laravel\Passport\Passport;
+use Laravel\Passport\Token;
 use RuntimeException;
 
 /**
@@ -75,6 +77,19 @@ class ManageMcpTokens extends McpTokens
         $tenant = $this->tenant();
 
         return $tenant === null ? $query : $query->where('binding', $tenant);
+    }
+
+    /**
+     * Everyone's OAuth connections whose person the owner model's own query
+     * returns, as tokensQuery() reads owners.
+     *
+     * @return Builder<Token>
+     */
+    public function connectionsQuery(): Builder
+    {
+        $owners = $this->owners();
+
+        return Passport::token()->newQuery()->whereIn('user_id', $owners->select($owners->getModel()->getQualifiedKeyName()));
     }
 
     /**

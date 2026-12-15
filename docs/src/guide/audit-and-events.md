@@ -47,8 +47,8 @@ A database entry has these columns:
 | --- | --- |
 | `tool`, `source`, `server` | Which tool, from which source, on which server. |
 | `actor_type`, `actor_id` | The actor the call ran as. |
-| `token_type` | The morph class of the token that made the call, a package token or a Sanctum access token, so an id is never read against the wrong table. Null for a session user. |
-| `token_id` | Which of the actor's tokens made the call: the package token's id, or a Sanctum access token's when the call came without a package token. Null for a session user. One person's Claude and n8n tokens look alike by actor, and revoking the right one starts here. |
+| `token_type` | The morph class of the token that made the call, a package token, a Sanctum access token or a Passport access token, so an id is never read against the wrong table. Null for a session user. |
+| `token_id` | Which of the actor's tokens made the call: the package token's id, or a Sanctum or Passport access token's when the call came without a package token. Null for a session user. One person's Claude and n8n tokens look alike by actor, and revoking the right one starts here. |
 | `client` | The name the client declared in its `clientInfo`, which the stateless protocol carries on every request, or `tests` / `mcp-bridge:call` for those paths. |
 | `request_id` | A UUID per call, also sent to routes as `X-Request-Id`. |
 | `arguments` | The call's arguments, with secrets masked. |

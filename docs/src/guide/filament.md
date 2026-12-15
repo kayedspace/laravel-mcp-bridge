@@ -83,7 +83,15 @@ use KayedSpace\McpBridge\Filament\Pages\McpTokens;
 
 A level is made of scopes, so it can only hold back a tool that asks for one. A route tool that declares no scope is open to any token, *View* included, write routes among them; [`security.default_scopes`](/reference/configuration#security) gives every such tool a read or write scope so the levels cover them too. And whoever passes `manageMcpTokens` can mint a token that acts as any user, so grant that gate as you would grant impersonation. In a tenant panel the people offered are those the user model's own query returns: where users are shared across tenants and that query does not narrow them, whoever holds the gate in one tenant can issue a token, bound to that tenant, for a user of another, so narrow it with `issuableTo()`.
 
-Nothing else is added to the panel: no resources, no widgets and no call log. Read the audit trail from the database or through [`ToolCalled`](/guide/audit-and-events#the-event).
+## OAuth connections
+
+With `laravel/passport` installed, both pages show a second table under the tokens: the OAuth connections, one per live access token a client holds, with the client's name, when it connected, its last call from the [audit trail](/guide/audit-and-events) and when it expires. The first page shows the signed-in person's own; the second shows everyone's whose person the owner model's own query returns, with who they are, as it reads tokens.
+
+**Revoke** marks the access token revoked and every refresh token issued with it, so the client stops at its next request and cannot come back without the person approving it again. A queued job the connection started stops too, as for a package token.
+
+The query is a public method on each page, `connectionsQuery()`, narrowed in a subclass as `tokensQuery()` is. Without Passport the table is not there.
+
+Nothing else is added to the panel: no resources and no call log. Read the audit trail from the database or through [`ToolCalled`](/guide/audit-and-events#the-event).
 
 ## Your resources as tools
 

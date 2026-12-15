@@ -19,15 +19,19 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Concerns\InteractsWithTable;
 use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Table;
+use Filament\Widgets\WidgetConfiguration;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\App;
 use KayedSpace\McpBridge\Exceptions\TokenCannotBeBound;
+use KayedSpace\McpBridge\Filament\Widgets\McpConnections;
 use KayedSpace\McpBridge\Http\Middleware\Authorize;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Models\McpToken;
+use Laravel\Passport\Passport;
+use Laravel\Passport\Token;
 use RuntimeException;
 
 /**
@@ -95,6 +99,24 @@ class McpTokens extends Page implements HasTable
     protected function tokensQuery(): Builder
     {
         return McpToken::query()->whereMorphedTo('tokenable', $this->user());
+    }
+
+    /**
+     * The OAuth connections the footer lists and revokes, when Passport is
+     * installed: the signed-in person's own access tokens. Public, because
+     * the widget asks; override it as tokensQuery() is.
+     *
+     * @return Builder<Token>
+     */
+    public function connectionsQuery(): Builder
+    {
+        return Passport::token()->newQuery()->where('user_id', $this->user()->getKey());
+    }
+
+    /** @return list<WidgetConfiguration> */
+    protected function getFooterWidgets(): array
+    {
+        return class_exists(Passport::class) ? [McpConnections::make(['page' => static::class])] : [];
     }
 
     /** @return list<Action> */

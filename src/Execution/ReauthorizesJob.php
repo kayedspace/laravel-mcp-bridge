@@ -101,7 +101,9 @@ final readonly class ReauthorizesJob
         return match (true) {
             $token === null => false,
             $token instanceof McpToken => $token->isUsable(),
-            default => ! $this->expired($token->getAttribute('expires_at'))
+            // Passport marks a revoked token rather than deleting it.
+            default => $token->getAttribute('revoked') !== true
+                && ! $this->expired($token->getAttribute('expires_at'))
                 && ! $this->expired($this->sanctumExpiry($token)),
         };
     }

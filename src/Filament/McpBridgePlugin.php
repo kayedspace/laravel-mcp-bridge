@@ -9,6 +9,8 @@ use Filament\Pages\Page;
 use Filament\Panel;
 use KayedSpace\McpBridge\Filament\Pages\ManageMcpTokens;
 use KayedSpace\McpBridge\Filament\Pages\McpTokens;
+use KayedSpace\McpBridge\Filament\Widgets\McpConnections;
+use Livewire\Livewire;
 
 /**
  * The package as a Filament plugin: a page where a signed-in user issues and
@@ -47,6 +49,11 @@ final class McpBridgePlugin implements Plugin
     public function register(Panel $panel): void
     {
         $panel->pages($this->pages);
+
+        // By name, so its later requests find it: it sits in the pages'
+        // footer rather than among the panel's widgets, where the
+        // dashboard would show it too.
+        Livewire::component('mcp-bridge-connections', McpConnections::class);
     }
 
     public function boot(Panel $panel): void {}

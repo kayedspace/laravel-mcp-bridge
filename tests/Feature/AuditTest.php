@@ -24,7 +24,10 @@ use KayedSpace\McpBridge\Models\McpToken;
 use KayedSpace\McpBridge\Server\ServerKeyResolver;
 use KayedSpace\McpBridge\Tests\Fixtures\AccessToken;
 use KayedSpace\McpBridge\Tests\Fixtures\AgentUser;
+use KayedSpace\McpBridge\Tests\Fixtures\PassportAgentUser;
 use KayedSpace\McpBridge\Tests\Fixtures\TestUser;
+use Laravel\Passport\AccessToken as PassportAccessToken;
+use Laravel\Passport\Passport;
 
 /**
  * The audit is written by the tool itself, so these calls go over the real
@@ -130,6 +133,17 @@ it('falls through to a Sanctum token when the call came without a package token'
     expect(McpAuditEntry::query()->first())
         ->token_id->toBe('5')
         ->token_type->toBe($sanctum->getMorphClass());
+});
+
+it('names a Passport token, which Passport 13 hands back as something other than a model', function (): void {
+    $actor = (new PassportAgentUser)->withAccessToken(new PassportAccessToken(['oauth_access_token_id' => 'oauth-1', 'oauth_scopes' => []]));
+
+    app(AuditRecorder::class)->record(callTool(toolNamed('list_courses'), actor: $actor), ToolResult::ok('ok'), 1, Outcome::Allowed, 200);
+    app(DeferredCallbackCollection::class)->invoke();
+
+    expect(McpAuditEntry::query()->first())
+        ->token_id->toBe('oauth-1')
+        ->token_type->toBe(Passport::token()->getMorphClass());
 });
 
 it('writes a line for a call that was refused', function (): void {

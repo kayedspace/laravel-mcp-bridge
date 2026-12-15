@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use KayedSpace\McpBridge\Exceptions\JobNoLongerAuthorized;
 use KayedSpace\McpBridge\Execution\JobExecutor;
 use KayedSpace\McpBridge\Execution\JobStatuses;
@@ -22,10 +24,12 @@ use KayedSpace\McpBridge\Tests\Fixtures\Jobs\RecalculateCourse;
 use KayedSpace\McpBridge\Tests\Fixtures\Jobs\RemindAuthor;
 use KayedSpace\McpBridge\Tests\Fixtures\Jobs\RemindMember;
 use KayedSpace\McpBridge\Tests\Fixtures\Jobs\SendDigestNow;
+use KayedSpace\McpBridge\Tests\Fixtures\PassportAgentUser;
 use KayedSpace\McpBridge\Tests\Fixtures\SanctumAgentUser;
 use KayedSpace\McpBridge\Tests\Fixtures\TestUser;
 use KayedSpace\McpBridge\Tests\Fixtures\TokenUser;
 use Laravel\Mcp\Request as McpRequest;
+use Laravel\Passport\AccessToken as PassportAccessToken;
 
 function compileJobs(): CompileResult
 {
@@ -307,6 +311,33 @@ describe('authority at run time', function (): void {
 
         // The token has no expires_at of its own; Sanctum's guard would still refuse it now.
         Date::setTestNow(Date::now()->addMinutes(61));
+
+        expect(fn () => $middleware->handle(new stdClass, fn (): null => null))
+            ->toThrow(JobNoLongerAuthorized::class, 'revoked or has expired');
+    });
+
+    it('will not run the job once the Passport token that queued it is revoked', function (): void {
+        (require __DIR__.'/../../vendor/laravel/passport/database/migrations/2016_06_01_000002_create_oauth_access_tokens_table.php')->up();
+        app(Gate::class)->define('run-reports', fn (): bool => true);
+        DB::table('oauth_access_tokens')->insert(['id' => 'oauth-1', 'user_id' => 7, 'client_id' => (string) Str::uuid(), 'revoked' => false, 'created_at' => now(), 'updated_at' => now()]);
+
+        // Passport 13 hands back an access token that is not a model.
+        $actor = (new PassportAgentUser(7))->withAccessToken(new PassportAccessToken(['oauth_access_token_id' => 'oauth-1', 'oauth_scopes' => ['*']]));
+        Queue::fake();
+
+        app(JobExecutor::class)->execute(callTool(toolNamed('recalculate_course', compileJobs()), ['course' => 4, 'status' => 'published'], $actor));
+
+        $middleware = null;
+        Queue::assertPushed(RecalculateCourse::class, function (RecalculateCourse $job) use (&$middleware): bool {
+            $middleware = collect($job->middleware)->first(fn (object $m): bool => $m instanceof ReauthorizesJob);
+
+            return $middleware !== null;
+        });
+
+        $middleware = unserialize(serialize($middleware));
+        $middleware->handle(new stdClass, fn (): null => null);
+
+        DB::table('oauth_access_tokens')->where('id', 'oauth-1')->update(['revoked' => true]);
 
         expect(fn () => $middleware->handle(new stdClass, fn (): null => null))
             ->toThrow(JobNoLongerAuthorized::class, 'revoked or has expired');

@@ -5,13 +5,13 @@ declare(strict_types=1);
 namespace KayedSpace\McpBridge\Audit;
 
 use Illuminate\Config\Repository;
-use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
 use KayedSpace\McpBridge\Contracts\StoresAudit;
 use KayedSpace\McpBridge\Data\AuditEntry;
 use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\Data\ToolResult;
 use KayedSpace\McpBridge\Enums\Outcome;
+use KayedSpace\McpBridge\Security\CurrentToken;
 
 /**
  * Turns a finished call into an audit entry.
@@ -51,28 +51,9 @@ class AuditRecorder
             status: $status,
             durationMs: $durationMs,
             confirmed: $call->confirm !== null,
-            tokenId: $this->tokenKey($token = $this->token($actor)),
+            tokenId: $this->tokenKey($token = CurrentToken::of($actor)),
             tokenType: $token?->getMorphClass(),
         ));
-    }
-
-    /**
-     * The package's own token when the call came with one, else a Sanctum
-     * access token, else nothing: a session user has no token to name. A
-     * model can carry both traits, so an absent package token falls through
-     * to Sanctum rather than ending the search.
-     */
-    protected function token(Authenticatable $actor): ?Model
-    {
-        $mcp = method_exists($actor, 'currentMcpToken') ? $actor->currentMcpToken() : null;
-
-        if ($mcp instanceof Model) {
-            return $mcp;
-        }
-
-        $sanctum = method_exists($actor, 'currentAccessToken') ? $actor->currentAccessToken() : null;
-
-        return $sanctum instanceof Model ? $sanctum : null;
     }
 
     protected function tokenKey(?Model $token): ?string
