@@ -4,7 +4,7 @@ Every release of `kayedspace/laravel-mcp-bridge`, newest first, in the shape of 
 
 Each entry says what it means for an application that upgrades and does nothing: a new setting keeps today's behaviour unless the entry says it fixes a bug or a security weakness.
 
-## [0.2.2] - Unreleased
+## [0.2.2] - 2026-12-16
 
 ### Added
 
@@ -20,7 +20,6 @@ Each entry says what it means for an application that upgrades and does nothing:
 - With `GrantsMcpScopes` bound, a level issued from the page for everyone's tokens is narrowed to the scopes the person holds, and a level they hold none of is refused under the field. Unbound, nothing changes.
 - With `laravel/passport` installed, the Filament token pages list OAuth connections under the tokens: client, person, connected, last call and expiry, with a revoke that revokes the access token and its refresh tokens together, scoped as the tokens are.
 - A Filament activity page, "MCP activity", over the audit trail: who, tool, outcome, client and when, scoped through the owner model's own query. It is among the plugin's default pages, so on upgrade whoever the `manageMcpTokens` gate allows sees a new navigation item; register the pages you want with `pages()` to leave it out.
-- A call to a tool the caller cannot see, or to a name no tool has, is recorded in the audit trail as a refusal with `MCP_BRIDGE_UNKNOWN_TOOL`.
 - The token panel and the Filament pages read every label from `mcp-bridge::` translation files, published with `vendor:publish --tag=mcp-bridge-translations`, and the panel lays itself out right to left when the locale's `direction` line says `rtl`. English is unchanged.
 
 ### Changed
@@ -31,6 +30,8 @@ Each entry says what it means for an application that upgrades and does nothing:
 - The Filament source reads its resources inside `schema.context`, the class an application already uses to start a stand-in tenant for FormRequest rules, so a table or form that reads settings or the database can be read when the manifest compiles. Default keeps today's behaviour: with no context set, nothing changes.
 
 ### Fixed
+
+- A call to a tool the caller cannot see, or to a name no tool has, left no trace, so a token trying names went unseen. Both are now recorded in the audit trail as refusals with `MCP_BRIDGE_UNKNOWN_TOOL`, a name no tool has under the source `unknown`, and a hidden tool's call also fires `ToolCalled`, so an existing listener receives refusals it did not before. Security weakness.
 
 - Past `tool_search_threshold`, `execute_tools` answered a hidden tool with "is not available" and an unknown name with "was not found in the catalog", which told a token which names exist. It now answers both as a direct call does. Security weakness.
 

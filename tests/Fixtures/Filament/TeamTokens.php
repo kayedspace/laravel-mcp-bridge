@@ -12,6 +12,8 @@ class TeamTokens extends ManageMcpTokens
 {
     protected static ?string $slug = 'team-tokens';
 
+    protected static ?string $title = 'Team tokens';
+
     protected function issuableTo(Builder $owners): Builder
     {
         return $owners->where('email', '!=', 'person4@example.com');

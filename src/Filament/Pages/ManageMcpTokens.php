@@ -46,14 +46,15 @@ class ManageMcpTokens extends McpTokens
 
     protected static ?string $slug = 'all-mcp-tokens';
 
+    /** A subclass's own `$navigationLabel` wins over the translation, as on any Filament page. */
     public static function getNavigationLabel(): string
     {
-        return __('mcp-bridge::filament.manage.title');
+        return static::$navigationLabel ?? __('mcp-bridge::filament.manage.title');
     }
 
     public function getTitle(): string|Htmlable
     {
-        return __('mcp-bridge::filament.manage.title');
+        return static::$title ?? __('mcp-bridge::filament.manage.title');
     }
 
     public static function canAccess(): bool

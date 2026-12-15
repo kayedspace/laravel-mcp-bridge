@@ -54,14 +54,15 @@ class McpTokens extends Page implements HasTable
     protected string $view = 'mcp-bridge::filament.pages.mcp-tokens';
 
     // Methods rather than properties: a property cannot call the translator.
+    /** A subclass's own `$navigationLabel` wins over the translation, as on any Filament page. */
     public static function getNavigationLabel(): string
     {
-        return __('mcp-bridge::filament.tokens.title');
+        return static::$navigationLabel ?? __('mcp-bridge::filament.tokens.title');
     }
 
     public function getTitle(): string|Htmlable
     {
-        return __('mcp-bridge::filament.tokens.title');
+        return static::$title ?? __('mcp-bridge::filament.tokens.title');
     }
 
     /** The token panel's own rule, `viewMcpBridge`, so the two screens agree on who manages tokens. */

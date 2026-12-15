@@ -143,7 +143,8 @@ describe('on an application whose users are scoped', function (): void {
         person(4);
         AgentUser::addGlobalScope('tenant', fn (Builder $query) => $query->where('id', '!=', 3));
 
-        $page = Livewire::actingAs($admin)->test(TeamTokens::class);
+        // A subclass's own title wins over the package's translated one.
+        $page = Livewire::actingAs($admin)->test(TeamTokens::class)->assertSee('Team tokens');
         $search = fn (string $text): array => (fn (): array => $this->search($text))->call($page->instance());
 
         expect(array_keys($search('person')))->toBe([1, 2])
