@@ -4,6 +4,23 @@ Every release of `kayedspace/laravel-mcp-bridge`, newest first, in the shape of 
 
 Each entry says what it means for an application that upgrades and does nothing: a new setting keeps today's behaviour unless the entry says it fixes a bug or a security weakness.
 
+## [0.2.4] - 2026-12-18
+
+### Added
+
+- `sources.filament.authority`: under `expose = all`, `resource` takes the default ability from the resource itself, as the person inside its panel: `mcp-bridge.canAccess,<Resource>` asks `Resource::canAccess()`, and a create's `mcp-bridge.canCreate,<Resource>` also asks `canCreate()`. A resource with no answer of its own, neither an override nor a policy method, is refused, and a resource that throws while asked hides the tool and reports the exception. Default `policy` keeps today's behaviour.
+- `options_for` on a Filament tool whose form has a `Select`, `Radio`, `CheckboxList` or `ToggleButtons` with closure options: the call fills the form with the answers given and returns that field's choices, without running anything. It is neither confirmed nor answered from or spent against an idempotency key; the kill switch, scopes, abilities, the tool's rate limit (the write one, for an action) and the audit hold. Such tools gain this input, which `mcp-bridge:export --diff` shows as a changed tool; every other tool is unchanged. A refused answer on such a field also lists the choices offered for the answers given.
+- An action entry's `accept_secrets` names form fields the action may take although they are secrets. See Changed.
+- `sources.filament.modal_in_confirmation`: `true` adds the action's custom `modalHeading()` and its `modalDescription()`, worked out for the record as the caller, to the confirmation as `heading` and `description`. The preview then mounts the action as its modal opens, so an action this person may not run is answered at the first call instead of a handle. Default `false` keeps today's confirmations, since redaction and withholding cannot reach the application's own sentences.
+- `sources.<key>.rate_limit` may be `['read' => ..., 'write' => ...]`, chosen by whether the tool compiles read only. A member that is not a rate, or another key, refuses the tools it would limit with `MCP_BRIDGE_INVALID_RATE_LIMIT`. A single rate keeps today's behaviour; an array was silently no limit before.
+- The Filament activity page filters by person, searched by email, name or key among the people the page shows.
+- The issued token's notification on both Filament token pages names each configured server and its address on the panel's host, under the plain text.
+- An Arabic catalog (`resources/lang/ar`) for the token panel and the Filament pages; the panel lays itself out right to left in it. An application's own `lang/vendor/mcp-bridge/ar` still wins line by line.
+
+### Changed
+
+- A Filament action, create page or edit page whose form has a secret field, a `TextInput` marked `password()` or a field `security.redact` or `security.withhold` names (whole path or last segment, inside repeaters and builders too), is refused unless the entry's `accept_secrets` names it. Whatever an agent types passes through the company that runs it, and under `expose = all` every create and edit form that sets a password became such a tool. The lint reports it as an error when listed and a warning when `all` found it. The same check runs on every call, against the form built for the record, so a manifest compiled by 0.2.3 refuses the field at the call until it is rebuilt with `php artisan mcp-bridge:cache`. Security weakness.
+
 ## [0.2.3] - 2026-12-16
 
 ### Added
@@ -117,7 +134,9 @@ Filament resources and actions as tools, multi-tenant token binding, person-leve
 
 The first release: routes, Artisan commands, jobs, actions, models, resources, remote MCP servers and OpenAPI documents as MCP tools on top of `laravel/mcp`, with scopes and abilities checked at listing and at call, confirmation for destructive work, rate limits, an audit trail, package tokens, a token panel at `/mcp-bridge`, and the `mcp-bridge:*` commands.
 
-[0.2.2]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.1...HEAD
+[0.2.4]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.3...v0.2.4
+[0.2.3]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.2...v0.2.3
+[0.2.2]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/kayedspace/laravel-mcp-bridge/releases/tag/v0.1.0
