@@ -164,7 +164,10 @@ class FilamentExecutor implements ExecutesTools
         return $this->within($call, function (FilamentTarget|FilamentActionTarget $target, string $resource) use ($call): SourceResult {
             $subject = $this->subject($target, $resource, $call);
 
-            if (! $target instanceof FilamentActionTarget || ! $subject->successful()) {
+            // The modal's words are the application's own sentences, which
+            // withhold and redact cannot reach, so they are stated only when
+            // the application says they may be.
+            if (! $target instanceof FilamentActionTarget || ! $subject->successful() || ! $this->config->boolean('mcp-bridge.sources.filament.modal_in_confirmation', false)) {
                 return $subject;
             }
 

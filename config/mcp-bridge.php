@@ -137,6 +137,11 @@ return [
                 // ],
             ],
             'rate_limit' => null, // for every Filament tool whose entry sets none; or ['read' => '60/minute', 'write' => '10/minute']
+            // A confirmation also states the action's own modalHeading() and
+            // modalDescription(), worked out for the record. Off by default:
+            // they are the application's sentences, which withhold and redact
+            // cannot reach, so a heading that names a withheld field would carry it.
+            'modal_in_confirmation' => false,
         ],
         'resource' => [
             'enabled' => true,
