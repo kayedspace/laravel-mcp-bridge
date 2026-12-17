@@ -39,6 +39,8 @@ use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\ManageOrderNotes;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\ViewOrder;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\PanelUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\UnverifiedPanelUser;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\Voucher;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\VoucherResource;
 use Livewire\LivewireManager;
 use Livewire\Mechanisms\DataStore;
 
@@ -976,6 +978,7 @@ describe('a page that manages related records', function (): void {
 
         expect($reasons('notes:pin'))->toContain('has no [pin] header action')
             ->and($reasons('notes:table:stamp'))->toContain('has no [stamp] action in that page\'s table')
+            ->and($reasons('notes:table:stamp'))->toContain('Filament said: Action [stamp] not found on table')
             ->and($reasons('notes:replies:create'))->toContain('takes its table\'s actions as [notes:table:create]');
     });
 
@@ -997,6 +1000,13 @@ describe('a page that manages related records', function (): void {
         $this->refreshMcpTools();
 
         expect($this->mcpTools()->names())->toContain('filament_create_order_notes', 'filament_edit_order_notes');
+    });
+
+    it('refuses a view button, which only shows the record in a modal that submits nothing', function (): void {
+        configureOrderActions(['notes:table:view' => ORDER_AUTHORITY]);
+
+        expect(collect($this->mcpTools()->refusals['filament:'.OrderResource::class.':notes:table:view'] ?? [])->pluck('message')->implode(' '))
+            ->toContain('it only shows something and changes nothing');
     });
 
     it('is found by expose = all behind the owner\'s authority, and loses a shared name to the edit page\'s relation manager', function (): void {
@@ -1382,5 +1392,32 @@ describe('a Filament that lacks what running an action relies on', function (): 
             ->and($result->text)->toContain('callMountedActionNow')
             ->and($result->text)->toContain('filament/filament v')
             ->and($order->fresh()?->status)->toBe('draft');
+    });
+});
+
+describe('a record key the model refuses', function (): void {
+    it('answers a malformed UUID as a record that does not exist, in get, the confirmation and the run', function (): void {
+        Schema::create('vouchers', function (Blueprint $table): void {
+            $table->uuid('id')->primary();
+            $table->string('code');
+            $table->timestamps();
+        });
+        app(PanelRegistry::class)->register(Panel::make()->id('desk')->path('desk')->resources([OrderResource::class, VoucherResource::class]));
+        config()->set('mcp-bridge.sources.filament.resources', [VoucherResource::class => ORDER_AUTHORITY]);
+        config()->set('mcp-bridge.sources.filament.actions', [VoucherResource::class => ['table:void' => ORDER_AUTHORITY]]);
+        Auth::shouldUse('mcp-bridge');
+        $agent = orderAgent();
+        $voucher = Voucher::query()->create(['code' => 'SPRING']);
+
+        expect($this->callMcpTool('filament_get_voucher', ['id' => $voucher->id], $agent)->isError)->toBeFalse()
+            ->and($this->callMcpTool('filament_get_voucher', ['id' => 'not-a-uuid'], $agent)->errorCode)->toBe('MCP_BRIDGE_NOT_FOUND')
+            ->and($this->callMcpTool('filament_void_voucher', ['id' => 'not-a-uuid'], $agent)->errorCode)->toBe('MCP_BRIDGE_NOT_FOUND');
+
+        config()->set('mcp-bridge.sources.filament.actions', [VoucherResource::class => ['table:void' => [...ORDER_AUTHORITY, 'confirm' => false]]]);
+        $this->refreshMcpTools();
+
+        expect($this->callMcpTool('filament_void_voucher', ['id' => 'not-a-uuid'], $agent)->errorCode)->toBe('MCP_BRIDGE_NOT_FOUND')
+            ->and($this->callMcpTool('filament_void_voucher', ['id' => $voucher->id], $agent)->isError)->toBeFalse()
+            ->and($voucher->fresh()?->code)->toBe('void');
     });
 });

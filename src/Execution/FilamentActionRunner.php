@@ -438,9 +438,7 @@ class FilamentActionRunner
             // Through the resource's own query first, as `get` does, so a
             // record it does not show is not found, with the answer a missing
             // one gets, before any page or action is asked about it.
-            $record = is_int($key) || is_string($key) ? $resource::resolveRecordRouteBinding($key) : null;
-
-            if (! $record instanceof Model) {
+            if ((! is_int($key) && ! is_string($key)) || ! ($record = self::record($resource, $key)) instanceof Model) {
                 return self::notFound();
             }
 
@@ -1290,6 +1288,22 @@ class FilamentActionRunner
         $class = ($resource::getPages()[$page === 'table' ? 'index' : $page] ?? null)?->getPage();
 
         return is_string($class) && is_subclass_of($class, Page::class) ? $class : null;
+    }
+
+    /**
+     * The record by its key, through the resource's own query, or null. A
+     * key the model's binding refuses, such as a malformed UUID, is a record
+     * that does not exist too.
+     *
+     * @param  class-string<resource>  $resource
+     */
+    public static function record(string $resource, mixed $key, ?Closure $modifyQuery = null): ?Model
+    {
+        try {
+            return is_int($key) || is_string($key) ? $resource::resolveRecordRouteBinding($key, $modifyQuery) : null;
+        } catch (ModelNotFoundException) {
+            return null;
+        }
     }
 
     /** The answer a record the resource does not show gets, the same as one that does not exist. */

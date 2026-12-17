@@ -627,10 +627,13 @@ class FilamentActionReader
         $livewire->bootedInteractsWithActions();
         $context = $table ? ['table' => true] : [];
 
+        $thrown = null;
+
         try {
             $action = $livewire->getAction([['name' => $name, 'context' => $context]]);
-        } catch (Throwable) {
+        } catch (Throwable $exception) {
             $action = null;
+            $thrown = $exception->getMessage();
         }
 
         if (! $action instanceof Action) {
@@ -639,7 +642,7 @@ class FilamentActionReader
                 $livewire instanceof ManageRelatedRecords && $table => "has no [{$name}] action in that page's table",
                 $table => "has no [{$name}] record action in its table",
                 default => "has no [{$name}] header action",
-            }.'; an action that only opens from inside another action\'s modal, or from a form field, cannot be a tool']];
+            }.'; an action that only opens from inside another action\'s modal, or from a form field, cannot be a tool'.($thrown === null ? '' : ". Filament said: {$thrown}")]];
         }
 
         $livewire->mountedActions[] = ['name' => $name, 'arguments' => [], 'context' => $context];
@@ -774,6 +777,9 @@ class FilamentActionReader
         if ($this->setting($action, 'hasModal') !== true && $this->setting($action, 'isLivewireClickHandlerEnabled') !== true
             && ($link = $this->link($action, $resource, $livewire)) !== null) {
             $problems[] = $link;
+        } elseif ($action->getActionFunction() === null && $this->setting($action, 'modalSubmitAction') === false) {
+            // A view button: a modal that shows the record and submits nothing.
+            $problems[] = 'it only shows something and changes nothing; the resource\'s get tool reads the record';
         }
 
         if ($action->isWizard()) {

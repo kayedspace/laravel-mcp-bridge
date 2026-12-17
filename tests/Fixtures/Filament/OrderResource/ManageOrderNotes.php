@@ -8,6 +8,7 @@ use Filament\Actions\Action;
 use Filament\Actions\CreateAction;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
+use Filament\Actions\ViewAction;
 use Filament\Forms\Components\TextInput;
 use Filament\Resources\Pages\ManageRelatedRecords;
 use Filament\Schemas\Schema;
@@ -75,6 +76,7 @@ class ManageOrderNotes extends ManageRelatedRecords
                 Action::make('pin')->action(fn (OrderNote $record) => $record->update(['body' => "Pinned: {$record->body}"])),
                 DeleteAction::make(),
                 EditAction::make(),
+                ViewAction::make(),
             ]);
     }
 }

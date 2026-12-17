@@ -366,9 +366,7 @@ class FilamentExecutor implements ExecutesTools
 
         // Through the resource's own query, so a record it does not show is
         // not found, the same answer as one that does not exist.
-        $record = is_int($key) || is_string($key)
-            ? $resource::resolveRecordRouteBinding($key, fn (Builder $query): Builder => $query->with($this->relations($query->getModel(), $fields)))
-            : null;
+        $record = FilamentActionRunner::record($resource, $key, fn (Builder $query): Builder => $query->with($this->relations($query->getModel(), $fields)));
 
         if ($record === null) {
             return FilamentActionRunner::notFound();
@@ -411,7 +409,7 @@ class FilamentExecutor implements ExecutesTools
         // record is a related one the resource's title does not name.
         if ($keyField !== null && in_array('filament:key', $keyField->origin, true) && ! ($target instanceof FilamentActionTarget && $target->relation !== null)) {
             $key = $call->argument($keyName);
-            $record = is_int($key) || is_string($key) ? $resource::resolveRecordRouteBinding($key) : null;
+            $record = FilamentActionRunner::record($resource, $key);
 
             if (! $record instanceof Model) {
                 return FilamentActionRunner::notFound();
