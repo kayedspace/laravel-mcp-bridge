@@ -12,8 +12,13 @@ use Filament\Actions\Concerns\InteractsWithActions;
 use Filament\Actions\Enums\ActionStatus;
 use Filament\Actions\Events\ActionCalled;
 use Filament\Forms\Components\BaseFileUpload;
+use Filament\Forms\Components\CheckboxList;
+use Filament\Forms\Components\Field as FormField;
 use Filament\Forms\Components\Hidden;
+use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Select;
+use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\ToggleButtons;
 use Filament\Notifications\NotificationMailbox;
 use Filament\Pages\Concerns\InteractsWithHeaderActions;
 use Filament\Resources\Events\RecordSaved;
@@ -40,11 +45,13 @@ use Filament\Tables\Table;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Contracts\Support\Arrayable;
+use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Arr;
 use Illuminate\Validation\ValidationException;
+use KayedSpace\McpBridge\Audit\Redactor;
 use KayedSpace\McpBridge\Data\FilamentActionTarget;
 use KayedSpace\McpBridge\Data\SourceResult;
 use KayedSpace\McpBridge\Data\ToolCall;
@@ -54,8 +61,10 @@ use Livewire\Mechanisms\DataStore;
 use function Livewire\trigger;
 
 use ReflectionMethod;
+use ReflectionProperty;
 use Stringable;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
+use Throwable;
 
 /**
  * Runs one Filament action headless: the page mounted the way Livewire
@@ -104,9 +113,11 @@ class FilamentActionRunner
         // What `expose = all` reads to find the actions a panel offers.
         InteractsWithHeaderActions::class => ['getCachedHeaderActions'],
         ActionGroup::class => ['getFlatActions'],
-        Action::class => ['mount', 'isDisabled', 'isAuthorized', 'getStatus', 'callBeforeFormFilled', 'callAfterFormFilled', 'isWizard', 'getLabel', 'getModalDescription', '$url', '$extraModalFooterActions', '$schema', '$isConfirmationRequired', '$color', '$defaultColor'],
+        Action::class => ['mount', 'isDisabled', 'isAuthorized', 'getStatus', 'callBeforeFormFilled', 'callAfterFormFilled', 'isWizard', 'getLabel', 'hasCustomModalHeading', 'getModalHeading', 'getModalDescription', '$url', '$extraModalFooterActions', '$schema', '$isConfirmationRequired', '$color', '$defaultColor'],
         Component::class => ['getStatePath', 'getContainer', '$isHidden', '$isVisible'],
-        Select::class => ['$isMultiple', '$relationship', '$options'],
+        Select::class => ['$isMultiple', '$relationship', '$options', '$getSearchResultsUsing', 'getEnabledOptions'],
+        // What marks a field as a password, so the reader refuses it as an input.
+        TextInput::class => ['$isPassword'],
         Schema::class => ['fill', 'getRawState', 'getComponents', 'getValidationRules', 'getFlatFields'],
         ActionCalled::class => [],
         ActionStatus::class => [],
@@ -124,7 +135,167 @@ class FilamentActionRunner
         protected DataStore $store,
         protected Container $container,
         protected Dispatcher $events,
+        protected Redactor $redactor,
     ) {}
+
+    /**
+     * Why a form field would hand the agent's AI company a secret, or null
+     * when it would not: the form marks it as a password, or it is named in
+     * `security.redact` or `security.withhold`, matched as those match an
+     * output key. Read from the setting, never evaluated, and a closure
+     * counts as yes: the same field is a password for whoever it is one for.
+     */
+    public function secret(Component $component, string $path): ?string
+    {
+        if (! $component instanceof FormField || $component instanceof Hidden) {
+            return null;
+        }
+
+        if ($component instanceof TextInput) {
+            $password = (new ReflectionProperty($component, 'isPassword'))->getValue($component);
+
+            if ($password === true || $password instanceof Closure) {
+                return 'the form marks it as a password';
+            }
+        }
+
+        return match (true) {
+            $this->redactor->isSecret($path) => 'security.redact names it',
+            $this->redactor->isWithheld($path) => 'security.withhold names it',
+            default => null,
+        };
+    }
+
+    /**
+     * Whether a field works its choices out when asked, from the answers
+     * before it or anything else a closure reads, rather than having them
+     * written down. A relationship's or a search's choices are rows of the
+     * database, which an agent finds through a read tool instead.
+     *
+     * @phpstan-assert-if-true Select|Radio|CheckboxList|ToggleButtons $component
+     */
+    public function worksOutOptions(Component $component): bool
+    {
+        if (! $component instanceof Select && ! $component instanceof Radio && ! $component instanceof CheckboxList && ! $component instanceof ToggleButtons) {
+            return false;
+        }
+
+        $setting = fn (string $name): mixed => property_exists($component, $name) ? (new ReflectionProperty($component, $name))->getValue($component) : null;
+
+        return $setting('options') instanceof Closure
+            && $setting('relationship') === null
+            && $setting('getSearchResultsUsing') === null;
+    }
+
+    /**
+     * The choices a field of the filled form offers now, as value and label,
+     * or null when the form has no such field.
+     *
+     * @return list<array{value: string, label: string}>|null
+     */
+    protected function choices(Schema $schema, string $prefix, string $name): ?array
+    {
+        foreach ($schema->getFlatFields(withHidden: true) as $component) {
+            $path = (string) $component->getStatePath();
+
+            if ((str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path) !== $name || ! $this->worksOutOptions($component)) {
+                continue;
+            }
+
+            if ($component->isHidden()) {
+                return [];
+            }
+
+            $choices = [];
+
+            // Groups flattened, and an option disableOptionWhen() refuses left out.
+            foreach ($component->getEnabledOptions() as $value => $label) {
+                $choices[] = ['value' => (string) $value, 'label' => trim(strip_tags($label))];
+            }
+
+            return $choices;
+        }
+
+        return null;
+    }
+
+    /**
+     * What a field offers for the answers given, and nothing run: the form
+     * already filled as a person fills it, and the field asked for its
+     * options the way the panel asks when it shows them.
+     */
+    protected function answerChoices(?Schema $schema, string $prefix, ToolCall $call): SourceResult
+    {
+        $name = $call->argument(ToolCall::OPTIONS_FOR);
+        $name = is_string($name) ? $name : '';
+        $choices = $schema === null ? null : $this->choices($schema, $prefix, $name);
+
+        if ($choices === null) {
+            return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => [
+                ToolCall::OPTIONS_FOR => ["This form has no field [{$name}] whose choices depend on other answers."],
+            ]]);
+        }
+
+        return SourceResult::ok(['data' => ['options_for' => $name, 'options' => $choices]]);
+    }
+
+    /**
+     * The fields of a form that would hand over a secret, by path, each with
+     * why. Walked through every component, a Repeater's item and a
+     * Builder's blocks included, as uploads are: a field inside one is still
+     * typed in by whoever fills the form.
+     *
+     * @return array<string, string>
+     */
+    public function secrets(Schema $schema, string $prefix): array
+    {
+        $secrets = [];
+
+        foreach ($schema->getFlatFields(withHidden: true) as $component) {
+            $path = (string) $component->getStatePath();
+            $secrets = [...$secrets, ...$this->secretsUnder($component, str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path)];
+        }
+
+        return $secrets;
+    }
+
+    /** @return array<string, string> */
+    protected function secretsUnder(Component $component, string $path): array
+    {
+        $reason = $this->secret($component, $path);
+        $secrets = $reason === null ? [] : [$path => $reason];
+
+        try {
+            $children = $component->getDefaultChildComponents();
+        } catch (Throwable) {
+            // Children built by a closure that needs a record; nothing to read.
+            $children = [];
+        }
+
+        foreach ($children instanceof Schema ? $children->getComponents(withHidden: true) : $children as $child) {
+            if ($child instanceof Component) {
+                $secrets = [...$secrets, ...$this->secretsUnder($child, $child instanceof FormField ? "{$path}.{$child->getName()}" : $path)];
+            }
+        }
+
+        return $secrets;
+    }
+
+    /**
+     * The secret fields an entry serves anyway, by path: `accept_secrets`,
+     * read when called, as `security.redact` is.
+     *
+     * @return list<string>
+     */
+    public function acceptedSecrets(FilamentActionTarget $target): array
+    {
+        $entry = implode(':', array_filter([$target->page, $target->relation, $target->action], fn (?string $part): bool => $part !== null));
+        $configured = $this->container->make('config')->get('mcp-bridge.sources.filament.actions');
+        $settings = is_array($configured) && is_array($configured[$target->resource] ?? null) ? ($configured[$target->resource][$entry] ?? null) : null;
+        $accepted = is_array($settings) ? ($settings['accept_secrets'] ?? null) : null;
+
+        return is_array($accepted) ? array_values(array_filter($accepted, 'is_string')) : [];
+    }
 
     /**
      * The first member this release lacks, named, or null when every one is
@@ -176,7 +347,7 @@ class FilamentActionRunner
     }
 
     /** @param class-string<resource> $resource */
-    public function run(FilamentActionTarget $target, string $resource, ToolCall $call): SourceResult
+    public function run(FilamentActionTarget $target, string $resource, ToolCall $call, bool $preview = false): SourceResult
     {
         $missing = $this->missing();
 
@@ -198,11 +369,11 @@ class FilamentActionRunner
             // Nothing to find first: the page's own mount asks whether the
             // person may create, or see the list.
             if ($target->page === 'create') {
-                return $this->onForm($page, null, $call);
+                return $preview ? SourceResult::ok([]) : $this->onForm($page, null, $call);
             }
 
             if ($target->page === 'index') {
-                return $this->onPage($target, $page, null, null, $call);
+                return $this->onPage($target, $page, null, null, $call, $preview);
             }
 
             $key = $call->argument(FilamentExecutor::keyName($resource));
@@ -217,9 +388,9 @@ class FilamentActionRunner
             }
 
             return match (true) {
-                $target->relation !== null => $this->onRelation($target, $resource, $page, $key, $call),
-                $target->page === 'edit' && $target->action === 'save' => $this->onForm($page, $key, $call),
-                default => $this->onPage($target, $page, $record, $key, $call),
+                $target->relation !== null => $this->onRelation($target, $resource, $page, $key, $call, $preview),
+                $target->page === 'edit' && $target->action === 'save' => $preview ? SourceResult::ok([]) : $this->onForm($page, $key, $call),
+                default => $this->onPage($target, $page, $record, $key, $call, $preview),
             };
         } finally {
             // Livewire swaps the redirector for the component it boots and
@@ -230,7 +401,7 @@ class FilamentActionRunner
     }
 
     /** @param class-string<Page> $class */
-    protected function onPage(FilamentActionTarget $target, string $class, ?Model $record, int|string|null $key, ToolCall $call): SourceResult
+    protected function onPage(FilamentActionTarget $target, string $class, ?Model $record, int|string|null $key, ToolCall $call, bool $preview): SourceResult
     {
         $table = $target->page === 'table';
         $page = $this->mount($class, $table || $key === null ? [] : ['record' => $key]);
@@ -254,7 +425,7 @@ class FilamentActionRunner
             $context = ['table' => true, 'recordKey' => (string) $recordKey];
         }
 
-        return $this->runAction($page, $target->action, $context, $call, $record === null);
+        return $this->runAction($page, $target->action, $context, $call, $record === null, $preview);
     }
 
     /**
@@ -267,7 +438,7 @@ class FilamentActionRunner
      * @param  class-string<resource>  $resource
      * @param  class-string<Page>  $ownerClass
      */
-    protected function onRelation(FilamentActionTarget $target, string $resource, string $ownerClass, int|string $key, ToolCall $call): SourceResult
+    protected function onRelation(FilamentActionTarget $target, string $resource, string $ownerClass, int|string $key, ToolCall $call, bool $preview): SourceResult
     {
         $manager = $target->relation === null ? null : self::relationManager($resource, $target->relation);
 
@@ -313,7 +484,7 @@ class FilamentActionRunner
             }
         }
 
-        return $this->runAction($livewire, $target->action, $context, $call, $related === null);
+        return $this->runAction($livewire, $target->action, $context, $call, $related === null, $preview);
     }
 
     /**
@@ -323,7 +494,7 @@ class FilamentActionRunner
      * @param  array<string, mixed>  $context
      * @param  bool  $recordless  whether the action makes a record rather than changing one
      */
-    protected function runAction(Page|RelationManager $livewire, string $name, array $context, ToolCall $call, bool $recordless): SourceResult
+    protected function runAction(Page|RelationManager $livewire, string $name, array $context, ToolCall $call, bool $recordless, bool $preview): SourceResult
     {
         $livewire->mountedActions[] = ['name' => $name, 'arguments' => [], 'context' => $context];
         $index = array_key_last($livewire->mountedActions);
@@ -339,11 +510,38 @@ class FilamentActionRunner
         $schema = (new ReflectionMethod($livewire, 'getMountedActionSchema'))->invokeArgs($livewire, ['mountedAction' => $action]);
         $schema = $schema instanceof Schema ? $schema : null;
         $prefix = "mountedActions.{$index}.data.";
-        $data = $call->definition->input->get('data')?->origin === ['filament:data']
-            ? $this->perRecordData($schema, $prefix, $call, $recordless)
-            : $this->data($call, $recordless);
+        $perRecord = $call->definition->input->get('data')?->origin === ['filament:data'];
+        $data = $perRecord ? $this->perRecordData($schema, $prefix, $call, $recordless) : $this->data($call, $recordless);
 
-        return $data instanceof SourceResult ? $data : $this->call($livewire, $action, $schema, $prefix, $data);
+        if ($data instanceof SourceResult) {
+            return $data;
+        }
+
+        return $this->secretsSent($schema, $prefix, $data, $call, $perRecord ? 'data.' : '')
+            ?? $this->call($livewire, $action, $schema, $prefix, $data, $call, $preview);
+    }
+
+    /**
+     * A secret among the answers, refused when called as well as when the
+     * manifest compiled: a form built per record, or a manifest compiled
+     * before this release refused the field, still reaches here.
+     *
+     * @param  array<string, mixed>  $sent
+     */
+    protected function secretsSent(?Schema $schema, string $prefix, array $sent, ToolCall $call, string $keyedAs): ?SourceResult
+    {
+        $accepted = $call->definition->target instanceof FilamentActionTarget ? $this->acceptedSecrets($call->definition->target) : [];
+        $errors = [];
+
+        foreach ($schema === null ? [] : $this->secrets($schema, $prefix) as $path => $reason) {
+            $top = explode('.', $path, 2)[0];
+
+            if (array_key_exists($top, $sent) && ! in_array($path, $accepted, true)) {
+                $errors[$keyedAs.$top] = ["[{$top}] is a secret this tool does not take, because {$reason}: an agent's answers pass through the company that runs it."];
+            }
+        }
+
+        return $errors === [] ? null : SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => $errors]);
     }
 
     /**
@@ -431,18 +629,30 @@ class FilamentActionRunner
         $notifications = $mailbox === null ? null : $this->captureNotifications();
         $this->events->listen(RecordSaved::class, $listener);
 
+        $schema = null;
+
         try {
             $schema = $page->getSchema('form');
+            $schema = $schema instanceof Schema ? $schema : null;
+            $data = $this->data($call, $key === null);
 
-            if ($schema instanceof Schema) {
-                $this->fill($page, $schema, 'data.', $this->data($call, $key === null));
+            if (($refused = $this->secretsSent($schema, 'data.', $data, $call, '')) !== null) {
+                return $refused;
+            }
+
+            if ($schema !== null) {
+                $this->fill($page, $schema, 'data.', $data);
+            }
+
+            if ($call->asksOptions()) {
+                return $this->answerChoices($schema, 'data.', $call);
             }
 
             $page instanceof CreateRecord ? $page->create() : $page->save();
         } catch (Halt|Cancel) {
             return $this->stopped($notifications);
         } catch (ValidationException $exception) {
-            return $this->invalid($exception, 'data.');
+            return $this->invalid($exception, 'data.', $schema);
         } finally {
             $this->forget($listener, RecordSaved::class);
 
@@ -498,7 +708,7 @@ class FilamentActionRunner
     }
 
     /** @param array<string, mixed> $data */
-    protected function call(Page|RelationManager $page, Action $action, ?Schema $schema, string $prefix, array $data): SourceResult
+    protected function call(Page|RelationManager $page, Action $action, ?Schema $schema, string $prefix, array $data, ToolCall $call, bool $preview): SourceResult
     {
         $called = false;
 
@@ -539,11 +749,28 @@ class FilamentActionRunner
                 $this->fill($page, $schema, $prefix, $data);
             }
 
+            if ($call->asksOptions()) {
+                return $this->answerChoices($schema, $prefix, $call);
+            }
+
+            // What the modal tells the person before they agree, worked out
+            // for this record and these answers. Filament's own defaults, the
+            // action's label and "Are you sure?", say nothing the tool does not.
+            if ($preview) {
+                $text = fn (string|Htmlable|null $line): string => trim(strip_tags($line instanceof Htmlable ? $line->toHtml() : (string) $line));
+                $description = $text($action->getModalDescription());
+
+                return SourceResult::ok(array_filter([
+                    'heading' => $action->hasCustomModalHeading() ? $text($action->getModalHeading()) : '',
+                    'description' => $description === __('filament-actions::modal.confirmation') ? '' : $description,
+                ], fn (string $line): bool => $line !== ''));
+            }
+
             $page->callMountedAction();
         } catch (Halt|Cancel) {
             return $this->stopped($notifications);
         } catch (ValidationException $exception) {
-            return $this->invalid($exception, $prefix);
+            return $this->invalid($exception, $prefix, $schema);
         } finally {
             $this->forget($listener, ActionCalled::class);
 
@@ -720,13 +947,25 @@ class FilamentActionRunner
         }
     }
 
-    /** Filament's validation, under the names the tool takes. */
-    protected function invalid(ValidationException $exception, string $prefix): SourceResult
+    /**
+     * Filament's validation, under the names the tool takes. A field whose
+     * choices depend on the other answers says which it offers for them, so
+     * the agent can choose rather than guess again.
+     */
+    protected function invalid(ValidationException $exception, string $prefix, ?Schema $schema = null): SourceResult
     {
         $errors = [];
 
         foreach ($exception->errors() as $path => $messages) {
-            $errors[str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path] = $messages;
+            $name = str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path;
+            $choices = $schema === null ? null : $this->choices($schema, $prefix, $name);
+
+            if (is_array($messages) && $choices !== null && $choices !== []) {
+                $shown = array_map(fn (array $choice): string => $choice['label'] === '' || $choice['label'] === $choice['value'] ? $choice['value'] : "{$choice['value']} ({$choice['label']})", array_slice($choices, 0, 50));
+                $messages = [...$messages, 'For the answers given it offers: '.implode(', ', $shown).(count($choices) > 50 ? ', and '.(count($choices) - 50).' more.' : '.')];
+            }
+
+            $errors[$name] = $messages;
         }
 
         return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => $errors]);

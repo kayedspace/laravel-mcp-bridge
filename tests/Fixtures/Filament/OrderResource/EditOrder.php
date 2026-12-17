@@ -163,6 +163,62 @@ class EditOrder extends EditRecord
                 ->schema([TextInput::make('id')])
                 ->action(fn () => null),
 
+            // The times offered follow the day chosen before them, as a booking form's do.
+            Action::make('book')
+                ->requiresConfirmation()
+                ->modalHeading(fn (Order $record): string => "Book a slot for <b>{$record->title}</b>")
+                ->modalDescription('The slot is held for a day.')
+                ->schema([
+                    Select::make('day')->options(['mon' => 'Monday', 'tue' => 'Tuesday'])->live()->required(),
+                    Select::make('time')
+                        ->options(fn (Get $get): array => match ($get('day')) {
+                            'mon' => ['09:00' => 'Nine in the morning', '10:00' => 'Ten in the morning', '10:30' => 'Half past ten, taken'],
+                            'tue' => ['14:00' => 'Two in the afternoon'],
+                            default => [],
+                        })
+                        ->disableOptionWhen(fn (string $value): bool => $value === '10:30')
+                        ->required(),
+                ])
+                ->action(function (array $data): void {
+                    static::$log[] = ['book', $data];
+                }),
+
+            // No form: the modal's words are all the person reads before agreeing.
+            Action::make('settle')
+                ->requiresConfirmation()
+                ->modalDescription(fn (Order $record): string => 'Records '.number_format(strlen($record->title) * 125, 2).' EGP as paid.')
+                ->action(function (): void {
+                    static::$log[] = ['settle', []];
+                }),
+
+            // A field the form marks as a password under a name nothing redacts.
+            Action::make('invite')
+                ->schema([TextInput::make('email')->email(), TextInput::make('passphrase')->password()])
+                ->action(function (array $data): void {
+                    static::$log[] = ['invite', $data];
+                }),
+
+            // Fields named as secrets: one by security.redact, one nested,
+            // and one in a Repeater's item, which a blank form has none of.
+            Action::make('connect')
+                ->schema([
+                    TextInput::make('label'),
+                    TextInput::make('client_secret'),
+                    TextInput::make('credentials.api_key'),
+                    Repeater::make('hooks')->schema([TextInput::make('url'), TextInput::make('signing_token')])->defaultItems(0),
+                ])
+                ->action(fn () => null),
+
+            // A form built per record that asks for a PIN only on a live order.
+            Action::make('unlock')
+                ->schema(fn (Order $record): array => [
+                    TextInput::make('note'),
+                    ...($record->status === 'live' ? [TextInput::make('pin')->password()] : []),
+                ])
+                ->action(function (array $data): void {
+                    static::$log[] = ['unlock', $data];
+                }),
+
             DeleteAction::make(),
         ];
     }

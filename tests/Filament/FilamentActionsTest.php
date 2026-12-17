@@ -15,15 +15,19 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
+use KayedSpace\McpBridge\Audit\Redactor;
 use KayedSpace\McpBridge\Contracts\AuthorizesTools;
+use KayedSpace\McpBridge\Data\FilamentActionTarget;
 use KayedSpace\McpBridge\Data\ToolDefinition;
 use KayedSpace\McpBridge\Data\ToolResult;
 use KayedSpace\McpBridge\Enums\FieldType;
 use KayedSpace\McpBridge\Execution\FilamentActionRunner;
+use KayedSpace\McpBridge\Execution\FilamentExecutor;
 use KayedSpace\McpBridge\Lint\Linter;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Sources\SourceRegistry;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\AccountResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\LedgerResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Order;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderNote;
@@ -451,6 +455,26 @@ describe('calling', function (): void {
 
         expect($this->callMcpTool('filament_archive_order', ['id' => $order->id], $this->owner)->structured['confirmation'] ?? [])
             ->not->toHaveKey('subject');
+    });
+
+    it('states what the action\'s modal states for the record when asked to, and leaves out Filament\'s own defaults', function (): void {
+        configureOrderActions(['edit:book' => ORDER_AUTHORITY, 'edit:archive' => ORDER_AUTHORITY, 'edit:settle' => ORDER_AUTHORITY]);
+        $order = order($this->owner, ['title' => 'Printer']);
+        $confirmation = fn (string $tool, array $arguments = []): ToolResult => $this->callMcpTool($tool, ['id' => $order->id, ...$arguments], $this->owner);
+
+        // Off unless the application turns it on: the modal's words are the
+        // application's own sentences, which withhold and redact cannot reach.
+        expect($confirmation('filament_book_order', ['day' => 'mon', 'time' => '09:00'])->structured['confirmation'] ?? [])->not->toHaveKeys(['heading', 'description']);
+
+        config()->set('mcp-bridge.sources.filament.modal_in_confirmation', true);
+        $book = $confirmation('filament_book_order', ['day' => 'mon', 'time' => '09:00']);
+
+        expect($book->errorCode)->toBe('MCP_BRIDGE_CONFIRMATION_REQUIRED')
+            ->and($book->structured['confirmation'] ?? [])->toMatchArray(['heading' => 'Book a slot for Printer', 'description' => 'The slot is held for a day.'])
+            ->and($book->text)->toStartWith('The application states: "Book a slot for Printer", "The slot is held for a day.". It acts on {"title":"Printer"}.')
+            ->and($confirmation('filament_settle_order')->structured['confirmation']['description'] ?? null)->toBe('Records 875.00 EGP as paid.')
+            ->and($confirmation('filament_archive_order')->structured['confirmation'] ?? [])->not->toHaveKeys(['heading', 'description'])
+            ->and(EditOrder::$log)->toBe([]);
     });
 
     it('answers a record the caller cannot reach at the preview, rather than naming it', function (): void {
@@ -882,6 +906,175 @@ describe('every shape a person can drive', function (): void {
     });
 });
 
+describe('secret inputs', function (): void {
+    beforeEach(function (): void {
+        Auth::shouldUse('mcp-bridge');
+
+        app(PanelRegistry::class)->register(Panel::make()->id('people')->path('people')->resources([AccountResource::class]));
+        config()->set('mcp-bridge.sources.filament.actions', [
+            OrderResource::class => array_fill_keys(['edit:invite', 'edit:connect', 'edit:unlock'], ORDER_AUTHORITY),
+        ]);
+    });
+
+    function refusalsOf(string $resource, string $entry): string
+    {
+        return collect(app(ManifestCompiler::class)->compile()->refusals["filament:{$resource}:{$entry}"] ?? [])->pluck('message')->implode(' ');
+    }
+
+    it('refuses an action whose form asks for a password, a field named as a secret, or one nested under another name', function (): void {
+        config()->set('mcp-bridge.security.withhold', ['api_key']);
+
+        $this->assertToolMissing('filament_invite_order')->assertToolMissing('filament_connect_order');
+
+        expect(refusalsOf(OrderResource::class, 'edit:invite'))->toContain('its form asks for a secret')->toContain('passphrase: the form marks it as a password')
+            ->and(refusalsOf(OrderResource::class, 'edit:connect'))
+            ->toContain('client_secret: security.redact names it')
+            ->toContain('credentials.api_key: security.withhold names it')
+            ->toContain('hooks.signing_token: security.redact names it')
+            ->not->toContain('label');
+    });
+
+    it('refuses a create and an edit page whose form sets a password', function (): void {
+        config()->set('mcp-bridge.sources.filament.actions', [AccountResource::class => ['create:create' => ORDER_AUTHORITY, 'edit:save' => ORDER_AUTHORITY]]);
+        config()->set('mcp-bridge.sources.filament.resources', [AccountResource::class => ['panel' => 'people', ...ORDER_AUTHORITY]]);
+
+        expect(refusalsOf(AccountResource::class, 'create:create'))->toContain('password: the form marks it as a password')
+            ->and(refusalsOf(AccountResource::class, 'edit:save'))->toContain('password: the form marks it as a password');
+    });
+
+    it('serves the action when its entry accepts the field, and the answer reaches the form', function (): void {
+        configureOrderActions(['edit:invite' => [...ORDER_AUTHORITY, 'accept_secrets' => ['passphrase']]]);
+        $owner = orderAgent();
+
+        $result = $this->callMcpTool('filament_invite_order', ['id' => order($owner)->id, 'email' => 'a@example.com', 'passphrase' => 'open sesame'], $owner);
+
+        expect($result->isError)->toBeFalse()
+            ->and(EditOrder::$log[0])->toBe(['invite', ['email' => 'a@example.com', 'passphrase' => 'open sesame']]);
+    });
+
+    it('reports a listed one as an error and one expose = all found as a warning', function (): void {
+        $listed = collect(app(Linter::class)->lint(only: 'filament'))->firstWhere('subject', 'filament:'.OrderResource::class.':edit:invite');
+
+        config()->set('mcp-bridge.sources.filament.expose', 'all');
+        config()->set('mcp-bridge.sources.filament.scopes', ['read' => 'panel:read', 'write' => 'panel:write']);
+        config()->set('mcp-bridge.sources.filament.actions', []);
+
+        $found = collect(app(Linter::class)->lint(only: 'filament'))->firstWhere('subject', 'filament:'.OrderResource::class.':edit:invite');
+
+        expect($listed?->level)->toBe('error')
+            ->and($found?->level)->toBe('warning')
+            ->and($found?->message)->toContain('passphrase');
+    });
+
+    it('refuses a secret when called, for a tool a manifest compiled before served', function (): void {
+        config()->set('mcp-bridge.sources.filament.resources', [AccountResource::class => ['panel' => 'people', ...ORDER_AUTHORITY]]);
+        config()->set('mcp-bridge.sources.filament.actions', [AccountResource::class => ['create:create' => [...ORDER_AUTHORITY, 'accept_secrets' => ['password']]]]);
+        $stale = collect(app(ManifestCompiler::class)->compile()->definitions)
+            ->first(fn (ToolDefinition $definition): bool => $definition->target instanceof FilamentActionTarget && $definition->target->resource === AccountResource::class);
+        config()->set('mcp-bridge.sources.filament.actions', [AccountResource::class => ['create:create' => ORDER_AUTHORITY]]);
+
+        $result = app(FilamentExecutor::class)->execute(callTool($stale, ['name' => 'Huda', 'email' => 'huda@example.com', 'password' => 'open sesame'], orderAgent()));
+
+        expect($result->status)->toBe(422)
+            ->and(array_keys($result->payload['errors'] ?? []))->toBe(['password'])
+            ->and(PanelUser::query()->where('email', 'huda@example.com')->exists())->toBeFalse();
+    });
+
+    it('refuses a secret in the form a record gets, when the blank form had none', function (): void {
+        $owner = orderAgent();
+        $live = order($owner, ['status' => 'live']);
+
+        $refused = $this->callMcpTool('filament_unlock_order', ['id' => $live->id, 'data' => ['note' => 'x', 'pin' => '1234']], $owner);
+
+        expect($this->mcpTool('filament_unlock_order')->input->get('data'))->not->toBeNull()
+            ->and($refused->errorCode)->toBe('MCP_BRIDGE_VALIDATION')
+            ->and(array_keys($refused->structured['errors'] ?? []))->toBe(['data.pin'])
+            ->and(EditOrder::$log)->toBe([]);
+
+        configureOrderActions(['edit:unlock' => [...ORDER_AUTHORITY, 'accept_secrets' => ['pin']]]);
+
+        expect($this->callMcpTool('filament_unlock_order', ['id' => $live->id, 'data' => ['note' => 'x', 'pin' => '1234']], $owner)->isError)->toBeFalse();
+    });
+});
+
+describe('choices worked out from earlier answers', function (): void {
+    beforeEach(function (): void {
+        Auth::shouldUse('mcp-bridge');
+        configureOrderActions(['edit:book' => ORDER_AUTHORITY, 'edit:publish' => ORDER_AUTHORITY]);
+
+        $this->owner = orderAgent();
+        $this->order = order($this->owner);
+    });
+
+    it('offers options_for on a tool whose form works a field\'s choices out, and on no other', function (): void {
+        $input = $this->mcpTool('filament_book_order')->input;
+
+        expect($input->get('options_for')?->enum)->toBe(['time'])
+            ->and($input->get('time')?->description)->toContain('ask for them with options_for')
+            ->and($input->get('day')?->enum)->toBe(['mon', 'tue'])
+            ->and($this->mcpTool('filament_publish_order')->input->get('options_for'))->toBeNull();
+    });
+
+    it('answers the choices for the answers given, runs nothing, and asks no confirmation', function (): void {
+        $result = $this->callMcpTool('filament_book_order', ['id' => $this->order->id, 'day' => 'mon', 'options_for' => 'time'], $this->owner);
+
+        expect($result->isError)->toBeFalse()
+            ->and(answered($result))->toBe(['options_for' => 'time', 'options' => [
+                ['value' => '09:00', 'label' => 'Nine in the morning'],
+                ['value' => '10:00', 'label' => 'Ten in the morning'],
+            ]])
+            ->and(answered($this->callMcpTool('filament_book_order', ['id' => $this->order->id, 'day' => 'tue', 'options_for' => 'time'], $this->owner))['options'] ?? null)
+            ->toBe([['value' => '14:00', 'label' => 'Two in the afternoon']])
+            ->and(EditOrder::$log)->toBe([]);
+    });
+
+    it('never spends or answers from the idempotency key the real call carries', function (): void {
+        $this->callMcpTool('filament_book_order', ['id' => $this->order->id, 'day' => 'mon', 'options_for' => 'time', 'idempotency_key' => 'k1'], $this->owner);
+
+        expect($this->confirmMcpTool('filament_book_order', ['id' => $this->order->id, 'day' => 'mon', 'time' => '10:00', 'idempotency_key' => 'k1'], $this->owner)->isError)->toBeFalse()
+            ->and(EditOrder::$log)->toBe([['book', ['day' => 'mon', 'time' => '10:00']]]);
+    });
+
+    it('keeps every other check: a token without the scope is refused', function (): void {
+        $reader = orderAgent(scopes: ['orders:read']);
+
+        expect($this->callMcpTool('filament_book_order', ['id' => order($reader)->id, 'day' => 'mon', 'options_for' => 'time'], $reader)->errorCode)->toBe('MCP_BRIDGE_SCOPE');
+    });
+
+    it('refuses options_for on a field whose choices are written down, and a value that names no field, running nothing', function (): void {
+        $result = $this->callMcpTool('filament_book_order', ['id' => $this->order->id, 'options_for' => 'day'], $this->owner);
+
+        expect($result->errorCode)->toBe('MCP_BRIDGE_VALIDATION')
+            ->and(array_keys($result->structured['errors'] ?? []))->toBe(['options_for']);
+
+        foreach (['', ['time'], 0] as $malformed) {
+            expect($this->callMcpTool('filament_book_order', ['id' => $this->order->id, 'day' => 'mon', 'time' => '09:00', 'options_for' => $malformed], $this->owner)->errorCode)
+                ->toBe('MCP_BRIDGE_VALIDATION');
+        }
+
+        expect(EditOrder::$log)->toBe([]);
+    });
+
+    it('answers the choices of a create page\'s form, and saves nothing', function (): void {
+        app(PanelRegistry::class)->register(Panel::make()->id('people')->path('people')->resources([AccountResource::class]));
+        config()->set('mcp-bridge.sources.filament.resources', [AccountResource::class => ['panel' => 'people', ...ORDER_AUTHORITY]]);
+        config()->set('mcp-bridge.sources.filament.actions', [AccountResource::class => ['create:create' => [...ORDER_AUTHORITY, 'accept_secrets' => ['password']]]]);
+
+        $result = $this->callMcpTool('filament_create_panel_user', ['kind' => 'staff', 'options_for' => 'level'], $this->owner);
+
+        expect(answered($result))->toBe(['options_for' => 'level', 'options' => [['value' => '1', 'label' => 'Junior'], ['value' => '2', 'label' => 'Senior']]])
+            ->and(PanelUser::query()->count())->toBe(1);
+    });
+
+    it('names the choices in the error when the answer is not one of them', function (): void {
+        $result = $this->confirmMcpTool('filament_book_order', ['id' => $this->order->id, 'day' => 'tue', 'time' => '09:00'], $this->owner);
+
+        expect($result->errorCode)->toBe('MCP_BRIDGE_VALIDATION')
+            ->and(implode(' ', $result->structured['errors']['time'] ?? []))->toContain('For the answers given it offers: 14:00 (Two in the afternoon).')
+            ->and(EditOrder::$log)->toBe([]);
+    });
+});
+
 describe('narrowing a list as its table does', function (): void {
     beforeEach(function (): void {
         Auth::shouldUse('mcp-bridge');
@@ -1012,7 +1205,7 @@ describe('entering a panel that requires a verified email', function (): void {
 /** Stand in a release that renamed one member, as the next one may. */
 function breakFilamentContract(): void
 {
-    app()->bind(FilamentActionRunner::class, fn ($app) => new class($app->make(LivewireManager::class), $app->make(DataStore::class), $app, $app->make('events')) extends FilamentActionRunner
+    app()->bind(FilamentActionRunner::class, fn ($app) => new class($app->make(LivewireManager::class), $app->make(DataStore::class), $app, $app->make('events'), $app->make(Redactor::class)) extends FilamentActionRunner
     {
         protected function contract(): array
         {

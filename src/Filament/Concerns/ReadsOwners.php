@@ -8,8 +8,11 @@ use Filament\Facades\Filament;
 use Illuminate\Auth\EloquentUserProvider;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Concerns\HasUlids;
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection as SupportCollection;
+use Illuminate\Support\Str;
 use RuntimeException;
 
 /**
@@ -70,6 +73,74 @@ trait ReadsOwners
         $items = $records instanceof SupportCollection ? $records->all() : $records->items();
 
         return new Collection(array_values(array_filter($items, fn (mixed $item): bool => $item instanceof Model)));
+    }
+
+    /**
+     * Owners whose key is the text exactly, or whose email or name holds
+     * it, fifty at most. A key is compared only when the text could be one,
+     * so a word never reaches a uuid or integer column, which PostgreSQL
+     * refuses to compare with text.
+     *
+     * @param  Builder<Model>  $owners
+     * @return array<string, string>
+     */
+    protected function ownersMatching(string $search, Builder $owners): array
+    {
+        $model = $owners->getModel();
+        $schema = $model->getConnection()->getSchemaBuilder();
+        $columns = array_values(array_filter(['email', 'name'], fn (string $column): bool => $schema->hasColumn($model->getTable(), $column)));
+        $byKey = $this->couldBeKey(trim($search), $model);
+
+        if (trim($search) === '' || (! $byKey && $columns === [])) {
+            return [];
+        }
+
+        $owners->where(function (Builder $query) use ($search, $model, $columns, $byKey): void {
+            if ($byKey) {
+                $query->orWhere($model->getQualifiedKeyName(), trim($search));
+            }
+
+            foreach ($columns as $column) {
+                $query->orWhereLike($model->qualifyColumn($column), '%'.trim($search).'%');
+            }
+        });
+
+        $options = [];
+
+        foreach ($owners->limit(50)->get() as $owner) {
+            $key = $owner->getKey();
+
+            if (is_int($key) || is_string($key)) {
+                $options[(string) $key] = $this->label($owner);
+            }
+        }
+
+        return $options;
+    }
+
+    /**
+     * The owner a key names, among `$owners`.
+     *
+     * @param  Builder<Model>  $owners
+     */
+    protected function ownerKeyed(mixed $key, Builder $owners): ?Model
+    {
+        if (! is_int($key) && ! is_string($key)) {
+            return null;
+        }
+
+        return $this->couldBeKey((string) $key, $owners->getModel()) ? $owners->whereKey($key)->first() : null;
+    }
+
+    protected function couldBeKey(string $value, Model $model): bool
+    {
+        $traits = class_uses_recursive($model);
+
+        return match (true) {
+            in_array(HasUlids::class, $traits, true) => Str::isUlid($value),
+            in_array(HasUuids::class, $traits, true), $model->getKeyType() !== 'int' => Str::isUuid($value),
+            default => $value !== '' && ctype_digit($value),
+        };
     }
 
     protected function key(mixed $value): string

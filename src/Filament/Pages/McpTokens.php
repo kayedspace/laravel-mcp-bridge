@@ -26,6 +26,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\App;
+use Illuminate\Support\Facades\URL;
 use KayedSpace\McpBridge\Exceptions\TokenCannotBeBound;
 use KayedSpace\McpBridge\Filament\Widgets\McpConnections;
 use KayedSpace\McpBridge\Http\Middleware\Authorize;
@@ -157,10 +158,22 @@ class McpTokens extends Page implements HasTable
                         }
 
                         // The only moment the plain token exists. Persistent, so it
-                        // is not gone before it was copied.
+                        // is not gone before it was copied, and beside the address
+                        // of each server, on this host, that an agent connects to.
+                        $servers = [];
+
+                        foreach (App::make('config')->array('mcp-bridge.servers', []) as $server) {
+                            if (is_array($server) && is_string($server['path'] ?? null) && $server['path'] !== '') {
+                                $servers[] = e(__('mcp-bridge::filament.tokens.notifications.server', [
+                                    'name' => is_string($server['name'] ?? null) ? $server['name'] : '',
+                                    'url' => URL::to($server['path']),
+                                ]));
+                            }
+                        }
+
                         Notification::make()
                             ->title(__('mcp-bridge::filament.tokens.notifications.issued'))
-                            ->body($plain)
+                            ->body(implode('<br>', ['<code>'.e($plain).'</code>', ...$servers]))
                             ->success()
                             ->persistent()
                             ->send();

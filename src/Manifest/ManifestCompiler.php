@@ -437,9 +437,30 @@ class ManifestCompiler
         }
 
         $configured = $this->config->get("mcp-bridge.sources.{$source->key()}.rate_limit");
+        $setting = "sources.{$source->key()}.rate_limit";
+
+        // One limit for reads and another for changes, as scopes are split,
+        // by the safety the tool compiles to. A member that is not a rate,
+        // or a key other than the two, is refused, never read as no limit.
+        if (is_array($configured)) {
+            $unknown = array_diff(array_keys($configured), ['read', 'write']);
+
+            if ($unknown !== []) {
+                return ['value' => 'a key other than read and write ['.implode(', ', $unknown).']', 'setting' => $setting];
+            }
+
+            $safety = $candidate->safety ?? new Safety(readOnly: false, destructive: false, idempotent: false, openWorld: false);
+            $kind = $safety->with($declared->safety)->readOnly ? 'read' : 'write';
+            $configured = $configured[$kind] ?? null;
+            $setting .= ".{$kind}";
+
+            if ($configured !== null && ! is_string($configured)) {
+                return ['value' => is_scalar($configured) ? (string) $configured : get_debug_type($configured), 'setting' => $setting];
+            }
+        }
 
         return is_string($configured) && $configured !== ''
-            ? ['value' => $configured, 'setting' => "sources.{$source->key()}.rate_limit"]
+            ? ['value' => $configured, 'setting' => $setting]
             : null;
     }
 

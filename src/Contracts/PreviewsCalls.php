@@ -25,8 +25,9 @@ interface PreviewsCalls
 {
     /**
      * A successful result carries `subject`, an array of what the call acts
-     * on (a record's title, a few of its fields); a failed one is answered
-     * instead of a confirmation handle.
+     * on (a record's title, a few of its fields), and may carry `heading`
+     * and `description`, the words the application itself shows before the
+     * person agrees; a failed one is answered instead of a confirmation handle.
      */
     public function preview(ToolCall $call): SourceResult;
 }

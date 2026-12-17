@@ -76,6 +76,26 @@ it('lists the calls of everyone the owner query returns, and only theirs', funct
         ->assertCanNotSeeTableRecords([$shown]);
 });
 
+it('narrows the calls to one person, found among the people the owner query returns', function (): void {
+    createAuditTable();
+    $admin = agent(1);
+    agent(2);
+    agent(3);
+    agent(4);
+    $hers = actorOf(AgentUser::class, '2', 'list_orders');
+    $theirs = actorOf(AgentUser::class, '4', 'list_orders');
+    AgentUser::addGlobalScope('tenant', fn (Builder $query) => $query->where('id', '!=', 3));
+
+    $page = Livewire::actingAs($admin)->test(McpActivity::class);
+    $filter = $page->instance()->getTable()->getFilter('actor_id');
+
+    expect($filter?->getSearchResultsUsingCallback()?->__invoke('person'))->toBe(['1' => 'person1@example.com', '2' => 'person2@example.com', '4' => 'person4@example.com']);
+
+    $page->filterTable('actor_id', '2')
+        ->assertCanSeeTableRecords([$hers])
+        ->assertCanNotSeeTableRecords([$theirs]);
+});
+
 it('matches people keyed by uuid against the string the trail holds', function (): void {
     createAuditTable();
     Schema::create('uuid_users', function ($table): void {

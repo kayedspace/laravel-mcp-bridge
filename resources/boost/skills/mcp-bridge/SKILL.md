@@ -87,9 +87,14 @@ action a change tool, once it is listed under `sources.filament.resources` or
 `sources.filament.actions` with its own scopes and abilities, or for every
 resource and action on the panel with `sources.filament.expose = 'all'`, which
 takes `sources.filament.scopes.read` and `.write` and the model policy's
-`viewAny` (`create` for a create), and `'exclude' => true` per entry. They read
-through the resource's own query and policies. See the Filament source page of the
-documentation before enabling it.
+`viewAny` (`create` for a create), and `'exclude' => true` per entry. With
+`sources.filament.authority = 'resource'` the default ability asks the
+resource's own `canAccess()` (and `canCreate()`) instead of the policy. They read
+through the resource's own query and policies. A form field marked `password()`,
+or named by `security.redact` or `security.withhold`, refuses the action unless
+the entry lists it in `accept_secrets`. A tool whose select works its options
+out from earlier answers takes `options_for` to ask for them. See the Filament
+source page of the documentation before enabling it.
 
 Model tools are named with the `model_` prefix (`model_list_courses`,
 `model_get_course`), so they sit beside the routes for the same model. They

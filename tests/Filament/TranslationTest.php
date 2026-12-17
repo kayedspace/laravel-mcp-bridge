@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Filament\Panel;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Lang;
 use Illuminate\Support\Facades\Schema;
@@ -46,6 +47,24 @@ it('renders the panel in the locale\'s direction and words', function (): void {
         ->assertSee('dir="rtl"', false)
         ->assertSee('lang="xx"', false)
         ->assertSee('Jetons');
+});
+
+it('ships an Arabic catalog with every line the English one has, read right to left', function (): void {
+    foreach (['panel', 'filament'] as $file) {
+        $english = Arr::dot(require __DIR__."/../../resources/lang/en/{$file}.php");
+        $arabic = Arr::dot(require __DIR__."/../../resources/lang/ar/{$file}.php");
+
+        expect(array_keys($arabic))->toEqualCanonicalizing(array_keys($english));
+    }
+
+    app()->setLocale('ar');
+    $member = Member::query()->create(['name' => 'Mia', 'email' => 'mia@example.com', 'password' => 'x']);
+
+    $this->actingAs($member)->get('/mcp-bridge')
+        ->assertOk()
+        ->assertSee('dir="rtl"', false)
+        ->assertSee('lang="ar"', false)
+        ->assertSee('الرموز');
 });
 
 it('keeps the panel left to right in English', function (): void {

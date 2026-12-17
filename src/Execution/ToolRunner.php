@@ -110,7 +110,9 @@ class ToolRunner
         //
         // The cost is that a retry spends a rate-limit slot. That is the
         // cheaper of the two mistakes by a wide margin.
-        $replayed = $this->idempotency->claim($call);
+        // A call that only asks a field's choices runs nothing, so it never
+        // spends or answers from a key meant for the call that does.
+        $replayed = $call->asksOptions() ? null : $this->idempotency->claim($call);
 
         if ($replayed !== null) {
             $this->record($call, $replayed, $this->elapsed($started), Outcome::Allowed);
@@ -131,7 +133,9 @@ class ToolRunner
 
         $this->record($call, $shaped, $this->elapsed($started), $outcome, $status);
 
-        $this->idempotency->record($call, $shaped);
+        if (! $call->asksOptions()) {
+            $this->idempotency->record($call, $shaped);
+        }
 
         return $shaped;
     }
@@ -158,19 +162,28 @@ class ToolRunner
             return $this->errors->map($preview, $call->definition);
         }
 
-        $subject = is_array($preview->payload) && is_array($preview->payload['subject'] ?? null)
-            ? $this->redactor->remove($preview->payload['subject'])
-            : [];
+        $payload = is_array($preview->payload) ? $preview->payload : [];
+        $subject = is_array($payload['subject'] ?? null) ? $this->redactor->remove($payload['subject']) : [];
+        $says = array_filter(
+            ['heading' => $payload['heading'] ?? null, 'description' => $payload['description'] ?? null],
+            fn (mixed $line): bool => is_string($line) && $line !== '',
+        );
 
-        if ($subject === []) {
+        if ($subject === [] && $says === []) {
             return $confirmation;
         }
 
         $structured = $confirmation->structured ?? [];
-        $structured['confirmation'] = [...(is_array($structured['confirmation'] ?? null) ? $structured['confirmation'] : []), 'subject' => $subject];
+        $structured['confirmation'] = [
+            ...(is_array($structured['confirmation'] ?? null) ? $structured['confirmation'] : []),
+            ...$says,
+            ...($subject === [] ? [] : ['subject' => $subject]),
+        ];
 
         return new ToolResult(
-            text: 'It acts on '.json_encode($subject, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE).'. '.$confirmation->text,
+            text: ($says === [] ? '' : 'The application states: "'.implode('", "', $says).'". ')
+                .($subject === [] ? '' : 'It acts on '.json_encode($subject, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE).'. ')
+                .$confirmation->text,
             structured: $structured,
             isError: $confirmation->isError,
             errorCode: $confirmation->errorCode,

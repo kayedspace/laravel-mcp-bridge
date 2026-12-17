@@ -13,6 +13,9 @@ use Illuminate\Support\Arr;
  */
 final readonly class ToolCall
 {
+    /** The input a tool offers when a field's choices depend on the answers before it. */
+    public const OPTIONS_FOR = 'options_for';
+
     /** @param array<string, mixed> $arguments */
     public function __construct(
         public ToolDefinition $definition,
@@ -27,6 +30,18 @@ final readonly class ToolCall
     public function argument(string $key, mixed $default = null): mixed
     {
         return data_get($this->arguments, $key, $default);
+    }
+
+    /**
+     * Whether the call asks which choices a field offers rather than running
+     * the tool. It runs nothing, so it is neither confirmed nor answered
+     * from an idempotency key; every other check holds.
+     */
+    public function asksOptions(): bool
+    {
+        // Any value at all, so a malformed one is refused, never run.
+        return ($this->arguments[self::OPTIONS_FOR] ?? null) !== null
+            && in_array('options', $this->definition->input->get(self::OPTIONS_FOR)->origin ?? [], true);
     }
 
     /**

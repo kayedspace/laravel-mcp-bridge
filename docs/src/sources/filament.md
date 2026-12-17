@@ -67,6 +67,27 @@ With `sources.filament.expose` set to `all`, every resource on the panel is serv
 
 The ability is written as Laravel's `can:` middleware writes one, so the person's own policy decides whether they see the tool at all, and every call then asks what the page and the action ask, as for a listed one. A token holding only the read scope sees no action.
 
+#### Authority from the resource
+
+Many panels decide who may open a resource in the resource itself, with `canAccess()`, `canViewAny()`, `canCreate()` or `getAuthorizationResponse()`, and leave the model policy to the application's other callers. Under the default `'authority' => 'policy'`, such a panel's tools are asked the policy, which may refuse the staff the panel lets in. Set `sources.filament.authority` to `resource` and the default ability asks the resource instead:
+
+```php
+'filament' => [
+    'expose' => 'all',
+    'authority' => 'resource',
+    'scopes' => ['read' => 'panel:read', 'write' => 'panel:write'],
+],
+```
+
+| Tool | Ability under `authority = resource` |
+| --- | --- |
+| `list`, `get` and any action but a create | `mcp-bridge.canAccess,<Resource>`: the person enters the resource's panel and `Resource::canAccess()` lets them in |
+| A create | `mcp-bridge.canCreate,<Resource>`: the same, and `Resource::canCreate()` |
+
+The package defines both abilities as gates. Each is asked as the person, inside the resource's panel, as Filament asks it on a page, so a resource that reads `Filament::auth()` or the current panel sees what it would see there. A person the panel would not let in has no tool; a resource that throws while it is asked hides the tool and the exception is reported, never read as yes.
+
+A resource with no answer of its own is refused, with what it lacks: one that overrides none of those methods, skips no authorisation, and whose model policy has no method for the operation. Filament lets everyone who enters the panel into such a resource, which is not an authority. Write one of the methods, or give the entry its own abilities. An entry's own `abilities` always win, as under `policy`. Any value other than `resource` is `policy`.
+
 What `all` finds, and how it is told apart:
 
 - **Every action a page offers**: the list page's header actions and its table's record actions, the create page's form, the edit page's form and header actions, the view page's header actions, and each relation manager's header and record actions on the edit and view pages. Actions inside a group count; bulk actions never do. Nothing is asked of a visibility or authorisation closure, since nobody is signed in: a call asks them all.
@@ -75,7 +96,7 @@ What `all` finds, and how it is told apart:
 - **An entry overrides**: under `resources` or `actions`, it may name its own `scopes`, `abilities`, `confirm`, `rate_limit`, `preview` and `withhold`. A resource or action somebody listed is served as listed, before anything `all` found.
 - **`'exclude' => true` switches one off.** On a resource, its list, its get and every action `all` would find on it; on an action, the tool by that name, which is not handed to the same action on another page. An action listed with its own settings is still served when its resource is excluded.
 
-A tool is refused, with what it lacks, when the scope for its kind is unset or the model's policy has no method for its ability: write the method, or give the entry its own abilities. `mcp-bridge:lint` reports an unset scope once, as `MCP_BRIDGE_LINT_FILAMENT_SCOPE`. Since nobody listed what `all` found, a resource that cannot be served is a warning, and so is a page whose actions cannot be listed without a request; an action that cannot run is a note, shown by `mcp-bridge:lint --all`. Any other value of `expose` is `listed`.
+A tool is refused, with what it lacks, when the scope for its kind is unset or the model's policy has no method for its ability: write the method, or give the entry its own abilities. `mcp-bridge:lint` reports an unset scope once, as `MCP_BRIDGE_LINT_FILAMENT_SCOPE`. Since nobody listed what `all` found, a resource that cannot be served is a warning, and so is a page whose actions cannot be listed without a request, and an action refused only because its form asks for a [secret](#secret-fields); any other action that cannot run is a note, shown by `mcp-bridge:lint --all`. Any other value of `expose` is `listed`.
 
 ### Compiling with nobody signed in
 
@@ -184,7 +205,9 @@ Each part of the table is read on its own: tabs whose badges, or a filter whose 
 | `sources.filament.panel` | `null` | The panel every resource is read through unless its own entry names one. `null` is Filament's default panel. |
 | `sources.filament.resources` | `[]` | Resource classes, each with its `scopes`, `abilities` and optional `panel`. |
 | `sources.filament.actions` | `[]` | Resource classes, each with the `'<page>:<action>'` entries to serve and their `scopes` and `abilities`. See [actions](#actions). |
-| `sources.filament.rate_limit` | `null` | A rate limit for every Filament tool whose entry sets none. |
+| `sources.filament.authority` | `'policy'` | Under `expose = all`, what the default ability asks: the model policy, or with `resource` the resource itself. See [authority from the resource](#authority-from-the-resource). |
+| `sources.filament.rate_limit` | `null` | A rate limit for every Filament tool whose entry sets none, such as `30/minute`, or one for reads and one for changes: `['read' => '60/minute', 'write' => '10/minute']`. |
+| `sources.filament.modal_in_confirmation` | `false` | A confirmation also states the action's own modal heading and description. See [destructive actions](#destructive-actions). |
 
 The shipped `ops` server lists `filament` among its sources, so these tools land on `/mcp/ops`, behind `auth:mcp-bridge`. Set `sources.filament.server` to place them elsewhere; the full order is in [where a tool lands](/guide/servers-and-modules#where-a-tool-lands).
 
@@ -209,7 +232,7 @@ Nothing is served unless you list it. Each action is opted in by resource, page 
 ],
 ```
 
-An action entry takes `confirm`, `rate_limit` and `preview` as a resource entry does. Its `preview` may also name a field of the action's form, which shows what the agent will write:
+An action entry takes `confirm`, `rate_limit` and `preview` as a resource entry does, and `accept_secrets`, described under [secret fields](#secret-fields). Its `preview` may also name a field of the action's form, which shows what the agent will write:
 
 ```php
 'table:rename' => ['scopes' => ['orders:write'], 'abilities' => ['rename-orders'], 'confirm' => true, 'preview' => ['title']],
@@ -273,9 +296,47 @@ Filament's `requiresConfirmation()` is a modal in the browser and never reaches 
 
 An entry's `confirm` overrides this in either direction, and its `preview` puts the record's title and the fields it names in front of the person agreeing.
 
+A preview field is the stored value: an amount kept in minor units reads `50000` where the panel's modal says "500.00 EGP". With `sources.filament.modal_in_confirmation` set to `true`, the confirmation also carries what the modal says. The action is mounted as its modal opens, for the record and as the caller, and a custom `modalHeading()` and the `modalDescription()` go into the confirmation as `heading` and `description`, and at the start of its text. Filament's own defaults, the action's label and its "Are you sure" line, are left out. Mounting runs the action's `mountUsing()` and form-filling hooks, as opening the modal does, and an action this person may not run for this record is answered at that first call instead of a handle.
+
+It is off by default because the heading and description are the application's own sentences: `withhold` and `redact` work on fields and cannot reach a sentence, so a heading that names a withheld field would carry it to the agent. Turn it on when the modals say only what the person running the action may read.
+
 ### The form comes from the action
 
 The fields are read once, when the manifest compiles, from every field of the action's form, hidden ones included, since a field hidden until another is filled is still one the agent may need to send. Validation rules become the fields' types and limits, the same way a form request's do. A toggle or checkbox is a boolean, a date picker a date, a select with fixed options an enum, a repeater a list of objects. A field that is required only when shown is described as asked for under some conditions and is not marked required; Filament's own validation decides on the call. A `Hidden` field is not an argument, and keeps its default. A page form is read through the page, so its own `form()` and the fields shown only when creating or only when editing resolve as they do there.
+
+#### Choices worked out from earlier answers
+
+A `Select`, `Radio`, `CheckboxList` or `ToggleButtons` whose `options()` is a closure, such as the times a booking form offers for the day picked before them, has no list of choices to write into the tool. Such a tool takes one more argument, `options_for`, an enum of those fields, and each such field's description says so. A call that sends it runs nothing: the form is filled with the other answers as a person fills it, and the answer is the field's choices for them:
+
+```json
+{"options_for": "time", "options": [{"value": "09:00", "label": "Nine in the morning"}, {"value": "10:00", "label": "Ten in the morning"}]}
+```
+
+An option `disableOptionWhen()` refuses is left out. A field the form hides for those answers offers none. Any value that names no such field is refused with `MCP_BRIDGE_VALIDATION`, and nothing runs.
+
+An `options_for` call is not confirmed and never spends or answers from an `idempotency_key`, since it changes nothing. The kill switch, the scopes and abilities, the rate limit (the tool's, which for an action is the write one) and the audit hold as for any call. When the answer to such a field is refused by Filament's validation, the error also lists the choices offered for the answers given, so the agent can pick one rather than guess again.
+
+A select whose options come from a `relationship()` or a `getSearchResultsUsing()` search is not offered `options_for`: its choices are rows of the database, which an agent finds through a read tool for that resource and sends by key.
+
+#### Secret fields
+
+Whatever an agent fills in passes through the company that runs it. An action, a create page or an edit page whose form has a field that would hand the agent a secret is refused, naming the field and why:
+
+- a `TextInput` the form marks with `password()`, whatever it is called;
+- a field `security.redact` names, such as `client_secret` or `api_token`;
+- a field `security.withhold` names.
+
+A name is matched as the whole path or its last segment, inside a `Repeater`, a `Builder` or a nested state path too. Under `expose = all` this keeps every create and edit form that sets a password from becoming a tool; `mcp-bridge:lint` reports such a refusal as an error when the action is listed and a warning when `all` found it.
+
+To serve the action anyway, name the field in the entry's `accept_secrets`:
+
+```php
+'create:create' => ['accept_secrets' => ['password']],
+```
+
+The same check runs again on every call, against the form built for the record: a form built per record may grow a secret field the blank form had none of, and a manifest compiled before this check refuses the field until it is rebuilt. `accept_secrets` is read when called, so taking a name out of it takes effect at once.
+
+#### Forms built per record
 
 A form built per record or from its own state, `schema(fn (Order $record) => [...])` or `schema(fn (Get $get) => [...])`, can ask different things of different records, so it takes its answers as one `data` object instead. Its description names the fields the form has for a record with nothing set. On the call, Filament builds the form for the real record, and the answers are held to that form: a field it does not have, a `Hidden` one, a file and one filled from the signed-in user are each refused by name under `data.<field>`, as an unknown argument is refused everywhere else. A form that cannot be built for a blank record is refused with what stopped it.
 
@@ -293,7 +354,8 @@ A form built per record or from its own state, `schema(fn (Order $record) => [..
 | An action that opens a URL | It changes nothing on the server. |
 | A wizard, in a modal or on a create or edit page | Its steps validate one at a time in the browser. |
 | A form with a file upload | An agent has no file to send. |
-| A form field named like the record key, the related key, `confirm` or `idempotency_key` | The tool already takes an argument by that name. |
+| A form field named like the record key, the related key, `confirm`, `idempotency_key` or `options_for` | The tool already takes an argument by that name. |
+| A form field marked `password()`, or named by `security.redact` or `security.withhold`, that the entry's `accept_secrets` does not name | An agent's answers pass through the company that runs it. See [secret fields](#secret-fields). |
 | A nested resource, or a panel with tenancy | The records belong to a parent or a tenant a tool call cannot name. |
 | A Filament or Livewire that lacks a member running an action relies on | Running it half way is worse than not running it. The refusal names the member and the installed versions. |
 
