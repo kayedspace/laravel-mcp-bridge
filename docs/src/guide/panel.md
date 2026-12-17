@@ -82,7 +82,7 @@ The panel follows the system theme or a choice kept in the browser, and starts i
 
 ## Language and direction
 
-Every word on the panel and on the [Filament pages](/guide/filament) comes from the package's translation files, in the application's locale. English ships. To translate them, or to change the English, publish the files to `lang/vendor/mcp-bridge` and add a folder per locale:
+Every word on the panel and on the [Filament pages](/guide/filament) comes from the package's translation files, in the application's locale. English and Arabic ship; the Arabic catalog lays the panel out right to left. To translate them into another language, or to change the English, publish the files to `lang/vendor/mcp-bridge` and add a folder per locale:
 
 ```bash
 php artisan vendor:publish --tag=mcp-bridge-translations

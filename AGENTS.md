@@ -71,11 +71,16 @@ exposure is opt-in and authority is explicit:
   `#[McpScope]` and `#[McpAbility]`. Model tools additionally need a policy
   with a method for the operation. The one source-level opt-in is Filament's
   `expose = all`, which an application sets on purpose: every tool it serves
-  still needs a configured scope for its kind and a model policy method for
-  its ability, and is refused without either.
+  still needs a configured scope for its kind and an ability with an answer
+  behind it (a model policy method, or with `authority = resource` the
+  resource's own check), and is refused without either.
 - Scopes and abilities are checked when listing **and** again when calling,
   because hiding a tool is not enforcement.
 - A guard that cannot report token abilities fails closed.
+- A Filament form field that is a secret (`password()`, or named by
+  `security.redact` or `security.withhold`) is never an input unless its entry
+  names it in `accept_secrets`, because whatever an agent types passes through
+  the company that runs it. It is refused at compile and again on every call.
 
 If a change makes any of those weaker, it needs a reason in the commit
 message. Weakening an exposure default is the one change in this package that
