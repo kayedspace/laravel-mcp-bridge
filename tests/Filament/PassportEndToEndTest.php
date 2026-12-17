@@ -11,12 +11,14 @@ declare(strict_types=1);
 
 use Filament\Panel;
 use Filament\PanelRegistry;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Testing\TestResponse;
+use KayedSpace\McpBridge\Contracts\GrantsMcpScopes;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Order;
@@ -68,7 +70,7 @@ beforeEach(function (): void {
         'passport.public_key' => openssl_pkey_get_details($key)['key'],
     ]);
     app()->register(PassportServiceProvider::class);
-    Passport::tokensCan(['panel:read' => 'Read the panel', 'panel:write' => 'Change the panel']);
+    Passport::tokensCan(['mcp:use' => 'Use MCP server', 'panel:read' => 'Read the panel', 'panel:write' => 'Change the panel']);
 
     Schema::create('uuid_staff', function (Blueprint $table): void {
         $table->uuid('id')->primary();
@@ -169,6 +171,27 @@ it('lists the Filament tools a real Passport token\'s scopes reach, for an accou
     $this->staff->forceFill(['is_admin' => false])->save();
 
     expect(passportToolNames('a.test', $this->writer))->not->toContain('filament_list_orders', 'filament_publish_order');
+});
+
+it('lists them by the person\'s level for a token holding only mcp:use, as laravel/mcp\'s OAuth flow issues it', function (): void {
+    $oauth = $this->staff->createToken('Claude.ai', ['mcp:use'])->accessToken;
+    $level = ['panel:read'];
+    app()->instance(GrantsMcpScopes::class, new class($level) implements GrantsMcpScopes
+    {
+        /** @param list<string> $level */
+        public function __construct(public array &$level) {}
+
+        public function for(Authenticatable $user, string $server): array
+        {
+            return $this->level;
+        }
+    });
+
+    expect(passportToolNames('a.test', $oauth))->toContain('filament_list_orders')->not->toContain('filament_publish_order');
+
+    $level[] = 'panel:write';
+
+    expect(passportToolNames('a.test', $oauth))->toContain('filament_list_orders', 'filament_publish_order');
 });
 
 it('runs one as that account inside its tenant, and audits it under the UUID', function (): void {
