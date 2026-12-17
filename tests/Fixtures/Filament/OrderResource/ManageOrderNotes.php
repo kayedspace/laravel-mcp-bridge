@@ -7,11 +7,13 @@ namespace KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource;
 use Filament\Actions\Action;
 use Filament\Actions\CreateAction;
 use Filament\Actions\DeleteAction;
+use Filament\Actions\EditAction;
 use Filament\Forms\Components\TextInput;
 use Filament\Resources\Pages\ManageRelatedRecords;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\Order;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderNote;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource;
 
@@ -61,10 +63,18 @@ class ManageOrderNotes extends ManageRelatedRecords
             ->columns([TextColumn::make('body')])
             // A note marked private is one this table never shows.
             ->modifyQueryUsing(fn ($query) => $query->where('body', '!=', 'private'))
-            ->headerActions([CreateAction::make()])
+            ->headerActions([
+                CreateAction::make(),
+                // Never a link, whatever the related resource: a modal, a
+                // click handler kept, and a create of another model.
+                CreateAction::make('jot')->modal(),
+                CreateAction::make('quick')->livewireClickHandlerEnabled(),
+                CreateAction::make('copy')->model(Order::class),
+            ])
             ->recordActions([
                 Action::make('pin')->action(fn (OrderNote $record) => $record->update(['body' => "Pinned: {$record->body}"])),
                 DeleteAction::make(),
+                EditAction::make(),
             ]);
     }
 }

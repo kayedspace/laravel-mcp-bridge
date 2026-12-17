@@ -979,16 +979,24 @@ describe('a page that manages related records', function (): void {
             ->and($reasons('notes:replies:create'))->toContain('takes its table\'s actions as [notes:table:create]');
     });
 
-    it('refuses a create button the table links to its related resource\'s create page', function (): void {
+    it('refuses the buttons the table links to its related resource\'s pages, by the rule Filament links them by', function (): void {
         ManageOrderNotes::$linkedResource = OrderNoteResource::class;
+        configureOrderActions(array_fill_keys(['notes:table:create', 'notes:table:edit', 'notes:table:jot', 'notes:table:quick', 'notes:table:copy', 'notes:table:pin', 'table:edit'], ORDER_AUTHORITY));
+        $refused = fn (string $entry): string => collect($this->mcpTools()->refusals['filament:'.OrderResource::class.":{$entry}"] ?? [])->pluck('message')->implode(' ');
 
         try {
-            expect(collect($this->mcpTools()->refusals['filament:'.OrderResource::class.':notes:table:create'] ?? [])->pluck('message')->implode(' '))
-                ->toContain('it opens the [create] page of ['.OrderNoteResource::class.'] rather than a modal')
-                ->and($this->mcpTools()->names())->toContain('filament_pin_order_notes');
+            expect($refused('notes:table:create'))->toContain('it opens the [create] page of ['.OrderNoteResource::class.'] rather than a modal')
+                ->and($refused('notes:table:edit'))->toContain('it opens the [edit] page of ['.OrderNoteResource::class.'] rather than a modal')
+                ->and($refused('table:edit'))->toContain('it opens the edit page rather than a modal; list [edit:save]')
+                ->and($this->mcpTools()->names())->toContain('filament_pin_order_notes', 'filament_jot_order_notes', 'filament_quick_order_notes', 'filament_copy_order_notes');
         } finally {
             ManageOrderNotes::$linkedResource = null;
         }
+
+        // With no related resource, the same buttons are modals.
+        $this->refreshMcpTools();
+
+        expect($this->mcpTools()->names())->toContain('filament_create_order_notes', 'filament_edit_order_notes');
     });
 
     it('is found by expose = all behind the owner\'s authority, and loses a shared name to the edit page\'s relation manager', function (): void {

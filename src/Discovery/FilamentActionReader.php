@@ -616,8 +616,6 @@ class FilamentActionReader
      */
     protected function mounted(Page|RelationManager $livewire, string $resource, string $name, bool $table, bool $header = false): array
     {
-        $related = $livewire instanceof RelationManager || $livewire instanceof ManageRelatedRecords;
-
         if ($livewire instanceof ListRecords || $livewire instanceof RelationManager || $livewire instanceof ManageRelatedRecords) {
             $livewire->bootedInteractsWithTable();
 
@@ -645,7 +643,7 @@ class FilamentActionReader
         }
 
         $livewire->mountedActions[] = ['name' => $name, 'arguments' => [], 'context' => $context];
-        $problems = $this->unsupported($action, $resource, $related ? $livewire : null);
+        $problems = $this->unsupported($action, $resource, $livewire);
         $configured = $this->setting($action, 'schema');
         $perRecord = $configured instanceof Closure && $this->perRecord($configured);
         $fields = [];
@@ -764,28 +762,18 @@ class FilamentActionReader
     /**
      * The shapes no set of arguments can drive.
      *
+     * @param  class-string<resource>  $resource
      * @return list<string>
      */
-    protected function unsupported(Action $action, string $resource, RelationManager|ManageRelatedRecords|null $related): array
+    protected function unsupported(Action $action, string $resource, Page|RelationManager $livewire): array
     {
         $problems = [];
-        // A relationship's table with a related resource links its create,
-        // edit and view buttons to that resource's pages, as Filament does.
-        $page = match (true) {
-            $action instanceof CreateAction => 'create',
-            $action instanceof EditAction => 'edit',
-            $action instanceof ViewAction => 'view',
-            default => null,
-        };
-        $linked = $related?->getRelatedResource();
 
-        // A create button on a resource with a create page links to it.
-        if ($action instanceof CreateAction && $related === null && $resource::hasPage('create')) {
-            $problems[] = 'it opens the create page rather than a modal; list [create:create] to serve that page\'s form';
-        } elseif ($page !== null && $linked !== null && $linked::hasPage($page) && in_array($action->getModel(), [null, $linked::getModel()], true)) {
-            $problems[] = "it opens the [{$page}] page of [{$linked}] rather than a modal";
-        } elseif ($this->setting($action, 'url') !== null) {
-            $problems[] = 'it opens a URL rather than running on the server';
+        // Filament never mounts a button that only navigates, so it cannot
+        // run: one with a URL, unless it is a modal or keeps its click handler.
+        if ($this->setting($action, 'hasModal') !== true && $this->setting($action, 'isLivewireClickHandlerEnabled') !== true
+            && ($link = $this->link($action, $resource, $livewire)) !== null) {
+            $problems[] = $link;
         }
 
         if ($action->isWizard()) {
@@ -793,6 +781,41 @@ class FilamentActionReader
         }
 
         return $problems;
+    }
+
+    /**
+     * Where the button goes instead of running: its own URL, or the page
+     * the component's getDefaultActionUrl() sends a create, edit or view
+     * button to, by the same rule.
+     *
+     * @param  class-string<resource>  $resource
+     */
+    protected function link(Action $action, string $resource, Page|RelationManager $livewire): ?string
+    {
+        if ($this->setting($action, 'url') !== null) {
+            return 'it opens a URL rather than running on the server';
+        }
+
+        $page = match (true) {
+            $action instanceof CreateAction => 'create',
+            $action instanceof EditAction && ! $livewire instanceof EditRecord => 'edit',
+            $action instanceof ViewAction && ! $livewire instanceof ViewRecord => 'view',
+            default => null,
+        };
+        $related = $livewire instanceof RelationManager || $livewire instanceof ManageRelatedRecords;
+        $target = $related ? $livewire::getRelatedResource() : $resource;
+        $model = $action->getModel();
+
+        if ($page === null || $target === null || ! $target::hasPage($page) || (filled($model) && $model !== $target::getModel())) {
+            return null;
+        }
+
+        return match (true) {
+            $related => "it opens the [{$page}] page of [{$target}] rather than a modal",
+            $page === 'create' => 'it opens the create page rather than a modal; list [create:create] to serve that page\'s form',
+            $page === 'edit' => 'it opens the edit page rather than a modal; list [edit:save] to serve that page\'s form',
+            default => 'it opens the view page rather than a modal; the resource\'s get tool reads the record',
+        };
     }
 
     /** A form closure asking for the record, its data or the form's own state. */
