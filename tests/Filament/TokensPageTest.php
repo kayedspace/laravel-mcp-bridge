@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use Filament\Notifications\Livewire\Notifications;
+use Filament\Notifications\NotificationMailbox;
 use Filament\Panel;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Gate;
@@ -83,10 +85,19 @@ it('issues a token for the signed-in user and shows the plain text once', functi
             'client' => 'claude-code',
             'expires_at' => Date::now()->addDays(30)->toDateTimeString(),
         ])
-        ->assertHasNoActionErrors()
-        ->assertNotified();
+        ->assertHasNoActionErrors();
 
     $token = McpToken::query()->first();
+
+    // Read as assertNotified() reads them.
+    app(NotificationMailbox::class)->flush();
+    $notifications = new Notifications;
+    $notifications->mount();
+    $notifications->pullNotifications();
+
+    // The plain text beside the address of each server an agent connects to.
+    expect($notifications->notifications->last()?->getBody())->toMatch('/^<code>[^<]+<\/code>/')
+        ->toContain(config('mcp-bridge.servers.default.name').': '.url(config('mcp-bridge.servers.default.path')));
 
     expect($token?->tokenable_id)->toBe(1)
         ->and($token?->scopes)->toBe(['courses:read'])

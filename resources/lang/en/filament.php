@@ -44,6 +44,7 @@ return [
         'notifications' => [
             'refused' => 'No token issued',
             'issued' => 'Token issued. It is shown once.',
+            'server' => ':name: :url',
         ],
     ],
 
