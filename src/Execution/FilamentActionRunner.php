@@ -115,7 +115,7 @@ class FilamentActionRunner
         ActionGroup::class => ['getFlatActions'],
         Action::class => ['mount', 'isDisabled', 'isAuthorized', 'getStatus', 'callBeforeFormFilled', 'callAfterFormFilled', 'isWizard', 'getLabel', 'hasCustomModalHeading', 'getModalHeading', 'getModalDescription', '$url', '$extraModalFooterActions', '$schema', '$isConfirmationRequired', '$color', '$defaultColor'],
         Component::class => ['getStatePath', 'getContainer', '$isHidden', '$isVisible'],
-        Select::class => ['$isMultiple', '$relationship', '$options', '$getSearchResultsUsing', 'getOptions'],
+        Select::class => ['$isMultiple', '$relationship', '$options', '$getSearchResultsUsing', 'getEnabledOptions'],
         // What marks a field as a password, so the reader refuses it as an input.
         TextInput::class => ['$isPassword'],
         Schema::class => ['fill', 'getRawState', 'getComponents', 'getValidationRules', 'getFlatFields'],
@@ -208,11 +208,9 @@ class FilamentActionRunner
 
             $choices = [];
 
-            // A grouped list nests its options one level down.
-            foreach ($component->getOptions() as $value => $label) {
-                foreach (is_array($label) ? $label : [$value => $label] as $option => $text) {
-                    $choices[] = ['value' => (string) $option, 'label' => trim(strip_tags($text))];
-                }
+            // Groups flattened, and an option disableOptionWhen() refuses left out.
+            foreach ($component->getEnabledOptions() as $value => $label) {
+                $choices[] = ['value' => (string) $value, 'label' => trim(strip_tags($label))];
             }
 
             return $choices;
@@ -512,11 +510,38 @@ class FilamentActionRunner
         $schema = (new ReflectionMethod($livewire, 'getMountedActionSchema'))->invokeArgs($livewire, ['mountedAction' => $action]);
         $schema = $schema instanceof Schema ? $schema : null;
         $prefix = "mountedActions.{$index}.data.";
-        $data = $call->definition->input->get('data')?->origin === ['filament:data']
-            ? $this->perRecordData($schema, $prefix, $call, $recordless)
-            : $this->data($call, $recordless);
+        $perRecord = $call->definition->input->get('data')?->origin === ['filament:data'];
+        $data = $perRecord ? $this->perRecordData($schema, $prefix, $call, $recordless) : $this->data($call, $recordless);
 
-        return $data instanceof SourceResult ? $data : $this->call($livewire, $action, $schema, $prefix, $data, $call, $preview);
+        if ($data instanceof SourceResult) {
+            return $data;
+        }
+
+        return $this->secretsSent($schema, $prefix, $data, $call, $perRecord ? 'data.' : '')
+            ?? $this->call($livewire, $action, $schema, $prefix, $data, $call, $preview);
+    }
+
+    /**
+     * A secret among the answers, refused when called as well as when the
+     * manifest compiled: a form built per record, or a manifest compiled
+     * before this release refused the field, still reaches here.
+     *
+     * @param  array<string, mixed>  $sent
+     */
+    protected function secretsSent(?Schema $schema, string $prefix, array $sent, ToolCall $call, string $keyedAs): ?SourceResult
+    {
+        $accepted = $call->definition->target instanceof FilamentActionTarget ? $this->acceptedSecrets($call->definition->target) : [];
+        $errors = [];
+
+        foreach ($schema === null ? [] : $this->secrets($schema, $prefix) as $path => $reason) {
+            $top = explode('.', $path, 2)[0];
+
+            if (array_key_exists($top, $sent) && ! in_array($path, $accepted, true)) {
+                $errors[$keyedAs.$top] = ["[{$top}] is a secret this tool does not take, because {$reason}: an agent's answers pass through the company that runs it."];
+            }
+        }
+
+        return $errors === [] ? null : SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => $errors]);
     }
 
     /**
@@ -539,17 +564,6 @@ class FilamentActionRunner
             $fields[$top] = ($fields[$top] ?? true) && ! $component instanceof Hidden && ! $component instanceof BaseFileUpload;
         }
 
-        // The form this record gets can differ from the one read when the
-        // manifest compiled, so a secret in it is refused here too.
-        $accepted = $call->definition->target instanceof FilamentActionTarget ? $this->acceptedSecrets($call->definition->target) : [];
-        $secrets = [];
-
-        foreach ($schema === null ? [] : $this->secrets($schema, $prefix) as $path => $reason) {
-            if (! in_array($path, $accepted, true)) {
-                $secrets[explode('.', $path, 2)[0]] = $reason;
-            }
-        }
-
         $configured = $this->container->make('config')->get('mcp-bridge.security.fill_from_auth', []);
         $fromAuth = [];
 
@@ -564,8 +578,6 @@ class FilamentActionRunner
         foreach (array_keys($sent) as $name) {
             if (in_array($name, $fromAuth, true)) {
                 $errors["data.{$name}"] = ["[{$name}] is filled from the signed-in user, never sent."];
-            } elseif (isset($secrets[$name])) {
-                $errors["data.{$name}"] = ["[{$name}] is a secret this tool does not take, because {$secrets[$name]}: an agent's answers pass through the company that runs it."];
             } elseif (! ($fields[$name] ?? false)) {
                 $errors["data.{$name}"] = ["This form has no [{$name}] field an agent can fill for this record."];
             }
@@ -622,9 +634,14 @@ class FilamentActionRunner
         try {
             $schema = $page->getSchema('form');
             $schema = $schema instanceof Schema ? $schema : null;
+            $data = $this->data($call, $key === null);
+
+            if (($refused = $this->secretsSent($schema, 'data.', $data, $call, '')) !== null) {
+                return $refused;
+            }
 
             if ($schema !== null) {
-                $this->fill($page, $schema, 'data.', $this->data($call, $key === null));
+                $this->fill($page, $schema, 'data.', $data);
             }
 
             if ($call->asksOptions()) {
