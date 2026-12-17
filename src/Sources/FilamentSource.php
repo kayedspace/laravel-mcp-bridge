@@ -423,14 +423,16 @@ class FilamentSource implements PreviewsCalls, Source
         }
 
         $fields = $operation === 'action' ? ($candidate->meta['fields'] ?? []) : [];
-        $asked = [];
+        // Each field whose choices the form works out, as options_for names
+        // it: a Repeater item's with `*` for the item, and one of a form
+        // built per record under `data`.
+        $asked = $operation === 'action' ? $this->strings($candidate->meta['options'] ?? null) : [];
 
         foreach (is_array($fields) ? $fields : [] as $read) {
             /** @var FieldArray $read written by the action reader, and only ever read back here */
             $field = Field::fromArray($read);
 
-            if (in_array('filament:options', $field->origin, true) && ! str_contains($field->path, '*')) {
-                $asked[] = $field->path;
+            if (in_array($field->path, $asked, true)) {
                 $field = $field->with(description: trim(($field->description ?? '').' Its choices depend on the answers before it: ask for them with '.ToolCall::OPTIONS_FOR.'.'));
             }
 
@@ -443,7 +445,8 @@ class FilamentSource implements PreviewsCalls, Source
             $schema = $schema->with(new Field(
                 path: ToolCall::OPTIONS_FOR,
                 type: FieldType::String,
-                description: 'Send this instead of running the action, to be answered with the choices this field offers for the answers sent with it, as the form in the panel would show them. Nothing runs and nothing is checked, so send only the answers you have.',
+                description: 'Send this instead of running the action, to be answered with the choices this field offers for the answers sent with it, as the form in the panel would show them. Nothing runs and nothing is checked, so send only the answers you have.'
+                    .(array_filter($asked, fn (string $path): bool => str_contains($path, '*')) === [] ? '' : ' A field of a list\'s items, named with *, is answered for each item sent.'),
                 enum: $asked,
                 origin: ['options'],
             ));
@@ -581,7 +584,7 @@ class FilamentSource implements PreviewsCalls, Source
         $excluded = $this->excluded($settings);
         $segments = explode(':', $entry);
         [$page, $relation, $action] = count($segments) === 3 ? $segments : [$segments[0], null, $segments[1] ?? ''];
-        $read = ['fields' => [], 'destructive' => true, 'label' => null, 'description' => null, 'record' => true, 'related' => null];
+        $read = ['fields' => [], 'destructive' => true, 'label' => null, 'description' => null, 'record' => true, 'related' => null, 'options' => []];
         $model = null;
         $key = null;
         $secrets = [];
@@ -675,6 +678,7 @@ class FilamentSource implements PreviewsCalls, Source
                 'key_type' => $model !== null && $key === $model->getKeyName() ? $model->getKeyType() : 'string',
                 'label' => $label,
                 'fields' => $read['fields'],
+                'options' => $read['options'],
                 'record' => $read['record'],
                 'related' => $read['related'],
                 'relation' => $related,

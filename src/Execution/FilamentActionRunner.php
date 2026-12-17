@@ -16,6 +16,7 @@ use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\Field as FormField;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Radio;
+use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\ToggleButtons;
@@ -121,7 +122,9 @@ class FilamentActionRunner
         Select::class => ['$isMultiple', '$relationship', '$options', '$getSearchResultsUsing', 'getEnabledOptions'],
         // What marks a field as a password, so the reader refuses it as an input.
         TextInput::class => ['$isPassword'],
-        Schema::class => ['fill', 'getRawState', 'getComponents', 'getValidationRules', 'getFlatFields'],
+        Schema::class => ['fill', 'getRawState', 'getComponents', 'getValidationRules', 'getFlatFields', 'getStatePath'],
+        // Each item's form, for the choices a field of a list's items offers.
+        Repeater::class => ['getItems'],
         ActionCalled::class => [],
         ActionStatus::class => [],
         // Caught by name: a class that no longer exists never matches, and a
@@ -201,37 +204,88 @@ class FilamentActionRunner
         foreach ($schema->getFlatFields(withHidden: true) as $component) {
             $path = (string) $component->getStatePath();
 
-            if ((str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path) !== $name || ! $this->worksOutOptions($component)) {
-                continue;
+            if ((str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path) === $name && $this->worksOutOptions($component)) {
+                return $this->offered($component);
             }
-
-            if ($component->isHidden()) {
-                return [];
-            }
-
-            $choices = [];
-
-            // Groups flattened, and an option disableOptionWhen() refuses left out.
-            foreach ($component->getEnabledOptions() as $value => $label) {
-                $choices[] = ['value' => (string) $value, 'label' => trim(strip_tags($label))];
-            }
-
-            return $choices;
         }
 
         return null;
     }
 
     /**
+     * What one field offers now, as value and label: nothing when it is
+     * hidden, its groups flattened, and an option disableOptionWhen()
+     * refuses left out.
+     *
+     * @return list<array{value: string, label: string}>
+     */
+    protected function offered(Select|Radio|CheckboxList|ToggleButtons $component): array
+    {
+        if ($component->isHidden()) {
+            return [];
+        }
+
+        $choices = [];
+
+        foreach ($component->getEnabledOptions() as $value => $label) {
+            $choices[] = ['value' => (string) $value, 'label' => trim(strip_tags($label))];
+        }
+
+        return $choices;
+    }
+
+    /**
+     * What a field of a list's items offers in each item sent, named by the
+     * item's place in the list, `slots.0.time`, as the agent sent it rather
+     * than by the key Filament gives the item.
+     *
+     * @return list<array{path: string, options: list<array{value: string, label: string}>}>
+     */
+    protected function itemChoices(Schema $schema, string $prefix, string $name, string $at = ''): array
+    {
+        [$list, $rest] = explode('.*.', $name, 2) + [1 => ''];
+        $items = [];
+
+        foreach ($schema->getFlatFields(withHidden: true) as $component) {
+            $path = (string) $component->getStatePath();
+
+            if ((str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path) !== $list || ! $component instanceof Repeater) {
+                continue;
+            }
+
+            // Each item's own form, as the Repeater builds it for the answers.
+            foreach (array_values($component->getItems()) as $place => $item) {
+                $within = "{$at}{$list}.{$place}.";
+
+                if (str_contains($rest, '*')) {
+                    $items = [...$items, ...$this->itemChoices($item, $item->getStatePath().'.', $rest, $within)];
+                } elseif (($choices = $this->choices($item, $item->getStatePath().'.', $rest)) !== null) {
+                    $items[] = ['path' => $within.$rest, 'options' => $choices];
+                }
+            }
+        }
+
+        return $items;
+    }
+
+    /**
      * What a field offers for the answers given, and nothing run: the form
      * already filled as a person fills it, and the field asked for its
-     * options the way the panel asks when it shows them.
+     * options the way the panel asks when it shows them. A field of a
+     * list's items is answered for each item, and one of a form built per
+     * record is named under `data`, where its answers are.
      */
     protected function answerChoices(?Schema $schema, string $prefix, ToolCall $call): SourceResult
     {
         $name = $call->argument(ToolCall::OPTIONS_FOR);
         $name = is_string($name) ? $name : '';
-        $choices = $schema === null ? null : $this->choices($schema, $prefix, $name);
+        $field = $call->definition->input->get('data')?->origin === ['filament:data'] && str_starts_with($name, 'data.') ? substr($name, 5) : $name;
+
+        if ($schema !== null && str_contains($field, '*')) {
+            return SourceResult::ok(['data' => ['options_for' => $name, 'items' => $this->itemChoices($schema, $prefix, $field)]]);
+        }
+
+        $choices = $schema === null ? null : $this->choices($schema, $prefix, $field);
 
         if ($choices === null) {
             return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => [

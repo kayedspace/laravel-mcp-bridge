@@ -219,6 +219,41 @@ class EditOrder extends EditRecord
                     static::$log[] = ['unlock', $data];
                 }),
 
+            // A form built per record whose times follow the day chosen.
+            Action::make('reschedule')
+                ->schema(fn (Order $record): array => [
+                    Select::make('day')->options(['mon' => 'Monday', 'tue' => 'Tuesday'])->live()->required(),
+                    Select::make('time')
+                        ->options(fn (Get $get): array => match ($get('day')) {
+                            'mon' => ['09:00' => "Nine, for {$record->title}"],
+                            'tue' => ['14:00' => 'Two in the afternoon'],
+                            default => [],
+                        })
+                        ->required(),
+                ])
+                ->action(function (array $data): void {
+                    static::$log[] = ['reschedule', $data];
+                }),
+
+            // Slots in a Repeater, each item's times following its own day.
+            Action::make('plan')
+                ->schema([
+                    TextInput::make('note'),
+                    Repeater::make('slots')->schema([
+                        Select::make('day')->options(['mon' => 'Monday', 'tue' => 'Tuesday'])->live()->required(),
+                        Select::make('time')
+                            ->options(fn (Get $get): array => match ($get('day')) {
+                                'mon' => ['09:00' => 'Nine in the morning', '10:00' => 'Ten in the morning'],
+                                'tue' => ['14:00' => 'Two in the afternoon'],
+                                default => [],
+                            })
+                            ->required(),
+                    ])->defaultItems(0),
+                ])
+                ->action(function (array $data): void {
+                    static::$log[] = ['plan', $data];
+                }),
+
             DeleteAction::make(),
         ];
     }

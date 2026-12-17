@@ -1170,6 +1170,33 @@ describe('choices worked out from earlier answers', function (): void {
             ->and(PanelUser::query()->count())->toBe(1);
     });
 
+    it('answers the choices of a form built per record, named under data, for that record', function (): void {
+        configureOrderActions(['edit:reschedule' => ORDER_AUTHORITY]);
+        $input = $this->mcpTool('filament_reschedule_order')->input;
+
+        $result = $this->callMcpTool('filament_reschedule_order', ['id' => $this->order->id, 'data' => ['day' => 'mon'], 'options_for' => 'data.time'], $this->owner);
+
+        expect($input->get('options_for')?->enum)->toBe(['data.time'])
+            ->and($input->get('data')?->description)->toContain('ask for them with options_for, as data.time')
+            ->and(answered($result))->toBe(['options_for' => 'data.time', 'options' => [['value' => '09:00', 'label' => 'Nine, for Order']]])
+            ->and(EditOrder::$log)->toBe([]);
+    });
+
+    it('answers the choices of a field of a list\'s items for each item sent, by its place in the list', function (): void {
+        configureOrderActions(['edit:plan' => ORDER_AUTHORITY]);
+
+        $result = $this->callMcpTool('filament_plan_order', ['id' => $this->order->id, 'slots' => [['day' => 'mon'], ['day' => 'tue']], 'options_for' => 'slots.*.time'], $this->owner);
+
+        expect($this->mcpTool('filament_plan_order')->input->get('options_for')?->enum)->toBe(['slots.*.time'])
+            ->and(answered($result))->toBe(['options_for' => 'slots.*.time', 'items' => [
+                ['path' => 'slots.0.time', 'options' => [['value' => '09:00', 'label' => 'Nine in the morning'], ['value' => '10:00', 'label' => 'Ten in the morning']]],
+                ['path' => 'slots.1.time', 'options' => [['value' => '14:00', 'label' => 'Two in the afternoon']]],
+            ]])
+            ->and(answered($this->callMcpTool('filament_plan_order', ['id' => $this->order->id, 'options_for' => 'slots.*.time'], $this->owner))['items'] ?? null)->toBe([])
+            ->and($this->callMcpTool('filament_plan_order', ['id' => $this->order->id, 'slots' => [['day' => 'tue', 'time' => '14:00']]], $this->owner)->isError)->toBeFalse()
+            ->and(EditOrder::$log[0][0] ?? null)->toBe('plan');
+    });
+
     it('names the choices in the error when the answer is not one of them', function (): void {
         $result = $this->confirmMcpTool('filament_book_order', ['id' => $this->order->id, 'day' => 'tue', 'time' => '09:00'], $this->owner);
 

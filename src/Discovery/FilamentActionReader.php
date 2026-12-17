@@ -105,11 +105,11 @@ class FilamentActionReader
      *                                            `related` names the key of a related record a relation manager's
      *                                            record action takes, or is null, and `secrets` names each field
      *                                            that would hand over a secret, with why.
-     * @return array{problems: list<string>, fields: list<FieldArray>, destructive: bool, label: string|null, description: string|null, record: bool, related: array{name: string, type: string}|null, perRecord: bool, secrets: array<string, string>}
+     * @return array{problems: list<string>, fields: list<FieldArray>, destructive: bool, label: string|null, description: string|null, record: bool, related: array{name: string, type: string}|null, perRecord: bool, secrets: array<string, string>, options: list<string>}
      */
     public function read(string $resource, string $page, string $name, ?string $relation = null): array
     {
-        $read = ['problems' => [], 'fields' => [], 'destructive' => true, 'label' => null, 'description' => null, 'record' => ! in_array($page, ['index', 'create'], true), 'related' => null, 'perRecord' => false, 'secrets' => []];
+        $read = ['problems' => [], 'fields' => [], 'destructive' => true, 'label' => null, 'description' => null, 'record' => ! in_array($page, ['index', 'create'], true), 'related' => null, 'perRecord' => false, 'secrets' => [], 'options' => []];
         $missing = $this->runner->missing();
 
         if ($missing !== null) {
@@ -301,7 +301,7 @@ class FilamentActionReader
      *
      * @param  class-string<resource>  $resource
      * @param  class-string<Page>  $class
-     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, secrets?: array<string, string>}
+     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, secrets?: array<string, string>, options?: list<string>}
      */
     protected function pageForm(string $resource, string $class, string $page): array
     {
@@ -331,6 +331,7 @@ class FilamentActionReader
             'destructive' => false,
             'label' => $page === 'create' ? 'Create' : 'Save',
             'secrets' => $schema instanceof Schema ? $this->runner->secrets($schema, 'data.') : [],
+            'options' => $this->asked($fields),
         ];
     }
 
@@ -341,7 +342,7 @@ class FilamentActionReader
      *
      * @param  class-string<resource>  $resource
      * @param  class-string<Page>  $ownerPage
-     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, related?: array{name: string, type: string}|null, perRecord?: bool, secrets?: array<string, string>}
+     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, related?: array{name: string, type: string}|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>}
      */
     protected function relationAction(string $resource, string $ownerPage, string $relation, string $name): array
     {
@@ -381,7 +382,7 @@ class FilamentActionReader
      *
      * @param  class-string<resource>  $resource
      * @param  class-string<ManageRelatedRecords>  $class
-     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, related?: array{name: string, type: string}|null, perRecord?: bool, secrets?: array<string, string>}
+     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, related?: array{name: string, type: string}|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>}
      */
     protected function relatedPageAction(string $resource, string $class, string $name, bool $table): array
     {
@@ -410,8 +411,8 @@ class FilamentActionReader
      * A record action of a relationship's table, which takes the related
      * record's key, named for the relationship.
      *
-     * @param  array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, perRecord?: bool, secrets?: array<string, string>}  $read
-     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, related?: array{name: string, type: string}|null, perRecord?: bool, secrets?: array<string, string>}
+     * @param  array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>}  $read
+     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, related?: array{name: string, type: string}|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>}
      */
     protected function withRelated(array $read, mixed $relationship, string $relation): array
     {
@@ -582,7 +583,7 @@ class FilamentActionReader
      *
      * @param  class-string<resource>  $resource
      * @param  class-string<Page>  $class
-     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, perRecord?: bool, secrets?: array<string, string>}
+     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>}
      */
     protected function action(string $resource, string $class, string $page, string $name): array
     {
@@ -611,7 +612,7 @@ class FilamentActionReader
      * would be and never run, which is what its form needs to be built.
      *
      * @param  class-string<resource>  $resource
-     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, perRecord?: bool, header?: bool, secrets?: array<string, string>}
+     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, perRecord?: bool, header?: bool, secrets?: array<string, string>, options?: list<string>}
      */
     protected function mounted(Page|RelationManager $livewire, string $resource, string $name, bool $table, bool $header = false): array
     {
@@ -659,6 +660,9 @@ class FilamentActionReader
             $secrets = $schema instanceof Schema ? $this->runner->secrets($schema, self::PREFIX) : [];
         }
 
+        // A form built per record takes its answers under `data`.
+        $options = array_map(fn (string $path): string => $perRecord ? "data.{$path}" : $path, $this->asked($fields));
+
         if ($perRecord && $problems === []) {
             $fields = [$this->perRecordField($fields)];
         }
@@ -672,7 +676,28 @@ class FilamentActionReader
             'perRecord' => $perRecord,
             'header' => $header && ($livewire instanceof RelationManager || $livewire instanceof ManageRelatedRecords) && $this->isHeaderAction($livewire, $name),
             'secrets' => $secrets,
+            'options' => $options,
         ];
+    }
+
+    /**
+     * The fields whose choices the form works out from the answers before
+     * them, which options_for can ask for.
+     *
+     * @param  list<Field>  $fields
+     * @return list<string>
+     */
+    protected function asked(array $fields): array
+    {
+        $asked = [];
+
+        foreach ($fields as $field) {
+            if (in_array('filament:options', $field->origin, true)) {
+                $asked[] = $field->path;
+            }
+        }
+
+        return $asked;
     }
 
     /**
@@ -686,12 +711,14 @@ class FilamentActionReader
     protected function perRecordField(array $fields): Field
     {
         $names = array_values(array_unique(array_map(fn (Field $field): string => explode('.', $field->path, 2)[0], $fields)));
+        $asked = $this->asked($fields);
 
         return new Field(
             path: 'data',
             type: FieldType::Object,
             description: 'The form\'s answers, keyed by field. The form is built for the record, so its fields can differ from one record to the next'
-                .($names === [] ? '.' : '; for a record with nothing set they are: '.implode(', ', $names).'.'),
+                .($names === [] ? '.' : '; for a record with nothing set they are: '.implode(', ', $names).'.')
+                .($asked === [] ? '' : ' The choices of '.implode(', ', $asked).' depend on the answers before them: ask for them with '.ToolCall::OPTIONS_FOR.', as data.'.$asked[0].'.'),
             wire: new Wire(in: WireIn::Body, name: 'data'),
             origin: ['filament:data'],
         );
