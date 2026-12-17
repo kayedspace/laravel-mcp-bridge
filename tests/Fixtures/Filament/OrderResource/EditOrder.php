@@ -166,6 +166,8 @@ class EditOrder extends EditRecord
             // The times offered follow the day chosen before them, as a booking form's do.
             Action::make('book')
                 ->requiresConfirmation()
+                ->modalHeading(fn (Order $record): string => "Book a slot for <b>{$record->title}</b>")
+                ->modalDescription('The slot is held for a day.')
                 ->schema([
                     Select::make('day')->options(['mon' => 'Monday', 'tue' => 'Tuesday'])->live()->required(),
                     Select::make('time')

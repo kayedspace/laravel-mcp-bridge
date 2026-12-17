@@ -45,6 +45,7 @@ use Filament\Tables\Table;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Contracts\Support\Arrayable;
+use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -112,7 +113,7 @@ class FilamentActionRunner
         // What `expose = all` reads to find the actions a panel offers.
         InteractsWithHeaderActions::class => ['getCachedHeaderActions'],
         ActionGroup::class => ['getFlatActions'],
-        Action::class => ['mount', 'isDisabled', 'isAuthorized', 'getStatus', 'callBeforeFormFilled', 'callAfterFormFilled', 'isWizard', 'getLabel', 'getModalDescription', '$url', '$extraModalFooterActions', '$schema', '$isConfirmationRequired', '$color', '$defaultColor'],
+        Action::class => ['mount', 'isDisabled', 'isAuthorized', 'getStatus', 'callBeforeFormFilled', 'callAfterFormFilled', 'isWizard', 'getLabel', 'hasCustomModalHeading', 'getModalHeading', 'getModalDescription', '$url', '$extraModalFooterActions', '$schema', '$isConfirmationRequired', '$color', '$defaultColor'],
         Component::class => ['getStatePath', 'getContainer', '$isHidden', '$isVisible'],
         Select::class => ['$isMultiple', '$relationship', '$options', '$getSearchResultsUsing', 'getOptions'],
         // What marks a field as a password, so the reader refuses it as an input.
@@ -348,7 +349,7 @@ class FilamentActionRunner
     }
 
     /** @param class-string<resource> $resource */
-    public function run(FilamentActionTarget $target, string $resource, ToolCall $call): SourceResult
+    public function run(FilamentActionTarget $target, string $resource, ToolCall $call, bool $preview = false): SourceResult
     {
         $missing = $this->missing();
 
@@ -370,11 +371,11 @@ class FilamentActionRunner
             // Nothing to find first: the page's own mount asks whether the
             // person may create, or see the list.
             if ($target->page === 'create') {
-                return $this->onForm($page, null, $call);
+                return $preview ? SourceResult::ok([]) : $this->onForm($page, null, $call);
             }
 
             if ($target->page === 'index') {
-                return $this->onPage($target, $page, null, null, $call);
+                return $this->onPage($target, $page, null, null, $call, $preview);
             }
 
             $key = $call->argument(FilamentExecutor::keyName($resource));
@@ -389,9 +390,9 @@ class FilamentActionRunner
             }
 
             return match (true) {
-                $target->relation !== null => $this->onRelation($target, $resource, $page, $key, $call),
-                $target->page === 'edit' && $target->action === 'save' => $this->onForm($page, $key, $call),
-                default => $this->onPage($target, $page, $record, $key, $call),
+                $target->relation !== null => $this->onRelation($target, $resource, $page, $key, $call, $preview),
+                $target->page === 'edit' && $target->action === 'save' => $preview ? SourceResult::ok([]) : $this->onForm($page, $key, $call),
+                default => $this->onPage($target, $page, $record, $key, $call, $preview),
             };
         } finally {
             // Livewire swaps the redirector for the component it boots and
@@ -402,7 +403,7 @@ class FilamentActionRunner
     }
 
     /** @param class-string<Page> $class */
-    protected function onPage(FilamentActionTarget $target, string $class, ?Model $record, int|string|null $key, ToolCall $call): SourceResult
+    protected function onPage(FilamentActionTarget $target, string $class, ?Model $record, int|string|null $key, ToolCall $call, bool $preview): SourceResult
     {
         $table = $target->page === 'table';
         $page = $this->mount($class, $table || $key === null ? [] : ['record' => $key]);
@@ -426,7 +427,7 @@ class FilamentActionRunner
             $context = ['table' => true, 'recordKey' => (string) $recordKey];
         }
 
-        return $this->runAction($page, $target->action, $context, $call, $record === null);
+        return $this->runAction($page, $target->action, $context, $call, $record === null, $preview);
     }
 
     /**
@@ -439,7 +440,7 @@ class FilamentActionRunner
      * @param  class-string<resource>  $resource
      * @param  class-string<Page>  $ownerClass
      */
-    protected function onRelation(FilamentActionTarget $target, string $resource, string $ownerClass, int|string $key, ToolCall $call): SourceResult
+    protected function onRelation(FilamentActionTarget $target, string $resource, string $ownerClass, int|string $key, ToolCall $call, bool $preview): SourceResult
     {
         $manager = $target->relation === null ? null : self::relationManager($resource, $target->relation);
 
@@ -485,7 +486,7 @@ class FilamentActionRunner
             }
         }
 
-        return $this->runAction($livewire, $target->action, $context, $call, $related === null);
+        return $this->runAction($livewire, $target->action, $context, $call, $related === null, $preview);
     }
 
     /**
@@ -495,7 +496,7 @@ class FilamentActionRunner
      * @param  array<string, mixed>  $context
      * @param  bool  $recordless  whether the action makes a record rather than changing one
      */
-    protected function runAction(Page|RelationManager $livewire, string $name, array $context, ToolCall $call, bool $recordless): SourceResult
+    protected function runAction(Page|RelationManager $livewire, string $name, array $context, ToolCall $call, bool $recordless, bool $preview): SourceResult
     {
         $livewire->mountedActions[] = ['name' => $name, 'arguments' => [], 'context' => $context];
         $index = array_key_last($livewire->mountedActions);
@@ -515,7 +516,7 @@ class FilamentActionRunner
             ? $this->perRecordData($schema, $prefix, $call, $recordless)
             : $this->data($call, $recordless);
 
-        return $data instanceof SourceResult ? $data : $this->call($livewire, $action, $schema, $prefix, $data, $call);
+        return $data instanceof SourceResult ? $data : $this->call($livewire, $action, $schema, $prefix, $data, $call, $preview);
     }
 
     /**
@@ -690,7 +691,7 @@ class FilamentActionRunner
     }
 
     /** @param array<string, mixed> $data */
-    protected function call(Page|RelationManager $page, Action $action, ?Schema $schema, string $prefix, array $data, ToolCall $call): SourceResult
+    protected function call(Page|RelationManager $page, Action $action, ?Schema $schema, string $prefix, array $data, ToolCall $call, bool $preview): SourceResult
     {
         $called = false;
 
@@ -733,6 +734,19 @@ class FilamentActionRunner
 
             if ($call->asksOptions()) {
                 return $this->answerChoices($schema, $prefix, $call);
+            }
+
+            // What the modal tells the person before they agree, worked out
+            // for this record and these answers. Filament's own defaults, the
+            // action's label and "Are you sure?", say nothing the tool does not.
+            if ($preview) {
+                $text = fn (string|Htmlable|null $line): string => trim(strip_tags($line instanceof Htmlable ? $line->toHtml() : (string) $line));
+                $description = $text($action->getModalDescription());
+
+                return SourceResult::ok(array_filter([
+                    'heading' => $action->hasCustomModalHeading() ? $text($action->getModalHeading()) : '',
+                    'description' => $description === __('filament-actions::modal.confirmation') ? '' : $description,
+                ], fn (string $line): bool => $line !== ''));
             }
 
             $page->callMountedAction();

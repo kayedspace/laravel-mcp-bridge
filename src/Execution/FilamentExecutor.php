@@ -161,7 +161,20 @@ class FilamentExecutor implements ExecutesTools
      */
     public function preview(ToolCall $call): SourceResult
     {
-        return $this->within($call, fn (FilamentTarget|FilamentActionTarget $target, string $resource): SourceResult => $this->subject($target, $resource, $call));
+        return $this->within($call, function (FilamentTarget|FilamentActionTarget $target, string $resource) use ($call): SourceResult {
+            $subject = $this->subject($target, $resource, $call);
+
+            if (! $target instanceof FilamentActionTarget || ! $subject->successful()) {
+                return $subject;
+            }
+
+            // The action mounted as its modal opens, for what the modal says.
+            $modal = $this->actions->run($target, $resource, $call, preview: true);
+
+            return $modal->successful() && is_array($subject->payload) && is_array($modal->payload)
+                ? SourceResult::ok([...$subject->payload, ...$modal->payload])
+                : $modal;
+        });
     }
 
     /**

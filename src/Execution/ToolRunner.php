@@ -162,19 +162,28 @@ class ToolRunner
             return $this->errors->map($preview, $call->definition);
         }
 
-        $subject = is_array($preview->payload) && is_array($preview->payload['subject'] ?? null)
-            ? $this->redactor->remove($preview->payload['subject'])
-            : [];
+        $payload = is_array($preview->payload) ? $preview->payload : [];
+        $subject = is_array($payload['subject'] ?? null) ? $this->redactor->remove($payload['subject']) : [];
+        $says = array_filter(
+            ['heading' => $payload['heading'] ?? null, 'description' => $payload['description'] ?? null],
+            fn (mixed $line): bool => is_string($line) && $line !== '',
+        );
 
-        if ($subject === []) {
+        if ($subject === [] && $says === []) {
             return $confirmation;
         }
 
         $structured = $confirmation->structured ?? [];
-        $structured['confirmation'] = [...(is_array($structured['confirmation'] ?? null) ? $structured['confirmation'] : []), 'subject' => $subject];
+        $structured['confirmation'] = [
+            ...(is_array($structured['confirmation'] ?? null) ? $structured['confirmation'] : []),
+            ...$says,
+            ...($subject === [] ? [] : ['subject' => $subject]),
+        ];
 
         return new ToolResult(
-            text: 'It acts on '.json_encode($subject, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE).'. '.$confirmation->text,
+            text: ($says === [] ? '' : 'The application states: "'.implode('", "', $says).'". ')
+                .($subject === [] ? '' : 'It acts on '.json_encode($subject, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE).'. ')
+                .$confirmation->text,
             structured: $structured,
             isError: $confirmation->isError,
             errorCode: $confirmation->errorCode,

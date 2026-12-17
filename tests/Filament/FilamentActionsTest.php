@@ -455,6 +455,20 @@ describe('calling', function (): void {
             ->not->toHaveKey('subject');
     });
 
+    it('states what the action\'s modal states for the record, and leaves out Filament\'s own defaults', function (): void {
+        configureOrderActions(['edit:book' => ORDER_AUTHORITY, 'edit:archive' => ORDER_AUTHORITY]);
+        $order = order($this->owner, ['title' => 'Printer']);
+
+        $book = $this->callMcpTool('filament_book_order', ['id' => $order->id, 'day' => 'mon', 'time' => '09:00'], $this->owner);
+        $archive = $this->callMcpTool('filament_archive_order', ['id' => $order->id], $this->owner);
+
+        expect($book->errorCode)->toBe('MCP_BRIDGE_CONFIRMATION_REQUIRED')
+            ->and($book->structured['confirmation'] ?? [])->toMatchArray(['heading' => 'Book a slot for Printer', 'description' => 'The slot is held for a day.'])
+            ->and($book->text)->toStartWith('The application states: "Book a slot for Printer", "The slot is held for a day.". It acts on {"title":"Printer"}.')
+            ->and($archive->structured['confirmation'] ?? [])->not->toHaveKeys(['heading', 'description'])
+            ->and(EditOrder::$log)->toBe([]);
+    });
+
     it('answers a record the caller cannot reach at the preview, rather than naming it', function (): void {
         $hidden = order($this->owner, ['hidden' => true, 'title' => 'Secret plans']);
         $theirs = order(orderAgent(admin: false), ['title' => 'Not yours']);
