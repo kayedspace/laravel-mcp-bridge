@@ -90,8 +90,8 @@ A resource with no answer of its own is refused, with what it lacks: one that ov
 
 What `all` finds, and how it is told apart:
 
-- **Every action a page offers**: the list page's header actions and its table's record actions, the create page's form, the edit page's form and header actions, the view page's header actions, and each relation manager's header and record actions on the edit and view pages. Actions inside a group count; bulk actions never do. Nothing is asked of a visibility or authorisation closure, since nobody is signed in: a call asks them all.
-- **One name, one tool.** An action on more than one page, such as a delete in the edit page's header and in the table, is served once, from the first page that can run it: edit, view, create, table, then the list page's header. An action that cannot run, such as one that opens a URL, never takes the name from one that can.
+- **Every action a page offers**: the list page's header actions and its table's record actions, the create page's form, the edit page's form and header actions, the view page's header actions, each relation manager's header and record actions on the edit and view pages, and on each page that manages related records, its header actions and its table's header and record actions. Actions inside a group count; bulk actions never do. Nothing is asked of a visibility or authorisation closure, since nobody is signed in: a call asks them all.
+- **One name, one tool.** An action on more than one page, such as a delete in the edit page's header and in the table, is served once, from the first page that can run it: edit, view, create, table, the list page's header, then a page that manages related records. An action that cannot run, such as one that opens a URL, never takes the name from one that can.
 - **Two resources over one model**, such as `OrderResource` and `LedgerResource` over `Order`, are told apart by the resource's own name when it differs from the model's: `filament_list_orders` and `filament_list_ledgers`. Listed resources keep the names they have always had.
 - **An entry overrides**: under `resources` or `actions`, it may name its own `scopes`, `abilities`, `confirm`, `rate_limit`, `preview` and `withhold`. A resource or action somebody listed is served as listed, before anything `all` found.
 - **`'exclude' => true` switches one off.** On a resource, its list, its get and every action `all` would find on it; on an action, the tool by that name, which is not handed to the same action on another page. An action listed with its own settings is still served when its resource is excluded.
@@ -213,7 +213,7 @@ The shipped `ops` server lists `filament` among its sources, so these tools land
 
 ## Actions
 
-A Filament action is what a person clicks to make or change a record: a button in the header of a resource's list, edit or view page, a record action in its table, a relation manager's button, or the Create and Save buttons of its create and edit pages. The source can serve one as a tool that runs it the way its modal or page would, with the form filled from the agent's arguments, its `before()` and `after()` hooks, its validation, its `authorize()` and `visible()` checks, and its notifications.
+A Filament action is what a person clicks to make or change a record: a button in the header of a resource's list, edit or view page, a record action in its table, a relation manager's button, a button on a page that manages related records, or the Create and Save buttons of its create and edit pages. The source can serve one as a tool that runs it the way its modal or page would, with the form filled from the agent's arguments, its `before()` and `after()` hooks, its validation, its `authorize()` and `visible()` checks, and its notifications.
 
 Nothing is served unless you list it. Each action is opted in by resource, page and name under `sources.filament.actions`, with its own `scopes` and `abilities`:
 
@@ -248,10 +248,12 @@ An entry names where the person would click:
 | `create:create` | The create page's form, submitted as its Create button does | The page's form |
 | `edit:save` | The edit page's form, submitted as its Save button does | The record's key and any fields of the page's form: the record's values fill the rest, so a call names only what it changes |
 | `edit:<relationship>:<action>`, `view:<relationship>:<action>` | An action of the relation manager for that relationship on the edit or view page: a header action such as create or attach, or a record action | The owner's key; for a record action, also the related record's key, as `<relationship, singular>_<key>`: `note_id`; and the action's form |
+| `<page>:<action>`, where `<page>` is a `ManageRelatedRecords` page of the resource | A header action of that page | The owner's key and the action's form |
+| `<page>:table:<action>`, for such a page | An action of that page's table: a header action such as create or attach, or a record action | As for a relation manager: the owner's key, the related record's key for a record action, and the action's form |
 
 An action's authority is never the resource's: a resource listed under `resources` for reading gives none of its actions anything, and an entry without both `scopes` and `abilities` is refused like any other non-HTTP candidate. The resource needs no entry under `resources` for its actions to be served.
 
-The tool is `filament_<action>_<model>`: `filament_refund_order`, `filament_create_order`, `filament_save_order`; a relation manager's adds the relationship, `filament_create_order_notes`. The record's key has the name `get` takes it by, and each field of the form is an argument of its own. Two entries with the same action name on one resource, such as `edit:archive` and `table:archive`, want the same name: one is served and the other refused as `MCP_BRIDGE_NAME_TAKEN`, so list the one you mean.
+The tool is `filament_<action>_<model>`: `filament_refund_order`, `filament_create_order`, `filament_save_order`; a relation manager's, or a page's that manages related records, adds the relationship, `filament_create_order_notes`. The record's key has the name `get` takes it by, and each field of the form is an argument of its own. Two entries with the same action name on one resource, such as `edit:archive` and `table:archive`, want the same name: one is served and the other refused as `MCP_BRIDGE_NAME_TAKEN`, so list the one you mean.
 
 ### What a call checks
 
@@ -262,12 +264,12 @@ In order, a call:
 1. lets the actor into the panel and asks `Resource::canAccess()`, as a read does;
 2. finds the record through `Resource::resolveRecordRouteBinding()`, so a record the resource's query hides is not found, with the same answer as one that does not exist;
 3. opens the page as Filament does on mount: the list page asks `canViewAny()`, the create page `canCreate()`, the edit page `canEdit($record)`, the view page `canView($record)`, and a table action finds the record again through the table's own query;
-4. for a relation manager, asks its `canViewForRecord()`, as the page does before it shows one, and finds a related record through the relation manager's own table query, so a record of another owner is not found;
+4. for a relation manager, asks its `canViewForRecord()`, as the page does before it shows one, and finds a related record through the relation manager's own table query, so a record of another owner is not found; a page that manages related records asks its own `canAccess()` for the owner, as Filament does on mount, and finds a related record through its table's query the same way;
 5. refuses with `MCP_BRIDGE_FORBIDDEN` an action that is hidden, disabled or not authorised for this actor and record;
 6. fills the form as the action fills it, `fillForm()` and defaults included, then gives it the arguments one field at a time, in the form's order, running each field's `afterStateUpdated()` as typing into it would, so a field that clears a later one clears it before the later answer is given;
 7. runs the action, or submits the page, Filament's validation first.
 
-A field in `security.fill_from_auth` (`user_id` by default) is filled with the caller's id when the call makes a record: a list page's create, a relation manager's create, `create:create`. On a record that exists it is left as the record has it, because the policy that allowed the change was asked "may update", never "may reassign".
+A field in `security.fill_from_auth` (`user_id` by default) is filled with the caller's id when the call makes a record: a list page's create, a relation manager's create, the create of a page that manages related records, `create:create`. On a record that exists it is left as the record has it, because the policy that allowed the change was asked "may update", never "may reassign".
 
 A record action with no `authorize()` is still bounded by the resource's query and by the page's own check, because the record is found through both.
 
@@ -314,6 +316,17 @@ A `Select`, `Radio`, `CheckboxList` or `ToggleButtons` whose `options()` is a cl
 
 An option `disableOptionWhen()` refuses is left out. A field the form hides for those answers offers none. Any value that names no such field is refused with `MCP_BRIDGE_VALIDATION`, and nothing runs.
 
+In a [form built per record](#forms-built-per-record), the field is named as the answers are, under `data`: `{"data": {"day": "mon"}, "options_for": "data.time"}`, and Filament builds the form for the real record first. A field of a repeater's items is named with `*` for the item, `slots.*.time`, and answered for each item the call sends, in order:
+
+```json
+{"options_for": "slots.*.time", "items": [
+  {"path": "slots.0.time", "options": [{"value": "09:00", "label": "Nine in the morning"}]},
+  {"path": "slots.1.time", "options": [{"value": "14:00", "label": "Two in the afternoon"}]}
+]}
+```
+
+A call that sends no items gets an empty `items`.
+
 An `options_for` call is not confirmed and never spends or answers from an `idempotency_key`, since it changes nothing. The kill switch, the scopes and abilities, the rate limit (the tool's, which for an action is the write one) and the audit hold as for any call. When the answer to such a field is refused by Filament's validation, the error also lists the choices offered for the answers given, so the agent can pick one rather than guess again.
 
 A select whose options come from a `relationship()` or a `getSearchResultsUsing()` search is not offered `options_for`: its choices are rows of the database, which an agent finds through a read tool for that resource and sends by key.
@@ -338,19 +351,21 @@ The same check runs again on every call, against the form built for the record: 
 
 #### Forms built per record
 
-A form built per record or from its own state, `schema(fn (Order $record) => [...])` or `schema(fn (Get $get) => [...])`, can ask different things of different records, so it takes its answers as one `data` object instead. Its description names the fields the form has for a record with nothing set. On the call, Filament builds the form for the real record, and the answers are held to that form: a field it does not have, a `Hidden` one, a file and one filled from the signed-in user are each refused by name under `data.<field>`, as an unknown argument is refused everywhere else. A form that cannot be built for a blank record is refused with what stopped it.
+A form built per record or from its own state, `schema(fn (Order $record) => [...])` or `schema(fn (Get $get) => [...])`, can ask different things of different records, so it takes its answers as one `data` object instead. Its description names the fields the form has for a record with nothing set. On the call, Filament builds the form for the real record, and the answers are held to that form: a field it does not have, a `Hidden` one, a file and one filled from the signed-in user are each refused by name under `data.<field>`, as an unknown argument is refused everywhere else. A form that cannot be built for a blank record is refused with what stopped it. A field of it whose choices are worked out from earlier answers is asked for with [`options_for`](#choices-worked-out-from-earlier-answers) as `data.<field>`.
 
 ### What is refused, and why
 
 | Refusal | Why |
 | --- | --- |
 | An entry that is not `<page>:<action>` or `<page>:<relationship>:<action>` | There is no way to tell which action is meant. |
-| A page the resource does not have, or one other than `index`, `create`, `edit`, `view` or `table` | Only those pages are served. |
+| `<page>:<name>:<action>` on a page that manages related records, where `<name>` is not `table` | The page has one table, and its actions are `<page>:table:<action>`. |
+| A page the resource does not have, or one other than `index`, `create`, `edit`, `view`, `table` or a page that manages related records | Only those pages are served. |
 | `create:` anything but `create` | A create page offers only its own form. |
 | A relation manager named on a page other than `edit` or `view`, or a relationship with no relation manager | Filament shows relation managers on those pages only. |
 | An action the page or table does not offer at the top level | An action that only opens from inside another action's modal, or from a form field, has no place a person starts it from. |
 | A bulk action | It runs on a selection of records, which an agent cannot make. |
 | A create button on a resource with a create page | It links to the page; list `create:create` to serve the page's form. |
+| A create, edit or view button of a relation manager, or of a page that manages related records, whose related resource has that page | It opens the related resource's page rather than a modal; serve that resource's own page instead. |
 | An action that opens a URL | It changes nothing on the server. |
 | A wizard, in a modal or on a create or edit page | Its steps validate one at a time in the browser. |
 | A form with a file upload | An agent has no file to send. |
@@ -379,7 +394,9 @@ What a run relies on, checked against Filament 5.12.6 and Livewire 4.4.13. Every
 
 - **Mounting.** A page is made with `LivewireManager::new()` and mounted with Livewire's `mount` lifecycle hook, never rendered. Mount runs the page's own access check: `ListRecords` asks `canViewAny()`, `CreateRecord` `canCreate()`, `EditRecord` `canEdit()` and `ViewRecord` `canView()`. A relation manager is made the same way, with its locked `ownerRecord` and `pageClass` set as the page sets them when it renders one, after the owner page itself has mounted.
 - **Resolving an action.** A header action resolves from the page's `mountedActions` with no context; a table record action, on the list page or a relation manager, with `table: true` and the record's key, which Filament finds through the table's own query. From 5.12, resolving the mounted actions throws when one is disabled or not authorised for the signed-in person, and `callMountedAction()` does nothing for one that is not available, so the runner asks `isAuthorized()` and `isDisabled()` first and answers `MCP_BRIDGE_FORBIDDEN` rather than a failure to resolve. Reading an action at compile time mounts none, so it needs nobody signed in.
-- **Page forms and relation managers.** `CreateRecord::create()`, `EditRecord::save()`, a relation manager's locked `$ownerRecord` and `$pageClass`, its static `canViewForRecord()` and `getRelationshipName()`, and `RelationGroup::getManagers()` for a group of them.
+- **Page forms and relation managers.** `CreateRecord::create()`, `EditRecord::save()`, a relation manager's locked `$ownerRecord` and `$pageClass`, its static `canViewForRecord()` and `getRelationshipName()`, and `RelationGroup::getManagers()` for a group of them. A relation manager's and a `ManageRelatedRecords` page's `getRelatedResource()`, to tell an action that links to that resource's page.
+- **Pages that manage related records.** `ManageRelatedRecords` mounts with the owner's key and finds the owner through the resource, as an edit page does; the runner then asks its static `canAccess()` with the owner, reads its `$record`, `getRelationship()` and static `getRelationshipName()`, and resolves its table's actions as a relation manager's are.
+- **Choices in a list's items.** A repeater's items are read through `Repeater::getItems()`, each a schema with its own `getStatePath()`, since the outer form's flat fields do not reach into them.
 - **Finding what a panel offers**, under `expose = all`: a page's `getCachedHeaderActions()` once `bootedInteractsWithActions()` has cached them, and a table's `getHeaderActions()` and `getRecordActions()`, with each `ActionGroup` read through `getFlatActions()`. Only definitions are read: no visibility or authorisation closure is asked, since nobody is signed in.
 - **Order of a run.** `callBeforeFormFilled()`, `mount()` (which runs `fillForm()` and the defaults), `callAfterFormFilled()`, the answers, then `callMountedAction()`, which validates and runs `before()`, `action()` and `after()`. `ActionCalled` fires only when the action ran to its end, which is how a run tells success from a halt, a cancel and a validation failure alike.
 - **Page forms.** `CreateRecord::create()` and `EditRecord::save()` catch a `Halt` themselves, so success is the `RecordSaved` event for this page. Their form's state is at `data`.

@@ -4,6 +4,21 @@ Every release of `kayedspace/laravel-mcp-bridge`, newest first, in the shape of 
 
 Each entry says what it means for an application that upgrades and does nothing: a new setting keeps today's behaviour unless the entry says it fixes a bug or a security weakness.
 
+## [Unreleased]
+
+### Added
+
+- Actions on a resource's `ManageRelatedRecords` pages: `<page>:<action>` for the page's header actions and `<page>:table:<action>` for its table's header and record actions, where `<page>` is the page's key in `getPages()`. The owner is found through the resource, the page's own `canAccess()` is asked for it as Filament asks on mount, and a related record is found through the page's table query, so another owner's record is not found. The tool's name adds the relationship, as a relation manager's does, and a record action takes the related key as `<relationship, singular>_<key>`. Under `expose = all` these actions are found too, after every other page's, so an application on `all` with such pages gains their tools on upgrade (`mcp-bridge:export --diff` lists them); `'exclude' => true` on an entry switches one off. Nothing changes under `listed`.
+- `options_for` on a form built per record, `schema(fn ($record) => [...])`, named under its answers as `data.<field>`, and on a field of a repeater's items, named `<repeater>.*.<field>` and answered for each item sent as `items`, each with its `path` and `options`. Such tools gain the enum value, which `mcp-bridge:export --diff` shows as a changed tool.
+
+### Fixed
+
+- A create, edit or view button of a relation manager, or of a page that manages related records, whose related resource (`$relatedResource`) has that page is refused, as a create button on a resource with a create page already was: a person who clicks it is sent to that resource's page, which the tool never opened. Such a button was served before, under `listed` when named and under `all` when found.
+
+### Changed
+
+- The test suite runs a real Passport 13 access token, for an account keyed by UUID, through `auth:mcp-bridge,api` on a host-tenanted application: the Filament tools listed follow its scopes, a call is audited under the UUID, and the token is refused at another tenant's host. No code changed.
+
 ## [0.2.4] - 2026-12-18
 
 ### Added

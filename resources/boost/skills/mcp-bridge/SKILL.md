@@ -93,7 +93,10 @@ resource's own `canAccess()` (and `canCreate()`) instead of the policy. They rea
 through the resource's own query and policies. A form field marked `password()`,
 or named by `security.redact` or `security.withhold`, refuses the action unless
 the entry lists it in `accept_secrets`. A tool whose select works its options
-out from earlier answers takes `options_for` to ask for them. See the Filament
+out from earlier answers takes `options_for` to ask for them, as `data.<field>`
+in a form built per record and `<repeater>.*.<field>` in a repeater's items.
+A `ManageRelatedRecords` page's actions are `<page>:<action>` and
+`<page>:table:<action>`. See the Filament
 source page of the documentation before enabling it.
 
 Model tools are named with the `model_` prefix (`model_list_courses`,
