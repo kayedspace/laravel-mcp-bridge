@@ -72,6 +72,12 @@ class McpActivity extends Page implements HasTable
                 TextColumn::make('created_at')->label(__('mcp-bridge::filament.activity.columns.created_at'))->dateTime()->sortable(),
             ])
             ->filters([
+                // Found by email, name or key, as the person is when a token is issued for them.
+                SelectFilter::make('actor_id')
+                    ->label(__('mcp-bridge::filament.activity.columns.actor'))
+                    ->searchable()
+                    ->getSearchResultsUsing(fn (string $search): array => $this->ownersMatching($search, $this->owners()))
+                    ->getOptionLabelUsing(fn (mixed $value): ?string => ($owner = $this->ownerKeyed($value, $this->owners())) === null ? null : $this->label($owner)),
                 SelectFilter::make('outcome')->label(__('mcp-bridge::filament.activity.columns.outcome'))->options(array_column(array_map(
                     fn (Outcome $outcome): array => [$outcome->value, __('mcp-bridge::filament.activity.outcomes.'.$outcome->value)],
                     Outcome::cases(),

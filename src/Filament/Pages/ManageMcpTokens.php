@@ -15,8 +15,6 @@ use Filament\Tables\Table;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Eloquent\Concerns\HasUlids;
-use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Str;
@@ -214,69 +212,19 @@ class ManageMcpTokens extends McpTokens
     }
 
     /**
-     * Owners whose key is the text exactly, or whose email or name holds
-     * it, fifty at most. A key is compared only when the text could be one,
-     * so a word never reaches a uuid or integer column, which PostgreSQL
-     * refuses to compare with text.
+     * Those a token may be issued for whose key, email or name the text matches.
      *
      * @return array<string, string>
      */
     protected function search(string $search): array
     {
-        $query = $this->issuableTo($this->owners());
-        $model = $query->getModel();
-        $schema = $model->getConnection()->getSchemaBuilder();
-        $columns = array_values(array_filter(['email', 'name'], fn (string $column): bool => $schema->hasColumn($model->getTable(), $column)));
-        $byKey = $this->couldBeKey(trim($search), $model);
-
-        if (trim($search) === '' || (! $byKey && $columns === [])) {
-            return [];
-        }
-
-        $query->where(function (Builder $query) use ($search, $model, $columns, $byKey): void {
-            if ($byKey) {
-                $query->orWhere($model->getQualifiedKeyName(), trim($search));
-            }
-
-            foreach ($columns as $column) {
-                $query->orWhereLike($model->qualifyColumn($column), '%'.trim($search).'%');
-            }
-        });
-
-        $options = [];
-
-        foreach ($query->limit(50)->get() as $owner) {
-            $key = $owner->getKey();
-
-            if (is_int($key) || is_string($key)) {
-                $options[(string) $key] = $this->label($owner);
-            }
-        }
-
-        return $options;
+        return $this->ownersMatching($search, $this->issuableTo($this->owners()));
     }
 
     /** The owner a key names, among those a token may be issued for. */
     protected function issuable(mixed $key): ?Model
     {
-        if (! is_int($key) && ! is_string($key)) {
-            return null;
-        }
-
-        $query = $this->issuableTo($this->owners());
-
-        return $this->couldBeKey((string) $key, $query->getModel()) ? $query->whereKey($key)->first() : null;
-    }
-
-    protected function couldBeKey(string $value, Model $model): bool
-    {
-        $traits = class_uses_recursive($model);
-
-        return match (true) {
-            in_array(HasUlids::class, $traits, true) => Str::isUlid($value),
-            in_array(HasUuids::class, $traits, true), $model->getKeyType() !== 'int' => Str::isUuid($value),
-            default => $value !== '' && ctype_digit($value),
-        };
+        return $this->ownerKeyed($key, $this->issuableTo($this->owners()));
     }
 
     /**
