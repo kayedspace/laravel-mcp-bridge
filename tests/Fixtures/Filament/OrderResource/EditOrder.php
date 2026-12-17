@@ -163,6 +163,34 @@ class EditOrder extends EditRecord
                 ->schema([TextInput::make('id')])
                 ->action(fn () => null),
 
+            // A field the form marks as a password under a name nothing redacts.
+            Action::make('invite')
+                ->schema([TextInput::make('email')->email(), TextInput::make('passphrase')->password()])
+                ->action(function (array $data): void {
+                    static::$log[] = ['invite', $data];
+                }),
+
+            // Fields named as secrets: one by security.redact, one nested,
+            // and one in a Repeater's item, which a blank form has none of.
+            Action::make('connect')
+                ->schema([
+                    TextInput::make('label'),
+                    TextInput::make('client_secret'),
+                    TextInput::make('credentials.api_key'),
+                    Repeater::make('hooks')->schema([TextInput::make('url'), TextInput::make('signing_token')])->defaultItems(0),
+                ])
+                ->action(fn () => null),
+
+            // A form built per record that asks for a PIN only on a live order.
+            Action::make('unlock')
+                ->schema(fn (Order $record): array => [
+                    TextInput::make('note'),
+                    ...($record->status === 'live' ? [TextInput::make('pin')->password()] : []),
+                ])
+                ->action(function (array $data): void {
+                    static::$log[] = ['unlock', $data];
+                }),
+
             DeleteAction::make(),
         ];
     }

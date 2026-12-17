@@ -210,6 +210,15 @@ class Linter
                         $refusal->message,
                         'sources.filament.expose is all, so every resource on the panel is served. Give it what the message says it lacks: a policy method, schema.context to start what its table needs, or an entry with its own settings; or switch it off with an entry carrying exclude.',
                     );
+                } elseif (($candidate->meta['secrets'] ?? []) !== []) {
+                    // Not the panel being a panel: an action that works, kept
+                    // back only because of what it would take from an agent.
+                    $findings[] = Finding::warning(
+                        $refusal->code,
+                        $candidate->id,
+                        $refusal->message,
+                        'sources.filament.expose is all, and this action would be served but for the secret its form asks for. Leave it out, or accept the field in an entry\'s accept_secrets if an agent should handle it.',
+                    );
                 } elseif ($all) {
                     $findings[] = Finding::note($refusal->code, $candidate->id, $refusal->message);
                 }

@@ -560,6 +560,7 @@ class FilamentSource implements PreviewsCalls, Source
         $read = ['fields' => [], 'destructive' => true, 'label' => null, 'description' => null, 'record' => true, 'related' => null];
         $model = null;
         $key = null;
+        $secrets = [];
 
         if ($page === '' || $action === '' || $relation === '' || count($segments) > 3) {
             $problems[] = "lists [{$entry}], which is not <page>:<action> or <page>:<relationship>:<action>, such as edit:close, table:close or edit:replies:create";
@@ -577,6 +578,15 @@ class FilamentSource implements PreviewsCalls, Source
                 $key = FilamentExecutor::keyName($resource);
                 $read = $this->actions->read($resource, $page, $action, $relation);
                 $problems = $read['problems'];
+
+                // What an agent fills in passes through the company that runs
+                // it, so a password, or a field named as a secret, keeps the
+                // action from being served unless its entry accepts the field.
+                $secrets = array_diff_key($read['secrets'], array_flip($this->strings($settings['accept_secrets'] ?? null)));
+
+                if ($secrets !== []) {
+                    $problems[] = 'its form asks for a secret, which an agent would hand to the company that runs it ('.$this->listed($secrets).'): name the field in the entry\'s accept_secrets to serve the action anyway';
+                }
 
                 // What a confirmation may name: what the resource shows of
                 // the record the tool acts on, or what the action asks for.
@@ -639,6 +649,7 @@ class FilamentSource implements PreviewsCalls, Source
                 'related' => $read['related'],
                 'relation' => $related,
                 'excluded' => $excluded,
+                'secrets' => array_keys($secrets),
                 'problems' => $problems,
             ],
             declared: $this->declared($settings),

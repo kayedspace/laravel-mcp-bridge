@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
+use KayedSpace\McpBridge\Audit\Redactor;
 use KayedSpace\McpBridge\Contracts\AuthorizesTools;
 use KayedSpace\McpBridge\Data\ToolDefinition;
 use KayedSpace\McpBridge\Data\ToolResult;
@@ -24,6 +25,7 @@ use KayedSpace\McpBridge\Lint\Linter;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Sources\SourceRegistry;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\AccountResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\LedgerResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Order;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderNote;
@@ -882,6 +884,83 @@ describe('every shape a person can drive', function (): void {
     });
 });
 
+describe('secret inputs', function (): void {
+    beforeEach(function (): void {
+        Auth::shouldUse('mcp-bridge');
+
+        app(PanelRegistry::class)->register(Panel::make()->id('people')->path('people')->resources([AccountResource::class]));
+        config()->set('mcp-bridge.sources.filament.actions', [
+            OrderResource::class => array_fill_keys(['edit:invite', 'edit:connect', 'edit:unlock'], ORDER_AUTHORITY),
+        ]);
+    });
+
+    function refusalsOf(string $resource, string $entry): string
+    {
+        return collect(app(ManifestCompiler::class)->compile()->refusals["filament:{$resource}:{$entry}"] ?? [])->pluck('message')->implode(' ');
+    }
+
+    it('refuses an action whose form asks for a password, a field named as a secret, or one nested under another name', function (): void {
+        config()->set('mcp-bridge.security.withhold', ['api_key']);
+
+        $this->assertToolMissing('filament_invite_order')->assertToolMissing('filament_connect_order');
+
+        expect(refusalsOf(OrderResource::class, 'edit:invite'))->toContain('its form asks for a secret')->toContain('passphrase: the form marks it as a password')
+            ->and(refusalsOf(OrderResource::class, 'edit:connect'))
+            ->toContain('client_secret: security.redact names it')
+            ->toContain('credentials.api_key: security.withhold names it')
+            ->toContain('hooks.signing_token: security.redact names it')
+            ->not->toContain('label');
+    });
+
+    it('refuses a create and an edit page whose form sets a password', function (): void {
+        config()->set('mcp-bridge.sources.filament.actions', [AccountResource::class => ['create:create' => ORDER_AUTHORITY, 'edit:save' => ORDER_AUTHORITY]]);
+        config()->set('mcp-bridge.sources.filament.resources', [AccountResource::class => ['panel' => 'people', ...ORDER_AUTHORITY]]);
+
+        expect(refusalsOf(AccountResource::class, 'create:create'))->toContain('password: the form marks it as a password')
+            ->and(refusalsOf(AccountResource::class, 'edit:save'))->toContain('password: the form marks it as a password');
+    });
+
+    it('serves the action when its entry accepts the field, and the answer reaches the form', function (): void {
+        configureOrderActions(['edit:invite' => [...ORDER_AUTHORITY, 'accept_secrets' => ['passphrase']]]);
+        $owner = orderAgent();
+
+        $result = $this->callMcpTool('filament_invite_order', ['id' => order($owner)->id, 'email' => 'a@example.com', 'passphrase' => 'open sesame'], $owner);
+
+        expect($result->isError)->toBeFalse()
+            ->and(EditOrder::$log[0])->toBe(['invite', ['email' => 'a@example.com', 'passphrase' => 'open sesame']]);
+    });
+
+    it('reports a listed one as an error and one expose = all found as a warning', function (): void {
+        $listed = collect(app(Linter::class)->lint(only: 'filament'))->firstWhere('subject', 'filament:'.OrderResource::class.':edit:invite');
+
+        config()->set('mcp-bridge.sources.filament.expose', 'all');
+        config()->set('mcp-bridge.sources.filament.scopes', ['read' => 'panel:read', 'write' => 'panel:write']);
+        config()->set('mcp-bridge.sources.filament.actions', []);
+
+        $found = collect(app(Linter::class)->lint(only: 'filament'))->firstWhere('subject', 'filament:'.OrderResource::class.':edit:invite');
+
+        expect($listed?->level)->toBe('error')
+            ->and($found?->level)->toBe('warning')
+            ->and($found?->message)->toContain('passphrase');
+    });
+
+    it('refuses a secret in the form a record gets, when the blank form had none', function (): void {
+        $owner = orderAgent();
+        $live = order($owner, ['status' => 'live']);
+
+        $refused = $this->callMcpTool('filament_unlock_order', ['id' => $live->id, 'data' => ['note' => 'x', 'pin' => '1234']], $owner);
+
+        expect($this->mcpTool('filament_unlock_order')->input->get('data'))->not->toBeNull()
+            ->and($refused->errorCode)->toBe('MCP_BRIDGE_VALIDATION')
+            ->and(array_keys($refused->structured['errors'] ?? []))->toBe(['data.pin'])
+            ->and(EditOrder::$log)->toBe([]);
+
+        configureOrderActions(['edit:unlock' => [...ORDER_AUTHORITY, 'accept_secrets' => ['pin']]]);
+
+        expect($this->callMcpTool('filament_unlock_order', ['id' => $live->id, 'data' => ['note' => 'x', 'pin' => '1234']], $owner)->isError)->toBeFalse();
+    });
+});
+
 describe('narrowing a list as its table does', function (): void {
     beforeEach(function (): void {
         Auth::shouldUse('mcp-bridge');
@@ -1012,7 +1091,7 @@ describe('entering a panel that requires a verified email', function (): void {
 /** Stand in a release that renamed one member, as the next one may. */
 function breakFilamentContract(): void
 {
-    app()->bind(FilamentActionRunner::class, fn ($app) => new class($app->make(LivewireManager::class), $app->make(DataStore::class), $app, $app->make('events')) extends FilamentActionRunner
+    app()->bind(FilamentActionRunner::class, fn ($app) => new class($app->make(LivewireManager::class), $app->make(DataStore::class), $app, $app->make('events'), $app->make(Redactor::class)) extends FilamentActionRunner
     {
         protected function contract(): array
         {

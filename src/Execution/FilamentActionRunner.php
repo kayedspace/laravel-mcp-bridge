@@ -12,8 +12,10 @@ use Filament\Actions\Concerns\InteractsWithActions;
 use Filament\Actions\Enums\ActionStatus;
 use Filament\Actions\Events\ActionCalled;
 use Filament\Forms\Components\BaseFileUpload;
+use Filament\Forms\Components\Field as FormField;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Select;
+use Filament\Forms\Components\TextInput;
 use Filament\Notifications\NotificationMailbox;
 use Filament\Pages\Concerns\InteractsWithHeaderActions;
 use Filament\Resources\Events\RecordSaved;
@@ -45,6 +47,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Arr;
 use Illuminate\Validation\ValidationException;
+use KayedSpace\McpBridge\Audit\Redactor;
 use KayedSpace\McpBridge\Data\FilamentActionTarget;
 use KayedSpace\McpBridge\Data\SourceResult;
 use KayedSpace\McpBridge\Data\ToolCall;
@@ -54,8 +57,10 @@ use Livewire\Mechanisms\DataStore;
 use function Livewire\trigger;
 
 use ReflectionMethod;
+use ReflectionProperty;
 use Stringable;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
+use Throwable;
 
 /**
  * Runs one Filament action headless: the page mounted the way Livewire
@@ -107,6 +112,8 @@ class FilamentActionRunner
         Action::class => ['mount', 'isDisabled', 'isAuthorized', 'getStatus', 'callBeforeFormFilled', 'callAfterFormFilled', 'isWizard', 'getLabel', 'getModalDescription', '$url', '$extraModalFooterActions', '$schema', '$isConfirmationRequired', '$color', '$defaultColor'],
         Component::class => ['getStatePath', 'getContainer', '$isHidden', '$isVisible'],
         Select::class => ['$isMultiple', '$relationship', '$options'],
+        // What marks a field as a password, so the reader refuses it as an input.
+        TextInput::class => ['$isPassword'],
         Schema::class => ['fill', 'getRawState', 'getComponents', 'getValidationRules', 'getFlatFields'],
         ActionCalled::class => [],
         ActionStatus::class => [],
@@ -124,7 +131,94 @@ class FilamentActionRunner
         protected DataStore $store,
         protected Container $container,
         protected Dispatcher $events,
+        protected Redactor $redactor,
     ) {}
+
+    /**
+     * Why a form field would hand the agent's AI company a secret, or null
+     * when it would not: the form marks it as a password, or it is named in
+     * `security.redact` or `security.withhold`, matched as those match an
+     * output key. Read from the setting, never evaluated, and a closure
+     * counts as yes: the same field is a password for whoever it is one for.
+     */
+    public function secret(Component $component, string $path): ?string
+    {
+        if (! $component instanceof FormField || $component instanceof Hidden) {
+            return null;
+        }
+
+        if ($component instanceof TextInput) {
+            $password = (new ReflectionProperty($component, 'isPassword'))->getValue($component);
+
+            if ($password === true || $password instanceof Closure) {
+                return 'the form marks it as a password';
+            }
+        }
+
+        return match (true) {
+            $this->redactor->isSecret($path) => 'security.redact names it',
+            $this->redactor->isWithheld($path) => 'security.withhold names it',
+            default => null,
+        };
+    }
+
+    /**
+     * The fields of a form that would hand over a secret, by path, each with
+     * why. Walked through every component, a Repeater's item and a
+     * Builder's blocks included, as uploads are: a field inside one is still
+     * typed in by whoever fills the form.
+     *
+     * @return array<string, string>
+     */
+    public function secrets(Schema $schema, string $prefix): array
+    {
+        $secrets = [];
+
+        foreach ($schema->getFlatFields(withHidden: true) as $component) {
+            $path = (string) $component->getStatePath();
+            $secrets = [...$secrets, ...$this->secretsUnder($component, str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path)];
+        }
+
+        return $secrets;
+    }
+
+    /** @return array<string, string> */
+    protected function secretsUnder(Component $component, string $path): array
+    {
+        $reason = $this->secret($component, $path);
+        $secrets = $reason === null ? [] : [$path => $reason];
+
+        try {
+            $children = $component->getDefaultChildComponents();
+        } catch (Throwable) {
+            // Children built by a closure that needs a record; nothing to read.
+            $children = [];
+        }
+
+        foreach ($children instanceof Schema ? $children->getComponents(withHidden: true) : $children as $child) {
+            if ($child instanceof Component) {
+                $secrets = [...$secrets, ...$this->secretsUnder($child, $child instanceof FormField ? "{$path}.{$child->getName()}" : $path)];
+            }
+        }
+
+        return $secrets;
+    }
+
+    /**
+     * The secret fields an entry serves anyway, by path: `accept_secrets`,
+     * read when called, as `security.redact` is.
+     *
+     * @return list<string>
+     */
+    public function acceptedSecrets(FilamentActionTarget $target): array
+    {
+        $entry = implode(':', array_filter([$target->page, $target->relation, $target->action], fn (?string $part): bool => $part !== null));
+        $configured = $this->container->make('config')->get('mcp-bridge.sources.filament.actions');
+        $settings = is_array($configured) && is_array($configured[$target->resource] ?? null) ? ($configured[$target->resource][$entry] ?? null) : null;
+        $accepted = is_array($settings) ? ($settings['accept_secrets'] ?? null) : null;
+
+        return is_array($accepted) ? array_values(array_filter($accepted, 'is_string')) : [];
+    }
 
     /**
      * The first member this release lacks, named, or null when every one is
@@ -366,6 +460,17 @@ class FilamentActionRunner
             $fields[$top] = ($fields[$top] ?? true) && ! $component instanceof Hidden && ! $component instanceof BaseFileUpload;
         }
 
+        // The form this record gets can differ from the one read when the
+        // manifest compiled, so a secret in it is refused here too.
+        $accepted = $call->definition->target instanceof FilamentActionTarget ? $this->acceptedSecrets($call->definition->target) : [];
+        $secrets = [];
+
+        foreach ($schema === null ? [] : $this->secrets($schema, $prefix) as $path => $reason) {
+            if (! in_array($path, $accepted, true)) {
+                $secrets[explode('.', $path, 2)[0]] = $reason;
+            }
+        }
+
         $configured = $this->container->make('config')->get('mcp-bridge.security.fill_from_auth', []);
         $fromAuth = [];
 
@@ -380,6 +485,8 @@ class FilamentActionRunner
         foreach (array_keys($sent) as $name) {
             if (in_array($name, $fromAuth, true)) {
                 $errors["data.{$name}"] = ["[{$name}] is filled from the signed-in user, never sent."];
+            } elseif (isset($secrets[$name])) {
+                $errors["data.{$name}"] = ["[{$name}] is a secret this tool does not take, because {$secrets[$name]}: an agent's answers pass through the company that runs it."];
             } elseif (! ($fields[$name] ?? false)) {
                 $errors["data.{$name}"] = ["This form has no [{$name}] field an agent can fill for this record."];
             }

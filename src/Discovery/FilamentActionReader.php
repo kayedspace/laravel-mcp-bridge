@@ -97,14 +97,15 @@ class FilamentActionReader
 
     /**
      * @param  class-string<resource>  $resource
-     *                                            `record` says whether the tool names a record of the resource, and
+     *                                            `record` says whether the tool names a record of the resource,
      *                                            `related` names the key of a related record a relation manager's
-     *                                            record action takes, or is null.
-     * @return array{problems: list<string>, fields: list<FieldArray>, destructive: bool, label: string|null, description: string|null, record: bool, related: array{name: string, type: string}|null, perRecord: bool}
+     *                                            record action takes, or is null, and `secrets` names each field
+     *                                            that would hand over a secret, with why.
+     * @return array{problems: list<string>, fields: list<FieldArray>, destructive: bool, label: string|null, description: string|null, record: bool, related: array{name: string, type: string}|null, perRecord: bool, secrets: array<string, string>}
      */
     public function read(string $resource, string $page, string $name, ?string $relation = null): array
     {
-        $read = ['problems' => [], 'fields' => [], 'destructive' => true, 'label' => null, 'description' => null, 'record' => ! in_array($page, ['index', 'create'], true), 'related' => null, 'perRecord' => false];
+        $read = ['problems' => [], 'fields' => [], 'destructive' => true, 'label' => null, 'description' => null, 'record' => ! in_array($page, ['index', 'create'], true), 'related' => null, 'perRecord' => false, 'secrets' => []];
         $missing = $this->runner->missing();
 
         if ($missing !== null) {
@@ -263,7 +264,7 @@ class FilamentActionReader
      *
      * @param  class-string<resource>  $resource
      * @param  class-string<Page>  $class
-     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null}
+     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, secrets?: array<string, string>}
      */
     protected function pageForm(string $resource, string $class, string $page): array
     {
@@ -292,6 +293,7 @@ class FilamentActionReader
             'fields' => array_map(fn (Field $field): array => $field->toArray(), $fields),
             'destructive' => false,
             'label' => $page === 'create' ? 'Create' : 'Save',
+            'secrets' => $schema instanceof Schema ? $this->runner->secrets($schema, 'data.') : [],
         ];
     }
 
@@ -302,7 +304,7 @@ class FilamentActionReader
      *
      * @param  class-string<resource>  $resource
      * @param  class-string<Page>  $ownerPage
-     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, related?: array{name: string, type: string}|null, perRecord?: bool}
+     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, related?: array{name: string, type: string}|null, perRecord?: bool, secrets?: array<string, string>}
      */
     protected function relationAction(string $resource, string $ownerPage, string $relation, string $name): array
     {
@@ -500,7 +502,7 @@ class FilamentActionReader
      *
      * @param  class-string<resource>  $resource
      * @param  class-string<Page>  $class
-     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, perRecord?: bool}
+     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, perRecord?: bool, secrets?: array<string, string>}
      */
     protected function action(string $resource, string $class, string $page, string $name): array
     {
@@ -529,7 +531,7 @@ class FilamentActionReader
      * would be and never run, which is what its form needs to be built.
      *
      * @param  class-string<resource>  $resource
-     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, perRecord?: bool, header?: bool}
+     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, perRecord?: bool, header?: bool, secrets?: array<string, string>}
      */
     protected function mounted(Page|RelationManager $livewire, string $resource, string $name, bool $table, bool $header = false): array
     {
@@ -563,6 +565,7 @@ class FilamentActionReader
         $configured = $this->setting($action, 'schema');
         $perRecord = $configured instanceof Closure && $this->perRecord($configured);
         $fields = [];
+        $secrets = [];
 
         if ($problems === []) {
             // Built for a blank record: a form built per record still names
@@ -570,6 +573,7 @@ class FilamentActionReader
             // way is refused with what stopped it.
             $schema = (new ReflectionMethod($livewire, 'getMountedActionSchema'))->invokeArgs($livewire, ['mountedAction' => $action]);
             $fields = $schema instanceof Schema ? $this->fields($schema, $problems) : [];
+            $secrets = $schema instanceof Schema ? $this->runner->secrets($schema, self::PREFIX) : [];
         }
 
         if ($perRecord && $problems === []) {
@@ -584,6 +588,7 @@ class FilamentActionReader
             'description' => $this->text(fn (): mixed => $action->getModalDescription()),
             'perRecord' => $perRecord,
             'header' => $header && $livewire instanceof RelationManager && $this->isHeaderAction($livewire, $name),
+            'secrets' => $secrets,
         ];
     }
 
