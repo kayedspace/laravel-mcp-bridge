@@ -508,7 +508,7 @@ class FilamentActionReader
             $problems = [];
 
             try {
-                $schema = Schema::make($page)->statePath('tableFilters')->components([
+                $schema = Schema::make($page)->statePath('tableFilters')->model($table->getModel())->components([
                     Group::make()->schema($filter->getFormSchema())->statePath($name),
                 ]);
                 $fields = $this->fields($schema, $problems, 'tableFilters.');

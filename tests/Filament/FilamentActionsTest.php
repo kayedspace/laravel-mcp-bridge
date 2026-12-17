@@ -1257,7 +1257,14 @@ describe('narrowing a list as its table does', function (): void {
             ->and($input->get('filter.created.from')?->format)->toBe('date')
             ->and($input->get('filter.created.until'))->not->toBeNull()
             // Offered, and asked about the caller when they call.
-            ->and($input->get('filter.owner'))->not->toBeNull();
+            ->and($input->get('filter.owner'))->not->toBeNull()
+            // Rows of a relationship: a key, found through a read tool.
+            ->and($input->get('filter.author'))->not->toBeNull()
+            ->and($input->get('filter.author')?->enum)->toBe([]);
+    });
+
+    it('filters by a relationship filter\'s key, as the table does', function (): void {
+        expect(ordered($this->callMcpTool('filament_list_orders', ['filter' => ['author' => (string) $this->clerk->id], 'sort' => 'title'], $this->admin)))->toBe(['Alpha', 'Delta']);
     });
 
     it('searches, orders both ways and filters through the table, its defaults left in place', function (): void {

@@ -71,6 +71,8 @@ class OrderResource extends Resource
                     ->query(fn (Builder $query, array $data): Builder => $query
                         ->when($data['from'] ?? null, fn (Builder $query, string $date): Builder => $query->whereDate('created_at', '>=', $date))
                         ->when($data['until'] ?? null, fn (Builder $query, string $date): Builder => $query->whereDate('created_at', '<=', $date))),
+                // Its options are rows of a relationship, sent by key.
+                SelectFilter::make('author')->relationship('user', 'name')->preload(),
                 // Offered to an admin only, as the page would show it.
                 SelectFilter::make('owner')
                     ->attribute('user_id')
