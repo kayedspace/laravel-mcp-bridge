@@ -39,9 +39,8 @@ final readonly class ToolCall
      */
     public function asksOptions(): bool
     {
-        $asked = $this->arguments[self::OPTIONS_FOR] ?? null;
-
-        return is_string($asked) && $asked !== ''
+        // Any value at all, so a malformed one is refused, never run.
+        return ($this->arguments[self::OPTIONS_FOR] ?? null) !== null
             && in_array('options', $this->definition->input->get(self::OPTIONS_FOR)->origin ?? [], true);
     }
 

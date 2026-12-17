@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace KayedSpace\McpBridge\Tests\Fixtures\Filament;
 
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Resources\Resource;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
@@ -26,6 +28,10 @@ class AccountResource extends Resource
             TextInput::make('name')->required(),
             TextInput::make('email')->email()->required(),
             TextInput::make('password')->password()->required(fn (string $operation): bool => $operation === 'create'),
+            Select::make('kind')->options(['staff' => 'Staff', 'guest' => 'Guest'])->live()->dehydrated(false),
+            Select::make('level')
+                ->options(fn (Get $get): array => $get('kind') === 'staff' ? ['1' => 'Junior', '2' => 'Senior'] : ['0' => 'Visitor'])
+                ->dehydrated(false),
         ]);
     }
 
