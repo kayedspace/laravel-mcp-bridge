@@ -73,7 +73,7 @@ Each candidate's input schema is built in layers that merge into one `InputSchem
 3. resolves the module the code lives in, and applies the module prefix if configured;
 4. refuses a candidate with `MCP_BRIDGE_NAME_TAKEN` when an earlier one already holds its tool name, so a collision costs one tool and never the build; sources compile in the fixed order in [collisions](/concepts/naming#collisions);
 5. builds the description, which carries the safety note, the scopes needed, any `#[McpExample]` and the deprecation notice, because the description is the only text an agent reads;
-6. adds the `confirm` input to any tool that needs confirmation;
+6. adds the `confirm` input to any tool that needs confirmation, and `options_for` to a Filament tool whose form has a field with [choices worked out from earlier answers](/sources/filament#choices-worked-out-from-earlier-answers);
 7. assigns limits (timeout and rate limit) and the server the tool belongs on, by the order in [where a tool lands](/guide/servers-and-modules#where-a-tool-lands).
 
 The result is written by `mcp-bridge:cache` to `bootstrap/cache/mcp-bridge.php`, a plain exported PHP array that OPcache keeps warm, like route caching. It carries a format version: a manifest written by a different version of the package is treated as absent, so it is rebuilt rather than misread.
@@ -100,6 +100,8 @@ client call
 ```
 
 `confirm` and `idempotency_key` are inputs the agent sees and the code behind the tool never does: `GeneratedTool::handle()` takes them out of the arguments and hands them to the runner separately. An idempotent replay answers before the [middleware](/reference/php-api#middleware-around-a-call) runs, and an exception thrown by a middleware, the source or the shaping is caught by the runner and answered as `MCP_BRIDGE_SERVER_ERROR` (see [errors](/concepts/output-and-errors#errors)).
+
+`options_for` is the third such input, on Filament tools only. The Filament runner reads it after the gate and, when it is sent, fills the form with the other answers and returns that field's choices instead of running the action, so a call with it changes nothing.
 
 A connected client, `mcp-bridge:call` and the [testing helpers](/guide/testing) all go through `ToolRunner`, and none of them may skip it. If each spelled the sequence out, the two that are not the real path would drift from it, and a test that proved a tool was refused would be proving something else.
 
