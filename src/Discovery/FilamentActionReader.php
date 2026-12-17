@@ -12,7 +12,9 @@ use Filament\Actions\CreateAction;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\DetachAction;
 use Filament\Actions\DissociateAction;
+use Filament\Actions\EditAction;
 use Filament\Actions\ForceDeleteAction;
+use Filament\Actions\ViewAction;
 use Filament\Forms\Components\BaseFileUpload;
 use Filament\Forms\Components\Builder;
 use Filament\Forms\Components\Checkbox;
@@ -34,6 +36,7 @@ use Filament\Resources\Pages\CreateRecord\Concerns\HasWizard as CreateWizard;
 use Filament\Resources\Pages\EditRecord;
 use Filament\Resources\Pages\EditRecord\Concerns\HasWizard as EditWizard;
 use Filament\Resources\Pages\ListRecords;
+use Filament\Resources\Pages\ManageRelatedRecords;
 use Filament\Resources\Pages\Page;
 use Filament\Resources\Pages\ViewRecord;
 use Filament\Resources\RelationManagers\RelationManager;
@@ -120,22 +123,27 @@ class FilamentActionReader
         }
 
         $class = FilamentActionRunner::pageClass($resource, $page);
+        $managed = $class !== null && is_subclass_of($class, ManageRelatedRecords::class);
         $expected = match ($page) {
             'table', 'index' => ListRecords::class,
             'create' => CreateRecord::class,
             default => null,
         };
 
-        if ($class === null || ($expected !== null ? ! is_subclass_of($class, $expected) : ! is_subclass_of($class, EditRecord::class) && ! is_subclass_of($class, ViewRecord::class))) {
+        if ($class === null || ($expected !== null ? ! is_subclass_of($class, $expected) : ! $managed && ! is_subclass_of($class, EditRecord::class) && ! is_subclass_of($class, ViewRecord::class))) {
             return [...$read, 'problems' => [match ($page) {
                 'table' => 'has no index page with a table to take [table] record actions from',
                 'index' => 'has no index page to take [index] header actions from',
                 'create' => 'has no create page to take [create:create] from',
-                default => "has no [{$page}] edit or view page: an action is taken from the header of the index, edit or view page (`index:<name>`, `edit:<name>`), from the index table's record actions (`table:<name>`), from a relation manager on an edit or view page (`edit:<relationship>:<name>`), or is a page's own form (`create:create`, `edit:save`)",
+                default => "has no [{$page}] edit or view page, nor a page that manages related records: an action is taken from the header of the index, edit or view page (`index:<name>`, `edit:<name>`), from the index table's record actions (`table:<name>`), from a relation manager on an edit or view page (`edit:<relationship>:<name>`), from the header or the table of a page that manages related records (`<page>:<name>`, `<page>:table:<name>`), or is a page's own form (`create:create`, `edit:save`)",
             }]];
         }
 
-        if ($relation !== null && ! in_array($page, ['edit', 'view'], true)) {
+        if ($managed && $relation !== null && $relation !== 'table') {
+            return [...$read, 'problems' => ["names [{$page}:{$relation}:{$name}], but a page that manages related records takes its table's actions as [{$page}:table:{$name}]"]];
+        }
+
+        if ($relation !== null && ! $managed && ! in_array($page, ['edit', 'view'], true)) {
             return [...$read, 'problems' => ["lists a relation manager on the [{$page}] page, where Filament shows none: relation managers sit on the edit and view pages"]];
         }
 
@@ -145,6 +153,7 @@ class FilamentActionReader
 
         try {
             return [...$read, ...match (true) {
+                $managed => $this->relatedPageAction($resource, $class, $name, $relation !== null),
                 $relation !== null => $this->relationAction($resource, $class, $relation, $name),
                 $page === 'create', $page === 'edit' && $name === 'save' => $this->pageForm($resource, $class, $page),
                 default => $this->action($resource, $class, $page, $name),
@@ -169,8 +178,18 @@ class FilamentActionReader
         $entries = [];
         $problems = [];
         $model = $resource::getModel();
+        $pages = ['index', 'create', 'edit', 'view'];
 
-        foreach (['index', 'create', 'edit', 'view'] as $page) {
+        // And every page that manages a record's related records, by its key.
+        foreach (array_keys($resource::getPages()) as $page) {
+            $class = FilamentActionRunner::pageClass($resource, $page);
+
+            if (! in_array($page, $pages, true) && $class !== null && is_subclass_of($class, ManageRelatedRecords::class)) {
+                $pages[] = $page;
+            }
+        }
+
+        foreach ($pages as $page) {
             $class = FilamentActionRunner::pageClass($resource, $page);
 
             if ($class === null) {
@@ -182,6 +201,23 @@ class FilamentActionReader
 
                 if ($livewire instanceof CreateRecord) {
                     $entries[] = 'create:create';
+
+                    continue;
+                }
+
+                if ($livewire instanceof ManageRelatedRecords) {
+                    $livewire->record = new $model;
+                    $livewire->bootedInteractsWithActions();
+
+                    foreach ($this->names($livewire->getCachedHeaderActions()) as $name) {
+                        $entries[] = "{$page}:{$name}";
+                    }
+
+                    $livewire->bootedInteractsWithTable();
+
+                    foreach ($this->names([...$livewire->getTable()->getHeaderActions(), ...$livewire->getTable()->getRecordActions()]) as $name) {
+                        $entries[] = "{$page}:table:{$name}";
+                    }
 
                     continue;
                 }
@@ -332,8 +368,53 @@ class FilamentActionReader
             return $read;
         }
 
-        $relationship = $livewire->ownerRecord->{$livewire->getRelationshipName()}();
+        unset($read['header']);
 
+        return $this->withRelated($read, $livewire->ownerRecord->{$livewire->getRelationshipName()}(), $relation);
+    }
+
+    /**
+     * An action of a page that manages a record's related records: one in
+     * the page's header, which acts on the owner, or, with `table`, one in
+     * the page's table, as a relation manager's is, a record action taking
+     * the related record's key as well.
+     *
+     * @param  class-string<resource>  $resource
+     * @param  class-string<ManageRelatedRecords>  $class
+     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, related?: array{name: string, type: string}|null, perRecord?: bool, secrets?: array<string, string>}
+     */
+    protected function relatedPageAction(string $resource, string $class, string $name, bool $table): array
+    {
+        $livewire = $this->livewire->new($class);
+
+        if (! $livewire instanceof ManageRelatedRecords) {
+            return ['problems' => ["[{$class}] is not a page that manages related records"]];
+        }
+
+        $model = $resource::getModel();
+        $livewire->record = new $model;
+        $read = $this->mounted($livewire, $resource, $name, $table, header: $table);
+
+        if ($read['problems'] !== [] || ! $table || ($read['header'] ?? false)) {
+            unset($read['header']);
+
+            return $read;
+        }
+
+        unset($read['header']);
+
+        return $this->withRelated($read, $livewire->getRelationship(), $class::getRelationshipName());
+    }
+
+    /**
+     * A record action of a relationship's table, which takes the related
+     * record's key, named for the relationship.
+     *
+     * @param  array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, perRecord?: bool, secrets?: array<string, string>}  $read
+     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, related?: array{name: string, type: string}|null, perRecord?: bool, secrets?: array<string, string>}
+     */
+    protected function withRelated(array $read, mixed $relationship, string $relation): array
+    {
         if (! $relationship instanceof Relation) {
             return ['problems' => ["[{$relation}] is not a relationship of the resource's model"]];
         }
@@ -347,8 +428,6 @@ class FilamentActionReader
                 $read['problems'][] = "its form has a field named [{$key}], which is the name this tool gives the related record's key";
             }
         }
-
-        unset($read['header']);
 
         return $read;
     }
@@ -536,7 +615,9 @@ class FilamentActionReader
      */
     protected function mounted(Page|RelationManager $livewire, string $resource, string $name, bool $table, bool $header = false): array
     {
-        if ($livewire instanceof ListRecords || $livewire instanceof RelationManager) {
+        $related = $livewire instanceof RelationManager || $livewire instanceof ManageRelatedRecords;
+
+        if ($livewire instanceof ListRecords || $livewire instanceof RelationManager || $livewire instanceof ManageRelatedRecords) {
             $livewire->bootedInteractsWithTable();
 
             if ($table && $livewire->getTable()->getAction($name) === null && $livewire->getTable()->getBulkAction($name) !== null) {
@@ -556,13 +637,14 @@ class FilamentActionReader
         if (! $action instanceof Action) {
             return ['problems' => [match (true) {
                 $livewire instanceof RelationManager => "has no [{$name}] action in that relation manager's table",
+                $livewire instanceof ManageRelatedRecords && $table => "has no [{$name}] action in that page's table",
                 $table => "has no [{$name}] record action in its table",
                 default => "has no [{$name}] header action",
             }.'; an action that only opens from inside another action\'s modal, or from a form field, cannot be a tool']];
         }
 
         $livewire->mountedActions[] = ['name' => $name, 'arguments' => [], 'context' => $context];
-        $problems = $this->unsupported($action, $resource, $livewire instanceof RelationManager);
+        $problems = $this->unsupported($action, $resource, $related ? $livewire : null);
         $configured = $this->setting($action, 'schema');
         $perRecord = $configured instanceof Closure && $this->perRecord($configured);
         $fields = [];
@@ -588,7 +670,7 @@ class FilamentActionReader
             'label' => $this->text(fn (): mixed => $action->getLabel()),
             'description' => $this->text(fn (): mixed => $action->getModalDescription()),
             'perRecord' => $perRecord,
-            'header' => $header && $livewire instanceof RelationManager && $this->isHeaderAction($livewire, $name),
+            'header' => $header && ($livewire instanceof RelationManager || $livewire instanceof ManageRelatedRecords) && $this->isHeaderAction($livewire, $name),
             'secrets' => $secrets,
         ];
     }
@@ -615,8 +697,8 @@ class FilamentActionReader
         );
     }
 
-    /** Whether the relation manager offers the action in its table's header, where it takes no related record. */
-    protected function isHeaderAction(RelationManager $livewire, string $name): bool
+    /** Whether the relationship's table offers the action in its header, where it takes no related record. */
+    protected function isHeaderAction(RelationManager|ManageRelatedRecords $livewire, string $name): bool
     {
         foreach ($livewire->getTable()->getHeaderActions() as $action) {
             $names = $action instanceof ActionGroup ? array_keys($action->getFlatActions()) : [$action->getName()];
@@ -657,13 +739,24 @@ class FilamentActionReader
      *
      * @return list<string>
      */
-    protected function unsupported(Action $action, string $resource, bool $related): array
+    protected function unsupported(Action $action, string $resource, RelationManager|ManageRelatedRecords|null $related): array
     {
         $problems = [];
+        // A relationship's table with a related resource links its create,
+        // edit and view buttons to that resource's pages, as Filament does.
+        $page = match (true) {
+            $action instanceof CreateAction => 'create',
+            $action instanceof EditAction => 'edit',
+            $action instanceof ViewAction => 'view',
+            default => null,
+        };
+        $linked = $related?->getRelatedResource();
 
         // A create button on a resource with a create page links to it.
-        if ($action instanceof CreateAction && ! $related && $resource::hasPage('create')) {
+        if ($action instanceof CreateAction && $related === null && $resource::hasPage('create')) {
             $problems[] = 'it opens the create page rather than a modal; list [create:create] to serve that page\'s form';
+        } elseif ($page !== null && $linked !== null && $linked::hasPage($page) && in_array($action->getModel(), [null, $linked::getModel()], true)) {
+            $problems[] = "it opens the [{$page}] page of [{$linked}] rather than a modal";
         } elseif ($this->setting($action, 'url') !== null) {
             $problems[] = 'it opens a URL rather than running on the server';
         }

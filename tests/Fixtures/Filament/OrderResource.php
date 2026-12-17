@@ -21,6 +21,7 @@ use Illuminate\Database\Eloquent\Builder;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\CreateOrder;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\EditOrder;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\ListOrders;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\ManageOrderNotes;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\RelationManagers\NotesRelationManager;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\ViewOrder;
 
@@ -104,6 +105,7 @@ class OrderResource extends Resource
             'create' => CreateOrder::route('/create'),
             'view' => ViewOrder::route('/{record}'),
             'edit' => EditOrder::route('/{record}/edit'),
+            'notes' => ManageOrderNotes::route('/{record}/notes'),
         ];
     }
 }

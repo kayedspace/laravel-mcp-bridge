@@ -25,6 +25,7 @@ use Filament\Resources\Events\RecordSaved;
 use Filament\Resources\Pages\CreateRecord;
 use Filament\Resources\Pages\EditRecord;
 use Filament\Resources\Pages\ListRecords;
+use Filament\Resources\Pages\ManageRelatedRecords;
 use Filament\Resources\Pages\Page;
 use Filament\Resources\Pages\ViewRecord;
 use Filament\Resources\RelationManagers\RelationGroup;
@@ -107,8 +108,10 @@ class FilamentActionRunner
         // The pages' own forms and the relation managers on a record's page.
         CreateRecord::class => ['create'],
         EditRecord::class => ['save'],
-        RelationManager::class => ['$ownerRecord', '$pageClass', 'canViewForRecord', 'getRelationshipName'],
+        RelationManager::class => ['$ownerRecord', '$pageClass', 'canViewForRecord', 'getRelationshipName', 'getRelatedResource'],
         RelationGroup::class => ['getManagers'],
+        // A page that manages a record's related records, and its table.
+        ManageRelatedRecords::class => ['$record', 'canAccess', 'getRelationship', 'getRelationshipName', 'getRelatedResource'],
         RecordSaved::class => [],
         // What `expose = all` reads to find the actions a panel offers.
         InteractsWithHeaderActions::class => ['getCachedHeaderActions'],
@@ -388,6 +391,7 @@ class FilamentActionRunner
             }
 
             return match (true) {
+                is_subclass_of($page, ManageRelatedRecords::class) => $this->onRelatedPage($target, $page, $key, $call, $preview),
                 $target->relation !== null => $this->onRelation($target, $resource, $page, $key, $call, $preview),
                 $target->page === 'edit' && $target->action === 'save' => $preview ? SourceResult::ok([]) : $this->onForm($page, $key, $call),
                 default => $this->onPage($target, $page, $record, $key, $call, $preview),
@@ -469,8 +473,51 @@ class FilamentActionRunner
         $livewire->pageClass = $ownerClass;
         trigger('mount', $livewire, [], null, null, []);
 
+        $context = $this->relatedContext($livewire, $call);
+
+        return $context instanceof SourceResult
+            ? $context
+            : $this->runAction($livewire, $target->action, $context, $call, ! isset($context['recordKey']), $preview);
+    }
+
+    /**
+     * An action of a page that manages a record's related records: the page
+     * mounted for the owner, which the resource finds and the page's own
+     * access check is asked about, then an action of its header, on the
+     * owner, or of its table, as a relation manager's is.
+     *
+     * @param  class-string<ManageRelatedRecords>  $class
+     */
+    protected function onRelatedPage(FilamentActionTarget $target, string $class, int|string $key, ToolCall $call, bool $preview): SourceResult
+    {
+        $page = $this->mount($class, ['record' => $key]);
+
+        if ($page instanceof SourceResult) {
+            return $page;
+        }
+
+        if ($target->relation === null || ! $page instanceof HasTable) {
+            return $this->runAction($page, $target->action, [], $call, false, $preview);
+        }
+
+        $context = $this->relatedContext($page, $call);
+
+        return $context instanceof SourceResult
+            ? $context
+            : $this->runAction($page, $target->action, $context, $call, ! isset($context['recordKey']), $preview);
+    }
+
+    /**
+     * What an action of a relationship's table mounts with: for a record
+     * action, the related record the call names, found through the table's
+     * own query, so another owner's record, or one the table hides, is not
+     * found.
+     *
+     * @return array<string, mixed>|SourceResult
+     */
+    protected function relatedContext(HasTable $livewire, ToolCall $call): array|SourceResult
+    {
         $context = ['table' => true];
-        $related = null;
 
         foreach ($call->definition->input->fields as $path => $field) {
             if (in_array('filament:related', $field->origin, true)) {
@@ -484,7 +531,7 @@ class FilamentActionRunner
             }
         }
 
-        return $this->runAction($livewire, $target->action, $context, $call, $related === null, $preview);
+        return $context;
     }
 
     /**

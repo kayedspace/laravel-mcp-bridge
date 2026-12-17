@@ -9,6 +9,7 @@ use Closure;
 use Filament\Facades\Filament;
 use Filament\Models\Contracts\FilamentUser;
 use Filament\Panel;
+use Filament\Resources\Pages\ManageRelatedRecords;
 use Filament\Resources\Resource;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\EloquentUserProvider;
@@ -435,6 +436,11 @@ class FilamentExecutor implements ExecutesTools
                 }
             } elseif ($page === 'edit') {
                 $resource::authorizeEdit($record);
+            } elseif (($class = FilamentActionRunner::pageClass($resource, $page)) !== null && is_subclass_of($class, ManageRelatedRecords::class)) {
+                // A page of related records asks its own question of the record.
+                if (! $class::canAccess(['record' => $record])) {
+                    throw new AuthorizationException;
+                }
             } else {
                 $resource::authorizeView($record);
             }

@@ -8,6 +8,7 @@ use Closure;
 use Filament\Infolists\Components\Entry;
 use Filament\Panel;
 use Filament\Resources\Pages\ListRecords;
+use Filament\Resources\Pages\ManageRelatedRecords;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Component;
 use Filament\Schemas\Schema;
@@ -195,8 +196,9 @@ class FilamentSource implements PreviewsCalls, Source
      * listed is served as listed, and two listed ones collide as they
      * always have. Among those `expose = all` found, the one a page shows
      * most prominently wins, from those that can run: the edit page's,
-     * then the view page's, the create page's, the table's and the list
-     * page's header. An entry carrying `exclude` takes the name out rather
+     * then the view page's, the create page's, the table's, the list
+     * page's header and last a page that manages related records. An
+     * entry carrying `exclude` takes the name out rather
      * than handing it to the next page's action.
      *
      * @param  list<ToolCandidate>  $group
@@ -210,9 +212,11 @@ class FilamentSource implements PreviewsCalls, Source
             return $listed;
         }
 
+        // A page that manages related records comes after every other.
+        $order = ['edit' => 0, 'view' => 1, 'create' => 2, 'table' => 3, 'index' => 4];
         $rank = fn (ToolCandidate $candidate): array => [
             ($candidate->meta['problems'] ?? []) === [] ? 0 : 1,
-            array_search($candidate->meta['page'] ?? null, ['edit', 'view', 'create', 'table', 'index'], true),
+            is_string($page = $candidate->meta['page'] ?? null) ? $order[$page] ?? 5 : 5,
         ];
 
         usort($group, fn (ToolCandidate $a, ToolCandidate $b): int => $rank($a) <=> $rank($b));
@@ -581,9 +585,11 @@ class FilamentSource implements PreviewsCalls, Source
         $model = null;
         $key = null;
         $secrets = [];
+        // The relationship of a page that manages related records.
+        $managed = null;
 
         if ($page === '' || $action === '' || $relation === '' || count($segments) > 3) {
-            $problems[] = "lists [{$entry}], which is not <page>:<action> or <page>:<relationship>:<action>, such as edit:close, table:close or edit:replies:create";
+            $problems[] = "lists [{$entry}], which is not <page>:<action> or <page>:<relationship>:<action>, such as edit:close, table:close, edit:replies:create or, on a page that manages related records, replies:table:create";
         }
 
         if ($problems === [] && ! $excluded) {
@@ -596,6 +602,8 @@ class FilamentSource implements PreviewsCalls, Source
             try {
                 $model = new ($resource::getModel());
                 $key = FilamentExecutor::keyName($resource);
+                $class = FilamentActionRunner::pageClass($resource, $page);
+                $managed = $class !== null && is_subclass_of($class, ManageRelatedRecords::class) ? $class::getRelationshipName() : null;
                 $read = $this->actions->read($resource, $page, $action, $relation);
                 $problems = $read['problems'];
 
@@ -628,8 +636,10 @@ class FilamentSource implements PreviewsCalls, Source
         $label = $model === null ? 'record' : Str::lower(Str::headline(class_basename($model)));
         $where = $panel === null ? 'its panel' : "the [{$panel->getId()}] panel";
         $shown = $read['label'] ?? Str::headline($action);
-        $related = $relation === null ? null : Str::lower(Str::headline($relation));
+        $relationship = $managed ?? $relation;
+        $related = $relationship === null ? null : Str::lower(Str::headline($relationship));
         $description = match (true) {
+            $managed !== null && $relation === null => "Run the \"{$shown}\" action on one {$label}'s {$related}, as the header of its {$page} page in {$where} offers it.",
             $relation !== null => "Run the \"{$shown}\" action on one {$label}'s {$related}, as the {$related} table on its {$page} page in {$where} offers it.",
             $page === 'create' => "Create one {$label} with the form of its create page in {$where}.",
             $page === 'edit' && $action === 'save' => "Change one {$label} with the form of its edit page in {$where}. Send only the fields to change; the rest keep their values.",
@@ -644,7 +654,7 @@ class FilamentSource implements PreviewsCalls, Source
             target: new FilamentActionTarget($resource, $panel?->getId() ?? '', $page, $action, $this->strings($settings['preview'] ?? null), $relation),
             suggestedName: match (true) {
                 $model === null => null,
-                $relation !== null => $this->namer->forModel($this->nouns[$resource] ?? $model::class, $action, $this->namer->forModel($this->nouns[$resource] ?? $model::class, $action).'_'.Str::snake($relation)),
+                $relationship !== null => $this->namer->forModel($this->nouns[$resource] ?? $model::class, $action, $this->namer->forModel($this->nouns[$resource] ?? $model::class, $action).'_'.Str::snake($relationship)),
                 default => $this->namer->forModel($this->nouns[$resource] ?? $model::class, $action),
             },
             description: $description,

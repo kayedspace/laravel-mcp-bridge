@@ -31,9 +31,11 @@ use KayedSpace\McpBridge\Tests\Fixtures\Filament\AccountResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\LedgerResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Order;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderNote;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderNoteResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\EditOrder;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\ListOrders;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\ManageOrderNotes;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\ViewOrder;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\PanelUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\UnverifiedPanelUser;
@@ -903,6 +905,108 @@ describe('every shape a person can drive', function (): void {
 
         expect($this->callMcpTool('filament_chain_order', ['id' => $this->order->id], $this->owner)->isError)->toBeFalse()
             ->and(EditOrder::$log)->toBe(['chain']);
+    });
+});
+
+describe('a page that manages related records', function (): void {
+    beforeEach(function (): void {
+        Auth::shouldUse('mcp-bridge');
+
+        $this->owner = orderAgent();
+        $this->order = order($this->owner, ['title' => 'Printer']);
+        configureOrderActions(array_fill_keys(['notes:stamp', 'notes:table:create', 'notes:table:pin', 'notes:table:delete'], ORDER_AUTHORITY));
+    });
+
+    it('serves its header\'s and its table\'s actions, each on the owner, and a record action on a related record too', function (): void {
+        $stamp = $this->mcpTool('filament_stamp_order_notes');
+        $create = $this->mcpTool('filament_create_order_notes');
+        $pin = $this->mcpTool('filament_pin_order_notes');
+
+        expect($pin->target->toArray())->toBe(['type' => 'filament_action', 'resource' => OrderResource::class, 'panel' => 'desk', 'page' => 'notes', 'action' => 'pin', 'relation' => 'table'])
+            ->and($pin->target->describe())->toContain('the [pin] action on '.OrderResource::class."'s table on the [notes] page")
+            ->and($stamp->target->toArray())->not->toHaveKey('relation')
+            ->and($create->input->get('id'))->not->toBeNull()
+            ->and($create->input->get('body'))->not->toBeNull()
+            ->and($create->input->get('note_id'))->toBeNull()
+            ->and($pin->input->get('id')?->description)->toBe('Which order whose notes to act on.')
+            ->and($pin->input->get('note_id'))->not->toBeNull()
+            ->and($pin->description)->toContain('as the notes table on its notes page')
+            ->and($stamp->description)->toContain('as the header of its notes page');
+    });
+
+    it('finds the owner through the resource and a related record through the page\'s table query', function (): void {
+        $created = $this->callMcpTool('filament_create_order_notes', ['id' => $this->order->id, 'body' => 'Call the courier'], $this->owner);
+        $note = OrderNote::query()->first();
+        $elsewhere = OrderNote::query()->create(['order_id' => order($this->owner)->id, 'body' => 'Not this order']);
+        $private = OrderNote::query()->create(['order_id' => $this->order->id, 'body' => 'private']);
+        $pin = fn (int $id): ToolResult => $this->callMcpTool('filament_pin_order_notes', ['id' => $this->order->id, 'note_id' => $id], $this->owner);
+
+        expect($created->isError)->toBeFalse()
+            ->and($note?->order_id)->toBe($this->order->id)
+            ->and($note?->user_id)->toBe($this->owner->id)
+            ->and($pin($note->id ?? 0)->isError)->toBeFalse()
+            ->and($note?->fresh()?->body)->toBe('Pinned: Call the courier')
+            ->and($pin($elsewhere->id)->errorCode)->toBe('MCP_BRIDGE_NOT_FOUND')
+            ->and($pin($private->id)->errorCode)->toBe('MCP_BRIDGE_NOT_FOUND')
+            ->and($this->callMcpTool('filament_create_order_notes', ['id' => order($this->owner, ['hidden' => true])->id, 'body' => 'x'], $this->owner)->errorCode)->toBe('MCP_BRIDGE_NOT_FOUND')
+            ->and($this->callMcpTool('filament_stamp_order_notes', ['id' => $this->order->id], $this->owner)->isError)->toBeFalse()
+            ->and($this->order->fresh()?->headline)->toBe('Noted')
+            ->and($this->confirmMcpTool('filament_delete_order_notes', ['id' => $this->order->id, 'note_id' => $note?->id], $this->owner)->isError)->toBeFalse()
+            ->and(OrderNote::query()->find($note?->id))->toBeNull();
+    });
+
+    it('refuses a person the page\'s own access check refuses, at the confirmation as well', function (): void {
+        configureOrderActions(['notes:stamp' => [...ORDER_AUTHORITY, 'confirm' => true], 'notes:table:create' => ORDER_AUTHORITY]);
+        $clerk = orderAgent(admin: false);
+        $theirs = order($clerk, ['title' => 'Not for clerks']);
+
+        $stamp = $this->callMcpTool('filament_stamp_order_notes', ['id' => $theirs->id], $clerk);
+
+        expect($this->callMcpTool('filament_create_order_notes', ['id' => $theirs->id, 'body' => 'x'], $clerk)->errorCode)->toBe('MCP_BRIDGE_FORBIDDEN')
+            ->and($stamp->errorCode)->toBe('MCP_BRIDGE_FORBIDDEN')
+            ->and($stamp->text)->not->toContain('Not for clerks')
+            ->and($this->callMcpTool('filament_stamp_order_notes', ['id' => $theirs->id], $this->owner)->structured['confirmation']['subject'] ?? null)->toBe(['title' => 'Not for clerks'])
+            ->and(OrderNote::query()->count())->toBe(0);
+    });
+
+    it('refuses a header action listed as the table\'s and a table action listed as the header\'s, saying which to list', function (): void {
+        configureOrderActions(array_fill_keys(['notes:pin', 'notes:table:stamp', 'notes:replies:create'], ORDER_AUTHORITY));
+
+        $reasons = fn (string $entry): string => collect($this->mcpTools()->refusals['filament:'.OrderResource::class.':'.$entry] ?? [])->pluck('message')->implode(' ');
+
+        expect($reasons('notes:pin'))->toContain('has no [pin] header action')
+            ->and($reasons('notes:table:stamp'))->toContain('has no [stamp] action in that page\'s table')
+            ->and($reasons('notes:replies:create'))->toContain('takes its table\'s actions as [notes:table:create]');
+    });
+
+    it('refuses a create button the table links to its related resource\'s create page', function (): void {
+        ManageOrderNotes::$linkedResource = OrderNoteResource::class;
+
+        try {
+            expect(collect($this->mcpTools()->refusals['filament:'.OrderResource::class.':notes:table:create'] ?? [])->pluck('message')->implode(' '))
+                ->toContain('it opens the [create] page of ['.OrderNoteResource::class.'] rather than a modal')
+                ->and($this->mcpTools()->names())->toContain('filament_pin_order_notes');
+        } finally {
+            ManageOrderNotes::$linkedResource = null;
+        }
+    });
+
+    it('is found by expose = all behind the owner\'s authority, and loses a shared name to the edit page\'s relation manager', function (): void {
+        config()->set('mcp-bridge.sources.filament.expose', 'all');
+        config()->set('mcp-bridge.sources.filament.scopes', ['read' => 'panel:read', 'write' => 'panel:write']);
+        config()->set('mcp-bridge.sources.filament.actions', []);
+
+        expect($this->mcpTool('filament_pin_order_notes')->candidateId)->toBe('filament:'.OrderResource::class.':notes:table:pin')
+            ->and($this->mcpTool('filament_stamp_order_notes')->candidateId)->toBe('filament:'.OrderResource::class.':notes:stamp')
+            ->and($this->mcpTool('filament_pin_order_notes')->authority->abilities)->toBe(['viewAny,'.Order::class])
+            ->and($this->mcpTool('filament_create_order_notes')->candidateId)->toBe('filament:'.OrderResource::class.':edit:notes:create');
+
+        config()->set('mcp-bridge.sources.filament.authority', 'resource');
+        config()->set('mcp-bridge.sources.filament.actions', [OrderResource::class => ['notes:stamp' => ['exclude' => true]]]);
+        $this->refreshMcpTools();
+
+        expect($this->mcpTool('filament_pin_order_notes')->authority->abilities)->toBe([FilamentExecutor::ACCESS.','.OrderResource::class])
+            ->and($this->mcpTools()->names())->not->toContain('filament_stamp_order_notes');
     });
 });
 
