@@ -17,7 +17,7 @@ Each entry says what it means for an application that upgrades and does nothing:
 
 ### Changed
 
-- The test suite runs a real Passport 13 access token, for an account keyed by UUID, through `auth:mcp-bridge,api` on a host-tenanted application: the Filament tools listed follow its scopes, a call is audited under the UUID, and the token is refused at another tenant's host. No code changed.
+- The test suite runs a real Passport 13 access token, for an account keyed by UUID, through `auth:mcp-bridge,api` on a host-tenanted application: the Filament tools listed follow its scopes, or for a token holding only `mcp:use` the person's level through `GrantsMcpScopes`, a call is audited under the UUID, and the token is refused at another tenant's host. No code changed.
 
 ## [0.2.4] - 2026-12-18
 
