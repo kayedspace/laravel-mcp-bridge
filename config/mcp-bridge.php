@@ -101,9 +101,13 @@ return [
             'panel' => null, // the panel resources are read through; null is Filament's default panel
             // `listed` serves only what is listed below. `all` serves every resource on the panel
             // and every action it offers, each behind the scope below for its kind and the
-            // model policy's `viewAny` (or `create`, for a create); an entry overrides either,
-            // and `'exclude' => true` switches one off.
+            // ability `authority` names; an entry overrides either, and `'exclude' => true`
+            // switches one off.
             'expose' => 'listed',
+            // Under `all`, who answers for a tool whose entry names no abilities. `policy`: the
+            // model policy's `viewAny` (or `create`, for a create). `resource`: the resource's own
+            // canAccess() (and canCreate()), as the panel asks before it shows the resource.
+            'authority' => 'policy',
             'scopes' => [
                 'read' => null,  // for list and get under `all`, such as 'panel:read'
                 'write' => null, // for actions under `all`, such as 'panel:write'

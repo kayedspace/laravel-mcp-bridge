@@ -15,6 +15,7 @@ use Illuminate\Foundation\Http\Kernel;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ServiceProvider;
@@ -55,6 +56,7 @@ use KayedSpace\McpBridge\Doctor\Diagnostics\RateLimitersAreDefined;
 use KayedSpace\McpBridge\Doctor\Diagnostics\ServersAreRouted;
 use KayedSpace\McpBridge\Doctor\Diagnostics\StdioActorResolves;
 use KayedSpace\McpBridge\Doctor\Diagnostics\TablesExist;
+use KayedSpace\McpBridge\Execution\FilamentExecutor;
 use KayedSpace\McpBridge\Execution\RouteExecutor;
 use KayedSpace\McpBridge\Http\Controllers\ApiActivityController;
 use KayedSpace\McpBridge\Http\Controllers\ApiTokensController;
@@ -159,6 +161,7 @@ class McpBridgeServiceProvider extends ServiceProvider
     {
         $this->registerRateLimiters();
         $this->registerGuard();
+        $this->registerFilamentAbilities();
         $this->registerServers();
         $this->rememberLocalServer();
         $this->registerRequestMacros();
@@ -327,6 +330,21 @@ class McpBridgeServiceProvider extends ServiceProvider
                 'Stdio' => $config->boolean('mcp-bridge.local', false) ? 'on' : 'off',
             ];
         });
+    }
+
+    /**
+     * The abilities `sources.filament.authority = resource` names, so a
+     * Filament tool's authority stays an ability the Gate is asked, like
+     * every other tool's, while the answer comes from the resource.
+     */
+    protected function registerFilamentAbilities(): void
+    {
+        if (! class_exists(Filament::class)) {
+            return;
+        }
+
+        Gate::define(FilamentExecutor::ACCESS, [FilamentExecutor::class, 'allowsAccess']);
+        Gate::define(FilamentExecutor::CREATE, [FilamentExecutor::class, 'allowsCreate']);
     }
 
     /**

@@ -17,6 +17,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\Factory as AuthFactory;
 use Illuminate\Contracts\Auth\Guard;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Contracts\Support\Htmlable;
@@ -46,13 +47,85 @@ use Throwable;
  */
 class FilamentExecutor implements ExecutesTools
 {
+    /**
+     * The Gate abilities a tool's authority names under
+     * `sources.filament.authority = resource`, each with the resource class
+     * after the comma: may the caller open the resource, and may they also
+     * create one, as the panel asks before it shows either.
+     */
+    public const ACCESS = 'mcp-bridge.canAccess';
+
+    public const CREATE = 'mcp-bridge.canCreate';
+
     public function __construct(
         protected Application $app,
         protected AuthFactory $auth,
         protected McpBridgeManager $bridge,
         protected Repository $config,
         protected FilamentActionRunner $actions,
+        protected ExceptionHandler $exceptions,
     ) {}
+
+    /**
+     * The panel a resource is read through: its entry's own `panel`, then
+     * `sources.filament.panel`, then Filament's default panel.
+     */
+    public function panelFor(?string $resource = null): ?Panel
+    {
+        $entry = $resource === null ? null : ($this->config->array('mcp-bridge.sources.filament.resources', [])[$resource] ?? null);
+        $id = is_array($entry) && is_string($entry['panel'] ?? null) && $entry['panel'] !== ''
+            ? $entry['panel']
+            : $this->config->get('mcp-bridge.sources.filament.panel');
+
+        try {
+            return is_string($id) && $id !== ''
+                ? (Filament::getPanels()[$id] ?? null)
+                : Filament::getDefaultPanel();
+        } catch (Throwable) {
+            // No panel is the default; the source's refusal says so.
+            return null;
+        }
+    }
+
+    /**
+     * The Gate ability behind ACCESS: whether the resource lets the caller
+     * in, asked of the resource itself inside its panel, as the panel asks
+     * before it shows the resource in its navigation or opens any page of it.
+     */
+    public function allowsAccess(Authenticatable $user, string $resource): bool
+    {
+        return $this->asks($user, $resource, fn (string $resource): bool => $resource::canAccess());
+    }
+
+    /** The Gate ability behind CREATE: ACCESS, and the resource's own canCreate(). */
+    public function allowsCreate(Authenticatable $user, string $resource): bool
+    {
+        return $this->asks($user, $resource, fn (string $resource): bool => $resource::canAccess() && $resource::canCreate());
+    }
+
+    /**
+     * A resource that cannot answer hides the tool rather than failing the
+     * whole list it was asked for, and is reported, because a silent no would
+     * look like a permission nobody gave.
+     *
+     * @param  Closure(class-string<resource>): bool  $question
+     */
+    protected function asks(Authenticatable $user, string $resource, Closure $question): bool
+    {
+        $panel = $this->panelFor($resource);
+
+        if ($panel === null || ! is_subclass_of($resource, Resource::class)) {
+            return false;
+        }
+
+        try {
+            return $this->entered($user, $panel, $resource, fn (): bool => $question($resource)) === true;
+        } catch (Throwable $exception) {
+            $this->exceptions->report($exception);
+
+            return false;
+        }
+    }
 
     /**
      * What a record is found by: the resource's own route key, as its pages
@@ -115,19 +188,54 @@ class FilamentExecutor implements ExecutesTools
             return SourceResult::failed(500, ['message' => "The [{$target->panel}] panel is no longer registered."]);
         }
 
+        try {
+            return $this->entered($call->actor, $panel, $resource, function () use ($target, $resource, $work): SourceResult {
+                // What every page of the resource asks on mount, before its
+                // own check. It is canViewAny() unless the resource says otherwise.
+                if (! $resource::canAccess()) {
+                    throw new AuthorizationException;
+                }
+
+                return $work($target, $resource);
+            }) ?? SourceResult::failed(403, ['message' => 'This user may not use this panel. Do not retry.']);
+        } catch (AuthorizationException $exception) {
+            return SourceResult::failed(403, [
+                'message' => $exception->getMessage() === ''
+                    ? 'Not allowed for this user. Do not retry.'
+                    : $exception->getMessage(),
+            ], $exception);
+        } catch (Throwable $exception) {
+            return SourceResult::failed(500, null, $exception);
+        }
+    }
+
+    /**
+     * Runs the work as the actor inside the panel, the way a request to it
+     * would: the panel current, the actor on its guard, and that guard the
+     * default. Null when the actor may not enter the panel at all.
+     * Everything is put back afterwards, whatever the work does.
+     *
+     * @template TReturn
+     *
+     * @param  class-string<resource>  $resource
+     * @param  Closure(): TReturn  $work
+     * @return TReturn|null
+     */
+    protected function entered(Authenticatable $actor, Panel $panel, string $resource, Closure $work): mixed
+    {
         $guard = $this->auth->guard($panel->getAuthGuard());
         $previousPanel = Filament::getCurrentPanel();
         $previousUser = $guard->hasUser() ? $guard->user() : null;
 
         try {
-            if (! $this->mayEnter($call->actor, $panel, $guard, $resource)) {
-                return SourceResult::failed(403, ['message' => 'This user may not use this panel. Do not retry.']);
+            if (! $this->mayEnter($actor, $panel, $guard, $resource)) {
+                return null;
             }
 
             Filament::setCurrentPanel($panel);
-            $guard->setUser($call->actor);
+            $guard->setUser($actor);
 
-            return $this->bridge->actingAs($call->actor, function () use ($target, $resource, $panel, $work): SourceResult {
+            return $this->bridge->actingAs($actor, function () use ($panel, $work): mixed {
                 // The panel guard as the default too, for the call: an
                 // action's authorize() and the closures that decide what it
                 // shows ask Gate and auth(), which read the default guard,
@@ -137,25 +245,11 @@ class FilamentExecutor implements ExecutesTools
                 $this->auth->shouldUse($panel->getAuthGuard());
 
                 try {
-                    // What every page of the resource asks on mount, before its
-                    // own check. It is canViewAny() unless the resource says otherwise.
-                    if (! $resource::canAccess()) {
-                        throw new AuthorizationException;
-                    }
-
-                    return $work($target, $resource);
+                    return $work();
                 } finally {
                     $this->auth->shouldUse(is_string($previousDefault) ? $previousDefault : null);
                 }
             });
-        } catch (AuthorizationException $exception) {
-            return SourceResult::failed(403, [
-                'message' => $exception->getMessage() === ''
-                    ? 'Not allowed for this user. Do not retry.'
-                    : $exception->getMessage(),
-            ], $exception);
-        } catch (Throwable $exception) {
-            return SourceResult::failed(500, null, $exception);
         } finally {
             // After the bridge put the default guard back, because the panel
             // guard may be that same guard, and what it held before this

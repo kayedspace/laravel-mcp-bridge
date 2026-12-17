@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace KayedSpace\McpBridge\Sources;
 
 use Closure;
-use Filament\Facades\Filament;
 use Filament\Infolists\Components\Entry;
 use Filament\Panel;
 use Filament\Resources\Pages\ListRecords;
@@ -43,6 +42,7 @@ use KayedSpace\McpBridge\Query\QueryDefinition;
 use KayedSpace\McpBridge\Query\QuerySchema;
 use KayedSpace\McpBridge\Schema\FormRequestReader;
 use KayedSpace\McpBridge\Security\PolicyRequirement;
+use ReflectionMethod;
 use ReflectionProperty;
 use Throwable;
 
@@ -116,7 +116,7 @@ class FilamentSource implements PreviewsCalls, Source
         $resources = array_fill_keys(array_keys($configured), true);
 
         if ($this->exposesAll()) {
-            foreach ($this->panel([])?->getResources() ?? [] as $resource) {
+            foreach ($this->executor->panelFor()?->getResources() ?? [] as $resource) {
                 $resources[$resource] ??= false;
             }
         }
@@ -158,7 +158,7 @@ class FilamentSource implements PreviewsCalls, Source
                         $candidates["filament:{$resource}:{$page}:*"] = new ToolCandidate(
                             source: $this->key(),
                             id: "filament:{$resource}:{$page}:*",
-                            target: new FilamentActionTarget($resource, $this->panel($configured[$resource] ?? [])?->getId() ?? '', $page, '*'),
+                            target: new FilamentActionTarget($resource, $this->executor->panelFor($resource)?->getId() ?? '', $page, '*'),
                             meta: ['opted_in' => true, 'ignored' => false, 'listed' => false, 'class' => $resource, 'operation' => 'page', 'page' => $page, 'problems' => [
                                 "has a [{$page}] page whose actions cannot be listed without a request, so none of them is served: {$message}",
                             ]],
@@ -269,9 +269,11 @@ class FilamentSource implements PreviewsCalls, Source
 
     /**
      * Under `expose = all`, the authority an entry does not name itself:
-     * the scope for its kind, and its model policy's ability, written as
-     * the `can:` middleware writes one. Unset or unanswered, the tool is
-     * refused with the setting or the method it lacks.
+     * the scope for its kind, and an ability. With `authority = policy` the
+     * ability is the model policy's, written as the `can:` middleware writes
+     * one; with `authority = resource` it asks the resource, as the panel
+     * does before it shows it. Unset or unanswered, the tool is refused with
+     * the setting or the method it lacks.
      *
      * @param  array<array-key, mixed>  $settings
      * @return array{0: array<array-key, mixed>, 1: list<string>}
@@ -297,7 +299,15 @@ class FilamentSource implements PreviewsCalls, Source
         if ($this->strings($settings['abilities'] ?? null) === []) {
             $model = $resource::getModel();
 
-            if ($this->policies->silentOn($model, $ability, $id) === null) {
+            if ($this->fromResource()) {
+                $unanswered = $this->unanswered($resource, $ability, $id);
+
+                if ($unanswered === null) {
+                    $settings['abilities'] = [($ability === 'create' ? FilamentExecutor::CREATE : FilamentExecutor::ACCESS).",{$resource}"];
+                } else {
+                    $problems[] = $unanswered;
+                }
+            } elseif ($this->policies->silentOn($model, $ability, $id) === null) {
                 $settings['abilities'] = ["{$ability},{$model}"];
             } else {
                 $problems[] = "takes its ability from the [{$ability}] method of [{$model}]'s policy, which has none: write the policy method, or give the entry its own abilities";
@@ -305,6 +315,51 @@ class FilamentSource implements PreviewsCalls, Source
         }
 
         return [$settings, $problems];
+    }
+
+    protected function fromResource(): bool
+    {
+        // Anything but `resource` is the policy default, so a typo never
+        // changes who is asked.
+        return $this->config->get('mcp-bridge.sources.filament.authority') === 'resource';
+    }
+
+    /**
+     * Why the resource cannot answer for an operation, or null when it can:
+     * through its model policy's method, or through an override of its own.
+     * With neither, Filament lets in everyone who enters the panel, and a
+     * tool behind that answer would be authorised by nobody.
+     *
+     * @param  class-string<resource>  $resource
+     */
+    protected function unanswered(string $resource, string $ability, string $id): ?string
+    {
+        $overrides = [
+            'viewAny' => ['canAccess', 'canViewAny', 'getViewAnyAuthorizationResponse', 'getAuthorizationResponse'],
+            'create' => ['canCreate', 'getCreateAuthorizationResponse', 'getAuthorizationResponse'],
+        ];
+
+        $answers = function (string $operation) use ($resource, $overrides, $id): bool {
+            foreach ($overrides[$operation] as $method) {
+                if (method_exists($resource, $method) && (new ReflectionMethod($resource, $method))->getDeclaringClass()->getName() !== Resource::class) {
+                    return true;
+                }
+            }
+
+            // A resource that skips authorization never asks its policy.
+            return ! $resource::shouldSkipAuthorization()
+                && $this->policies->silentOn($resource::getModel(), $operation, $id) === null;
+        };
+
+        foreach ($ability === 'create' ? ['viewAny', 'create'] : ['viewAny'] as $operation) {
+            if (! $answers($operation)) {
+                return "takes its authority from the resource, which has no answer of its own for [{$operation}]: it overrides none of "
+                    .implode(', ', array_map(fn (string $method): string => "{$method}()", $overrides[$operation]))
+                    .' and ['.$resource::getModel()."]'s policy has no [{$operation}] method, so Filament lets in everyone who enters the panel: write one of them, or give the entry its own abilities";
+            }
+        }
+
+        return null;
     }
 
     public function schema(ToolCandidate $candidate): InputSchema
@@ -497,7 +552,7 @@ class FilamentSource implements PreviewsCalls, Source
     {
         // The panel a resource is read through is the panel its actions run
         // in, so the two cannot drift apart.
-        $panel = $this->panel($this->configured()[$resource] ?? []);
+        $panel = $this->executor->panelFor($resource);
         $problems = $this->problems($resource, $panel, $this->configured()[$resource] ?? []);
         $excluded = $this->excluded($settings);
         $segments = explode(':', $entry);
@@ -630,7 +685,7 @@ class FilamentSource implements PreviewsCalls, Source
     /** @param array<array-key, mixed> $settings */
     protected function candidate(string $resource, array $settings, string $operation, bool $listed = true): ToolCandidate
     {
-        $panel = $this->panel($settings);
+        $panel = $this->executor->panelFor($resource);
         $problems = $this->problems($resource, $panel, $settings);
 
         if ($problems === []) {
@@ -799,21 +854,6 @@ class FilamentSource implements PreviewsCalls, Source
         }
 
         return [];
-    }
-
-    /** @param array<array-key, mixed> $settings */
-    protected function panel(array $settings): ?Panel
-    {
-        $id = $settings['panel'] ?? $this->config->get('mcp-bridge.sources.filament.panel');
-
-        try {
-            return is_string($id) && $id !== ''
-                ? (Filament::getPanels()[$id] ?? null)
-                : Filament::getDefaultPanel();
-        } catch (Throwable) {
-            // No panel is the default; the refusal says so.
-            return null;
-        }
     }
 
     /**
