@@ -15,7 +15,7 @@ return [
         ],
         'placeholders' => [
             'client' => 'أي عميل',
-            'never' => 'لم يُستخدم',
+            'never' => 'أبدًا',
             'active' => 'فعّال',
         ],
         'actions' => [
@@ -101,7 +101,7 @@ return [
         ],
         'placeholders' => [
             'unknown' => 'غير معروف',
-            'never' => 'لم يُستخدم',
+            'never' => 'أبدًا',
         ],
         'revoke_description' => 'يتوقف العميل عند طلبه التالي، ولا يستطيع العودة برمز التحديث.',
         'empty' => [

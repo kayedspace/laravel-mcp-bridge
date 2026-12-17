@@ -226,6 +226,10 @@ describe('a rate limit that cannot be read', function () {
         expect($refusal?->code)->toBe('MCP_BRIDGE_INVALID_RATE_LIMIT')
             ->and($refusal?->message)->toContain('[sources.route.rate_limit.write]')
             ->and(toolNamed('list_courses')->limits->rateLimit)->toBe('60/minute');
+
+        config(['mcp-bridge.sources.route.rate_limit' => ['reads' => '60/minute']]);
+
+        expect(compileFixtures()->refusals['route:api.v1.courses.index:GET'][0]->message ?? null)->toContain('[reads]');
     });
 
     it('treats a blank limit as none, as it always did', function () {
