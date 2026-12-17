@@ -136,7 +136,7 @@ return [
                 //     'edit:delete' => ['exclude' => true], // under `all`
                 // ],
             ],
-            'rate_limit' => null, // for every Filament tool whose entry sets none
+            'rate_limit' => null, // for every Filament tool whose entry sets none; or ['read' => '60/minute', 'write' => '10/minute']
         ],
         'resource' => [
             'enabled' => true,

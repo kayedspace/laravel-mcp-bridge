@@ -437,9 +437,22 @@ class ManifestCompiler
         }
 
         $configured = $this->config->get("mcp-bridge.sources.{$source->key()}.rate_limit");
+        $setting = "sources.{$source->key()}.rate_limit";
+
+        // One limit for reads and another for changes, as scopes are split.
+        // A member that is not a rate is refused, never read as no limit.
+        if (is_array($configured)) {
+            $kind = $candidate->safety?->readOnly === true ? 'read' : 'write';
+            $configured = $configured[$kind] ?? null;
+            $setting .= ".{$kind}";
+
+            if ($configured !== null && ! is_string($configured)) {
+                return ['value' => is_scalar($configured) ? (string) $configured : get_debug_type($configured), 'setting' => $setting];
+            }
+        }
 
         return is_string($configured) && $configured !== ''
-            ? ['value' => $configured, 'setting' => "sources.{$source->key()}.rate_limit"]
+            ? ['value' => $configured, 'setting' => $setting]
             : null;
     }
 

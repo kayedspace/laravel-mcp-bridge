@@ -210,6 +210,24 @@ describe('a rate limit that cannot be read', function () {
             ->and(compileFixtures()->names())->toBe(['list_reports']);
     });
 
+    it('takes one limit for reads and another for changes, and refuses a member that is not a rate', function () {
+        config(['mcp-bridge.sources.route.rate_limit' => ['read' => '60/minute', 'write' => '10/minute']]);
+
+        expect(toolNamed('list_courses')->limits->rateLimit)->toBe('60/minute')
+            ->and(toolNamed('create_course')->limits->rateLimit)->toBe('10/minute');
+
+        config(['mcp-bridge.sources.route.rate_limit' => ['read' => '60/minute']]);
+
+        expect(toolNamed('create_course')->limits->rateLimit)->toBeNull();
+
+        config(['mcp-bridge.sources.route.rate_limit' => ['read' => '60/minute', 'write' => 10]]);
+        $refusal = compileFixtures()->refusals['route:api.v1.courses.store:POST'][0] ?? null;
+
+        expect($refusal?->code)->toBe('MCP_BRIDGE_INVALID_RATE_LIMIT')
+            ->and($refusal?->message)->toContain('[sources.route.rate_limit.write]')
+            ->and(toolNamed('list_courses')->limits->rateLimit)->toBe('60/minute');
+    });
+
     it('treats a blank limit as none, as it always did', function () {
         config(['mcp-bridge.sources.route.rate_limit' => '']);
 
