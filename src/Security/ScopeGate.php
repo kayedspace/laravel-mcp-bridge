@@ -105,7 +105,9 @@ class ScopeGate implements AuthorizesTools
      */
     protected function confirmation(ToolCall $call): ?ToolResult
     {
-        if (! $call->definition->authority->confirm) {
+        // Asking which choices a field offers runs nothing, as opening the
+        // modal in the panel asks no one to confirm.
+        if (! $call->definition->authority->confirm || $call->asksOptions()) {
             return null;
         }
 

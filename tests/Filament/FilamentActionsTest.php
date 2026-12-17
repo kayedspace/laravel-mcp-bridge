@@ -961,6 +961,66 @@ describe('secret inputs', function (): void {
     });
 });
 
+describe('choices worked out from earlier answers', function (): void {
+    beforeEach(function (): void {
+        Auth::shouldUse('mcp-bridge');
+        configureOrderActions(['edit:book' => ORDER_AUTHORITY, 'edit:publish' => ORDER_AUTHORITY]);
+
+        $this->owner = orderAgent();
+        $this->order = order($this->owner);
+    });
+
+    it('offers options_for on a tool whose form works a field\'s choices out, and on no other', function (): void {
+        $input = $this->mcpTool('filament_book_order')->input;
+
+        expect($input->get('options_for')?->enum)->toBe(['time'])
+            ->and($input->get('time')?->description)->toContain('ask for them with options_for')
+            ->and($input->get('day')?->enum)->toBe(['mon', 'tue'])
+            ->and($this->mcpTool('filament_publish_order')->input->get('options_for'))->toBeNull();
+    });
+
+    it('answers the choices for the answers given, runs nothing, and asks no confirmation', function (): void {
+        $result = $this->callMcpTool('filament_book_order', ['id' => $this->order->id, 'day' => 'mon', 'options_for' => 'time'], $this->owner);
+
+        expect($result->isError)->toBeFalse()
+            ->and(answered($result))->toBe(['options_for' => 'time', 'options' => [
+                ['value' => '09:00', 'label' => 'Nine in the morning'],
+                ['value' => '10:00', 'label' => 'Ten in the morning'],
+            ]])
+            ->and(answered($this->callMcpTool('filament_book_order', ['id' => $this->order->id, 'day' => 'tue', 'options_for' => 'time'], $this->owner))['options'] ?? null)
+            ->toBe([['value' => '14:00', 'label' => 'Two in the afternoon']])
+            ->and(EditOrder::$log)->toBe([]);
+    });
+
+    it('never spends or answers from the idempotency key the real call carries', function (): void {
+        $this->callMcpTool('filament_book_order', ['id' => $this->order->id, 'day' => 'mon', 'options_for' => 'time', 'idempotency_key' => 'k1'], $this->owner);
+
+        expect($this->confirmMcpTool('filament_book_order', ['id' => $this->order->id, 'day' => 'mon', 'time' => '10:00', 'idempotency_key' => 'k1'], $this->owner)->isError)->toBeFalse()
+            ->and(EditOrder::$log)->toBe([['book', ['day' => 'mon', 'time' => '10:00']]]);
+    });
+
+    it('keeps every other check: a token without the scope is refused', function (): void {
+        $reader = orderAgent(scopes: ['orders:read']);
+
+        expect($this->callMcpTool('filament_book_order', ['id' => order($reader)->id, 'day' => 'mon', 'options_for' => 'time'], $reader)->errorCode)->toBe('MCP_BRIDGE_SCOPE');
+    });
+
+    it('refuses options_for on a field whose choices are written down', function (): void {
+        $result = $this->callMcpTool('filament_book_order', ['id' => $this->order->id, 'options_for' => 'day'], $this->owner);
+
+        expect($result->errorCode)->toBe('MCP_BRIDGE_VALIDATION')
+            ->and(array_keys($result->structured['errors'] ?? []))->toBe(['options_for']);
+    });
+
+    it('names the choices in the error when the answer is not one of them', function (): void {
+        $result = $this->confirmMcpTool('filament_book_order', ['id' => $this->order->id, 'day' => 'tue', 'time' => '09:00'], $this->owner);
+
+        expect($result->errorCode)->toBe('MCP_BRIDGE_VALIDATION')
+            ->and(implode(' ', $result->structured['errors']['time'] ?? []))->toContain('For the answers given it offers: 14:00 (Two in the afternoon).')
+            ->and(EditOrder::$log)->toBe([]);
+    });
+});
+
 describe('narrowing a list as its table does', function (): void {
     beforeEach(function (): void {
         Auth::shouldUse('mcp-bridge');

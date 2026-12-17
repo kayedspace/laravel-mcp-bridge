@@ -110,7 +110,9 @@ class ToolRunner
         //
         // The cost is that a retry spends a rate-limit slot. That is the
         // cheaper of the two mistakes by a wide margin.
-        $replayed = $this->idempotency->claim($call);
+        // A call that only asks a field's choices runs nothing, so it never
+        // spends or answers from a key meant for the call that does.
+        $replayed = $call->asksOptions() ? null : $this->idempotency->claim($call);
 
         if ($replayed !== null) {
             $this->record($call, $replayed, $this->elapsed($started), Outcome::Allowed);
@@ -131,7 +133,9 @@ class ToolRunner
 
         $this->record($call, $shaped, $this->elapsed($started), $outcome, $status);
 
-        $this->idempotency->record($call, $shaped);
+        if (! $call->asksOptions()) {
+            $this->idempotency->record($call, $shaped);
+        }
 
         return $shaped;
     }

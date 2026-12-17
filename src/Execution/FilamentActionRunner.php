@@ -12,10 +12,13 @@ use Filament\Actions\Concerns\InteractsWithActions;
 use Filament\Actions\Enums\ActionStatus;
 use Filament\Actions\Events\ActionCalled;
 use Filament\Forms\Components\BaseFileUpload;
+use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\Field as FormField;
 use Filament\Forms\Components\Hidden;
+use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\ToggleButtons;
 use Filament\Notifications\NotificationMailbox;
 use Filament\Pages\Concerns\InteractsWithHeaderActions;
 use Filament\Resources\Events\RecordSaved;
@@ -111,7 +114,7 @@ class FilamentActionRunner
         ActionGroup::class => ['getFlatActions'],
         Action::class => ['mount', 'isDisabled', 'isAuthorized', 'getStatus', 'callBeforeFormFilled', 'callAfterFormFilled', 'isWizard', 'getLabel', 'getModalDescription', '$url', '$extraModalFooterActions', '$schema', '$isConfirmationRequired', '$color', '$defaultColor'],
         Component::class => ['getStatePath', 'getContainer', '$isHidden', '$isVisible'],
-        Select::class => ['$isMultiple', '$relationship', '$options'],
+        Select::class => ['$isMultiple', '$relationship', '$options', '$getSearchResultsUsing', 'getOptions'],
         // What marks a field as a password, so the reader refuses it as an input.
         TextInput::class => ['$isPassword'],
         Schema::class => ['fill', 'getRawState', 'getComponents', 'getValidationRules', 'getFlatFields'],
@@ -160,6 +163,81 @@ class FilamentActionRunner
             $this->redactor->isWithheld($path) => 'security.withhold names it',
             default => null,
         };
+    }
+
+    /**
+     * Whether a field works its choices out when asked, from the answers
+     * before it or anything else a closure reads, rather than having them
+     * written down. A relationship's or a search's choices are rows of the
+     * database, which an agent finds through a read tool instead.
+     *
+     * @phpstan-assert-if-true Select|Radio|CheckboxList|ToggleButtons $component
+     */
+    public function worksOutOptions(Component $component): bool
+    {
+        if (! $component instanceof Select && ! $component instanceof Radio && ! $component instanceof CheckboxList && ! $component instanceof ToggleButtons) {
+            return false;
+        }
+
+        $setting = fn (string $name): mixed => property_exists($component, $name) ? (new ReflectionProperty($component, $name))->getValue($component) : null;
+
+        return $setting('options') instanceof Closure
+            && $setting('relationship') === null
+            && $setting('getSearchResultsUsing') === null;
+    }
+
+    /**
+     * The choices a field of the filled form offers now, as value and label,
+     * or null when the form has no such field.
+     *
+     * @return list<array{value: string, label: string}>|null
+     */
+    protected function choices(Schema $schema, string $prefix, string $name): ?array
+    {
+        foreach ($schema->getFlatFields(withHidden: true) as $component) {
+            $path = (string) $component->getStatePath();
+
+            if ((str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path) !== $name || ! $this->worksOutOptions($component)) {
+                continue;
+            }
+
+            if ($component->isHidden()) {
+                return [];
+            }
+
+            $choices = [];
+
+            // A grouped list nests its options one level down.
+            foreach ($component->getOptions() as $value => $label) {
+                foreach (is_array($label) ? $label : [$value => $label] as $option => $text) {
+                    $choices[] = ['value' => (string) $option, 'label' => trim(strip_tags($text))];
+                }
+            }
+
+            return $choices;
+        }
+
+        return null;
+    }
+
+    /**
+     * What a field offers for the answers given, and nothing run: the form
+     * already filled as a person fills it, and the field asked for its
+     * options the way the panel asks when it shows them.
+     */
+    protected function answerChoices(?Schema $schema, string $prefix, ToolCall $call): SourceResult
+    {
+        $name = $call->argument(ToolCall::OPTIONS_FOR);
+        $name = is_string($name) ? $name : '';
+        $choices = $schema === null ? null : $this->choices($schema, $prefix, $name);
+
+        if ($choices === null) {
+            return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => [
+                ToolCall::OPTIONS_FOR => ["This form has no field [{$name}] whose choices depend on other answers."],
+            ]]);
+        }
+
+        return SourceResult::ok(['data' => ['options_for' => $name, 'options' => $choices]]);
     }
 
     /**
@@ -437,7 +515,7 @@ class FilamentActionRunner
             ? $this->perRecordData($schema, $prefix, $call, $recordless)
             : $this->data($call, $recordless);
 
-        return $data instanceof SourceResult ? $data : $this->call($livewire, $action, $schema, $prefix, $data);
+        return $data instanceof SourceResult ? $data : $this->call($livewire, $action, $schema, $prefix, $data, $call);
     }
 
     /**
@@ -538,18 +616,25 @@ class FilamentActionRunner
         $notifications = $mailbox === null ? null : $this->captureNotifications();
         $this->events->listen(RecordSaved::class, $listener);
 
+        $schema = null;
+
         try {
             $schema = $page->getSchema('form');
+            $schema = $schema instanceof Schema ? $schema : null;
 
-            if ($schema instanceof Schema) {
+            if ($schema !== null) {
                 $this->fill($page, $schema, 'data.', $this->data($call, $key === null));
+            }
+
+            if ($call->asksOptions()) {
+                return $this->answerChoices($schema, 'data.', $call);
             }
 
             $page instanceof CreateRecord ? $page->create() : $page->save();
         } catch (Halt|Cancel) {
             return $this->stopped($notifications);
         } catch (ValidationException $exception) {
-            return $this->invalid($exception, 'data.');
+            return $this->invalid($exception, 'data.', $schema);
         } finally {
             $this->forget($listener, RecordSaved::class);
 
@@ -605,7 +690,7 @@ class FilamentActionRunner
     }
 
     /** @param array<string, mixed> $data */
-    protected function call(Page|RelationManager $page, Action $action, ?Schema $schema, string $prefix, array $data): SourceResult
+    protected function call(Page|RelationManager $page, Action $action, ?Schema $schema, string $prefix, array $data, ToolCall $call): SourceResult
     {
         $called = false;
 
@@ -646,11 +731,15 @@ class FilamentActionRunner
                 $this->fill($page, $schema, $prefix, $data);
             }
 
+            if ($call->asksOptions()) {
+                return $this->answerChoices($schema, $prefix, $call);
+            }
+
             $page->callMountedAction();
         } catch (Halt|Cancel) {
             return $this->stopped($notifications);
         } catch (ValidationException $exception) {
-            return $this->invalid($exception, $prefix);
+            return $this->invalid($exception, $prefix, $schema);
         } finally {
             $this->forget($listener, ActionCalled::class);
 
@@ -827,13 +916,25 @@ class FilamentActionRunner
         }
     }
 
-    /** Filament's validation, under the names the tool takes. */
-    protected function invalid(ValidationException $exception, string $prefix): SourceResult
+    /**
+     * Filament's validation, under the names the tool takes. A field whose
+     * choices depend on the other answers says which it offers for them, so
+     * the agent can choose rather than guess again.
+     */
+    protected function invalid(ValidationException $exception, string $prefix, ?Schema $schema = null): SourceResult
     {
         $errors = [];
 
         foreach ($exception->errors() as $path => $messages) {
-            $errors[str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path] = $messages;
+            $name = str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path;
+            $choices = $schema === null ? null : $this->choices($schema, $prefix, $name);
+
+            if (is_array($messages) && $choices !== null && $choices !== []) {
+                $shown = array_map(fn (array $choice): string => $choice['label'] === '' || $choice['label'] === $choice['value'] ? $choice['value'] : "{$choice['value']} ({$choice['label']})", array_slice($choices, 0, 50));
+                $messages = [...$messages, 'For the answers given it offers: '.implode(', ', $shown).(count($choices) > 50 ? ', and '.(count($choices) - 50).' more.' : '.')];
+            }
+
+            $errors[$name] = $messages;
         }
 
         return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => $errors]);

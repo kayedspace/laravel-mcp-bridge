@@ -163,6 +163,23 @@ class EditOrder extends EditRecord
                 ->schema([TextInput::make('id')])
                 ->action(fn () => null),
 
+            // The times offered follow the day chosen before them, as a booking form's do.
+            Action::make('book')
+                ->requiresConfirmation()
+                ->schema([
+                    Select::make('day')->options(['mon' => 'Monday', 'tue' => 'Tuesday'])->live()->required(),
+                    Select::make('time')
+                        ->options(fn (Get $get): array => match ($get('day')) {
+                            'mon' => ['09:00' => 'Nine in the morning', '10:00' => 'Ten in the morning'],
+                            'tue' => ['14:00' => 'Two in the afternoon'],
+                            default => [],
+                        })
+                        ->required(),
+                ])
+                ->action(function (array $data): void {
+                    static::$log[] = ['book', $data];
+                }),
+
             // A field the form marks as a password under a name nothing redacts.
             Action::make('invite')
                 ->schema([TextInput::make('email')->email(), TextInput::make('passphrase')->password()])

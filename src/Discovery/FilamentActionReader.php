@@ -50,6 +50,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Str;
 use KayedSpace\McpBridge\Data\Field;
+use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\Data\Wire;
 use KayedSpace\McpBridge\Enums\FieldType;
 use KayedSpace\McpBridge\Enums\WireIn;
@@ -643,7 +644,7 @@ class FilamentActionReader
         foreach ($fields as $field) {
             $top = explode('.', $field->path, 2)[0];
 
-            if (in_array($top, [$key, 'confirm', IdempotencyKeys::INPUT], true)) {
+            if (in_array($top, [$key, 'confirm', IdempotencyKeys::INPUT, ToolCall::OPTIONS_FOR], true)) {
                 $problems[] = "its form has a field named [{$top}], which is the name this tool already gives ".($top === $key ? 'the record key' : 'one of its own inputs');
             }
         }
@@ -749,7 +750,8 @@ class FilamentActionReader
         $field = $field->with(
             required: $field->required && ! $conditional,
             description: trim(($label === null ? '' : rtrim($label, '.').'.').($conditional ? ' Asked for only under some conditions.' : '')) ?: null,
-            origin: ['filament:form'],
+            // Choices worked out when asked can be asked for with options_for.
+            origin: $this->runner->worksOutOptions($component) ? ['filament:form', 'filament:options'] : ['filament:form'],
         );
 
         $options = $this->options($component);

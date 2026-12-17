@@ -419,10 +419,30 @@ class FilamentSource implements PreviewsCalls, Source
         }
 
         $fields = $operation === 'action' ? ($candidate->meta['fields'] ?? []) : [];
+        $asked = [];
 
-        foreach (is_array($fields) ? $fields : [] as $field) {
-            /** @var FieldArray $field written by the action reader, and only ever read back here */
-            $schema = $schema->with(Field::fromArray($field));
+        foreach (is_array($fields) ? $fields : [] as $read) {
+            /** @var FieldArray $read written by the action reader, and only ever read back here */
+            $field = Field::fromArray($read);
+
+            if (in_array('filament:options', $field->origin, true) && ! str_contains($field->path, '*')) {
+                $asked[] = $field->path;
+                $field = $field->with(description: trim(($field->description ?? '').' Its choices depend on the answers before it: ask for them with '.ToolCall::OPTIONS_FOR.'.'));
+            }
+
+            $schema = $schema->with($field);
+        }
+
+        // One tool per action still: the same tool answers a field's choices
+        // for the answers so far, so the agent chooses rather than guesses.
+        if ($asked !== []) {
+            $schema = $schema->with(new Field(
+                path: ToolCall::OPTIONS_FOR,
+                type: FieldType::String,
+                description: 'Send this instead of running the action, to be answered with the choices this field offers for the answers sent with it, as the form in the panel would show them. Nothing runs and nothing is checked, so send only the answers you have.',
+                enum: $asked,
+                origin: ['options'],
+            ));
         }
 
         return $schema;
