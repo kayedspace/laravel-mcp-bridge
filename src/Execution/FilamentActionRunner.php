@@ -681,7 +681,7 @@ class FilamentActionRunner
             return $data;
         }
 
-        return $this->withheldSent($data, $call, $perRecord ? 'data.' : '')
+        return $this->withheldSent($schema, $prefix, $data, $call, $perRecord ? 'data.' : '')
             ?? $this->secretsSent($schema, $prefix, $data, $call, $perRecord ? 'data.' : '')
             ?? $this->call($livewire, $action, $schema, $prefix, $data, $call, $preview);
     }
@@ -689,18 +689,31 @@ class FilamentActionRunner
     /**
      * A field `withhold_input` names among the answers, refused by name
      * wherever it is sent: at the top, under a form's `data`, or in a
-     * list's items.
+     * list's items. A list whose items hold such a field is refused whole,
+     * since its items carry no key: a list an agent sends would drop or
+     * move values it never saw onto other items.
      *
      * @param  array<array-key, mixed>  $sent
      */
-    protected function withheldSent(array $sent, ToolCall $call, string $keyedAs): ?SourceResult
+    protected function withheldSent(?Schema $schema, string $prefix, array $sent, ToolCall $call, string $keyedAs): ?SourceResult
     {
         $errors = [];
         // A field kept out at the top is hidden, which the answers drop: read what was sent.
         $sent = $keyedAs === '' ? $call->arguments : $sent;
+        $lists = [];
+
+        foreach ($schema?->getFlatFields(withHidden: true) ?? [] as $component) {
+            $path = (string) $component->getStatePath();
+            $lists[] = str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path;
+        }
 
         foreach ($call->definition->target instanceof FilamentActionTarget ? $this->withheldInput($call->definition->target) : [] as $path) {
-            if ($this->holds($sent, explode('.', $path))) {
+            // A field of the form that holds the named one is a list of items.
+            $list = array_values(array_filter($lists, fn (string $field): bool => str_starts_with($path, "{$field}.") && Arr::has($sent, $field)))[0] ?? null;
+
+            if ($list !== null) {
+                $errors[$keyedAs.$list] = ["[{$list}] holds [{$path}] in its items, which is never taken from an agent here, and a list sent would drop or move the saved values onto other items; leave [{$list}] out."];
+            } elseif ($this->holds($sent, explode('.', $path))) {
                 $errors[$keyedAs.$path] = ["[{$path}] is never taken from an agent here; leave it out."];
             }
         }
@@ -730,26 +743,14 @@ class FilamentActionRunner
 
     /**
      * The answers with the form's own value put back at the path, which an
-     * agent never fills: an item of a list keeps what the item at its
-     * place held, as there is nothing else to tell one item from another.
+     * agent never fills, inside a group of fields the agent sends. A list
+     * holding one never gets here: it is refused.
      *
      * @param  list<string>  $segments
      */
     protected function keep(mixed $sent, mixed $saved, array $segments): mixed
     {
         if (! is_array($sent) || ! is_array($saved) || $segments === []) {
-            return $sent;
-        }
-
-        if (array_is_list($sent)) {
-            $saved = array_values($saved);
-
-            foreach ($sent as $index => $item) {
-                if (array_key_exists($index, $saved)) {
-                    $sent[$index] = $this->keep($item, $saved[$index], $segments);
-                }
-            }
-
             return $sent;
         }
 
@@ -898,7 +899,7 @@ class FilamentActionRunner
             $schema = $schema instanceof Schema ? $schema : null;
             $data = $this->data($call, $key === null);
 
-            if (($refused = $this->withheldSent($data, $call, '') ?? $this->secretsSent($schema, 'data.', $data, $call, '')) !== null) {
+            if (($refused = $this->withheldSent($schema, 'data.', $data, $call, '') ?? $this->secretsSent($schema, 'data.', $data, $call, '')) !== null) {
                 return $refused;
             }
 
@@ -1189,7 +1190,7 @@ class FilamentActionRunner
         }
 
         // A field the agent never fills keeps the form's value, inside a
-        // list it rewrites as well: one at the top was never sent at all.
+        // group it sends as well: one at the top was never sent at all.
         foreach ($call->definition->target instanceof FilamentActionTarget ? $this->withheldInput($call->definition->target) : [] as $path) {
             $segments = explode('.', $path);
             $top = array_shift($segments);

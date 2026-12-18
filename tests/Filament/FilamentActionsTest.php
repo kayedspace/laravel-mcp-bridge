@@ -1253,23 +1253,28 @@ describe('fields an agent never fills', function (): void {
             ->and($this->order->fresh()?->status)->toBe('live');
     });
 
-    it('keeps a modal\'s saved values, a list\'s items each keeping what the item at its place held', function (): void {
+    it('keeps a modal\'s saved values, and refuses a list whose items hold such a field, which would move them', function (): void {
         configureOrderActions(['edit:roster' => [...ORDER_AUTHORITY, 'withhold_input' => ['lead', 'shifts.room']]]);
         $input = $this->mcpTool('filament_roster_order')->input;
         $call = fn (array $arguments): ToolResult => $this->callMcpTool('filament_roster_order', ['id' => $this->order->id, ...$arguments], $this->owner);
+        $list = ['shifts' => ['[shifts] holds [shifts.room] in its items, which is never taken from an agent here, and a list sent would drop or move the saved values onto other items; leave [shifts] out.']];
 
         $sentInItem = $call(['shifts' => [['day' => 'wed', 'room' => 'B']]]);
+        $reordered = $call(['shifts' => [['day' => 'tue'], ['day' => 'mon']]]);
+        $emptied = $call(['shifts' => []]);
         $sentAtTop = $call(['lead' => 'Someone else']);
-        $result = $call(['shifts' => [['day' => 'wed'], ['day' => 'thu'], ['day' => 'fri']]]);
 
         expect($input->get('lead')?->hidden)->toBeTrue()
             ->and($input->get('shifts.*.room')?->hidden)->toBeTrue()
             ->and($input->get('options_for'))->toBeNull()
-            ->and($sentInItem->structured['errors'] ?? [])->toBe(['shifts.room' => ['[shifts.room] is never taken from an agent here; leave it out.']])
+            ->and($sentInItem->structured['errors'] ?? [])->toBe($list)
+            ->and($reordered->structured['errors'] ?? [])->toBe($list)
+            ->and($emptied->structured['errors'] ?? [])->toBe($list)
             ->and(array_keys($sentAtTop->structured['errors'] ?? []))->toBe(['lead'])
-            ->and($result->isError)->toBeFalse()
+            ->and(EditOrder::$log)->toBe([])
+            ->and($call([])->isError)->toBeFalse()
             ->and(EditOrder::$log[0][1]['lead'] ?? null)->toBe('Lead of Order')
-            ->and(array_values(EditOrder::$log[0][1]['shifts'] ?? []))->toBe([['day' => 'wed', 'room' => 'A'], ['day' => 'thu', 'room' => 'B'], ['day' => 'fri', 'room' => null]]);
+            ->and(array_values(EditOrder::$log[0][1]['shifts'] ?? []))->toBe([['day' => 'mon', 'room' => 'A'], ['day' => 'tue', 'room' => 'B']]);
     });
 
     it('holds on a form built per record: neither named nor offered under data, and refused there', function (): void {
@@ -1281,7 +1286,7 @@ describe('fields an agent never fills', function (): void {
             ->and($input->get('data')?->description)->toContain('they are: day, time, extras, moved_to.')
             ->and($sent->structured['errors'] ?? [])->toBe([
                 'data.room' => ['[room] is never taken from an agent here; leave it out.'],
-                'data.extras.kind' => ['[extras.kind] is never taken from an agent here; leave it out.'],
+                'data.extras' => ['[extras] holds [extras.kind] in its items, which is never taken from an agent here, and a list sent would drop or move the saved values onto other items; leave [extras] out.'],
             ])
             ->and(EditOrder::$log)->toBe([])
             ->and(array_keys($this->callMcpTool('filament_reschedule_order', ['id' => $this->order->id, 'options_for' => 'data.room'], $this->owner)->structured['errors'] ?? []))->toBe(['options_for'])
