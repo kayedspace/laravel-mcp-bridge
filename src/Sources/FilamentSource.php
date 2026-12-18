@@ -147,9 +147,11 @@ class FilamentSource implements PreviewsCalls, Source
         }
 
         if ($this->exposesAll()) {
+            $excluded = array_keys(array_filter($configured, $this->excluded(...)));
+
             foreach ($resources as $resource => $listed) {
                 if (! $this->excluded($configured[$resource] ?? []) && is_subclass_of($resource, Resource::class)) {
-                    $offered = $this->actions->offered($resource);
+                    $offered = $this->actions->offered($resource, $excluded);
 
                     foreach ($offered['entries'] as $entry) {
                         $entries[$resource][$entry] ??= [[], false];

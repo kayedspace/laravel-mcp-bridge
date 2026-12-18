@@ -13,6 +13,7 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
 use KayedSpace\McpBridge\Audit\Redactor;
@@ -36,6 +37,7 @@ use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\EditOrder;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\ListOrders;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\ManageOrderNotes;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\RelationManagers\NotesRelationManager;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\ViewOrder;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\PanelUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\UnverifiedPanelUser;
@@ -43,6 +45,7 @@ use KayedSpace\McpBridge\Tests\Fixtures\Filament\Voucher;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\VoucherResource;
 use Livewire\LivewireManager;
 use Livewire\Mechanisms\DataStore;
+use RuntimeException;
 
 /** The authority every served action gets here, apart from the resource's read authority. */
 const ORDER_AUTHORITY = ['scopes' => ['orders:write'], 'abilities' => ['change-orders']];
@@ -536,6 +539,14 @@ describe('calling', function (): void {
         'failure()' => ['filament_fails_order', 'MCP_BRIDGE_FILAMENT_FAILED', 'draft', 'The courier refused it'],
         'an exception' => ['filament_throws_order', 'MCP_BRIDGE_SERVER_ERROR', 'draft', null],
     ]);
+
+    it('reports an exception the action throws to the application, as one thrown anywhere else is', function (): void {
+        Exceptions::fake();
+
+        expect($this->callMcpTool('filament_throws_order', ['id' => $this->order->id], $this->owner)->errorCode)->toBe('MCP_BRIDGE_SERVER_ERROR');
+
+        Exceptions::assertReported(fn (RuntimeException $exception): bool => $exception->getMessage() === 'boom');
+    });
 
     it('puts both guards, the default guard and the panel back as it found them, whatever the answer', function (string $outcome, ?string $code): void {
         $signedIn = orderAgent();
@@ -1062,6 +1073,31 @@ describe('a page that manages related records', function (): void {
 
         expect($this->mcpTool('filament_pin_order_notes')->authority->abilities)->toBe([FilamentExecutor::ACCESS.','.OrderResource::class])
             ->and($this->mcpTools()->names())->not->toContain('filament_stamp_order_notes');
+    });
+
+    it('finds nothing under expose = all on a relation manager or a related page whose related resource is excluded', function (): void {
+        config()->set('mcp-bridge.sources.filament.expose', 'all');
+        config()->set('mcp-bridge.sources.filament.scopes', ['read' => 'panel:read', 'write' => 'panel:write']);
+        config()->set('mcp-bridge.sources.filament.actions', []);
+        ManageOrderNotes::$linkedResource = OrderNoteResource::class;
+        NotesRelationManager::$linkedResource = OrderNoteResource::class;
+        // Every entry of either page, served or refused.
+        $found = fn (): array => collect([
+            ...array_keys($this->mcpTools()->refusals),
+            ...array_map(fn (ToolDefinition $definition): string => $definition->candidateId, $this->mcpTools()->definitions),
+        ])->filter(fn (string $id): bool => str_starts_with($id, 'filament:'.OrderResource::class.':notes:') || str_starts_with($id, 'filament:'.OrderResource::class.':edit:notes:'))->values()->all();
+
+        try {
+            expect($found())->toContain('filament:'.OrderResource::class.':notes:table:pin', 'filament:'.OrderResource::class.':edit:notes:delete');
+
+            config()->set('mcp-bridge.sources.filament.resources', [OrderNoteResource::class => ['exclude' => true]]);
+            $this->refreshMcpTools();
+
+            expect($found())->toBe([]);
+        } finally {
+            ManageOrderNotes::$linkedResource = null;
+            NotesRelationManager::$linkedResource = null;
+        }
     });
 });
 

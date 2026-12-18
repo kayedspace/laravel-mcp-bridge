@@ -18,6 +18,14 @@ class NotesRelationManager extends RelationManager
 {
     protected static string $relationship = 'notes';
 
+    /** Set by a test: the resource the notes belong to. */
+    public static ?string $linkedResource = null;
+
+    public static function getRelatedResource(): ?string
+    {
+        return static::$linkedResource;
+    }
+
     public static function canViewForRecord(Model $ownerRecord, string $pageClass): bool
     {
         return (bool) auth()->user()?->getAttribute('is_admin');

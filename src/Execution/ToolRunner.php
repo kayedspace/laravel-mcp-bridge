@@ -279,6 +279,12 @@ class ToolRunner
                     $result = $source->execute($call);
                     $status = $result->status;
 
+                    // A source answers a failure it caught rather than
+                    // throwing it, so it is reported here, as one thrown is.
+                    if ($result->status >= 500 && $result->exception !== null) {
+                        $this->exceptions->report($result->exception);
+                    }
+
                     return $result->successful()
                         ? $this->shaper->shape($result, $call->definition)
                         : $this->errors->map($result, $call->definition);

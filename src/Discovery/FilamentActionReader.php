@@ -169,12 +169,14 @@ class FilamentActionReader
      * `expose = all`. Read from the definitions alone: nobody is signed in,
      * so no visibility or authorisation closure is asked here, and a call
      * asks each one again. A page that cannot be read costs its own entries,
-     * and says why.
+     * and says why. A relation manager or a related page whose related
+     * resource is excluded offers nothing, as that resource's own pages do not.
      *
      * @param  class-string<resource>  $resource
+     * @param  list<string>  $excluded  the resources whose tools are switched off
      * @return array{entries: list<string>, problems: array<string, string>}
      */
-    public function offered(string $resource): array
+    public function offered(string $resource, array $excluded = []): array
     {
         $entries = [];
         $problems = [];
@@ -185,7 +187,7 @@ class FilamentActionReader
         foreach (array_keys($resource::getPages()) as $page) {
             $class = FilamentActionRunner::pageClass($resource, $page);
 
-            if (! in_array($page, $pages, true) && $class !== null && is_subclass_of($class, ManageRelatedRecords::class)) {
+            if (! in_array($page, $pages, true) && $class !== null && is_subclass_of($class, ManageRelatedRecords::class) && ! in_array($class::getRelatedResource(), $excluded, true)) {
                 $pages[] = $page;
             }
         }
@@ -250,6 +252,10 @@ class FilamentActionReader
                 }
 
                 foreach (FilamentActionRunner::relationManagers($resource) as $manager) {
+                    if (in_array($manager::getRelatedResource(), $excluded, true)) {
+                        continue;
+                    }
+
                     $relation = $manager::getRelationshipName();
                     $table = $this->livewire->new($manager);
 
