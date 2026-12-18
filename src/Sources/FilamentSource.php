@@ -593,6 +593,7 @@ class FilamentSource implements PreviewsCalls, Source
         $model = null;
         $key = null;
         $secrets = [];
+        $unfillable = [];
         // The relationship of a page that manages related records.
         $managed = null;
 
@@ -612,8 +613,21 @@ class FilamentSource implements PreviewsCalls, Source
                 $key = FilamentExecutor::keyName($resource);
                 $class = FilamentActionRunner::pageClass($resource, $page);
                 $managed = $class !== null && is_subclass_of($class, ManageRelatedRecords::class) ? $class::getRelationshipName() : null;
-                $read = $this->actions->read($resource, $page, $action, $relation);
+                // Fields an agent never fills: this action's, the resource's,
+                // and on a relationship's form the related resource's.
+                $withheld = $this->strings($settings['withhold_input'] ?? null);
+
+                foreach (array_filter([$resource, FilamentActionRunner::relatedResource($resource, $page, $relation)]) as $owner) {
+                    $withheld = [...$withheld, ...$this->strings(($this->configured()[$owner] ?? [])['withhold_input'] ?? null)];
+                }
+
+                $read = $this->actions->read($resource, $page, $action, $relation, $withheld);
                 $problems = $read['problems'];
+                $unfillable = $read['unfillable'];
+
+                if ($unfillable !== []) {
+                    $problems[] = 'its form requires '.implode(', ', array_map(fn (string $path): string => "[{$path}]", $unfillable)).', which withhold_input keeps an agent from filling, and with no record to fill it from the form could never be submitted';
+                }
 
                 // What an agent fills in passes through the company that runs
                 // it, so a password, or a field named as a secret, keeps the
@@ -630,7 +644,7 @@ class FilamentSource implements PreviewsCalls, Source
                 // the one the resource shows.
                 $shown = [...($read['record'] && $relation === null ? $this->read($resource, 'get')['fields'] : []), ...array_map(
                     fn (array $field): string => explode('.', $field['path'], 2)[0],
-                    $read['fields'],
+                    array_filter($read['fields'], fn (array $field): bool => ! $field['hidden']),
                 )];
 
                 if ($problems === [] && ($unknown = $this->unknownPreview($settings, $shown, $resource)) !== null) {
@@ -689,6 +703,7 @@ class FilamentSource implements PreviewsCalls, Source
                 'relation' => $related,
                 'excluded' => $excluded,
                 'secrets' => array_keys($secrets),
+                'unfillable' => $unfillable,
                 'problems' => $problems,
             ],
             declared: $this->declared($settings),

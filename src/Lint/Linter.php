@@ -219,6 +219,14 @@ class Linter
                         $refusal->message,
                         'sources.filament.expose is all, and this action would be served but for the secret its form asks for. Leave it out, or accept the field in an entry\'s accept_secrets if an agent should handle it.',
                     );
+                } elseif (($candidate->meta['unfillable'] ?? []) !== []) {
+                    // Refused by what the configuration keeps from an agent, not by the panel.
+                    $findings[] = Finding::warning(
+                        $refusal->code,
+                        $candidate->id,
+                        $refusal->message,
+                        'sources.filament.expose is all, and this action would be served but for a field withhold_input names that its form requires. Leave the action out with exclude, or take the field out of withhold_input.',
+                    );
                 } elseif ($all) {
                     $findings[] = Finding::note($refusal->code, $candidate->id, $refusal->message);
                 }

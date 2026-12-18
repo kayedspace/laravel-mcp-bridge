@@ -273,6 +273,20 @@ class EditOrder extends EditRecord
                     static::$log[] = ['plan', $data];
                 }),
 
+            // Filled from what is saved, as an edit modal is.
+            Action::make('roster')
+                ->fillForm(fn (Order $record): array => [
+                    'lead' => "Lead of {$record->title}",
+                    'shifts' => [['day' => 'mon', 'room' => 'A'], ['day' => 'tue', 'room' => 'B']],
+                ])
+                ->schema([
+                    TextInput::make('lead'),
+                    Repeater::make('shifts')->schema([TextInput::make('day'), Select::make('room')->options(['A' => 'Room A', 'B' => 'Room B'])])->defaultItems(0),
+                ])
+                ->action(function (array $data): void {
+                    static::$log[] = ['roster', $data];
+                }),
+
             DeleteAction::make(),
         ];
     }

@@ -118,6 +118,7 @@ return [
                 //     'abilities' => ['view-orders'],
                 //     'panel' => 'admin', // overrides sources.filament.panel for this resource
                 //     'withhold' => ['customer.address'], // fields list and get never read
+                //     'withhold_input' => ['customer_id'], // fields no action of it takes from an agent
                 //     'confirm' => false, // true or false over the inferred safety; unset infers
                 //     'rate_limit' => '30/minute',
                 //     'preview' => ['status'], // named in a confirmation beside the record's title
@@ -133,6 +134,7 @@ return [
                 // App\Filament\Resources\OrderResource::class => [
                 //     'edit:refund' => ['scopes' => ['orders:write'], 'abilities' => ['refund-orders']],
                 //     'table:archive' => ['scopes' => ['orders:write'], 'abilities' => ['archive-orders'], 'preview' => ['status']],
+                //     'edit:save' => ['scopes' => ['orders:write'], 'abilities' => ['edit-orders'], 'withhold_input' => ['status']],
                 //     'edit:delete' => ['exclude' => true], // under `all`
                 // ],
             ],

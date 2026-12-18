@@ -348,12 +348,43 @@ class FilamentActionRunner
      */
     public function acceptedSecrets(FilamentActionTarget $target): array
     {
+        return $this->names($this->settings($target)['accept_secrets'] ?? null);
+    }
+
+    /**
+     * The fields an agent never fills, by path: `withhold_input`, the
+     * resource's and the entry's, read when called as `accept_secrets` is.
+     *
+     * @return list<string>
+     */
+    public function withheldInput(FilamentActionTarget $target): array
+    {
+        $resources = $this->container->make('config')->get('mcp-bridge.sources.filament.resources');
+        $withheld = $this->names($this->settings($target)['withhold_input'] ?? null);
+
+        // The resource's own, and on a relationship's form the related resource's.
+        foreach (array_filter([$target->resource, self::relatedResource($target->resource, $target->page, $target->relation)]) as $resource) {
+            $settings = is_array($resources) && is_array($resources[$resource] ?? null) ? $resources[$resource] : [];
+            $withheld = [...$withheld, ...$this->names($settings['withhold_input'] ?? null)];
+        }
+
+        return $withheld;
+    }
+
+    /** @return array<array-key, mixed> the target's own entry under `actions` */
+    protected function settings(FilamentActionTarget $target): array
+    {
         $entry = implode(':', array_filter([$target->page, $target->relation, $target->action], fn (?string $part): bool => $part !== null));
         $configured = $this->container->make('config')->get('mcp-bridge.sources.filament.actions');
         $settings = is_array($configured) && is_array($configured[$target->resource] ?? null) ? ($configured[$target->resource][$entry] ?? null) : null;
-        $accepted = is_array($settings) ? ($settings['accept_secrets'] ?? null) : null;
 
-        return is_array($accepted) ? array_values(array_filter($accepted, 'is_string')) : [];
+        return is_array($settings) ? $settings : [];
+    }
+
+    /** @return list<string> */
+    protected function names(mixed $value): array
+    {
+        return is_array($value) ? array_values(array_filter($value, 'is_string')) : [];
     }
 
     /**
@@ -634,8 +665,103 @@ class FilamentActionRunner
             return $data;
         }
 
-        return $this->secretsSent($schema, $prefix, $data, $call, $perRecord ? 'data.' : '')
+        return $this->withheldSent($data, $call, $perRecord ? 'data.' : '')
+            ?? $this->secretsSent($schema, $prefix, $data, $call, $perRecord ? 'data.' : '')
             ?? $this->call($livewire, $action, $schema, $prefix, $data, $call, $preview);
+    }
+
+    /**
+     * A field `withhold_input` names among the answers, refused by name
+     * wherever it is sent: at the top, under a form's `data`, or in a
+     * list's items.
+     *
+     * @param  array<array-key, mixed>  $sent
+     */
+    protected function withheldSent(array $sent, ToolCall $call, string $keyedAs): ?SourceResult
+    {
+        $errors = [];
+        // A field kept out at the top is hidden, which the answers drop: read what was sent.
+        $sent = $keyedAs === '' ? $call->arguments : $sent;
+
+        foreach ($call->definition->target instanceof FilamentActionTarget ? $this->withheldInput($call->definition->target) : [] as $path) {
+            if ($this->holds($sent, explode('.', $path))) {
+                $errors[$keyedAs.$path] = ["[{$path}] is never taken from an agent here; leave it out."];
+            }
+        }
+
+        return $errors === [] ? null : SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => $errors]);
+    }
+
+    /**
+     * Whether the answers hold a value at the path, in any of a list's items.
+     *
+     * @param  list<string>  $segments
+     */
+    protected function holds(mixed $sent, array $segments): bool
+    {
+        if (! is_array($sent) || $segments === []) {
+            return false;
+        }
+
+        if (array_is_list($sent)) {
+            return array_filter($sent, fn (mixed $item): bool => $this->holds($item, $segments)) !== [];
+        }
+
+        $name = array_shift($segments);
+
+        return array_key_exists($name, $sent) && ($segments === [] || $this->holds($sent[$name], $segments));
+    }
+
+    /**
+     * The answers with the form's own value put back at the path, which an
+     * agent never fills: an item of a list keeps what the item at its
+     * place held, as there is nothing else to tell one item from another.
+     *
+     * @param  list<string>  $segments
+     */
+    protected function keep(mixed $sent, mixed $saved, array $segments): mixed
+    {
+        if (! is_array($sent) || ! is_array($saved) || $segments === []) {
+            return $sent;
+        }
+
+        if (array_is_list($sent)) {
+            $saved = array_values($saved);
+
+            foreach ($sent as $index => $item) {
+                if (array_key_exists($index, $saved)) {
+                    $sent[$index] = $this->keep($item, $saved[$index], $segments);
+                }
+            }
+
+            return $sent;
+        }
+
+        $name = array_shift($segments);
+
+        if ($segments === [] && array_key_exists($name, $saved)) {
+            $sent[$name] = $saved[$name];
+        } elseif ($segments !== [] && array_key_exists($name, $sent)) {
+            $sent[$name] = $this->keep($sent[$name], $saved[$name] ?? null, $segments);
+        }
+
+        return $sent;
+    }
+
+    /**
+     * Whether a path is one of those named, or inside one.
+     *
+     * @param  list<string>  $names
+     */
+    protected function covers(array $names, string $path): bool
+    {
+        foreach ($names as $name) {
+            if ($path === $name || str_starts_with($path, "{$name}.")) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -647,13 +773,16 @@ class FilamentActionRunner
      */
     protected function secretsSent(?Schema $schema, string $prefix, array $sent, ToolCall $call, string $keyedAs): ?SourceResult
     {
-        $accepted = $call->definition->target instanceof FilamentActionTarget ? $this->acceptedSecrets($call->definition->target) : [];
+        $target = $call->definition->target;
+        $accepted = $target instanceof FilamentActionTarget ? $this->acceptedSecrets($target) : [];
+        // Never asked for, so never handed over: refused by name if sent.
+        $withheld = $target instanceof FilamentActionTarget ? $this->withheldInput($target) : [];
         $errors = [];
 
         foreach ($schema === null ? [] : $this->secrets($schema, $prefix) as $path => $reason) {
             $top = explode('.', $path, 2)[0];
 
-            if (array_key_exists($top, $sent) && ! in_array($path, $accepted, true)) {
+            if (array_key_exists($top, $sent) && ! in_array($path, $accepted, true) && ! $this->covers($withheld, $path)) {
                 $errors[$keyedAs.$top] = ["[{$top}] is a secret this tool does not take, because {$reason}: an agent's answers pass through the company that runs it."];
             }
         }
@@ -753,12 +882,12 @@ class FilamentActionRunner
             $schema = $schema instanceof Schema ? $schema : null;
             $data = $this->data($call, $key === null);
 
-            if (($refused = $this->secretsSent($schema, 'data.', $data, $call, '')) !== null) {
+            if (($refused = $this->withheldSent($data, $call, '') ?? $this->secretsSent($schema, 'data.', $data, $call, '')) !== null) {
                 return $refused;
             }
 
             if ($schema !== null) {
-                $this->fill($page, $schema, 'data.', $data);
+                $this->fill($page, $schema, 'data.', $data, $call);
             }
 
             if ($call->asksOptions()) {
@@ -863,7 +992,7 @@ class FilamentActionRunner
             }
 
             if ($schema !== null) {
-                $this->fill($page, $schema, $prefix, $data);
+                $this->fill($page, $schema, $prefix, $data, $call);
             }
 
             if ($call->asksOptions()) {
@@ -1028,7 +1157,7 @@ class FilamentActionRunner
      *
      * @param  array<string, mixed>  $data
      */
-    protected function fill(Page|RelationManager $livewire, Schema $schema, string $prefix, array $data): void
+    protected function fill(Page|RelationManager $livewire, Schema $schema, string $prefix, array $data, ToolCall $call): void
     {
         if ($data === []) {
             return;
@@ -1040,6 +1169,17 @@ class FilamentActionRunner
         foreach ($state instanceof Arrayable ? $state->toArray() : $state as $name => $value) {
             if (is_string($name)) {
                 $current[$name] = $value;
+            }
+        }
+
+        // A field the agent never fills keeps the form's value, inside a
+        // list it rewrites as well: one at the top was never sent at all.
+        foreach ($call->definition->target instanceof FilamentActionTarget ? $this->withheldInput($call->definition->target) : [] as $path) {
+            $segments = explode('.', $path);
+            $top = array_shift($segments);
+
+            if ($segments !== [] && array_key_exists($top, $data)) {
+                $data[$top] = $this->keep($data[$top], $current[$top] ?? null, $segments);
             }
         }
 
@@ -1086,6 +1226,22 @@ class FilamentActionRunner
         }
 
         return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => $errors]);
+    }
+
+    /**
+     * The resource whose records a relation manager or a page that manages
+     * related records shows, when it names one, for an entry's page and
+     * relationship as `<page>:<relationship>:<action>` gives them.
+     */
+    public static function relatedResource(string $resource, string $page, ?string $relation): ?string
+    {
+        if (! is_subclass_of($resource, Resource::class)) {
+            return null;
+        }
+
+        $class = $relation !== null && $relation !== 'table' ? self::relationManager($resource, $relation) : self::pageClass($resource, $page);
+
+        return $class !== null && (is_subclass_of($class, RelationManager::class) || is_subclass_of($class, ManageRelatedRecords::class)) ? $class::getRelatedResource() : null;
     }
 
     /**

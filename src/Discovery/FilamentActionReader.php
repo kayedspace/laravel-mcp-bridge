@@ -106,13 +106,15 @@ class FilamentActionReader
      * @param  class-string<resource>  $resource
      *                                            `record` says whether the tool names a record of the resource,
      *                                            `related` names the key of a related record a relation manager's
-     *                                            record action takes, or is null, and `secrets` names each field
-     *                                            that would hand over a secret, with why.
-     * @return array{problems: list<string>, fields: list<FieldArray>, destructive: bool, label: string|null, description: string|null, record: bool, related: array{name: string, type: string}|null, perRecord: bool, secrets: array<string, string>, options: list<string>}
+     *                                            record action takes, or is null, `secrets` names each field
+     *                                            that would hand over a secret, with why, and `unfillable` each
+     *                                            field `withhold_input` names that a form with no record requires.
+     * @param  list<string>  $withheld  the fields `withhold_input` keeps out of the input, by path
+     * @return array{problems: list<string>, fields: list<FieldArray>, destructive: bool, label: string|null, description: string|null, record: bool, related: array{name: string, type: string}|null, perRecord: bool, secrets: array<string, string>, options: list<string>, unfillable: list<string>}
      */
-    public function read(string $resource, string $page, string $name, ?string $relation = null): array
+    public function read(string $resource, string $page, string $name, ?string $relation = null, array $withheld = []): array
     {
-        $read = ['problems' => [], 'fields' => [], 'destructive' => true, 'label' => null, 'description' => null, 'record' => ! in_array($page, ['index', 'create'], true), 'related' => null, 'perRecord' => false, 'secrets' => [], 'options' => []];
+        $read = ['problems' => [], 'fields' => [], 'destructive' => true, 'label' => null, 'description' => null, 'record' => ! in_array($page, ['index', 'create'], true), 'related' => null, 'perRecord' => false, 'secrets' => [], 'options' => [], 'unfillable' => []];
         $missing = $this->runner->missing();
 
         if ($missing !== null) {
@@ -156,10 +158,10 @@ class FilamentActionReader
 
         try {
             return [...$read, ...match (true) {
-                $managed => $this->relatedPageAction($resource, $class, $name, $relation !== null),
-                $relation !== null => $this->relationAction($resource, $class, $relation, $name),
-                $page === 'create', $page === 'edit' && $name === 'save' => $this->pageForm($resource, $class, $page),
-                default => $this->action($resource, $class, $page, $name),
+                $managed => $this->relatedPageAction($resource, $class, $name, $relation !== null, $withheld),
+                $relation !== null => $this->relationAction($resource, $class, $relation, $name, $withheld),
+                $page === 'create', $page === 'edit' && $name === 'save' => $this->pageForm($resource, $class, $page, $withheld),
+                default => $this->action($resource, $class, $page, $name, $withheld),
             }];
         } catch (Throwable $exception) {
             return [...$read, 'problems' => ['cannot be read without a request: '.$exception->getMessage()]];
@@ -310,9 +312,10 @@ class FilamentActionReader
      *
      * @param  class-string<resource>  $resource
      * @param  class-string<Page>  $class
-     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, secrets?: array<string, string>, options?: list<string>}
+     * @param  list<string>  $withheld
+     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
      */
-    protected function pageForm(string $resource, string $class, string $page): array
+    protected function pageForm(string $resource, string $class, string $page, array $withheld = []): array
     {
         $livewire = $this->livewire->new($class);
         $traits = is_object($livewire) ? class_uses_recursive($livewire) : [];
@@ -329,6 +332,7 @@ class FilamentActionReader
         $schema = $livewire instanceof CreateRecord || $livewire instanceof EditRecord ? $livewire->getSchema('form') : null;
         $problems = [];
         $fields = $schema instanceof Schema ? $this->fields($schema, $problems, 'data.') : [];
+        [$fields, $unfillable] = $this->withholdInput($fields, $withheld, $page === 'create');
 
         if ($page === 'edit') {
             $fields = array_map(fn (Field $field): Field => $field->with(required: false), $fields);
@@ -339,8 +343,9 @@ class FilamentActionReader
             'fields' => array_map(fn (Field $field): array => $field->toArray(), $fields),
             'destructive' => false,
             'label' => $page === 'create' ? 'Create' : 'Save',
-            'secrets' => $schema instanceof Schema ? $this->runner->secrets($schema, 'data.') : [],
+            'secrets' => $schema instanceof Schema ? $this->asSecrets($this->runner->secrets($schema, 'data.'), $withheld) : [],
             'options' => $this->asked($fields),
+            'unfillable' => $unfillable,
         ];
     }
 
@@ -351,9 +356,10 @@ class FilamentActionReader
      *
      * @param  class-string<resource>  $resource
      * @param  class-string<Page>  $ownerPage
-     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, related?: array{name: string, type: string}|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>}
+     * @param  list<string>  $withheld
+     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, related?: array{name: string, type: string}|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
      */
-    protected function relationAction(string $resource, string $ownerPage, string $relation, string $name): array
+    protected function relationAction(string $resource, string $ownerPage, string $relation, string $name, array $withheld = []): array
     {
         $manager = FilamentActionRunner::relationManager($resource, $relation);
 
@@ -370,7 +376,7 @@ class FilamentActionReader
 
         $livewire->ownerRecord = new $model;
         $livewire->pageClass = $ownerPage;
-        $read = $this->mounted($livewire, $resource, $name, true, header: true);
+        $read = $this->mounted($livewire, $resource, $name, true, header: true, withheld: $withheld);
 
         if ($read['problems'] !== [] || ($read['header'] ?? false)) {
             unset($read['header']);
@@ -391,9 +397,10 @@ class FilamentActionReader
      *
      * @param  class-string<resource>  $resource
      * @param  class-string<ManageRelatedRecords>  $class
-     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, related?: array{name: string, type: string}|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>}
+     * @param  list<string>  $withheld
+     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, related?: array{name: string, type: string}|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
      */
-    protected function relatedPageAction(string $resource, string $class, string $name, bool $table): array
+    protected function relatedPageAction(string $resource, string $class, string $name, bool $table, array $withheld = []): array
     {
         $livewire = $this->livewire->new($class);
 
@@ -403,7 +410,7 @@ class FilamentActionReader
 
         $model = $resource::getModel();
         $livewire->record = new $model;
-        $read = $this->mounted($livewire, $resource, $name, $table, header: $table);
+        $read = $this->mounted($livewire, $resource, $name, $table, header: $table, withheld: $withheld);
 
         if ($read['problems'] !== [] || ! $table || ($read['header'] ?? false)) {
             unset($read['header']);
@@ -420,8 +427,8 @@ class FilamentActionReader
      * A record action of a relationship's table, which takes the related
      * record's key, named for the relationship.
      *
-     * @param  array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>}  $read
-     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, related?: array{name: string, type: string}|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>}
+     * @param  array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}  $read
+     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, related?: array{name: string, type: string}|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
      */
     protected function withRelated(array $read, mixed $relationship, string $relation): array
     {
@@ -609,9 +616,10 @@ class FilamentActionReader
      *
      * @param  class-string<resource>  $resource
      * @param  class-string<Page>  $class
-     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>}
+     * @param  list<string>  $withheld
+     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
      */
-    protected function action(string $resource, string $class, string $page, string $name): array
+    protected function action(string $resource, string $class, string $page, string $name, array $withheld = []): array
     {
         // A page of its own per action: a page caches the form of the
         // action it resolved, and a second action read from the same page
@@ -627,7 +635,7 @@ class FilamentActionReader
             $livewire->record = new $model;
         }
 
-        $read = $this->mounted($livewire, $resource, $name, $page === 'table');
+        $read = $this->mounted($livewire, $resource, $name, $page === 'table', withheld: $withheld);
         unset($read['header']);
 
         return $read;
@@ -638,9 +646,10 @@ class FilamentActionReader
      * would be and never run, which is what its form needs to be built.
      *
      * @param  class-string<resource>  $resource
-     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, perRecord?: bool, header?: bool, secrets?: array<string, string>, options?: list<string>}
+     * @param  list<string>  $withheld
+     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, perRecord?: bool, header?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
      */
-    protected function mounted(Page|RelationManager $livewire, string $resource, string $name, bool $table, bool $header = false): array
+    protected function mounted(Page|RelationManager $livewire, string $resource, string $name, bool $table, bool $header = false, array $withheld = []): array
     {
         if ($livewire instanceof ListRecords || $livewire instanceof RelationManager || $livewire instanceof ManageRelatedRecords) {
             $livewire->bootedInteractsWithTable();
@@ -675,8 +684,11 @@ class FilamentActionReader
         $problems = $this->unsupported($action, $resource, $livewire);
         $configured = $this->setting($action, 'schema');
         $perRecord = $configured instanceof Closure && $this->perRecord($configured);
+        // A relationship's table's header action, which takes no related record.
+        $tableHeader = $header && ($livewire instanceof RelationManager || $livewire instanceof ManageRelatedRecords) && $this->isHeaderAction($livewire, $name);
         $fields = [];
         $secrets = [];
+        $unfillable = [];
 
         if ($problems === []) {
             // Built for a blank record: a form built per record still names
@@ -684,7 +696,10 @@ class FilamentActionReader
             // way is refused with what stopped it.
             $schema = (new ReflectionMethod($livewire, 'getMountedActionSchema'))->invokeArgs($livewire, ['mountedAction' => $action]);
             $fields = $schema instanceof Schema ? $this->fields($schema, $problems, perRecord: $perRecord) : [];
-            $secrets = $schema instanceof Schema ? $this->runner->secrets($schema, self::PREFIX) : [];
+            $secrets = $schema instanceof Schema ? $this->asSecrets($this->runner->secrets($schema, self::PREFIX), $withheld) : [];
+            // An action with no record, from the list page's header or a
+            // relationship's table's, fills its form from defaults alone.
+            [$fields, $unfillable] = $this->withholdInput($fields, $withheld, ($livewire instanceof ListRecords && ! $table) || $tableHeader);
         }
 
         // A form built per record takes its answers under `data`.
@@ -701,10 +716,69 @@ class FilamentActionReader
             'label' => $this->text(fn (): mixed => $action->getLabel()),
             'description' => $this->text(fn (): mixed => $action->getModalDescription()),
             'perRecord' => $perRecord,
-            'header' => $header && ($livewire instanceof RelationManager || $livewire instanceof ManageRelatedRecords) && $this->isHeaderAction($livewire, $name),
+            'header' => $tableHeader,
             'secrets' => $secrets,
             'options' => $options,
+            'unfillable' => $unfillable,
         ];
+    }
+
+    /**
+     * The form's fields with those `withhold_input` names hidden: never
+     * shown to an agent nor taken from one, so an edit keeps their saved
+     * values. With no record to fill them from, a required one is listed,
+     * since the form could then never be submitted.
+     *
+     * @param  list<Field>  $fields
+     * @param  list<string>  $withheld
+     * @return array{0: list<Field>, 1: list<string>}
+     */
+    protected function withholdInput(array $fields, array $withheld, bool $recordless): array
+    {
+        $unfillable = [];
+
+        foreach ($fields as $index => $field) {
+            if ($this->withholds($withheld, $field->path)) {
+                if ($recordless && $field->required) {
+                    $unfillable[] = $field->path;
+                }
+
+                $fields[$index] = $field->hidden('filament:withhold_input');
+            }
+        }
+
+        return [$fields, $unfillable];
+    }
+
+    /**
+     * The secrets the form would ask an agent for, less those it never asks.
+     *
+     * @param  array<string, string>  $secrets
+     * @param  list<string>  $withheld
+     * @return array<string, string>
+     */
+    protected function asSecrets(array $secrets, array $withheld): array
+    {
+        return array_filter($secrets, fn (string $path): bool => ! $this->withholds($withheld, $path), ARRAY_FILTER_USE_KEY);
+    }
+
+    /**
+     * Whether a field is one `withhold_input` names, or inside one: a list's
+     * items are named without their `*`, as `accept_secrets` names them.
+     *
+     * @param  list<string>  $withheld
+     */
+    protected function withholds(array $withheld, string $path): bool
+    {
+        $path = str_replace('.*', '', $path);
+
+        foreach ($withheld as $name) {
+            if ($path === $name || str_starts_with($path, "{$name}.")) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -719,7 +793,7 @@ class FilamentActionReader
         $asked = [];
 
         foreach ($fields as $field) {
-            if (in_array('filament:options', $field->origin, true)) {
+            if (! $field->hidden && in_array('filament:options', $field->origin, true)) {
                 $asked[] = $field->path;
             }
         }
@@ -737,6 +811,7 @@ class FilamentActionReader
      */
     protected function perRecordField(array $fields): Field
     {
+        $fields = array_values(array_filter($fields, fn (Field $field): bool => ! $field->hidden));
         $names = array_values(array_unique(array_map(fn (Field $field): string => explode('.', $field->path, 2)[0], $fields)));
         $asked = $this->asked($fields);
         $clocks = array_filter($fields, fn (Field $field): bool => in_array('filament:clock', $field->origin, true));

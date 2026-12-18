@@ -1192,6 +1192,131 @@ describe('secret inputs', function (): void {
     });
 });
 
+describe('fields an agent never fills', function (): void {
+    beforeEach(function (): void {
+        Auth::shouldUse('mcp-bridge');
+
+        $this->owner = orderAgent();
+        $this->order = order($this->owner, ['status' => 'live']);
+    });
+
+    it('leaves a field out of a create, takes the form\'s default for it, and refuses it by name when sent', function (): void {
+        configureOrderActions(['create:create' => [...ORDER_AUTHORITY, 'withhold_input' => ['status']]]);
+
+        $sent = $this->callMcpTool('filament_create_order', ['title' => 'Sent anyway', 'status' => 'live'], $this->owner);
+        $made = $this->callMcpTool('filament_create_order', ['title' => 'Made'], $this->owner);
+
+        expect($this->mcpTool('filament_create_order')->input->get('status')?->hidden)->toBeTrue()
+            ->and($sent->errorCode)->toBe('MCP_BRIDGE_VALIDATION')
+            ->and($sent->structured['errors'] ?? [])->toBe(['status' => ['[status] is never taken from an agent here; leave it out.']])
+            ->and(Order::query()->where('title', 'Sent anyway')->exists())->toBeFalse()
+            ->and($made->isError)->toBeFalse()
+            ->and(Order::query()->where('title', 'Made')->value('status'))->toBe('draft');
+    });
+
+    it('keeps the saved value of a field an edit never takes, the resource\'s setting reaching every action', function (): void {
+        configureOrderActions(['edit:save' => ORDER_AUTHORITY]);
+        config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => [...ORDER_AUTHORITY, 'withhold_input' => ['status']]]);
+        Gate::policy(Order::class, get_class(new class
+        {
+            public function viewAny(): bool
+            {
+                return true;
+            }
+
+            public function update(): bool
+            {
+                return true;
+            }
+        }));
+
+        expect($this->callMcpTool('filament_save_order', ['id' => $this->order->id, 'title' => 'Renamed'], $this->owner)->isError)->toBeFalse()
+            ->and($this->order->fresh()?->only('title', 'status'))->toBe(['title' => 'Renamed', 'status' => 'live'])
+            ->and($this->callMcpTool('filament_save_order', ['id' => $this->order->id, 'status' => 'draft'], $this->owner)->errorCode)->toBe('MCP_BRIDGE_VALIDATION')
+            ->and($this->order->fresh()?->status)->toBe('live');
+    });
+
+    it('keeps a modal\'s saved values, a list\'s items each keeping what the item at its place held', function (): void {
+        configureOrderActions(['edit:roster' => [...ORDER_AUTHORITY, 'withhold_input' => ['lead', 'shifts.room']]]);
+        $input = $this->mcpTool('filament_roster_order')->input;
+        $call = fn (array $arguments): ToolResult => $this->callMcpTool('filament_roster_order', ['id' => $this->order->id, ...$arguments], $this->owner);
+
+        $sentInItem = $call(['shifts' => [['day' => 'wed', 'room' => 'B']]]);
+        $sentAtTop = $call(['lead' => 'Someone else']);
+        $result = $call(['shifts' => [['day' => 'wed'], ['day' => 'thu'], ['day' => 'fri']]]);
+
+        expect($input->get('lead')?->hidden)->toBeTrue()
+            ->and($input->get('shifts.*.room')?->hidden)->toBeTrue()
+            ->and($input->get('options_for'))->toBeNull()
+            ->and($sentInItem->structured['errors'] ?? [])->toBe(['shifts.room' => ['[shifts.room] is never taken from an agent here; leave it out.']])
+            ->and(array_keys($sentAtTop->structured['errors'] ?? []))->toBe(['lead'])
+            ->and($result->isError)->toBeFalse()
+            ->and(EditOrder::$log[0][1]['lead'] ?? null)->toBe('Lead of Order')
+            ->and(array_values(EditOrder::$log[0][1]['shifts'] ?? []))->toBe([['day' => 'wed', 'room' => 'A'], ['day' => 'thu', 'room' => 'B'], ['day' => 'fri', 'room' => null]]);
+    });
+
+    it('holds on a form built per record: neither named nor offered under data, and refused there', function (): void {
+        configureOrderActions(['edit:reschedule' => [...ORDER_AUTHORITY, 'withhold_input' => ['room', 'extras.kind']]]);
+        $input = $this->mcpTool('filament_reschedule_order')->input;
+        $sent = $this->callMcpTool('filament_reschedule_order', ['id' => $this->order->id, 'data' => ['day' => 'mon', 'time' => '09:00', 'room' => 'drop', 'extras' => [['kind' => 'tea']]]], $this->owner);
+
+        expect($input->get('options_for')?->enum)->toBe(['data.day', 'data.time'])
+            ->and($input->get('data')?->description)->toContain('they are: day, time, extras, moved_to.')
+            ->and($sent->structured['errors'] ?? [])->toBe([
+                'data.room' => ['[room] is never taken from an agent here; leave it out.'],
+                'data.extras.kind' => ['[extras.kind] is never taken from an agent here; leave it out.'],
+            ])
+            ->and(EditOrder::$log)->toBe([]);
+    });
+
+    it('refuses a form with no record that requires the field, listed as an error and found by expose = all as a warning', function (): void {
+        configureOrderActions(['create:create' => [...ORDER_AUTHORITY, 'withhold_input' => ['title']]]);
+        $listed = collect(app(Linter::class)->lint(only: 'filament'))->firstWhere('subject', 'filament:'.OrderResource::class.':create:create');
+
+        config()->set('mcp-bridge.sources.filament.expose', 'all');
+        config()->set('mcp-bridge.sources.filament.scopes', ['read' => 'panel:read', 'write' => 'panel:write']);
+        config()->set('mcp-bridge.sources.filament.actions', []);
+        config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => ['withhold_input' => ['title']]]);
+        $found = collect(app(Linter::class)->lint(only: 'filament'))->firstWhere('subject', 'filament:'.OrderResource::class.':create:create');
+
+        expect($listed?->level)->toBe('error')
+            ->and($listed?->message)->toContain('its form requires [title], which withhold_input keeps an agent from filling')
+            ->and($found?->level)->toBe('warning')
+            // An edit has the record to fill it from.
+            ->and(app(ManifestCompiler::class)->compile()->names())->toContain('filament_save_order')->not->toContain('filament_create_order');
+    });
+
+    it('holds on a related page\'s form when the related resource names the field', function (): void {
+        ManageOrderNotes::$linkedResource = OrderNoteResource::class;
+        app(PanelRegistry::class)->register(Panel::make()->id('desk')->path('desk')->resources([OrderResource::class, OrderNoteResource::class]));
+        configureOrderActions(['notes:table:jot' => ORDER_AUTHORITY, 'notes:table:pin' => ORDER_AUTHORITY]);
+        config()->set('mcp-bridge.sources.filament.resources', [OrderNoteResource::class => ['withhold_input' => ['body']]]);
+
+        try {
+            // A create with no record has nothing to fill a required body from.
+            expect(collect($this->mcpTools()->refusals['filament:'.OrderResource::class.':notes:table:jot'] ?? [])->pluck('message')->implode(' '))
+                ->toContain('its form requires [body], which withhold_input keeps an agent from filling');
+
+            config()->set('mcp-bridge.sources.filament.resources', [OrderNoteResource::class => ['withhold_input' => ['user_id']]]);
+            $this->refreshMcpTools();
+
+            expect($this->mcpTool('filament_jot_order_notes')->input->get('user_id')?->hidden)->toBeTrue()
+                ->and($this->callMcpTool('filament_jot_order_notes', ['id' => $this->order->id, 'body' => 'Hi', 'user_id' => 7], $this->owner)->structured['errors'] ?? [])
+                ->toBe(['user_id' => ['[user_id] is never taken from an agent here; leave it out.']]);
+        } finally {
+            ManageOrderNotes::$linkedResource = null;
+        }
+    });
+
+    it('serves an action whose secret field an agent never fills, rather than refusing it', function (): void {
+        app(PanelRegistry::class)->register(Panel::make()->id('people')->path('people')->resources([AccountResource::class]));
+        config()->set('mcp-bridge.sources.filament.actions', [OrderResource::class => ['edit:invite' => [...ORDER_AUTHORITY, 'withhold_input' => ['passphrase']]]]);
+
+        expect($this->mcpTools()->refusals['filament:'.OrderResource::class.':edit:invite'] ?? [])->toBe([])
+            ->and($this->mcpTool('filament_invite_order')->input->get('passphrase')?->hidden)->toBeTrue();
+    });
+});
+
 describe('choices worked out from earlier answers', function (): void {
     beforeEach(function (): void {
         Auth::shouldUse('mcp-bridge');
