@@ -1273,6 +1273,21 @@ describe('choices worked out from earlier answers', function (): void {
             ->and(EditOrder::$log)->toBe([]);
     });
 
+    it('names the format a date or time takes, and the time zone the form reads a time in, on a form built per record too', function (): void {
+        configureOrderActions(['edit:meet' => ORDER_AUTHORITY, 'edit:reschedule' => ORDER_AUTHORITY]);
+        $input = $this->mcpTool('filament_meet_order')->input;
+
+        expect($input->get('starts_at')?->description)->toContain('A clock time in Africa/Cairo, written as 2027-01-04 09:30:00; an offset sent with it is ignored.')
+            ->and($input->get('ends_at')?->description)->toContain("A clock time in the form's time zone, which was Asia/Tokyo when this tool was built")
+            ->and($input->get('at')?->description)->toContain('A clock time in UTC, written as 09:30;')
+            ->and($input->get('on')?->description)->toContain('Written as 2027-01-04.')->not->toContain('clock')
+            ->and($this->mcpTool('filament_reschedule_order')->input->get('data')?->description)->toContain('moved_to: Moved to. A clock time in Africa/Cairo');
+
+        // What the description says is what the form does.
+        expect($this->callMcpTool('filament_meet_order', ['id' => $this->order->id, 'starts_at' => '2027-01-04 09:00:00'], $this->owner)->isError)->toBeFalse()
+            ->and(EditOrder::$log[0][1]['starts_at'] ?? null)->toBe('2027-01-04 07:00:00');
+    });
+
     it('answers every choice of a form built per record, a fixed list and the record\'s own alike', function (): void {
         configureOrderActions(['edit:reschedule' => ORDER_AUTHORITY]);
         $ask = fn (string $field): mixed => answered($this->callMcpTool('filament_reschedule_order', ['id' => $this->order->id, 'options_for' => $field], $this->owner))['options'] ?? null;

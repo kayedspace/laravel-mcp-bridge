@@ -45,6 +45,7 @@ use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
+use Filament\Support\TimezoneManager;
 use Filament\Tables\Filters\QueryBuilder;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TernaryFilter;
@@ -98,6 +99,7 @@ class FilamentActionReader
         protected LivewireManager $livewire,
         protected RuleMapper $rules,
         protected FilamentActionRunner $runner,
+        protected TimezoneManager $timezones,
     ) {}
 
     /**
@@ -732,13 +734,15 @@ class FilamentActionReader
     {
         $names = array_values(array_unique(array_map(fn (Field $field): string => explode('.', $field->path, 2)[0], $fields)));
         $asked = $this->asked($fields);
+        $clocks = array_filter($fields, fn (Field $field): bool => in_array('filament:clock', $field->origin, true));
 
         return new Field(
             path: 'data',
             type: FieldType::Object,
             description: 'The form\'s answers, keyed by field. The form is built for the record, so its fields can differ from one record to the next'
                 .($names === [] ? '.' : '; for a record with nothing set they are: '.implode(', ', $names).'.')
-                .($asked === [] ? '' : ' The choices of '.implode(', ', $asked).' are this record\'s, and can depend on the answers before them: ask for them with '.ToolCall::OPTIONS_FOR.', as data.'.$asked[0].'.'),
+                .($asked === [] ? '' : ' The choices of '.implode(', ', $asked).' are this record\'s, and can depend on the answers before them: ask for them with '.ToolCall::OPTIONS_FOR.', as data.'.$asked[0].'.')
+                .implode('', array_map(fn (Field $field): string => " {$field->path}: {$field->description}", $clocks)),
             wire: new Wire(in: WireIn::Body, name: 'data'),
             origin: ['filament:data'],
         );
@@ -914,12 +918,17 @@ class FilamentActionReader
         $conditional = $this->conditional($component);
         $field = $this->rules->map($path, array_values($rules), WireIn::Body);
         $label = $this->text(fn (): mixed => $component->getLabel());
+        $clock = $component instanceof DateTimePicker ? $this->clock($component) : null;
 
         $field = $field->with(
             required: $field->required && ! $conditional,
-            description: trim(($label === null ? '' : rtrim($label, '.').'.').($conditional ? ' Asked for only under some conditions.' : '')) ?: null,
+            description: trim(($label === null ? '' : rtrim($label, '.').'.').($conditional ? ' Asked for only under some conditions.' : '').($clock === null ? '' : " {$clock}")) ?: null,
             // Choices worked out when asked can be asked for with options_for.
-            origin: $this->runner->worksOutOptions($component, $perRecord) ? ['filament:form', 'filament:options'] : ['filament:form'],
+            origin: [
+                'filament:form',
+                ...($this->runner->worksOutOptions($component, $perRecord) ? ['filament:options'] : []),
+                ...($clock === null ? [] : ['filament:clock']),
+            ],
         );
 
         $options = $this->options($component);
@@ -951,6 +960,33 @@ class FilamentActionReader
         }
 
         return [$field, ...$members];
+    }
+
+    /**
+     * How a date or time field reads an answer: in the form's own format,
+     * and a time as a clock time in the zone Filament reads it in, the
+     * picker's own or else the panel's, whatever offset comes with it. A
+     * zone worked out per record or per person is named as it came out
+     * here, for a blank record with nobody signed in.
+     */
+    protected function clock(DateTimePicker $component): ?string
+    {
+        try {
+            $example = date($component->getInternalFormat(), (int) mktime(9, 30, 0, 1, 4, 2027));
+
+            if (! $component->hasTime()) {
+                return "Written as {$example}.";
+            }
+
+            $zone = $component->getTimezone();
+            $own = $this->setting($component, 'timezone');
+            $varies = $own instanceof Closure || ($own === null && $this->setting($this->timezones, 'timezone') instanceof Closure);
+        } catch (Throwable) {
+            return null;
+        }
+
+        return ($varies ? "A clock time in the form's time zone, which was {$zone} when this tool was built" : "A clock time in {$zone}")
+            .", written as {$example}; an offset sent with it is ignored.";
     }
 
     /**

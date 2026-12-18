@@ -8,11 +8,13 @@ use Filament\Actions\Action;
 use Filament\Actions\DeleteAction;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\TimePicker;
 use Filament\Forms\Components\Toggle;
 use Filament\Resources\Pages\EditRecord;
 use Filament\Schemas\Components\Section;
@@ -101,6 +103,19 @@ class EditOrder extends EditRecord
             Action::make('fails')
                 ->failureNotificationTitle('The courier refused it')
                 ->action(fn (Action $action) => $action->failure()),
+
+            // Read in the picker's zone, a zone worked out per record, the
+            // panel's, and a date with no time at all.
+            Action::make('meet')
+                ->schema([
+                    DateTimePicker::make('starts_at')->timezone('Africa/Cairo'),
+                    DateTimePicker::make('ends_at')->timezone(fn (): string => 'Asia/Tokyo'),
+                    TimePicker::make('at')->seconds(false),
+                    DatePicker::make('on'),
+                ])
+                ->action(function (array $data): void {
+                    static::$log[] = ['meet', $data];
+                }),
 
             Action::make('throws')
                 ->action(fn () => throw new RuntimeException('boom')),
@@ -233,6 +248,7 @@ class EditOrder extends EditRecord
                     // Written down, but for this record only.
                     Select::make('room')->options(['keep' => "Keep {$record->title}", 'drop' => 'Drop']),
                     Repeater::make('extras')->schema([Select::make('kind')->options(['tea' => 'Tea', 'coffee' => 'Coffee'])])->defaultItems(0),
+                    DateTimePicker::make('moved_to')->timezone('Africa/Cairo'),
                 ])
                 ->action(function (array $data): void {
                     static::$log[] = ['reschedule', $data];
