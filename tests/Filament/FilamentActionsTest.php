@@ -45,7 +45,6 @@ use KayedSpace\McpBridge\Tests\Fixtures\Filament\Voucher;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\VoucherResource;
 use Livewire\LivewireManager;
 use Livewire\Mechanisms\DataStore;
-use RuntimeException;
 
 /** The authority every served action gets here, apart from the resource's read authority. */
 const ORDER_AUTHORITY = ['scopes' => ['orders:write'], 'abilities' => ['change-orders']];
