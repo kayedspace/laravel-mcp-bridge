@@ -217,7 +217,7 @@ See [naming and grouping](/concepts/naming).
 | --- | --- | --- |
 | `naming.pattern` | `{verb}_{resource}` | Tool name order, where `{resource}_{verb}` flips it. Compile time. |
 | `naming.style` | `snake` | Name casing: `snake`, `camel` or `kebab`. Compile time. |
-| `naming.verbs` | `index: list`, `show: get`, `store: create`, `update: update`, `destroy: delete` | Maps resource actions to verbs. Compile time. |
+| `naming.verbs` | `index: list`, `show: get`, `store: create`, `update: update`, `destroy: delete` | Maps resource actions to verbs. A Filament action is named for itself, never through this map. Compile time. |
 | `naming.source_prefixes` | `['model' => 'model', 'filament' => 'filament']` | A prefix for every derived name a source produces, keyed by source, joined in `naming.style`: `model_get_course`, `filament_list_tickets`. A name from `#[McpTool(name: ...)]` is never prefixed, and an empty string turns a source's prefix off. See [source prefixes](/concepts/naming#source-prefixes). Compile time. |
 
 ## query

@@ -35,7 +35,7 @@ Snake case is what an MCP tool name conventionally looks like. The other two are
 | Remote | `<prefix>_<remote tool name>`; the prefix defaults to the server key. | `billing_list_invoices`. |
 | OpenAPI | `<prefix>_<operationId>`, snake-cased; the prefix defaults to the document key. An operation without an `operationId` is named from its method and path, as a route without a name is. | `listInvoices` in the `billing` document becomes `billing_list_invoices`. |
 
-`naming.verbs` maps resource actions to verbs: `index` to `list`, `show` to `get`, `store` to `create`, `update` to `update` and `destroy` to `delete`. Rename them there, in one place. `naming.pattern` is `{verb}_{resource}` by default; set it to `{resource}_{verb}` to flip every name to `courses_list`.
+`naming.verbs` maps resource actions to verbs: `index` to `list`, `show` to `get`, `store` to `create`, `update` to `update` and `destroy` to `delete`. Rename them there, in one place. A Filament action is named for itself, never through this map, so an action named `show` does not take the name of the resource's `get` tool. `naming.pattern` is `{verb}_{resource}` by default; set it to `{resource}_{verb}` to flip every name to `courses_list`.
 
 ## Source prefixes
 
