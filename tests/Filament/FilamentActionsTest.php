@@ -174,6 +174,14 @@ describe('discovery', function (): void {
             ->assertToolMissing('filament_purge_order');
     });
 
+    it('names an action for itself, never through the route verbs, so one named show keeps clear of the resource\'s get', function (): void {
+        config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => ORDER_AUTHORITY]);
+        configureOrderActions(['view:show' => ORDER_AUTHORITY]);
+
+        expect($this->mcpTool('filament_show_order')->candidateId)->toBe('filament:'.OrderResource::class.':view:show')
+            ->and($this->mcpTool('filament_get_order')->candidateId)->toBe('filament:'.OrderResource::class.':get');
+    });
+
     it('is refused without both a scope and an ability, and never borrows the resource\'s read authority', function (): void {
         config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => ['scopes' => ['orders:read'], 'abilities' => ['view-orders']]]);
         configureOrderActions(['edit:publish' => ['scopes' => ['orders:write']], 'view:flag' => []]);

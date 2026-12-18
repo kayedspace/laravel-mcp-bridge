@@ -6,6 +6,7 @@ namespace KayedSpace\McpBridge\Sources;
 
 use Closure;
 use Filament\Infolists\Components\Entry;
+use Filament\Infolists\Components\ImageEntry;
 use Filament\Panel;
 use Filament\Resources\Pages\ListRecords;
 use Filament\Resources\Pages\ManageRelatedRecords;
@@ -14,6 +15,7 @@ use Filament\Schemas\Components\Component;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\Column;
 use Filament\Tables\Columns\ColumnGroup;
+use Filament\Tables\Columns\ImageColumn;
 use Filament\Tables\Columns\Layout\Component as ColumnLayout;
 use Filament\Tables\Table;
 use Illuminate\Config\Repository;
@@ -657,8 +659,8 @@ class FilamentSource implements PreviewsCalls, Source
             target: new FilamentActionTarget($resource, $panel?->getId() ?? '', $page, $action, $this->strings($settings['preview'] ?? null), $relation),
             suggestedName: match (true) {
                 $model === null => null,
-                $relationship !== null => $this->namer->forModel($this->nouns[$resource] ?? $model::class, $action, $this->namer->forModel($this->nouns[$resource] ?? $model::class, $action).'_'.Str::snake($relationship)),
-                default => $this->namer->forModel($this->nouns[$resource] ?? $model::class, $action),
+                $relationship !== null => $this->namer->sanitised($this->namer->forAction($this->nouns[$resource] ?? $model::class, $action).'_'.Str::snake($relationship)),
+                default => $this->namer->forAction($this->nouns[$resource] ?? $model::class, $action),
             },
             description: $description,
             // Destructive unless the action was read and shown not to be.
@@ -1049,11 +1051,17 @@ class FilamentSource implements PreviewsCalls, Source
     }
 
     /**
-     * Why a column or entry cannot be read without a request, or null when
-     * it can.
+     * Why a column or entry is left out: it shows an image, or it cannot be
+     * read without a request. Null when it is read.
      */
     protected function unreadable(object $component): ?string
     {
+        // An image's value is a file or its address, which a form's file
+        // upload never takes from an agent either.
+        if ($component instanceof ImageColumn || $component instanceof ImageEntry) {
+            return 'it shows an image, which never reaches an agent';
+        }
+
         $reason = $this->visibility($component);
 
         if ($reason !== null) {

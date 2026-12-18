@@ -137,6 +137,16 @@ class ToolNamer
      * The configured prefix for a source's tools, in the configured style,
      * so `model` and `get_course` read as one name whatever the style.
      */
+    /**
+     * A tool that runs a model's action, named for the action itself: the
+     * route verbs are a route's vocabulary, and would turn an action named
+     * `show` into the name of the model's own `get` tool.
+     */
+    public function forAction(string $class, string $action): string
+    {
+        return $this->sanitise($this->assemble($action, $this->resource([Str::snake(class_basename($class))], plural: false)));
+    }
+
     public function prefixed(string $name, string $source): string
     {
         $prefix = $this->config->array('mcp-bridge.naming.source_prefixes', [])[$source] ?? null;

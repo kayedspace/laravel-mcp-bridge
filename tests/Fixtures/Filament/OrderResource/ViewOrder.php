@@ -26,6 +26,9 @@ class ViewOrder extends ViewRecord
         return [
             Action::make('flag')
                 ->action(fn (Order $record) => $record->update(['status' => 'flagged'])),
+            // Named like a route verb, and still its own tool.
+            Action::make('show')
+                ->action(fn (Order $record) => $record->update(['status' => 'shown'])),
         ];
     }
 }

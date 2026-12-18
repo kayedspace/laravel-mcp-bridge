@@ -185,7 +185,9 @@ describe('discovery', function (): void {
             ->toContain('summary: its value is computed by a closure')
             ->toContain('replies_count: its value is an aggregate')
             ->toContain('internal_note: its visibility is decided per request')
+            ->toContain('photo: it shows an image')
             ->and($notes['filament:'.TicketResource::class.':get']->message)
+            ->toContain('photo: it shows an image')
             ->toContain('internal_code: its visibility is decided per request')
             ->toContain('reply_summary: its value is computed by a closure')
             ->toContain('email: it sits in a layout component that reads another record');
