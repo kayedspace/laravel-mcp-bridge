@@ -109,9 +109,10 @@ class EditOrder extends EditRecord
             Action::make('meet')
                 ->schema([
                     DateTimePicker::make('starts_at')->timezone('Africa/Cairo'),
-                    DateTimePicker::make('ends_at')->timezone(fn (): string => 'Asia/Tokyo'),
+                    // Worked out for the record, as a person's or a schedule's zone is.
+                    DateTimePicker::make('ends_at')->timezone(fn (?Order $record): string => $record?->exists ? 'Asia/Tokyo' : 'UTC'),
                     TimePicker::make('at')->seconds(false),
-                    DatePicker::make('on'),
+                    DatePicker::make('on')->native(false),
                 ])
                 ->action(function (array $data): void {
                     static::$log[] = ['meet', $data];

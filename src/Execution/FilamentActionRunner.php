@@ -41,7 +41,6 @@ use Filament\Schemas\Concerns\InteractsWithSchemas;
 use Filament\Schemas\Schema;
 use Filament\Support\Exceptions\Cancel;
 use Filament\Support\Exceptions\Halt;
-use Filament\Support\TimezoneManager;
 use Filament\Tables\Columns\Column;
 use Filament\Tables\Concerns\InteractsWithTable;
 use Filament\Tables\Contracts\HasTable;
@@ -132,7 +131,6 @@ class FilamentActionRunner
         Repeater::class => ['getItems'],
         // The format and zone a date or time input is read in, for its description.
         DateTimePicker::class => ['$timezone', 'getTimezone', 'getInternalFormat', 'hasTime'],
-        TimezoneManager::class => ['$timezone'],
         // The resource a related page's records, and a relationship filter's, belong to.
         Panel::class => ['getModelResource'],
         ActionCalled::class => [],
@@ -290,7 +288,7 @@ class FilamentActionRunner
     {
         $name = $call->argument(ToolCall::OPTIONS_FOR);
         $name = is_string($name) ? $name : '';
-        $perRecord = $call->definition->input->get('data')?->origin === ['filament:data'];
+        $perRecord = in_array('filament:data', $call->definition->input->get('data')->origin ?? [], true);
         $field = $perRecord && str_starts_with($name, 'data.') ? substr($name, 5) : $name;
 
         if ($call->definition->target instanceof FilamentActionTarget && $this->covers($this->withheldInput($call->definition->target), str_replace('.*', '', $field))) {
@@ -674,7 +672,7 @@ class FilamentActionRunner
         $schema = (new ReflectionMethod($livewire, 'getMountedActionSchema'))->invokeArgs($livewire, ['mountedAction' => $action]);
         $schema = $schema instanceof Schema ? $schema : null;
         $prefix = "mountedActions.{$index}.data.";
-        $perRecord = $call->definition->input->get('data')?->origin === ['filament:data'];
+        $perRecord = in_array('filament:data', $call->definition->input->get('data')->origin ?? [], true);
         $data = $perRecord ? $this->perRecordData($schema, $prefix, $call, $recordless) : $this->data($call, $recordless);
 
         if ($data instanceof SourceResult) {
@@ -911,6 +909,7 @@ class FilamentActionRunner
                 return $this->answerChoices($schema, 'data.', $call);
             }
 
+            $zones = $this->zones($schema, 'data.', '');
             $page instanceof CreateRecord ? $page->create() : $page->save();
         } catch (Halt|Cancel) {
             return $this->stopped($notifications);
@@ -936,6 +935,7 @@ class FilamentActionRunner
             'record' => $page->getRecord()?->getKey(),
             'notifications' => $this->notifications($notifications),
             'redirect' => is_string($redirect) ? $redirect : null,
+            'time_zones' => $zones,
         ], fn (mixed $value): bool => $value !== null && $value !== [])]);
     }
 
@@ -1016,6 +1016,8 @@ class FilamentActionRunner
                 return $this->answerChoices($schema, $prefix, $call);
             }
 
+            $zones = $this->zones($schema, $prefix, in_array('filament:data', $call->definition->input->get('data')->origin ?? [], true) ? 'data.' : '');
+
             // What the modal tells the person before they agree, worked out
             // for this record and these answers. Filament's own defaults, the
             // action's label and "Are you sure?", say nothing the tool does not.
@@ -1026,14 +1028,15 @@ class FilamentActionRunner
                 return SourceResult::ok(array_filter([
                     'heading' => $action->hasCustomModalHeading() ? $text($action->getModalHeading()) : '',
                     'description' => $description === __('filament-actions::modal.confirmation') ? '' : $description,
-                ], fn (string $line): bool => $line !== ''));
+                    'time_zones' => $zones,
+                ], fn (string|array $value): bool => $value !== '' && $value !== []));
             }
 
             $page->callMountedAction();
         } catch (Halt|Cancel) {
             return $this->stopped($notifications);
         } catch (ValidationException $exception) {
-            return $this->invalid($exception, $prefix, $schema, $call->definition->input->get('data')?->origin === ['filament:data']);
+            return $this->invalid($exception, $prefix, $schema, in_array('filament:data', $call->definition->input->get('data')->origin ?? [], true));
         } finally {
             $this->forget($listener, ActionCalled::class);
 
@@ -1064,7 +1067,44 @@ class FilamentActionRunner
             'record' => $made instanceof Model && $made->wasRecentlyCreated ? $made->getKey() : null,
             'notifications' => $this->notifications($notifications),
             'redirect' => is_string($redirect) ? $redirect : null,
+            'time_zones' => $zones,
         ], fn (mixed $value): bool => $value !== null && $value !== [])]);
+    }
+
+    /**
+     * The zone each time field of the form read its answer in, for this
+     * person and record, keyed as the agent sends it, a list's items as `*`.
+     *
+     * @return array<string, string>
+     */
+    protected function zones(?Schema $schema, string $prefix, string $keyedAs): array
+    {
+        $zones = [];
+        $lists = [];
+
+        foreach ($schema?->getFlatFields(withHidden: true) ?? [] as $component) {
+            $path = (string) $component->getStatePath();
+            $path = str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path;
+
+            // An item's fields sit under its key, which an agent never sees.
+            foreach ($lists as $list) {
+                if (str_starts_with($path, "{$list}.")) {
+                    $path = "{$list}.*.".(explode('.', substr($path, strlen($list) + 1), 2)[1] ?? '');
+                }
+            }
+
+            if ($component instanceof Repeater) {
+                $lists[] = $path;
+            } elseif ($component instanceof DateTimePicker && $component->hasTime()) {
+                try {
+                    $zones[$keyedAs.$path] = $component->getTimezone();
+                } catch (Throwable) {
+                    // A zone the application cannot work out is not named.
+                }
+            }
+        }
+
+        return $zones;
     }
 
     /**

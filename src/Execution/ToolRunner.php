@@ -173,7 +173,9 @@ class ToolRunner
             fn (mixed $line): bool => is_string($line) && $line !== '',
         );
 
-        if ($subject === [] && $says === []) {
+        $zones = is_array($payload['time_zones'] ?? null) ? $payload['time_zones'] : [];
+
+        if ($subject === [] && $says === [] && $zones === []) {
             return $confirmation;
         }
 
@@ -182,11 +184,13 @@ class ToolRunner
             ...(is_array($structured['confirmation'] ?? null) ? $structured['confirmation'] : []),
             ...$says,
             ...($subject === [] ? [] : ['subject' => $subject]),
+            ...($zones === [] ? [] : ['time_zones' => $zones]),
         ];
 
         return new ToolResult(
             text: ($says === [] ? '' : 'The application states: "'.implode('", "', $says).'". ')
                 .($subject === [] ? '' : 'It acts on '.json_encode($subject, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE).'. ')
+                .($zones === [] ? '' : 'It reads each time in the zone named here: '.json_encode($zones, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE).'. ')
                 .$confirmation->text,
             structured: $structured,
             isError: $confirmation->isError,

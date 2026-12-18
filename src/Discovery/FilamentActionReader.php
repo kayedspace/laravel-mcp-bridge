@@ -19,7 +19,6 @@ use Filament\Forms\Components\BaseFileUpload;
 use Filament\Forms\Components\Builder;
 use Filament\Forms\Components\Checkbox;
 use Filament\Forms\Components\CheckboxList;
-use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\Field as FormField;
 use Filament\Forms\Components\Hidden;
@@ -46,7 +45,6 @@ use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
-use Filament\Support\TimezoneManager;
 use Filament\Tables\Filters\QueryBuilder;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TernaryFilter;
@@ -100,7 +98,6 @@ class FilamentActionReader
         protected LivewireManager $livewire,
         protected RuleMapper $rules,
         protected FilamentActionRunner $runner,
-        protected TimezoneManager $timezones,
     ) {}
 
     /**
@@ -826,7 +823,7 @@ class FilamentActionReader
                 .($asked === [] ? '' : ' The choices of '.implode(', ', $asked).' are this record\'s, and can depend on the answers before them: ask for them with '.ToolCall::OPTIONS_FOR.', as data.'.$asked[0].'.')
                 .implode('', array_map(fn (Field $field): string => " {$field->path}: {$field->description}", $clocks)),
             wire: new Wire(in: WireIn::Body, name: 'data'),
-            origin: ['filament:data'],
+            origin: ['filament:data', ...($clocks === [] ? [] : ['filament:clock'])],
         );
     }
 
@@ -1019,8 +1016,7 @@ class FilamentActionReader
 
         $field = match (true) {
             $component instanceof Toggle, $component instanceof Checkbox => $field->with(type: FieldType::Boolean),
-            $component instanceof DatePicker => $field->with(format: 'date'),
-            $component instanceof DateTimePicker && ! $component instanceof TimePicker => $field->with(format: 'date-time'),
+            $component instanceof DateTimePicker && ! $component instanceof TimePicker => $field->with(format: $component->hasTime() ? 'date-time' : 'date'),
             $component instanceof KeyValue => $field->with(type: FieldType::Object),
             $component instanceof Repeater, $component instanceof Builder, $multiple => $field->with(type: FieldType::Array),
             $options !== [] => $field->with(enum: $options),
@@ -1045,30 +1041,27 @@ class FilamentActionReader
     }
 
     /**
-     * How a date or time field reads an answer: in the form's own format,
-     * and a time as a clock time in the zone Filament reads it in, the
-     * picker's own or else the panel's, whatever offset comes with it. A
-     * zone worked out per record or per person is named as it came out
-     * here, for a blank record with nobody signed in.
+     * How a date or time field reads an answer: a date as a date, and a time
+     * as a clock time in the zone Filament reads it in, whatever offset
+     * comes with it. The zone is named only when the picker fixes it: one
+     * worked out per person or per record is not known before the call;
+     * the answer names it, and a confirmation of an action does.
      */
     protected function clock(DateTimePicker $component): ?string
     {
         try {
-            // A date and a time are joined by a T, as the input's date-time format has them.
-            $example = str_replace(' ', 'T', date($component->getInternalFormat(), (int) mktime(9, 30, 0, 1, 4, 2027)));
-
             if (! $component->hasTime()) {
-                return "Written as {$example}.";
+                return 'Written as 2027-01-04.';
             }
 
-            $zone = $component->getTimezone();
+            // A date and a time are joined by a T, as the input's date-time format has them.
+            $example = str_replace(' ', 'T', date($component->getInternalFormat(), (int) mktime(9, 30, 0, 1, 4, 2027)));
             $own = $this->setting($component, 'timezone');
-            $varies = $own instanceof Closure || ($own === null && $this->setting($this->timezones, 'timezone') instanceof Closure);
         } catch (Throwable) {
             return null;
         }
 
-        return ($varies ? "A clock time in the form's time zone, which was {$zone} when this tool was built" : "A clock time in {$zone}")
+        return (is_string($own) ? "A clock time in {$own}" : 'A clock time in the time zone the panel applies for the person and the record, which the answer names')
             .", written as {$example}; an offset sent with it is ignored.";
     }
 

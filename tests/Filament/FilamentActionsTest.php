@@ -8,6 +8,7 @@ use Filament\Facades\Filament;
 use Filament\Notifications\NotificationMailbox;
 use Filament\Panel;
 use Filament\PanelRegistry;
+use Filament\Support\Facades\FilamentTimezone;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Auth;
@@ -1435,22 +1436,45 @@ describe('choices worked out from earlier answers', function (): void {
             ->and(EditOrder::$log)->toBe([]);
     });
 
-    it('names the format a date or time takes, and the time zone the form reads a time in, on a form built per record too', function (): void {
+    it('names a zone the picker fixes, and one worked out for the person and record only once the call has them', function (): void {
         configureOrderActions(['edit:meet' => ORDER_AUTHORITY, 'edit:reschedule' => ORDER_AUTHORITY]);
         $input = $this->mcpTool('filament_meet_order')->input;
+        $applied = 'A clock time in the time zone the panel applies for the person and the record, which the answer names';
+        // The panel's zone for the person, set as the request comes in.
+        FilamentTimezone::set('America/New_York');
 
         expect($input->get('starts_at')?->description)->toContain('A clock time in Africa/Cairo, written as 2027-01-04T09:30:00; an offset sent with it is ignored.')
-            ->and($input->get('ends_at')?->description)->toContain("A clock time in the form's time zone, which was Asia/Tokyo when this tool was built")
-            ->and($input->get('at')?->description)->toContain('A clock time in UTC, written as 09:30;')
-            ->and($input->get('on')?->description)->toContain('Written as 2027-01-04.')->not->toContain('clock')
+            ->and($input->get('starts_at')?->format)->toBe('date-time')
+            ->and($input->get('ends_at')?->description)->toContain($applied)->not->toContain('UTC')->not->toContain('Tokyo')
+            ->and($input->get('at')?->description)->toContain($applied.', written as 09:30;')->not->toContain('UTC')
+            ->and($input->get('on')?->description)->toContain('Written as 2027-01-04.')->not->toContain('T09')->not->toContain('clock')
+            ->and($input->get('on')?->format)->toBe('date')
             ->and($this->mcpTool('filament_reschedule_order')->input->get('data')?->description)->toContain('moved_to: Moved to. A clock time in Africa/Cairo');
 
-        // What the description says is what the form does.
-        expect($this->callMcpTool('filament_meet_order', ['id' => $this->order->id, 'starts_at' => '2027-01-04 09:00:00'], $this->owner)->isError)->toBeFalse()
+        // Run to completion with a time written as described: read in the picker's zone.
+        $run = $this->callMcpTool('filament_meet_order', ['id' => $this->order->id, 'starts_at' => '2027-01-04T09:00:00', 'on' => '2027-01-05'], $this->owner);
+
+        expect($run->isError)->toBeFalse()
+            ->and(answered($run)['time_zones'] ?? null)->toBe(['starts_at' => 'Africa/Cairo', 'ends_at' => 'Asia/Tokyo', 'at' => 'America/New_York'])
             ->and(EditOrder::$log[0][1]['starts_at'] ?? null)->toBe('2027-01-04 07:00:00')
+            ->and(EditOrder::$log[0][1]['on'] ?? null)->toStartWith('2027-01-05')
             // An offset sent with it changes nothing.
             ->and($this->callMcpTool('filament_meet_order', ['id' => $this->order->id, 'starts_at' => '2027-01-04T09:00:00+05:00'], $this->owner)->isError)->toBeFalse()
             ->and(EditOrder::$log[1][1]['starts_at'] ?? null)->toBe('2027-01-04 07:00:00');
+    });
+
+    it('names the zones a time is read in for this person and record in the confirmation, before anything runs', function (): void {
+        configureOrderActions(['edit:meet' => [...ORDER_AUTHORITY, 'confirm' => true], 'edit:reschedule' => [...ORDER_AUTHORITY, 'confirm' => true]]);
+        FilamentTimezone::set('America/New_York');
+
+        $meet = $this->callMcpTool('filament_meet_order', ['id' => $this->order->id, 'starts_at' => '2027-01-04T09:00:00'], $this->owner);
+        $reschedule = $this->callMcpTool('filament_reschedule_order', ['id' => $this->order->id, 'data' => ['day' => 'mon']], $this->owner);
+
+        expect($meet->structured['confirmation']['time_zones'] ?? null)->toBe(['starts_at' => 'Africa/Cairo', 'ends_at' => 'Asia/Tokyo', 'at' => 'America/New_York'])
+            ->and($meet->text)->toContain('"ends_at":"Asia/Tokyo"')
+            ->and($meet->structured['confirmation'])->not->toHaveKey('description')
+            ->and($reschedule->structured['confirmation']['time_zones'] ?? null)->toBe(['data.moved_to' => 'Africa/Cairo'])
+            ->and(EditOrder::$log)->toBe([]);
     });
 
     it('answers every choice of a form built per record, a fixed list and the record\'s own alike', function (): void {

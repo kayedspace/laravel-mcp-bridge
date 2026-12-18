@@ -28,6 +28,7 @@ use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Collection;
 use JsonSerializable;
 use KayedSpace\McpBridge\Contracts\ExecutesTools;
+use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\FilamentActionTarget;
 use KayedSpace\McpBridge\Data\FilamentTarget;
 use KayedSpace\McpBridge\Data\SourceResult;
@@ -167,17 +168,23 @@ class FilamentExecutor implements ExecutesTools
 
             // The modal's words are the application's own sentences, which
             // withhold and redact cannot reach, so they are stated only when
-            // the application says they may be.
-            if (! $target instanceof FilamentActionTarget || ! $subject->successful() || ! $this->config->boolean('mcp-bridge.sources.filament.modal_in_confirmation', false)) {
+            // the application says they may be. The zone each time is read
+            // in, for this person and record, is stated whenever there is one.
+            $words = $this->config->boolean('mcp-bridge.sources.filament.modal_in_confirmation', false);
+            $clock = array_filter($call->definition->input->fields, fn (Field $field): bool => in_array('filament:clock', $field->origin, true)) !== [];
+
+            if (! $target instanceof FilamentActionTarget || ! $subject->successful() || (! $words && ! $clock)) {
                 return $subject;
             }
 
             // The action mounted as its modal opens, for what the modal says.
             $modal = $this->actions->run($target, $resource, $call, preview: true);
 
-            return $modal->successful() && is_array($subject->payload) && is_array($modal->payload)
-                ? SourceResult::ok([...$subject->payload, ...$modal->payload])
-                : $modal;
+            if (! $modal->successful() || ! is_array($subject->payload) || ! is_array($modal->payload)) {
+                return $words ? $modal : $subject;
+            }
+
+            return SourceResult::ok([...$subject->payload, ...($words ? $modal->payload : array_intersect_key($modal->payload, ['time_zones' => true]))]);
         });
     }
 
