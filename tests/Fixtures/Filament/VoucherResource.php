@@ -9,8 +9,9 @@ use Filament\Resources\Resource;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\VoucherResource\ListVouchers;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\VoucherResource\ManageVoucherChildren;
 
-/** Vouchers keyed by UUID, with one confirmed record action. */
+/** Vouchers keyed by UUID, with one confirmed record action and a page for each voucher's children. */
 class VoucherResource extends Resource
 {
     protected static ?string $model = Voucher::class;
@@ -26,6 +27,6 @@ class VoucherResource extends Resource
 
     public static function getPages(): array
     {
-        return ['index' => ListVouchers::route('/')];
+        return ['index' => ListVouchers::route('/'), 'children' => ManageVoucherChildren::route('/{record}/children')];
     }
 }

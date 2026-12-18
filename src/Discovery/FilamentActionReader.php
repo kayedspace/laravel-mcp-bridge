@@ -50,6 +50,7 @@ use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TernaryFilter;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Str;
 use KayedSpace\McpBridge\Data\Field;
@@ -444,7 +445,7 @@ class FilamentActionReader
      * request costs that input, never the list.
      *
      * @param  class-string<resource>  $resource
-     * @return array{search: list<string>, sorts: list<string>, tabs: list<string>, filters: list<FieldArray>, attributes: array<string, string>, omitted: array<string, string>}
+     * @return array{search: list<string>, sorts: list<string>, tabs: list<string>, filters: list<FieldArray>, attributes: array<string, list<string>>, omitted: array<string, string>}
      */
     public function table(string $resource): array
     {
@@ -514,7 +515,19 @@ class FilamentActionReader
                 $fields = $this->fields($schema, $problems, 'tableFilters.');
 
                 if ($filter instanceof SelectFilter) {
-                    $read['attributes'][$name] = $filter->getAttribute();
+                    $read['attributes'][$name] = [$filter->getAttribute()];
+
+                    // A relationship's filter answers its key a row at a
+                    // time: kept back with the relation or its foreign key.
+                    if ($filter->queriesRelationships() && ($relationship = $filter->getRelationshipName()) !== null) {
+                        $relation = $filter->getRelationship();
+                        $read['attributes'][$name] = [
+                            ...$read['attributes'][$name],
+                            $relationship,
+                            "{$relationship}.{$filter->getRelationshipTitleAttribute()}",
+                            ...($relation instanceof BelongsTo ? [$relation->getForeignKeyName()] : []),
+                        ];
+                    }
                 }
             } catch (Throwable $exception) {
                 $problems = ['cannot be read without a request: '.$exception->getMessage()];
@@ -926,7 +939,7 @@ class FilamentActionReader
         if ($component instanceof Repeater) {
             foreach ($this->children($component) as $child) {
                 if ($child instanceof FormField && ! $child instanceof Hidden) {
-                    $members = [...$members, ...$this->field("{$path}.*.{$child->getName()}", $child, [])];
+                    $members = [...$members, ...$this->field("{$path}.*.{$child->getName()}", $child, [], $perRecord)];
                 }
             }
         }

@@ -857,7 +857,7 @@ class FilamentSource implements PreviewsCalls, Source
         foreach ($read['filters'] as $field) {
             $name = explode('.', $field['wire']['name'] ?? '', 2)[0];
 
-            if ($kept($name) && $kept($read['attributes'][$name] ?? $name)) {
+            if (array_filter([$name, ...($read['attributes'][$name] ?? [])], fn (string $column): bool => ! $kept($column)) === []) {
                 $filters[] = $field;
             } else {
                 $omitted["filter.{$name}"] = 'a filter on a withheld or redacted field';

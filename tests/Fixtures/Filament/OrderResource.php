@@ -8,6 +8,7 @@ use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
+use Filament\Actions\ViewAction;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
@@ -90,8 +91,9 @@ class OrderResource extends Resource
                 Action::make('touch')
                     ->action(fn (Order $record) => $record->update(['status' => 'touched'])),
                 DeleteAction::make(),
-                // Filament links it to the edit page, so it never runs here.
+                // Filament links them to the edit and view pages, so they never run here.
                 EditAction::make(),
+                ViewAction::make(),
             ])
             ->toolbarActions([
                 BulkAction::make('purge')->action(fn () => null),

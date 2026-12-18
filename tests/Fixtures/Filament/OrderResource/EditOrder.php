@@ -232,6 +232,7 @@ class EditOrder extends EditRecord
                         ->required(),
                     // Written down, but for this record only.
                     Select::make('room')->options(['keep' => "Keep {$record->title}", 'drop' => 'Drop']),
+                    Repeater::make('extras')->schema([Select::make('kind')->options(['tea' => 'Tea', 'coffee' => 'Coffee'])])->defaultItems(0),
                 ])
                 ->action(function (array $data): void {
                     static::$log[] = ['reschedule', $data];

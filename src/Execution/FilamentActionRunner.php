@@ -104,7 +104,7 @@ class FilamentActionRunner
         Column::class => ['isSortable', 'isGloballySearchable', 'isToggledHidden', 'isToggledHiddenByDefault'],
         ListRecords::class => ['$tableFilters', '$tableSearch', '$tableSort', '$activeTab', 'getCachedTabs', 'getFilteredSortedTableQuery'],
         BaseFilter::class => ['getFormSchema'],
-        SelectFilter::class => ['$options', 'queriesRelationships', 'getAttribute'],
+        SelectFilter::class => ['$options', 'queriesRelationships', 'getAttribute', 'getRelationship', 'getRelationshipName', 'getRelationshipTitleAttribute'],
         InteractsWithSchemas::class => ['updatedInteractsWithSchemas'],
         // The pages' own forms and the relation managers on a record's page.
         CreateRecord::class => ['create'],
@@ -117,7 +117,7 @@ class FilamentActionRunner
         // What `expose = all` reads to find the actions a panel offers.
         InteractsWithHeaderActions::class => ['getCachedHeaderActions'],
         ActionGroup::class => ['getFlatActions'],
-        Action::class => ['mount', 'isDisabled', 'isAuthorized', 'getStatus', 'callBeforeFormFilled', 'callAfterFormFilled', 'isWizard', 'getLabel', 'hasCustomModalHeading', 'getModalHeading', 'getModalDescription', '$url', '$extraModalFooterActions', '$schema', '$isConfirmationRequired', '$color', '$defaultColor'],
+        Action::class => ['mount', 'isDisabled', 'isAuthorized', 'getStatus', 'callBeforeFormFilled', 'callAfterFormFilled', 'isWizard', 'getLabel', 'hasCustomModalHeading', 'getModalHeading', 'getModalDescription', '$url', '$extraModalFooterActions', '$schema', '$isConfirmationRequired', '$color', '$defaultColor', '$hasModal', '$isLivewireClickHandlerEnabled', '$modalSubmitAction', 'getActionFunction', 'getModel'],
         Component::class => ['getStatePath', 'getContainer', '$isHidden', '$isVisible'],
         Select::class => ['$isMultiple', '$relationship', '$options', '$getSearchResultsUsing', 'getEnabledOptions'],
         // What marks a field as a password, so the reader refuses it as an input.
@@ -284,7 +284,7 @@ class FilamentActionRunner
         $field = $perRecord && str_starts_with($name, 'data.') ? substr($name, 5) : $name;
 
         if ($schema !== null && str_contains($field, '*')) {
-            return SourceResult::ok(['data' => ['options_for' => $name, 'items' => $this->itemChoices($schema, $prefix, $field, $perRecord)]]);
+            return SourceResult::ok(['data' => ['options_for' => $name, 'items' => $this->itemChoices($schema, $prefix, $field, $perRecord, $perRecord ? 'data.' : '')]]);
         }
 
         $choices = $schema === null ? null : $this->choices($schema, $prefix, $field, $perRecord);
@@ -577,7 +577,23 @@ class FilamentActionRunner
             if (in_array('filament:related', $field->origin, true)) {
                 $related = $call->argument($path);
 
-                if ((! is_int($related) && ! is_string($related)) || $livewire->getTableRecord((string) $related) === null) {
+                if (! is_int($related) && ! is_string($related)) {
+                    return self::notFound();
+                }
+
+                // A key the related model's binding refuses, such as a
+                // malformed UUID, finds nothing, before the database sees it.
+                $model = $livewire->getTable()->getModel();
+
+                try {
+                    if ($model !== null && ($instance = $this->container->make($model)) instanceof Model) {
+                        $instance->resolveRouteBindingQuery($instance->newQuery(), $related, $instance->getKeyName());
+                    }
+                } catch (ModelNotFoundException) {
+                    return self::notFound();
+                }
+
+                if ($livewire->getTableRecord((string) $related) === null) {
                     return self::notFound();
                 }
 
