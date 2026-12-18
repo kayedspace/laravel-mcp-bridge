@@ -175,12 +175,13 @@ class FilamentActionRunner
     /**
      * Whether a field works its choices out when asked, from the answers
      * before it or anything else a closure reads, rather than having them
-     * written down. A relationship's or a search's choices are rows of the
-     * database, which an agent finds through a read tool instead.
+     * written down. In a form built per record every choice does: the form
+     * writes down the record's own. A relationship's or a search's choices
+     * are rows of the database, which an agent finds through a read tool.
      *
      * @phpstan-assert-if-true Select|Radio|CheckboxList|ToggleButtons $component
      */
-    public function worksOutOptions(Component $component): bool
+    public function worksOutOptions(Component $component, bool $perRecord = false): bool
     {
         if (! $component instanceof Select && ! $component instanceof Radio && ! $component instanceof CheckboxList && ! $component instanceof ToggleButtons) {
             return false;
@@ -188,7 +189,7 @@ class FilamentActionRunner
 
         $setting = fn (string $name): mixed => property_exists($component, $name) ? (new ReflectionProperty($component, $name))->getValue($component) : null;
 
-        return $setting('options') instanceof Closure
+        return ($perRecord || $setting('options') instanceof Closure)
             && $setting('relationship') === null
             && $setting('getSearchResultsUsing') === null;
     }
@@ -199,12 +200,12 @@ class FilamentActionRunner
      *
      * @return list<array{value: string, label: string}>|null
      */
-    protected function choices(Schema $schema, string $prefix, string $name): ?array
+    protected function choices(Schema $schema, string $prefix, string $name, bool $perRecord = false): ?array
     {
         foreach ($schema->getFlatFields(withHidden: true) as $component) {
             $path = (string) $component->getStatePath();
 
-            if ((str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path) === $name && $this->worksOutOptions($component)) {
+            if ((str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path) === $name && $this->worksOutOptions($component, $perRecord)) {
                 return $this->offered($component);
             }
         }
@@ -241,7 +242,7 @@ class FilamentActionRunner
      *
      * @return list<array{path: string, options: list<array{value: string, label: string}>}>
      */
-    protected function itemChoices(Schema $schema, string $prefix, string $name, string $at = ''): array
+    protected function itemChoices(Schema $schema, string $prefix, string $name, bool $perRecord, string $at = ''): array
     {
         [$list, $rest] = explode('.*.', $name, 2) + [1 => ''];
         $items = [];
@@ -258,8 +259,8 @@ class FilamentActionRunner
                 $within = "{$at}{$list}.{$place}.";
 
                 if (str_contains($rest, '*')) {
-                    $items = [...$items, ...$this->itemChoices($item, $item->getStatePath().'.', $rest, $within)];
-                } elseif (($choices = $this->choices($item, $item->getStatePath().'.', $rest)) !== null) {
+                    $items = [...$items, ...$this->itemChoices($item, $item->getStatePath().'.', $rest, $perRecord, $within)];
+                } elseif (($choices = $this->choices($item, $item->getStatePath().'.', $rest, $perRecord)) !== null) {
                     $items[] = ['path' => $within.$rest, 'options' => $choices];
                 }
             }
@@ -279,13 +280,14 @@ class FilamentActionRunner
     {
         $name = $call->argument(ToolCall::OPTIONS_FOR);
         $name = is_string($name) ? $name : '';
-        $field = $call->definition->input->get('data')?->origin === ['filament:data'] && str_starts_with($name, 'data.') ? substr($name, 5) : $name;
+        $perRecord = $call->definition->input->get('data')?->origin === ['filament:data'];
+        $field = $perRecord && str_starts_with($name, 'data.') ? substr($name, 5) : $name;
 
         if ($schema !== null && str_contains($field, '*')) {
-            return SourceResult::ok(['data' => ['options_for' => $name, 'items' => $this->itemChoices($schema, $prefix, $field)]]);
+            return SourceResult::ok(['data' => ['options_for' => $name, 'items' => $this->itemChoices($schema, $prefix, $field, $perRecord)]]);
         }
 
-        $choices = $schema === null ? null : $this->choices($schema, $prefix, $field);
+        $choices = $schema === null ? null : $this->choices($schema, $prefix, $field, $perRecord);
 
         if ($choices === null) {
             return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => [
@@ -869,7 +871,7 @@ class FilamentActionRunner
         } catch (Halt|Cancel) {
             return $this->stopped($notifications);
         } catch (ValidationException $exception) {
-            return $this->invalid($exception, $prefix, $schema);
+            return $this->invalid($exception, $prefix, $schema, $call->definition->input->get('data')?->origin === ['filament:data']);
         } finally {
             $this->forget($listener, ActionCalled::class);
 
@@ -1051,13 +1053,13 @@ class FilamentActionRunner
      * choices depend on the other answers says which it offers for them, so
      * the agent can choose rather than guess again.
      */
-    protected function invalid(ValidationException $exception, string $prefix, ?Schema $schema = null): SourceResult
+    protected function invalid(ValidationException $exception, string $prefix, ?Schema $schema = null, bool $perRecord = false): SourceResult
     {
         $errors = [];
 
         foreach ($exception->errors() as $path => $messages) {
             $name = str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path;
-            $choices = $schema === null ? null : $this->choices($schema, $prefix, $name);
+            $choices = $schema === null ? null : $this->choices($schema, $prefix, $name, $perRecord);
 
             if (is_array($messages) && $choices !== null && $choices !== []) {
                 $shown = array_map(fn (array $choice): string => $choice['label'] === '' || $choice['label'] === $choice['value'] ? $choice['value'] : "{$choice['value']} ({$choice['label']})", array_slice($choices, 0, 50));

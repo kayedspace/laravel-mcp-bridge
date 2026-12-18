@@ -657,7 +657,7 @@ class FilamentActionReader
             // the fields it usually has, and one that cannot be built that
             // way is refused with what stopped it.
             $schema = (new ReflectionMethod($livewire, 'getMountedActionSchema'))->invokeArgs($livewire, ['mountedAction' => $action]);
-            $fields = $schema instanceof Schema ? $this->fields($schema, $problems) : [];
+            $fields = $schema instanceof Schema ? $this->fields($schema, $problems, perRecord: $perRecord) : [];
             $secrets = $schema instanceof Schema ? $this->runner->secrets($schema, self::PREFIX) : [];
         }
 
@@ -719,7 +719,7 @@ class FilamentActionReader
             type: FieldType::Object,
             description: 'The form\'s answers, keyed by field. The form is built for the record, so its fields can differ from one record to the next'
                 .($names === [] ? '.' : '; for a record with nothing set they are: '.implode(', ', $names).'.')
-                .($asked === [] ? '' : ' The choices of '.implode(', ', $asked).' depend on the answers before them: ask for them with '.ToolCall::OPTIONS_FOR.', as data.'.$asked[0].'.'),
+                .($asked === [] ? '' : ' The choices of '.implode(', ', $asked).' are this record\'s, and can depend on the answers before them: ask for them with '.ToolCall::OPTIONS_FOR.', as data.'.$asked[0].'.'),
             wire: new Wire(in: WireIn::Body, name: 'data'),
             origin: ['filament:data'],
         );
@@ -850,7 +850,7 @@ class FilamentActionReader
      * @param  list<string>  $problems
      * @return list<Field>
      */
-    protected function fields(Schema $schema, array &$problems, string $prefix = self::PREFIX): array
+    protected function fields(Schema $schema, array &$problems, string $prefix = self::PREFIX, bool $perRecord = false): array
     {
         $rules = [];
 
@@ -880,7 +880,7 @@ class FilamentActionReader
                 continue;
             }
 
-            $fields = [...$fields, ...$this->field($path, $component, $rules[$path] ?? [])];
+            $fields = [...$fields, ...$this->field($path, $component, $rules[$path] ?? [], $perRecord)];
         }
 
         return $fields;
@@ -890,7 +890,7 @@ class FilamentActionReader
      * @param  array<mixed>  $rules
      * @return list<Field>
      */
-    protected function field(string $path, FormField $component, array $rules): array
+    protected function field(string $path, FormField $component, array $rules, bool $perRecord = false): array
     {
         $conditional = $this->conditional($component);
         $field = $this->rules->map($path, array_values($rules), WireIn::Body);
@@ -900,7 +900,7 @@ class FilamentActionReader
             required: $field->required && ! $conditional,
             description: trim(($label === null ? '' : rtrim($label, '.').'.').($conditional ? ' Asked for only under some conditions.' : '')) ?: null,
             // Choices worked out when asked can be asked for with options_for.
-            origin: $this->runner->worksOutOptions($component) ? ['filament:form', 'filament:options'] : ['filament:form'],
+            origin: $this->runner->worksOutOptions($component, $perRecord) ? ['filament:form', 'filament:options'] : ['filament:form'],
         );
 
         $options = $this->options($component);

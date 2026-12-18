@@ -1202,9 +1202,18 @@ describe('choices worked out from earlier answers', function (): void {
 
         $result = $this->callMcpTool('filament_reschedule_order', ['id' => $this->order->id, 'data' => ['day' => 'mon'], 'options_for' => 'data.time'], $this->owner);
 
-        expect($input->get('options_for')?->enum)->toBe(['data.time'])
-            ->and($input->get('data')?->description)->toContain('ask for them with options_for, as data.time')
+        expect($input->get('options_for')?->enum)->toBe(['data.day', 'data.time', 'data.room'])
+            ->and($input->get('data')?->description)->toContain('ask for them with options_for, as data.day')
             ->and(answered($result))->toBe(['options_for' => 'data.time', 'options' => [['value' => '09:00', 'label' => 'Nine, for Order']]])
+            ->and(EditOrder::$log)->toBe([]);
+    });
+
+    it('answers every choice of a form built per record, a fixed list and the record\'s own alike', function (): void {
+        configureOrderActions(['edit:reschedule' => ORDER_AUTHORITY]);
+        $ask = fn (string $field): mixed => answered($this->callMcpTool('filament_reschedule_order', ['id' => $this->order->id, 'options_for' => $field], $this->owner))['options'] ?? null;
+
+        expect($ask('data.day'))->toBe([['value' => 'mon', 'label' => 'Monday'], ['value' => 'tue', 'label' => 'Tuesday']])
+            ->and($ask('data.room'))->toBe([['value' => 'keep', 'label' => 'Keep Order'], ['value' => 'drop', 'label' => 'Drop']])
             ->and(EditOrder::$log)->toBe([]);
     });
 
