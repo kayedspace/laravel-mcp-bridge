@@ -92,7 +92,9 @@ takes `sources.filament.scopes.read` and `.write` and the model policy's
 resource's own `canAccess()` (and `canCreate()`) instead of the policy. They read
 through the resource's own query and policies. A form field marked `password()`,
 or named by `security.redact` or `security.withhold`, refuses the action unless
-the entry lists it in `accept_secrets`. A tool whose select works its options
+the entry lists it in `accept_secrets`. A field named in `withhold_input`, on
+the resource or the entry, is never taken from an agent and keeps the form's
+value, while the action is still served. A tool whose select works its options
 out from earlier answers takes `options_for` to ask for them, as
 `<repeater>.*.<field>` in a repeater's items; in a form built per record every
 choice field is asked for that way, as `data.<field>`. A button that only opens

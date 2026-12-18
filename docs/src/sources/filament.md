@@ -93,8 +93,8 @@ What `all` finds, and how it is told apart:
 - **Every action a page offers**: the list page's header actions and its table's record actions, the create page's form, the edit page's form and header actions, the view page's header actions, each relation manager's header and record actions on the edit and view pages, and on each page that manages related records, its header actions and its table's header and record actions. Actions inside a group count; bulk actions never do, and neither does an action placed inside a schema, such as a section's header actions. Nothing is asked of a visibility or authorisation closure, since nobody is signed in: a call asks them all.
 - **One name, one tool.** An action on more than one page, such as a delete in the edit page's header and in the table, is served once, from the first page that can run it: edit, view, create, table, the list page's header, then a page that manages related records. An action that cannot run, such as one that opens a URL, never takes the name from one that can.
 - **Two resources over one model**, such as `OrderResource` and `LedgerResource` over `Order`, are told apart by the resource's own name when it differs from the model's: `filament_list_orders` and `filament_list_ledgers`. Listed resources keep the names they have always had.
-- **An entry overrides**: under `resources` or `actions`, it may name its own `scopes`, `abilities`, `confirm`, `rate_limit`, `preview` and `withhold`. A resource or action somebody listed is served as listed, before anything `all` found.
-- **`'exclude' => true` switches one off.** On a resource, its list, its get and every action `all` would find on it; on an action, the tool by that name, which is not handed to the same action on another page. An action listed with its own settings is still served when its resource is excluded.
+- **An entry overrides**: under `resources` or `actions`, it may name its own `scopes`, `abilities`, `confirm`, `rate_limit`, `preview`, `withhold` and `withhold_input`. A resource or action somebody listed is served as listed, before anything `all` found.
+- **`'exclude' => true` switches one off.** On a resource, its list, its get and every action `all` would find on it, including those of a relation manager or a page that manages related records whose related resource it is; on an action, the tool by that name, which is not handed to the same action on another page. An action listed with its own settings is still served when its resource is excluded.
 
 A tool is refused, with what it lacks, when the scope for its kind is unset or the model's policy has no method for its ability: write the method, or give the entry its own abilities. `mcp-bridge:lint` reports an unset scope once, as `MCP_BRIDGE_LINT_FILAMENT_SCOPE`. Since nobody listed what `all` found, a resource that cannot be served is a warning, and so is a page whose actions cannot be listed without a request, and an action refused only because its form asks for a [secret](#secret-fields); any other action that cannot run is a note, shown by `mcp-bridge:lint --all`. Any other value of `expose` is `listed`.
 
@@ -190,7 +190,7 @@ A list also takes what the table lets a person narrow and order it by, read from
 | `tab` | The list page has `getTabs()` | One tab key |
 | `filter.<name>` | The table has filters | A filter with one field takes its value: `filter.status` for a `SelectFilter`, a boolean for a `TernaryFilter`. A filter with several takes each by name: `filter.created.from` |
 
-A `SelectFilter`'s options become an enum when they are written down or name an enum, and never when a closure or a relationship works them out. One with `relationship()` takes the related record's key, which the agent finds through that resource's read tool; it is not offered when the relation, its title or its foreign key is withheld. A `QueryBuilder` filter is left out, since its nested constraints are not one input, and the lint names it.
+A `SelectFilter`'s options become an enum when they are written down or name an enum, and never when a closure or a relationship works them out. One with `relationship()` takes the related record's key, which the agent finds through that resource's read tool; it is not offered when the relation, its title or its foreign key is withheld, and its description says so when no resource of the panel serves the related model, since the keys then come only from what other tools return. A `QueryBuilder` filter is left out, since its nested constraints are not one input, and the lint names it.
 
 Each runs through Filament's own path on the mounted list page: the agent's values are set as the person's would be, over the defaults the page mounted with, and the query is the table's filtered and sorted query. A filter's default, the table's default sort and the default tab therefore apply to a list that leaves them out, as they do on the page. A filter sent as `null`, or a toggle sent as `false`, clears its default, as a person can.
 
@@ -233,7 +233,7 @@ Nothing is served unless you list it. Each action is opted in by resource, page 
 ],
 ```
 
-An action entry takes `confirm`, `rate_limit` and `preview` as a resource entry does, and `accept_secrets`, described under [secret fields](#secret-fields). Its `preview` may also name a field of the action's form, which shows what the agent will write:
+An action entry takes `confirm`, `rate_limit` and `preview` as a resource entry does, `accept_secrets`, described under [secret fields](#secret-fields), and `withhold_input`, described under [fields an agent never fills](#fields-an-agent-never-fills). Its `preview` may also name a field of the action's form, which shows what the agent will write:
 
 ```php
 'table:rename' => ['scopes' => ['orders:write'], 'abilities' => ['rename-orders'], 'confirm' => true, 'preview' => ['title']],
@@ -305,7 +305,7 @@ It is off by default because the heading and description are the application's o
 
 ### The form comes from the action
 
-The fields are read once, when the manifest compiles, from every field of the action's form, hidden ones included, since a field hidden until another is filled is still one the agent may need to send. Validation rules become the fields' types and limits, the same way a form request's do. A toggle or checkbox is a boolean, a date picker a date, a select with fixed options an enum, a repeater a list of objects. A field that is required only when shown is described as asked for under some conditions and is not marked required; Filament's own validation decides on the call. A `Hidden` field is not an argument, and keeps its default. A page form is read through the page, so its own `form()` and the fields shown only when creating or only when editing resolve as they do there.
+The fields are read once, when the manifest compiles, from every field of the action's form, hidden ones included, since a field hidden until another is filled is still one the agent may need to send. Validation rules become the fields' types and limits, the same way a form request's do. A toggle or checkbox is a boolean, a date picker a date, a select with fixed options an enum, a repeater a list of objects. A date or time picker's description gives the format the form takes, as an example (`2027-01-04 09:30:00`), and for a time the zone the form reads it in: the picker's own `timezone()`, else Filament's default (`FilamentTimezone`), else the application's. The form reads the answer as a clock time in that zone and ignores any offset sent with it, so `09:00` for a form in `Africa/Cairo` is stored as `07:00` UTC in winter. A zone worked out per record or per person is named as it came out when the tool was built, and the description says so; a form built per record carries the same note for each such field in its `data` description. A field that is required only when shown is described as asked for under some conditions and is not marked required; Filament's own validation decides on the call. A `Hidden` field is not an argument, and keeps its default. A page form is read through the page, so its own `form()` and the fields shown only when creating or only when editing resolve as they do there.
 
 #### Choices worked out from earlier answers
 
@@ -350,6 +350,32 @@ To serve the action anyway, name the field in the entry's `accept_secrets`:
 
 The same check runs again on every call, against the form built for the record: a form built per record may grow a secret field the blank form had none of, and a manifest compiled before this check refuses the field until it is rebuilt. `accept_secrets` is read when called, so taking a name out of it takes effect at once.
 
+#### Fields an agent never fills
+
+`withhold` keeps a field out of what an agent reads. To keep one out of what it writes as well, such as a meeting link only staff set, name it in `withhold_input`, on the action's entry or on the resource for every action of it:
+
+```php
+'resources' => [
+    SessionTypeResource::class => ['withhold' => ['meeting_url'], 'withhold_input' => ['meeting_url']],
+],
+'actions' => [
+    OrderResource::class => [
+        'edit:save' => ['scopes' => ['orders:write'], 'abilities' => ['edit-orders'], 'withhold_input' => ['status']],
+    ],
+],
+```
+
+The action is still served, without the field:
+
+- the field is not in the tool's input, nor in a [form built per record](#forms-built-per-record)'s `data`, nor offered to `options_for`;
+- sent anyway, it is refused by name, at the top, under `data`, or in a list's items;
+- the form keeps its own value: an edit keeps what is saved, a create takes the field's default;
+- a field of a `Repeater`'s items is named without the `*`, as `slots.room`; when an agent sends the list, each item keeps the value the item at its place held, since nothing else tells one item from another.
+
+On a relation manager or a page that manages related records, the related resource's `withhold_input` applies as well, since the form makes that resource's records. A field so named stops being a [secret](#secret-fields) the form asks for, since it is never asked.
+
+A form with no record to fill the field from, a create page or a create button, cannot be submitted when it requires the field. Such an action is refused, naming the field; `mcp-bridge:lint` reports it as an error when the action is listed and a warning when `expose = all` found it. `withhold_input` is read again on every call, so adding a name takes effect at once.
+
 #### Forms built per record
 
 A form built per record or from its own state, `schema(fn (Order $record) => [...])` or `schema(fn (Get $get) => [...])`, can ask different things of different records, so it takes its answers as one `data` object instead. Its description names the fields the form has for a record with nothing set. On the call, Filament builds the form for the real record, and the answers are held to that form: a field it does not have, a `Hidden` one, a file and one filled from the signed-in user are each refused by name under `data.<field>`, as an unknown argument is refused everywhere else. A form that cannot be built for a blank record is refused with what stopped it. A field of it whose choices are worked out from earlier answers is asked for with [`options_for`](#choices-worked-out-from-earlier-answers) as `data.<field>`.
@@ -371,6 +397,7 @@ A form built per record or from its own state, `schema(fn (Order $record) => [..
 | A form with a file upload | An agent has no file to send. |
 | A form field named like the record key, the related key, `confirm`, `idempotency_key` or `options_for` | The tool already takes an argument by that name. |
 | A form field marked `password()`, or named by `security.redact` or `security.withhold`, that the entry's `accept_secrets` does not name | An agent's answers pass through the company that runs it. See [secret fields](#secret-fields). |
+| A form with no record whose required field `withhold_input` names | Nothing would ever fill the field, so the form could never be submitted. See [fields an agent never fills](#fields-an-agent-never-fills). |
 | A nested resource, or a panel with tenancy | The records belong to a parent or a tenant a tool call cannot name. |
 | A Filament or Livewire that lacks a member running an action relies on | Running it half way is worse than not running it. The refusal names the member and the installed versions. |
 
