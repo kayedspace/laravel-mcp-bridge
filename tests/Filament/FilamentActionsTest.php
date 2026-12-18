@@ -1423,6 +1423,24 @@ describe('narrowing a list as its table does', function (): void {
         }
     });
 
+    it('says when no tool lists the records a relationship filter takes, and not when one does', function (): void {
+        $said = 'No tool lists the records it takes';
+
+        expect($this->mcpTool('filament_list_orders')->input->get('filter.author')?->description)->toContain($said);
+
+        app(PanelRegistry::class)->register(Panel::make()->id('desk')->path('desk')->resources([OrderResource::class, AccountResource::class]));
+        config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => ORDER_AUTHORITY, AccountResource::class => ORDER_AUTHORITY]);
+        $this->refreshMcpTools();
+
+        expect($this->mcpTool('filament_list_orders')->input->get('filter.author')?->description)->not->toContain($said);
+
+        config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => ORDER_AUTHORITY, AccountResource::class => ['exclude' => true]]);
+        config()->set('mcp-bridge.sources.filament.expose', 'all');
+        $this->refreshMcpTools();
+
+        expect($this->mcpTool('filament_list_orders')->input->get('filter.author')?->description)->toContain($said);
+    });
+
     it('applies the table\'s default filter and sort, and clears a default the way a person can', function (): void {
         order($this->admin, ['title' => 'Echo', 'status' => 'void']);
 

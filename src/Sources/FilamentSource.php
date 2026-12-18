@@ -19,6 +19,7 @@ use Filament\Tables\Columns\ImageColumn;
 use Filament\Tables\Columns\Layout\Component as ColumnLayout;
 use Filament\Tables\Table;
 use Illuminate\Config\Repository;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
 use KayedSpace\McpBridge\Attributes\Paginate;
 use KayedSpace\McpBridge\Audit\Redactor;
@@ -860,6 +861,11 @@ class FilamentSource implements PreviewsCalls, Source
             $name = explode('.', $field['wire']['name'] ?? '', 2)[0];
 
             if (array_filter([$name, ...($read['attributes'][$name] ?? [])], fn (string $column): bool => ! $kept($column)) === []) {
+                // A key no tool here lists is one the agent may never come across.
+                if (isset($read['models'][$name]) && ! $this->lists($read['models'][$name], $resource)) {
+                    $field['description'] = trim(($field['description'] ?? '').' No tool lists the records it takes, so their keys come only from what other tools return.');
+                }
+
                 $filters[] = $field;
             } else {
                 $omitted["filter.{$name}"] = 'a filter on a withheld or redacted field';
@@ -867,6 +873,19 @@ class FilamentSource implements PreviewsCalls, Source
         }
 
         return [['search' => $search, 'sorts' => $sorts, 'tabs' => $read['tabs'], 'filters' => $filters], $omitted];
+    }
+
+    /**
+     * Whether a resource of the panel the given one is read through serves list and get for a model.
+     *
+     * @param  class-string<Model>  $model
+     */
+    protected function lists(string $model, string $resource): bool
+    {
+        $lister = $this->executor->panelFor($resource)?->getModelResource($model);
+        $settings = $lister === null ? null : $this->configured()[$lister] ?? null;
+
+        return $lister !== null && ! $this->excluded($settings ?? []) && ($settings !== null || $this->exposesAll());
     }
 
     /**

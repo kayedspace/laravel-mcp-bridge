@@ -453,11 +453,11 @@ class FilamentActionReader
      * request costs that input, never the list.
      *
      * @param  class-string<resource>  $resource
-     * @return array{search: list<string>, sorts: list<string>, tabs: list<string>, filters: list<FieldArray>, attributes: array<string, list<string>>, omitted: array<string, string>}
+     * @return array{search: list<string>, sorts: list<string>, tabs: list<string>, filters: list<FieldArray>, attributes: array<string, list<string>>, models: array<string, class-string<Model>>, omitted: array<string, string>}
      */
     public function table(string $resource): array
     {
-        $read = ['search' => [], 'sorts' => [], 'tabs' => [], 'filters' => [], 'attributes' => [], 'omitted' => []];
+        $read = ['search' => [], 'sorts' => [], 'tabs' => [], 'filters' => [], 'attributes' => [], 'models' => [], 'omitted' => []];
         $class = FilamentActionRunner::pageClass($resource, 'table');
 
         if ($class === null || $this->runner->missing() !== null) {
@@ -529,6 +529,11 @@ class FilamentActionReader
                     // time: kept back with the relation or its foreign key.
                     if ($filter->queriesRelationships() && ($relationship = $filter->getRelationshipName()) !== null) {
                         $relation = $filter->getRelationship();
+
+                        if ($relation instanceof Relation) {
+                            $read['models'][$name] = $relation->getRelated()::class;
+                        }
+
                         $read['attributes'][$name] = [
                             ...$read['attributes'][$name],
                             $relationship,
