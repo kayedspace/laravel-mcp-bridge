@@ -94,7 +94,7 @@ What `all` finds, and how it is told apart:
 - **One name, one tool.** An action on more than one page, such as a delete in the edit page's header and in the table, is served once, from the first page that can run it: edit, view, create, table, the list page's header, then a page that manages related records. An action that cannot run, such as one that opens a URL, never takes the name from one that can.
 - **Two resources over one model**, such as `OrderResource` and `LedgerResource` over `Order`, are told apart by the resource's own name when it differs from the model's: `filament_list_orders` and `filament_list_ledgers`. Listed resources keep the names they have always had.
 - **An entry overrides**: under `resources` or `actions`, it may name its own `scopes`, `abilities`, `confirm`, `rate_limit`, `preview`, `withhold` and `withhold_input`. A resource or action somebody listed is served as listed, before anything `all` found.
-- **`'exclude' => true` switches one off.** On a resource, its list, its get and every action `all` would find on it, including those of a relation manager or a page that manages related records whose related resource it is; on an action, the tool by that name, which is not handed to the same action on another page. An action listed with its own settings is still served when its resource is excluded.
+- **`'exclude' => true` switches one off.** On a resource, its list, its get and every action `all` would find on it, including those of a relation manager or a page that manages related records whose related resource it is (the one it names in `$relatedResource`, or else the panel's resource for its relationship's model); on an action, the tool by that name, which is not handed to the same action on another page. An action listed with its own settings is still served when its resource is excluded.
 
 A tool is refused, with what it lacks, when the scope for its kind is unset or the model's policy has no method for its ability: write the method, or give the entry its own abilities. `mcp-bridge:lint` reports an unset scope once, as `MCP_BRIDGE_LINT_FILAMENT_SCOPE`. Since nobody listed what `all` found, a resource that cannot be served is a warning, and so is a page whose actions cannot be listed without a request, and an action refused only because its form asks for a [secret](#secret-fields); any other action that cannot run is a note, shown by `mcp-bridge:lint --all`. Any other value of `expose` is `listed`.
 
@@ -367,14 +367,14 @@ The same check runs again on every call, against the form built for the record: 
 
 The action is still served, without the field:
 
-- the field is not in the tool's input, nor in a [form built per record](#forms-built-per-record)'s `data`, nor offered to `options_for`;
+- the field is not in the tool's input, nor in a [form built per record](#forms-built-per-record)'s `data`, and `options_for` refuses it;
 - sent anyway, it is refused by name, at the top, under `data`, or in a list's items;
 - the form keeps its own value: an edit keeps what is saved, a create takes the field's default;
 - a field of a `Repeater`'s items is named without the `*`, as `slots.room`; when an agent sends the list, each item keeps the value the item at its place held, since nothing else tells one item from another.
 
-On a relation manager or a page that manages related records, the related resource's `withhold_input` applies as well, since the form makes that resource's records. A field so named stops being a [secret](#secret-fields) the form asks for, since it is never asked.
+On a relation manager or a page that manages related records, the related resource's `withhold_input` applies as well, since the form makes that resource's records: the resource it names in `$relatedResource`, or else the panel's resource for its relationship's model. A field so named stops being a [secret](#secret-fields) the form asks for, since it is never asked.
 
-A form with no record to fill the field from, a create page or a create button, cannot be submitted when it requires the field. Such an action is refused, naming the field; `mcp-bridge:lint` reports it as an error when the action is listed and a warning when `expose = all` found it. `withhold_input` is read again on every call, so adding a name takes effect at once.
+A form with no record to fill the field from, a create page or a create button, cannot be submitted when it requires the field. Such an action is refused, naming the field; `mcp-bridge:lint` reports it as an error when the action is listed and a warning when `expose = all` found it. An action on a record is served, since the record may fill the field; one whose form does not fill it answers Filament's own validation error. `withhold_input` is read again on every call, so adding a name takes effect at once.
 
 #### Forms built per record
 
