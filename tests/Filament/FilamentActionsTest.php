@@ -1430,7 +1430,7 @@ describe('choices worked out from earlier answers', function (): void {
         configureOrderActions(['edit:meet' => ORDER_AUTHORITY, 'edit:reschedule' => ORDER_AUTHORITY]);
         $input = $this->mcpTool('filament_meet_order')->input;
 
-        expect($input->get('starts_at')?->description)->toContain('A clock time in Africa/Cairo, written as 2027-01-04 09:30:00; an offset sent with it is ignored.')
+        expect($input->get('starts_at')?->description)->toContain('A clock time in Africa/Cairo, written as 2027-01-04T09:30:00; an offset sent with it is ignored.')
             ->and($input->get('ends_at')?->description)->toContain("A clock time in the form's time zone, which was Asia/Tokyo when this tool was built")
             ->and($input->get('at')?->description)->toContain('A clock time in UTC, written as 09:30;')
             ->and($input->get('on')?->description)->toContain('Written as 2027-01-04.')->not->toContain('clock')

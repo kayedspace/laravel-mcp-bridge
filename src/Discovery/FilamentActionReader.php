@@ -1054,7 +1054,8 @@ class FilamentActionReader
     protected function clock(DateTimePicker $component): ?string
     {
         try {
-            $example = date($component->getInternalFormat(), (int) mktime(9, 30, 0, 1, 4, 2027));
+            // A date and a time are joined by a T, as the input's date-time format has them.
+            $example = str_replace(' ', 'T', date($component->getInternalFormat(), (int) mktime(9, 30, 0, 1, 4, 2027)));
 
             if (! $component->hasTime()) {
                 return "Written as {$example}.";

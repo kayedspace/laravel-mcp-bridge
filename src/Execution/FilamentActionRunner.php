@@ -14,6 +14,7 @@ use Filament\Actions\Events\ActionCalled;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\BaseFileUpload;
 use Filament\Forms\Components\CheckboxList;
+use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\Field as FormField;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Radio;
@@ -40,6 +41,7 @@ use Filament\Schemas\Concerns\InteractsWithSchemas;
 use Filament\Schemas\Schema;
 use Filament\Support\Exceptions\Cancel;
 use Filament\Support\Exceptions\Halt;
+use Filament\Support\TimezoneManager;
 use Filament\Tables\Columns\Column;
 use Filament\Tables\Concerns\InteractsWithTable;
 use Filament\Tables\Contracts\HasTable;
@@ -128,6 +130,11 @@ class FilamentActionRunner
         Schema::class => ['fill', 'getRawState', 'getComponents', 'getValidationRules', 'getFlatFields', 'getStatePath'],
         // Each item's form, for the choices a field of a list's items offers.
         Repeater::class => ['getItems'],
+        // The format and zone a date or time input is read in, for its description.
+        DateTimePicker::class => ['$timezone', 'getTimezone', 'getInternalFormat', 'hasTime'],
+        TimezoneManager::class => ['$timezone'],
+        // The resource a related page's records, and a relationship filter's, belong to.
+        Panel::class => ['getModelResource'],
         ActionCalled::class => [],
         ActionStatus::class => [],
         // Caught by name: a class that no longer exists never matches, and a
