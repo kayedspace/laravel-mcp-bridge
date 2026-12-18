@@ -11,20 +11,25 @@ use Filament\Actions\ActionGroup;
 use Filament\Actions\Concerns\InteractsWithActions;
 use Filament\Actions\Enums\ActionStatus;
 use Filament\Actions\Events\ActionCalled;
+use Filament\Facades\Filament;
 use Filament\Forms\Components\BaseFileUpload;
 use Filament\Forms\Components\CheckboxList;
+use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\Field as FormField;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Radio;
+use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\ToggleButtons;
 use Filament\Notifications\NotificationMailbox;
 use Filament\Pages\Concerns\InteractsWithHeaderActions;
+use Filament\Panel;
 use Filament\Resources\Events\RecordSaved;
 use Filament\Resources\Pages\CreateRecord;
 use Filament\Resources\Pages\EditRecord;
 use Filament\Resources\Pages\ListRecords;
+use Filament\Resources\Pages\ManageRelatedRecords;
 use Filament\Resources\Pages\Page;
 use Filament\Resources\Pages\ViewRecord;
 use Filament\Resources\RelationManagers\RelationGroup;
@@ -49,6 +54,7 @@ use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Arr;
 use Illuminate\Validation\ValidationException;
 use KayedSpace\McpBridge\Audit\Redactor;
@@ -102,23 +108,31 @@ class FilamentActionRunner
         Column::class => ['isSortable', 'isGloballySearchable', 'isToggledHidden', 'isToggledHiddenByDefault'],
         ListRecords::class => ['$tableFilters', '$tableSearch', '$tableSort', '$activeTab', 'getCachedTabs', 'getFilteredSortedTableQuery'],
         BaseFilter::class => ['getFormSchema'],
-        SelectFilter::class => ['$options', 'queriesRelationships', 'getAttribute'],
+        SelectFilter::class => ['$options', 'queriesRelationships', 'getAttribute', 'getRelationship', 'getRelationshipName', 'getRelationshipTitleAttribute'],
         InteractsWithSchemas::class => ['updatedInteractsWithSchemas'],
         // The pages' own forms and the relation managers on a record's page.
         CreateRecord::class => ['create'],
         EditRecord::class => ['save'],
-        RelationManager::class => ['$ownerRecord', '$pageClass', 'canViewForRecord', 'getRelationshipName'],
+        RelationManager::class => ['$ownerRecord', '$pageClass', 'canViewForRecord', 'getRelationshipName', 'getRelatedResource'],
         RelationGroup::class => ['getManagers'],
+        // A page that manages a record's related records, and its table.
+        ManageRelatedRecords::class => ['$record', 'canAccess', 'getRelationship', 'getRelationshipName', 'getRelatedResource'],
         RecordSaved::class => [],
         // What `expose = all` reads to find the actions a panel offers.
         InteractsWithHeaderActions::class => ['getCachedHeaderActions'],
         ActionGroup::class => ['getFlatActions'],
-        Action::class => ['mount', 'isDisabled', 'isAuthorized', 'getStatus', 'callBeforeFormFilled', 'callAfterFormFilled', 'isWizard', 'getLabel', 'hasCustomModalHeading', 'getModalHeading', 'getModalDescription', '$url', '$extraModalFooterActions', '$schema', '$isConfirmationRequired', '$color', '$defaultColor'],
+        Action::class => ['mount', 'isDisabled', 'isAuthorized', 'getStatus', 'callBeforeFormFilled', 'callAfterFormFilled', 'isWizard', 'getLabel', 'hasCustomModalHeading', 'getModalHeading', 'getModalDescription', '$url', '$extraModalFooterActions', '$schema', '$isConfirmationRequired', '$color', '$defaultColor', '$hasModal', '$isLivewireClickHandlerEnabled', '$modalSubmitAction', 'getActionFunction', 'getModel'],
         Component::class => ['getStatePath', 'getContainer', '$isHidden', '$isVisible'],
         Select::class => ['$isMultiple', '$relationship', '$options', '$getSearchResultsUsing', 'getEnabledOptions'],
         // What marks a field as a password, so the reader refuses it as an input.
         TextInput::class => ['$isPassword'],
-        Schema::class => ['fill', 'getRawState', 'getComponents', 'getValidationRules', 'getFlatFields'],
+        Schema::class => ['fill', 'getRawState', 'getComponents', 'getValidationRules', 'getFlatFields', 'getStatePath'],
+        // Each item's form, for the choices a field of a list's items offers.
+        Repeater::class => ['getItems'],
+        // The format and zone a date or time input is read in, for its description.
+        DateTimePicker::class => ['$timezone', '$hasTime', 'getTimezone', 'getInternalFormat', 'hasTime'],
+        // The resource a related page's records, and a relationship filter's, belong to.
+        Panel::class => ['getModelResource'],
         ActionCalled::class => [],
         ActionStatus::class => [],
         // Caught by name: a class that no longer exists never matches, and a
@@ -169,12 +183,13 @@ class FilamentActionRunner
     /**
      * Whether a field works its choices out when asked, from the answers
      * before it or anything else a closure reads, rather than having them
-     * written down. A relationship's or a search's choices are rows of the
-     * database, which an agent finds through a read tool instead.
+     * written down. In a form built per record every choice does: the form
+     * writes down the record's own. A relationship's or a search's choices
+     * are rows of the database, which an agent finds through a read tool.
      *
      * @phpstan-assert-if-true Select|Radio|CheckboxList|ToggleButtons $component
      */
-    public function worksOutOptions(Component $component): bool
+    public function worksOutOptions(Component $component, bool $perRecord = false): bool
     {
         if (! $component instanceof Select && ! $component instanceof Radio && ! $component instanceof CheckboxList && ! $component instanceof ToggleButtons) {
             return false;
@@ -182,7 +197,7 @@ class FilamentActionRunner
 
         $setting = fn (string $name): mixed => property_exists($component, $name) ? (new ReflectionProperty($component, $name))->getValue($component) : null;
 
-        return $setting('options') instanceof Closure
+        return ($perRecord || $setting('options') instanceof Closure)
             && $setting('relationship') === null
             && $setting('getSearchResultsUsing') === null;
     }
@@ -193,42 +208,100 @@ class FilamentActionRunner
      *
      * @return list<array{value: string, label: string}>|null
      */
-    protected function choices(Schema $schema, string $prefix, string $name): ?array
+    protected function choices(Schema $schema, string $prefix, string $name, bool $perRecord = false): ?array
     {
         foreach ($schema->getFlatFields(withHidden: true) as $component) {
             $path = (string) $component->getStatePath();
 
-            if ((str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path) !== $name || ! $this->worksOutOptions($component)) {
-                continue;
+            if ((str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path) === $name && $this->worksOutOptions($component, $perRecord)) {
+                return $this->offered($component);
             }
-
-            if ($component->isHidden()) {
-                return [];
-            }
-
-            $choices = [];
-
-            // Groups flattened, and an option disableOptionWhen() refuses left out.
-            foreach ($component->getEnabledOptions() as $value => $label) {
-                $choices[] = ['value' => (string) $value, 'label' => trim(strip_tags($label))];
-            }
-
-            return $choices;
         }
 
         return null;
     }
 
     /**
+     * What one field offers now, as value and label: nothing when it is
+     * hidden, its groups flattened, and an option disableOptionWhen()
+     * refuses left out.
+     *
+     * @return list<array{value: string, label: string}>
+     */
+    protected function offered(Select|Radio|CheckboxList|ToggleButtons $component): array
+    {
+        if ($component->isHidden()) {
+            return [];
+        }
+
+        $choices = [];
+
+        foreach ($component->getEnabledOptions() as $value => $label) {
+            $choices[] = ['value' => (string) $value, 'label' => trim(strip_tags($label))];
+        }
+
+        return $choices;
+    }
+
+    /**
+     * What a field of a list's items offers in each item sent, named by the
+     * item's place in the list, `slots.0.time`, as the agent sent it rather
+     * than by the key Filament gives the item.
+     *
+     * @return list<array{path: string, options: list<array{value: string, label: string}>}>
+     */
+    protected function itemChoices(Schema $schema, string $prefix, string $name, bool $perRecord, string $at = ''): array
+    {
+        [$list, $rest] = explode('.*.', $name, 2) + [1 => ''];
+        $items = [];
+
+        foreach ($schema->getFlatFields(withHidden: true) as $component) {
+            $path = (string) $component->getStatePath();
+
+            if ((str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path) !== $list || ! $component instanceof Repeater) {
+                continue;
+            }
+
+            // Each item's own form, as the Repeater builds it for the answers.
+            foreach (array_values($component->getItems()) as $place => $item) {
+                $within = "{$at}{$list}.{$place}.";
+
+                if (str_contains($rest, '*')) {
+                    $items = [...$items, ...$this->itemChoices($item, $item->getStatePath().'.', $rest, $perRecord, $within)];
+                } elseif (($choices = $this->choices($item, $item->getStatePath().'.', $rest, $perRecord)) !== null) {
+                    $items[] = ['path' => $within.$rest, 'options' => $choices];
+                }
+            }
+        }
+
+        return $items;
+    }
+
+    /**
      * What a field offers for the answers given, and nothing run: the form
      * already filled as a person fills it, and the field asked for its
-     * options the way the panel asks when it shows them.
+     * options the way the panel asks when it shows them. A field of a
+     * list's items is answered for each item, and one of a form built per
+     * record is named under `data`, where its answers are.
      */
     protected function answerChoices(?Schema $schema, string $prefix, ToolCall $call): SourceResult
     {
         $name = $call->argument(ToolCall::OPTIONS_FOR);
         $name = is_string($name) ? $name : '';
-        $choices = $schema === null ? null : $this->choices($schema, $prefix, $name);
+        $perRecord = in_array('filament:data', $call->definition->input->get('data')->origin ?? [], true);
+        $field = $perRecord && str_starts_with($name, 'data.') ? substr($name, 5) : $name;
+
+        if ($call->definition->target instanceof FilamentActionTarget && $this->covers($this->withheldInput($call->definition->target), str_replace('.*', '', $field))) {
+            return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => [
+                ToolCall::OPTIONS_FOR => ["[{$name}] is never taken from an agent here, so it offers no choices."],
+            ]]);
+        }
+
+        if ($schema !== null && str_contains($field, '*')) {
+            return SourceResult::ok(['data' => ['options_for' => $name, 'items' => $this->itemChoices($schema, $prefix, $field, $perRecord, $perRecord ? 'data.' : '')]]);
+        }
+
+        $choices = $schema === null ? null : $this->choices($schema, $prefix, $field, $perRecord);
 
         if ($choices === null) {
             return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => [
@@ -289,12 +362,43 @@ class FilamentActionRunner
      */
     public function acceptedSecrets(FilamentActionTarget $target): array
     {
+        return $this->names($this->settings($target)['accept_secrets'] ?? null);
+    }
+
+    /**
+     * The fields an agent never fills, by path: `withhold_input`, the
+     * resource's and the entry's, read when called as `accept_secrets` is.
+     *
+     * @return list<string>
+     */
+    public function withheldInput(FilamentActionTarget $target): array
+    {
+        $resources = $this->container->make('config')->get('mcp-bridge.sources.filament.resources');
+        $withheld = $this->names($this->settings($target)['withhold_input'] ?? null);
+
+        // The resource's own, and on a relationship's form the related resource's.
+        foreach (array_filter([$target->resource, self::relatedResource($target->resource, $target->page, $target->relation, Filament::getPanels()[$target->panel] ?? null)]) as $resource) {
+            $settings = is_array($resources) && is_array($resources[$resource] ?? null) ? $resources[$resource] : [];
+            $withheld = [...$withheld, ...$this->names($settings['withhold_input'] ?? null)];
+        }
+
+        return $withheld;
+    }
+
+    /** @return array<array-key, mixed> the target's own entry under `actions` */
+    protected function settings(FilamentActionTarget $target): array
+    {
         $entry = implode(':', array_filter([$target->page, $target->relation, $target->action], fn (?string $part): bool => $part !== null));
         $configured = $this->container->make('config')->get('mcp-bridge.sources.filament.actions');
         $settings = is_array($configured) && is_array($configured[$target->resource] ?? null) ? ($configured[$target->resource][$entry] ?? null) : null;
-        $accepted = is_array($settings) ? ($settings['accept_secrets'] ?? null) : null;
 
-        return is_array($accepted) ? array_values(array_filter($accepted, 'is_string')) : [];
+        return is_array($settings) ? $settings : [];
+    }
+
+    /** @return list<string> */
+    protected function names(mixed $value): array
+    {
+        return is_array($value) ? array_values(array_filter($value, 'is_string')) : [];
     }
 
     /**
@@ -381,13 +485,12 @@ class FilamentActionRunner
             // Through the resource's own query first, as `get` does, so a
             // record it does not show is not found, with the answer a missing
             // one gets, before any page or action is asked about it.
-            $record = is_int($key) || is_string($key) ? $resource::resolveRecordRouteBinding($key) : null;
-
-            if (! $record instanceof Model) {
+            if ((! is_int($key) && ! is_string($key)) || ! ($record = self::record($resource, $key)) instanceof Model) {
                 return self::notFound();
             }
 
             return match (true) {
+                is_subclass_of($page, ManageRelatedRecords::class) => $this->onRelatedPage($target, $page, $key, $call, $preview),
                 $target->relation !== null => $this->onRelation($target, $resource, $page, $key, $call, $preview),
                 $target->page === 'edit' && $target->action === 'save' => $preview ? SourceResult::ok([]) : $this->onForm($page, $key, $call),
                 default => $this->onPage($target, $page, $record, $key, $call, $preview),
@@ -469,14 +572,73 @@ class FilamentActionRunner
         $livewire->pageClass = $ownerClass;
         trigger('mount', $livewire, [], null, null, []);
 
+        $context = $this->relatedContext($livewire, $call);
+
+        return $context instanceof SourceResult
+            ? $context
+            : $this->runAction($livewire, $target->action, $context, $call, ! isset($context['recordKey']), $preview);
+    }
+
+    /**
+     * An action of a page that manages a record's related records: the page
+     * mounted for the owner, which the resource finds and the page's own
+     * access check is asked about, then an action of its header, on the
+     * owner, or of its table, as a relation manager's is.
+     *
+     * @param  class-string<ManageRelatedRecords>  $class
+     */
+    protected function onRelatedPage(FilamentActionTarget $target, string $class, int|string $key, ToolCall $call, bool $preview): SourceResult
+    {
+        $page = $this->mount($class, ['record' => $key]);
+
+        if ($page instanceof SourceResult) {
+            return $page;
+        }
+
+        if ($target->relation === null || ! $page instanceof HasTable) {
+            return $this->runAction($page, $target->action, [], $call, false, $preview);
+        }
+
+        $context = $this->relatedContext($page, $call);
+
+        return $context instanceof SourceResult
+            ? $context
+            : $this->runAction($page, $target->action, $context, $call, ! isset($context['recordKey']), $preview);
+    }
+
+    /**
+     * What an action of a relationship's table mounts with: for a record
+     * action, the related record the call names, found through the table's
+     * own query, so another owner's record, or one the table hides, is not
+     * found.
+     *
+     * @return array<string, mixed>|SourceResult
+     */
+    protected function relatedContext(HasTable $livewire, ToolCall $call): array|SourceResult
+    {
         $context = ['table' => true];
-        $related = null;
 
         foreach ($call->definition->input->fields as $path => $field) {
             if (in_array('filament:related', $field->origin, true)) {
                 $related = $call->argument($path);
 
-                if ((! is_int($related) && ! is_string($related)) || $livewire->getTableRecord((string) $related) === null) {
+                if (! is_int($related) && ! is_string($related)) {
+                    return self::notFound();
+                }
+
+                // A key the related model's binding refuses, such as a
+                // malformed UUID, finds nothing, before the database sees it.
+                $model = $livewire->getTable()->getModel();
+
+                try {
+                    if ($model !== null && ($instance = $this->container->make($model)) instanceof Model) {
+                        $instance->resolveRouteBindingQuery($instance->newQuery(), $related, $instance->getKeyName());
+                    }
+                } catch (ModelNotFoundException) {
+                    return self::notFound();
+                }
+
+                if ($livewire->getTableRecord((string) $related) === null) {
                     return self::notFound();
                 }
 
@@ -484,7 +646,7 @@ class FilamentActionRunner
             }
         }
 
-        return $this->runAction($livewire, $target->action, $context, $call, $related === null, $preview);
+        return $context;
     }
 
     /**
@@ -510,15 +672,111 @@ class FilamentActionRunner
         $schema = (new ReflectionMethod($livewire, 'getMountedActionSchema'))->invokeArgs($livewire, ['mountedAction' => $action]);
         $schema = $schema instanceof Schema ? $schema : null;
         $prefix = "mountedActions.{$index}.data.";
-        $perRecord = $call->definition->input->get('data')?->origin === ['filament:data'];
+        $perRecord = in_array('filament:data', $call->definition->input->get('data')->origin ?? [], true);
         $data = $perRecord ? $this->perRecordData($schema, $prefix, $call, $recordless) : $this->data($call, $recordless);
 
         if ($data instanceof SourceResult) {
             return $data;
         }
 
-        return $this->secretsSent($schema, $prefix, $data, $call, $perRecord ? 'data.' : '')
+        return $this->withheldSent($schema, $prefix, $data, $call, $perRecord ? 'data.' : '')
+            ?? $this->secretsSent($schema, $prefix, $data, $call, $perRecord ? 'data.' : '')
             ?? $this->call($livewire, $action, $schema, $prefix, $data, $call, $preview);
+    }
+
+    /**
+     * A field `withhold_input` names among the answers, refused by name
+     * wherever it is sent: at the top, under a form's `data`, or in a
+     * list's items. A list whose items hold such a field is refused whole,
+     * since its items carry no key: a list an agent sends would drop or
+     * move values it never saw onto other items.
+     *
+     * @param  array<array-key, mixed>  $sent
+     */
+    protected function withheldSent(?Schema $schema, string $prefix, array $sent, ToolCall $call, string $keyedAs): ?SourceResult
+    {
+        $errors = [];
+        // A field kept out at the top is hidden, which the answers drop: read what was sent.
+        $sent = $keyedAs === '' ? $call->arguments : $sent;
+        $lists = [];
+
+        foreach ($schema?->getFlatFields(withHidden: true) ?? [] as $component) {
+            $path = (string) $component->getStatePath();
+            $lists[] = str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path;
+        }
+
+        foreach ($call->definition->target instanceof FilamentActionTarget ? $this->withheldInput($call->definition->target) : [] as $path) {
+            // A field of the form that holds the named one is a list of items.
+            $list = array_values(array_filter($lists, fn (string $field): bool => str_starts_with($path, "{$field}.") && Arr::has($sent, $field)))[0] ?? null;
+
+            if ($list !== null) {
+                $errors[$keyedAs.$list] = ["[{$list}] holds [{$path}] in its items, which is never taken from an agent here, and a list sent would drop or move the saved values onto other items; leave [{$list}] out."];
+            } elseif ($this->holds($sent, explode('.', $path))) {
+                $errors[$keyedAs.$path] = ["[{$path}] is never taken from an agent here; leave it out."];
+            }
+        }
+
+        return $errors === [] ? null : SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => $errors]);
+    }
+
+    /**
+     * Whether the answers hold a value at the path, in any of a list's items.
+     *
+     * @param  list<string>  $segments
+     */
+    protected function holds(mixed $sent, array $segments): bool
+    {
+        if (! is_array($sent) || $segments === []) {
+            return false;
+        }
+
+        if (array_is_list($sent)) {
+            return array_filter($sent, fn (mixed $item): bool => $this->holds($item, $segments)) !== [];
+        }
+
+        $name = array_shift($segments);
+
+        return array_key_exists($name, $sent) && ($segments === [] || $this->holds($sent[$name], $segments));
+    }
+
+    /**
+     * The answers with the form's own value put back at the path, which an
+     * agent never fills, inside a group of fields the agent sends. A list
+     * holding one never gets here: it is refused.
+     *
+     * @param  list<string>  $segments
+     */
+    protected function keep(mixed $sent, mixed $saved, array $segments): mixed
+    {
+        if (! is_array($sent) || ! is_array($saved) || $segments === []) {
+            return $sent;
+        }
+
+        $name = array_shift($segments);
+
+        if ($segments === [] && array_key_exists($name, $saved)) {
+            $sent[$name] = $saved[$name];
+        } elseif ($segments !== [] && array_key_exists($name, $sent)) {
+            $sent[$name] = $this->keep($sent[$name], $saved[$name] ?? null, $segments);
+        }
+
+        return $sent;
+    }
+
+    /**
+     * Whether a path is one of those named, or inside one.
+     *
+     * @param  list<string>  $names
+     */
+    protected function covers(array $names, string $path): bool
+    {
+        foreach ($names as $name) {
+            if ($path === $name || str_starts_with($path, "{$name}.")) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -530,13 +788,16 @@ class FilamentActionRunner
      */
     protected function secretsSent(?Schema $schema, string $prefix, array $sent, ToolCall $call, string $keyedAs): ?SourceResult
     {
-        $accepted = $call->definition->target instanceof FilamentActionTarget ? $this->acceptedSecrets($call->definition->target) : [];
+        $target = $call->definition->target;
+        $accepted = $target instanceof FilamentActionTarget ? $this->acceptedSecrets($target) : [];
+        // Never asked for, so never handed over: refused by name if sent.
+        $withheld = $target instanceof FilamentActionTarget ? $this->withheldInput($target) : [];
         $errors = [];
 
         foreach ($schema === null ? [] : $this->secrets($schema, $prefix) as $path => $reason) {
             $top = explode('.', $path, 2)[0];
 
-            if (array_key_exists($top, $sent) && ! in_array($path, $accepted, true)) {
+            if (array_key_exists($top, $sent) && ! in_array($path, $accepted, true) && ! $this->covers($withheld, $path)) {
                 $errors[$keyedAs.$top] = ["[{$top}] is a secret this tool does not take, because {$reason}: an agent's answers pass through the company that runs it."];
             }
         }
@@ -636,18 +897,19 @@ class FilamentActionRunner
             $schema = $schema instanceof Schema ? $schema : null;
             $data = $this->data($call, $key === null);
 
-            if (($refused = $this->secretsSent($schema, 'data.', $data, $call, '')) !== null) {
+            if (($refused = $this->withheldSent($schema, 'data.', $data, $call, '') ?? $this->secretsSent($schema, 'data.', $data, $call, '')) !== null) {
                 return $refused;
             }
 
             if ($schema !== null) {
-                $this->fill($page, $schema, 'data.', $data);
+                $this->fill($page, $schema, 'data.', $data, $call);
             }
 
             if ($call->asksOptions()) {
                 return $this->answerChoices($schema, 'data.', $call);
             }
 
+            $zones = $this->zones($schema, 'data.', '');
             $page instanceof CreateRecord ? $page->create() : $page->save();
         } catch (Halt|Cancel) {
             return $this->stopped($notifications);
@@ -673,6 +935,7 @@ class FilamentActionRunner
             'record' => $page->getRecord()?->getKey(),
             'notifications' => $this->notifications($notifications),
             'redirect' => is_string($redirect) ? $redirect : null,
+            'time_zones' => $zones,
         ], fn (mixed $value): bool => $value !== null && $value !== [])]);
     }
 
@@ -746,12 +1009,14 @@ class FilamentActionRunner
             }
 
             if ($schema !== null) {
-                $this->fill($page, $schema, $prefix, $data);
+                $this->fill($page, $schema, $prefix, $data, $call);
             }
 
             if ($call->asksOptions()) {
                 return $this->answerChoices($schema, $prefix, $call);
             }
+
+            $zones = $this->zones($schema, $prefix, in_array('filament:data', $call->definition->input->get('data')->origin ?? [], true) ? 'data.' : '');
 
             // What the modal tells the person before they agree, worked out
             // for this record and these answers. Filament's own defaults, the
@@ -763,14 +1028,15 @@ class FilamentActionRunner
                 return SourceResult::ok(array_filter([
                     'heading' => $action->hasCustomModalHeading() ? $text($action->getModalHeading()) : '',
                     'description' => $description === __('filament-actions::modal.confirmation') ? '' : $description,
-                ], fn (string $line): bool => $line !== ''));
+                    'time_zones' => $zones,
+                ], fn (string|array $value): bool => $value !== '' && $value !== []));
             }
 
             $page->callMountedAction();
         } catch (Halt|Cancel) {
             return $this->stopped($notifications);
         } catch (ValidationException $exception) {
-            return $this->invalid($exception, $prefix, $schema);
+            return $this->invalid($exception, $prefix, $schema, in_array('filament:data', $call->definition->input->get('data')->origin ?? [], true));
         } finally {
             $this->forget($listener, ActionCalled::class);
 
@@ -801,7 +1067,44 @@ class FilamentActionRunner
             'record' => $made instanceof Model && $made->wasRecentlyCreated ? $made->getKey() : null,
             'notifications' => $this->notifications($notifications),
             'redirect' => is_string($redirect) ? $redirect : null,
+            'time_zones' => $zones,
         ], fn (mixed $value): bool => $value !== null && $value !== [])]);
+    }
+
+    /**
+     * The zone each time field of the form read its answer in, for this
+     * person and record, keyed as the agent sends it, a list's items as `*`.
+     *
+     * @return array<string, string>
+     */
+    protected function zones(?Schema $schema, string $prefix, string $keyedAs): array
+    {
+        $zones = [];
+        $lists = [];
+
+        foreach ($schema?->getFlatFields(withHidden: true) ?? [] as $component) {
+            $path = (string) $component->getStatePath();
+            $path = str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path;
+
+            // An item's fields sit under its key, which an agent never sees.
+            foreach ($lists as $list) {
+                if (str_starts_with($path, "{$list}.")) {
+                    $path = "{$list}.*.".(explode('.', substr($path, strlen($list) + 1), 2)[1] ?? '');
+                }
+            }
+
+            if ($component instanceof Repeater) {
+                $lists[] = $path;
+            } elseif ($component instanceof DateTimePicker && $component->hasTime()) {
+                try {
+                    $zones[$keyedAs.$path] = $component->getTimezone();
+                } catch (Throwable) {
+                    // A zone the application cannot work out is not named.
+                }
+            }
+        }
+
+        return $zones;
     }
 
     /**
@@ -911,7 +1214,7 @@ class FilamentActionRunner
      *
      * @param  array<string, mixed>  $data
      */
-    protected function fill(Page|RelationManager $livewire, Schema $schema, string $prefix, array $data): void
+    protected function fill(Page|RelationManager $livewire, Schema $schema, string $prefix, array $data, ToolCall $call): void
     {
         if ($data === []) {
             return;
@@ -923,6 +1226,17 @@ class FilamentActionRunner
         foreach ($state instanceof Arrayable ? $state->toArray() : $state as $name => $value) {
             if (is_string($name)) {
                 $current[$name] = $value;
+            }
+        }
+
+        // A field the agent never fills keeps the form's value, inside a
+        // group it sends as well: one at the top was never sent at all.
+        foreach ($call->definition->target instanceof FilamentActionTarget ? $this->withheldInput($call->definition->target) : [] as $path) {
+            $segments = explode('.', $path);
+            $top = array_shift($segments);
+
+            if ($segments !== [] && array_key_exists($top, $data)) {
+                $data[$top] = $this->keep($data[$top], $current[$top] ?? null, $segments);
             }
         }
 
@@ -952,13 +1266,13 @@ class FilamentActionRunner
      * choices depend on the other answers says which it offers for them, so
      * the agent can choose rather than guess again.
      */
-    protected function invalid(ValidationException $exception, string $prefix, ?Schema $schema = null): SourceResult
+    protected function invalid(ValidationException $exception, string $prefix, ?Schema $schema = null, bool $perRecord = false): SourceResult
     {
         $errors = [];
 
         foreach ($exception->errors() as $path => $messages) {
             $name = str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path;
-            $choices = $schema === null ? null : $this->choices($schema, $prefix, $name);
+            $choices = $schema === null ? null : $this->choices($schema, $prefix, $name, $perRecord);
 
             if (is_array($messages) && $choices !== null && $choices !== []) {
                 $shown = array_map(fn (array $choice): string => $choice['label'] === '' || $choice['label'] === $choice['value'] ? $choice['value'] : "{$choice['value']} ({$choice['label']})", array_slice($choices, 0, 50));
@@ -969,6 +1283,34 @@ class FilamentActionRunner
         }
 
         return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => $errors]);
+    }
+
+    /**
+     * The resource whose records a relation manager or a page that manages
+     * related records shows, for an entry's page and relationship as
+     * `<page>:<relationship>:<action>` gives them: the one it names, or else
+     * the panel's resource for the relationship's model, as a person sees
+     * those records there.
+     */
+    public static function relatedResource(string $resource, string $page, ?string $relation, ?Panel $panel): ?string
+    {
+        if (! is_subclass_of($resource, Resource::class)) {
+            return null;
+        }
+
+        $class = $relation !== null && $relation !== 'table' ? self::relationManager($resource, $relation) : self::pageClass($resource, $page);
+
+        if ($class === null || (! is_subclass_of($class, RelationManager::class) && ! is_subclass_of($class, ManageRelatedRecords::class))) {
+            return null;
+        }
+
+        try {
+            $related = $class::getRelatedResource() ?? (new ($resource::getModel()))->{$class::getRelationshipName()}();
+        } catch (Throwable) {
+            return null;
+        }
+
+        return $related instanceof Relation ? $panel?->getModelResource($related->getRelated()) : (is_string($related) ? $related : null);
     }
 
     /**
@@ -1189,6 +1531,22 @@ class FilamentActionRunner
         $class = ($resource::getPages()[$page === 'table' ? 'index' : $page] ?? null)?->getPage();
 
         return is_string($class) && is_subclass_of($class, Page::class) ? $class : null;
+    }
+
+    /**
+     * The record by its key, through the resource's own query, or null. A
+     * key the model's binding refuses, such as a malformed UUID, is a record
+     * that does not exist too.
+     *
+     * @param  class-string<resource>  $resource
+     */
+    public static function record(string $resource, mixed $key, ?Closure $modifyQuery = null): ?Model
+    {
+        try {
+            return is_int($key) || is_string($key) ? $resource::resolveRecordRouteBinding($key, $modifyQuery) : null;
+        } catch (ModelNotFoundException) {
+            return null;
+        }
     }
 
     /** The answer a record the resource does not show gets, the same as one that does not exist. */

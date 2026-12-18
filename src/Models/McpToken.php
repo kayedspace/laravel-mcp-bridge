@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KayedSpace\McpBridge\Models;
 
+use Carbon\CarbonInterface;
 use DateTimeInterface;
 use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Attributes\UsePolicy;
@@ -11,7 +12,6 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -35,9 +35,9 @@ use KayedSpace\McpBridge\Support\Duration;
  * @property list<string> $scopes
  * @property string|null $client
  * @property string|null $binding
- * @property Carbon|null $last_used_at
- * @property Carbon|null $expires_at
- * @property Carbon|null $revoked_at
+ * @property CarbonInterface|null $last_used_at
+ * @property CarbonInterface|null $expires_at
+ * @property CarbonInterface|null $revoked_at
  */
 #[UsePolicy(McpTokenPolicy::class)]
 class McpToken extends Model

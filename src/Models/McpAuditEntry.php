@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace KayedSpace\McpBridge\Models;
 
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 use KayedSpace\McpBridge\Models\Concerns\OnBridgeConnection;
 
@@ -22,7 +22,7 @@ use KayedSpace\McpBridge\Models\Concerns\OnBridgeConnection;
  * @property string|null $token_id
  * @property-read string $credential
  * @property array<string, mixed> $arguments
- * @property Carbon|null $created_at
+ * @property CarbonInterface|null $created_at
  */
 class McpAuditEntry extends Model
 {

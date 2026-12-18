@@ -8,11 +8,13 @@ use Filament\Facades\Filament;
 use Filament\Notifications\NotificationMailbox;
 use Filament\Panel;
 use Filament\PanelRegistry;
+use Filament\Support\Facades\FilamentTimezone;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
 use KayedSpace\McpBridge\Audit\Redactor;
@@ -31,12 +33,17 @@ use KayedSpace\McpBridge\Tests\Fixtures\Filament\AccountResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\LedgerResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Order;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderNote;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderNoteResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\EditOrder;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\ListOrders;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\ManageOrderNotes;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\RelationManagers\NotesRelationManager;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\ViewOrder;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\PanelUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\UnverifiedPanelUser;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\Voucher;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\VoucherResource;
 use Livewire\LivewireManager;
 use Livewire\Mechanisms\DataStore;
 
@@ -168,6 +175,14 @@ describe('discovery', function (): void {
         // On the edit page and in the table, never listed.
         $this->assertToolMissing('filament_visit_order')
             ->assertToolMissing('filament_purge_order');
+    });
+
+    it('names an action for itself, never through the route verbs, so one named show keeps clear of the resource\'s get', function (): void {
+        config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => ORDER_AUTHORITY]);
+        configureOrderActions(['view:show' => ORDER_AUTHORITY]);
+
+        expect($this->mcpTool('filament_show_order')->candidateId)->toBe('filament:'.OrderResource::class.':view:show')
+            ->and($this->mcpTool('filament_get_order')->candidateId)->toBe('filament:'.OrderResource::class.':get');
     });
 
     it('is refused without both a scope and an ability, and never borrows the resource\'s read authority', function (): void {
@@ -524,6 +539,24 @@ describe('calling', function (): void {
         'failure()' => ['filament_fails_order', 'MCP_BRIDGE_FILAMENT_FAILED', 'draft', 'The courier refused it'],
         'an exception' => ['filament_throws_order', 'MCP_BRIDGE_SERVER_ERROR', 'draft', null],
     ]);
+
+    it('reports an exception the action throws to the application, as one thrown anywhere else is', function (): void {
+        Exceptions::fake();
+
+        expect($this->callMcpTool('filament_throws_order', ['id' => $this->order->id], $this->owner)->errorCode)->toBe('MCP_BRIDGE_SERVER_ERROR');
+
+        Exceptions::assertReported(fn (RuntimeException $exception): bool => $exception->getMessage() === 'boom');
+    });
+
+    it('reports an exception the confirmation\'s preview of the action throws', function (): void {
+        configureOrderActions(['edit:sulks' => [...ORDER_AUTHORITY, 'confirm' => true]]);
+        config()->set('mcp-bridge.sources.filament.modal_in_confirmation', true);
+        Exceptions::fake();
+
+        expect($this->callMcpTool('filament_sulks_order', ['id' => $this->order->id], $this->owner)->errorCode)->toBe('MCP_BRIDGE_SERVER_ERROR');
+
+        Exceptions::assertReported(fn (RuntimeException $exception): bool => $exception->getMessage() === 'sulked');
+    });
 
     it('puts both guards, the default guard and the panel back as it found them, whatever the answer', function (string $outcome, ?string $code): void {
         $signedIn = orderAgent();
@@ -906,6 +939,186 @@ describe('every shape a person can drive', function (): void {
     });
 });
 
+describe('a page that manages related records', function (): void {
+    beforeEach(function (): void {
+        Auth::shouldUse('mcp-bridge');
+
+        $this->owner = orderAgent();
+        $this->order = order($this->owner, ['title' => 'Printer']);
+        configureOrderActions(array_fill_keys(['notes:stamp', 'notes:table:create', 'notes:table:pin', 'notes:table:delete'], ORDER_AUTHORITY));
+    });
+
+    it('serves its header\'s and its table\'s actions, each on the owner, and a record action on a related record too', function (): void {
+        $stamp = $this->mcpTool('filament_stamp_order_notes');
+        $create = $this->mcpTool('filament_create_order_notes');
+        $pin = $this->mcpTool('filament_pin_order_notes');
+
+        expect($pin->target->toArray())->toBe(['type' => 'filament_action', 'resource' => OrderResource::class, 'panel' => 'desk', 'page' => 'notes', 'action' => 'pin', 'relation' => 'table'])
+            ->and($pin->target->describe())->toContain('the [pin] action on '.OrderResource::class."'s table on the [notes] page")
+            ->and($stamp->target->toArray())->not->toHaveKey('relation')
+            ->and($create->input->get('id'))->not->toBeNull()
+            ->and($create->input->get('body'))->not->toBeNull()
+            ->and($create->input->get('note_id'))->toBeNull()
+            ->and($pin->input->get('id')?->description)->toBe('Which order whose notes to act on.')
+            ->and($pin->input->get('note_id'))->not->toBeNull()
+            ->and($pin->description)->toContain('as the notes table on its notes page')
+            ->and($stamp->description)->toContain('as the header of its notes page');
+    });
+
+    it('finds the owner through the resource and a related record through the page\'s table query', function (): void {
+        $created = $this->callMcpTool('filament_create_order_notes', ['id' => $this->order->id, 'body' => 'Call the courier'], $this->owner);
+        $note = OrderNote::query()->first();
+        $elsewhere = OrderNote::query()->create(['order_id' => order($this->owner)->id, 'body' => 'Not this order']);
+        $private = OrderNote::query()->create(['order_id' => $this->order->id, 'body' => 'private']);
+        $pin = fn (int $id): ToolResult => $this->callMcpTool('filament_pin_order_notes', ['id' => $this->order->id, 'note_id' => $id], $this->owner);
+
+        expect($created->isError)->toBeFalse()
+            ->and($note?->order_id)->toBe($this->order->id)
+            ->and($note?->user_id)->toBe($this->owner->id)
+            ->and($pin($note->id ?? 0)->isError)->toBeFalse()
+            ->and($note?->fresh()?->body)->toBe('Pinned: Call the courier')
+            ->and($pin($elsewhere->id)->errorCode)->toBe('MCP_BRIDGE_NOT_FOUND')
+            ->and($pin($private->id)->errorCode)->toBe('MCP_BRIDGE_NOT_FOUND')
+            ->and($this->callMcpTool('filament_create_order_notes', ['id' => order($this->owner, ['hidden' => true])->id, 'body' => 'x'], $this->owner)->errorCode)->toBe('MCP_BRIDGE_NOT_FOUND')
+            ->and($this->callMcpTool('filament_stamp_order_notes', ['id' => $this->order->id], $this->owner)->isError)->toBeFalse()
+            ->and($this->order->fresh()?->headline)->toBe('Noted')
+            ->and($this->confirmMcpTool('filament_delete_order_notes', ['id' => $this->order->id, 'note_id' => $note?->id], $this->owner)->isError)->toBeFalse()
+            ->and(OrderNote::query()->find($note?->id))->toBeNull();
+    });
+
+    it('refuses a person the page\'s own access check refuses, at the confirmation as well', function (): void {
+        configureOrderActions(['notes:stamp' => [...ORDER_AUTHORITY, 'confirm' => true], 'notes:table:create' => ORDER_AUTHORITY]);
+        $clerk = orderAgent(admin: false);
+        $theirs = order($clerk, ['title' => 'Not for clerks']);
+
+        $stamp = $this->callMcpTool('filament_stamp_order_notes', ['id' => $theirs->id], $clerk);
+
+        expect($this->callMcpTool('filament_create_order_notes', ['id' => $theirs->id, 'body' => 'x'], $clerk)->errorCode)->toBe('MCP_BRIDGE_FORBIDDEN')
+            ->and($stamp->errorCode)->toBe('MCP_BRIDGE_FORBIDDEN')
+            ->and($stamp->text)->not->toContain('Not for clerks')
+            ->and($this->callMcpTool('filament_stamp_order_notes', ['id' => $theirs->id], $this->owner)->structured['confirmation']['subject'] ?? null)->toBe(['title' => 'Not for clerks'])
+            ->and(OrderNote::query()->count())->toBe(0);
+    });
+
+    it('refuses a header action listed as the table\'s and a table action listed as the header\'s, saying which to list', function (): void {
+        configureOrderActions(array_fill_keys(['notes:pin', 'notes:table:stamp', 'notes:replies:create'], ORDER_AUTHORITY));
+
+        $reasons = fn (string $entry): string => collect($this->mcpTools()->refusals['filament:'.OrderResource::class.':'.$entry] ?? [])->pluck('message')->implode(' ');
+
+        expect($reasons('notes:pin'))->toContain('has no [pin] header action')
+            ->and($reasons('notes:table:stamp'))->toContain('has no [stamp] action in that page\'s table')
+            ->and($reasons('notes:table:stamp'))->toContain('Filament said: Action [stamp] not found on table')
+            ->and($reasons('notes:replies:create'))->toContain('takes its table\'s actions as [notes:table:create]');
+    });
+
+    it('refuses the buttons the table links to its related resource\'s pages, by the rule Filament links them by', function (): void {
+        ManageOrderNotes::$linkedResource = OrderNoteResource::class;
+        configureOrderActions(array_fill_keys(['notes:table:create', 'notes:table:edit', 'notes:table:jot', 'notes:table:quick', 'notes:table:copy', 'notes:table:pin', 'table:edit', 'table:view'], ORDER_AUTHORITY));
+        $refused = fn (string $entry): string => collect($this->mcpTools()->refusals['filament:'.OrderResource::class.":{$entry}"] ?? [])->pluck('message')->implode(' ');
+
+        try {
+            expect($refused('notes:table:create'))->toContain('it opens the [create] page of ['.OrderNoteResource::class.'] rather than a modal')
+                ->and($refused('notes:table:edit'))->toContain('it opens the [edit] page of ['.OrderNoteResource::class.'] rather than a modal')
+                ->and($refused('table:edit'))->toContain('it opens the edit page rather than a modal; list [edit:save]')
+                ->and($refused('table:view'))->toContain('it opens the view page rather than a modal')
+                ->and($this->mcpTools()->names())->toContain('filament_pin_order_notes', 'filament_jot_order_notes', 'filament_quick_order_notes', 'filament_copy_order_notes');
+        } finally {
+            ManageOrderNotes::$linkedResource = null;
+        }
+
+        // With no related resource, the same buttons are modals.
+        $this->refreshMcpTools();
+
+        expect($this->mcpTools()->names())->toContain('filament_create_order_notes', 'filament_edit_order_notes');
+    });
+
+    it('runs the buttons the rule keeps as modals, where Filament never mounts a link', function (): void {
+        ManageOrderNotes::$linkedResource = OrderNoteResource::class;
+        app(PanelRegistry::class)->register(Panel::make()->id('desk')->path('desk')->resources([OrderResource::class, LedgerResource::class, OrderNoteResource::class]));
+        require dirname(__DIR__, 2).'/vendor/filament/filament/routes/web.php';
+        app('router')->getRoutes()->refreshNameLookups();
+        Gate::policy(OrderNote::class, get_class(new class
+        {
+            public function viewAny(): bool
+            {
+                return true;
+            }
+
+            public function create(): bool
+            {
+                return true;
+            }
+        }));
+        configureOrderActions(array_fill_keys(['notes:table:jot', 'notes:table:quick'], ORDER_AUTHORITY));
+
+        try {
+            expect($this->callMcpTool('filament_jot_order_notes', ['id' => $this->order->id, 'body' => 'In a modal'], $this->owner)->isError)->toBeFalse()
+                ->and($this->callMcpTool('filament_quick_order_notes', ['id' => $this->order->id, 'body' => 'Clicked'], $this->owner)->isError)->toBeFalse()
+                ->and(OrderNote::query()->pluck('body')->all())->toBe(['In a modal', 'Clicked']);
+        } finally {
+            ManageOrderNotes::$linkedResource = null;
+        }
+    });
+
+    it('refuses a view button, which only shows the record in a modal that submits nothing', function (): void {
+        configureOrderActions(['notes:table:view' => ORDER_AUTHORITY]);
+
+        expect(collect($this->mcpTools()->refusals['filament:'.OrderResource::class.':notes:table:view'] ?? [])->pluck('message')->implode(' '))
+            ->toContain('it only shows something and changes nothing');
+    });
+
+    it('is found by expose = all behind the owner\'s authority, and loses a shared name to the edit page\'s relation manager', function (): void {
+        config()->set('mcp-bridge.sources.filament.expose', 'all');
+        config()->set('mcp-bridge.sources.filament.scopes', ['read' => 'panel:read', 'write' => 'panel:write']);
+        config()->set('mcp-bridge.sources.filament.actions', []);
+
+        expect($this->mcpTool('filament_pin_order_notes')->candidateId)->toBe('filament:'.OrderResource::class.':notes:table:pin')
+            ->and($this->mcpTool('filament_stamp_order_notes')->candidateId)->toBe('filament:'.OrderResource::class.':notes:stamp')
+            ->and($this->mcpTool('filament_pin_order_notes')->authority->abilities)->toBe(['viewAny,'.Order::class])
+            ->and($this->mcpTool('filament_create_order_notes')->candidateId)->toBe('filament:'.OrderResource::class.':edit:notes:create');
+
+        config()->set('mcp-bridge.sources.filament.authority', 'resource');
+        config()->set('mcp-bridge.sources.filament.actions', [OrderResource::class => ['notes:stamp' => ['exclude' => true]]]);
+        $this->refreshMcpTools();
+
+        expect($this->mcpTool('filament_pin_order_notes')->authority->abilities)->toBe([FilamentExecutor::ACCESS.','.OrderResource::class])
+            ->and($this->mcpTools()->names())->not->toContain('filament_stamp_order_notes');
+    });
+
+    it('finds nothing under expose = all on a relation manager or a related page whose related resource is excluded', function (): void {
+        config()->set('mcp-bridge.sources.filament.expose', 'all');
+        config()->set('mcp-bridge.sources.filament.scopes', ['read' => 'panel:read', 'write' => 'panel:write']);
+        config()->set('mcp-bridge.sources.filament.actions', []);
+        ManageOrderNotes::$linkedResource = OrderNoteResource::class;
+        NotesRelationManager::$linkedResource = OrderNoteResource::class;
+        // Every entry of either page, served or refused.
+        $found = fn (): array => collect([
+            ...array_keys($this->mcpTools()->refusals),
+            ...array_map(fn (ToolDefinition $definition): string => $definition->candidateId, $this->mcpTools()->definitions),
+        ])->filter(fn (string $id): bool => str_starts_with($id, 'filament:'.OrderResource::class.':notes:') || str_starts_with($id, 'filament:'.OrderResource::class.':edit:notes:'))->values()->all();
+
+        try {
+            expect($found())->toContain('filament:'.OrderResource::class.':notes:table:pin', 'filament:'.OrderResource::class.':edit:notes:delete');
+
+            config()->set('mcp-bridge.sources.filament.resources', [OrderNoteResource::class => ['exclude' => true]]);
+            $this->refreshMcpTools();
+
+            expect($found())->toBe([]);
+
+            // Named by neither page: the panel's resource for the notes' model.
+            ManageOrderNotes::$linkedResource = null;
+            NotesRelationManager::$linkedResource = null;
+            app(PanelRegistry::class)->register(Panel::make()->id('desk')->path('desk')->resources([OrderResource::class, LedgerResource::class, OrderNoteResource::class]));
+            $this->refreshMcpTools();
+
+            expect($found())->toBe([]);
+        } finally {
+            ManageOrderNotes::$linkedResource = null;
+            NotesRelationManager::$linkedResource = null;
+        }
+    });
+});
+
 describe('secret inputs', function (): void {
     beforeEach(function (): void {
         Auth::shouldUse('mcp-bridge');
@@ -997,6 +1210,155 @@ describe('secret inputs', function (): void {
     });
 });
 
+describe('fields an agent never fills', function (): void {
+    beforeEach(function (): void {
+        Auth::shouldUse('mcp-bridge');
+
+        $this->owner = orderAgent();
+        $this->order = order($this->owner, ['status' => 'live']);
+    });
+
+    it('leaves a field out of a create, takes the form\'s default for it, and refuses it by name when sent', function (): void {
+        configureOrderActions(['create:create' => [...ORDER_AUTHORITY, 'withhold_input' => ['status']]]);
+
+        $sent = $this->callMcpTool('filament_create_order', ['title' => 'Sent anyway', 'status' => 'live'], $this->owner);
+        $made = $this->callMcpTool('filament_create_order', ['title' => 'Made'], $this->owner);
+
+        expect($this->mcpTool('filament_create_order')->input->get('status')?->hidden)->toBeTrue()
+            ->and($sent->errorCode)->toBe('MCP_BRIDGE_VALIDATION')
+            ->and($sent->structured['errors'] ?? [])->toBe(['status' => ['[status] is never taken from an agent here; leave it out.']])
+            ->and(Order::query()->where('title', 'Sent anyway')->exists())->toBeFalse()
+            ->and($made->isError)->toBeFalse()
+            ->and(Order::query()->where('title', 'Made')->value('status'))->toBe('draft');
+    });
+
+    it('keeps the saved value of a field an edit never takes, the resource\'s setting reaching every action', function (): void {
+        configureOrderActions(['edit:save' => ORDER_AUTHORITY]);
+        config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => [...ORDER_AUTHORITY, 'withhold_input' => ['status']]]);
+        Gate::policy(Order::class, get_class(new class
+        {
+            public function viewAny(): bool
+            {
+                return true;
+            }
+
+            public function update(): bool
+            {
+                return true;
+            }
+        }));
+
+        expect($this->callMcpTool('filament_save_order', ['id' => $this->order->id, 'title' => 'Renamed'], $this->owner)->isError)->toBeFalse()
+            ->and($this->order->fresh()?->only('title', 'status'))->toBe(['title' => 'Renamed', 'status' => 'live'])
+            ->and($this->callMcpTool('filament_save_order', ['id' => $this->order->id, 'status' => 'draft'], $this->owner)->errorCode)->toBe('MCP_BRIDGE_VALIDATION')
+            ->and($this->order->fresh()?->status)->toBe('live');
+    });
+
+    it('keeps a modal\'s saved values, and refuses a list whose items hold such a field, which would move them', function (): void {
+        configureOrderActions(['edit:roster' => [...ORDER_AUTHORITY, 'withhold_input' => ['lead', 'shifts.room', 'venue.door']]]);
+        $input = $this->mcpTool('filament_roster_order')->input;
+        $call = fn (array $arguments): ToolResult => $this->callMcpTool('filament_roster_order', ['id' => $this->order->id, ...$arguments], $this->owner);
+        $list = ['shifts' => ['[shifts] holds [shifts.room] in its items, which is never taken from an agent here, and a list sent would drop or move the saved values onto other items; leave [shifts] out.']];
+
+        $sentInItem = $call(['shifts' => [['day' => 'wed', 'room' => 'B']]]);
+        $reordered = $call(['shifts' => [['day' => 'tue'], ['day' => 'mon']]]);
+        $emptied = $call(['shifts' => []]);
+        $sentAtTop = $call(['lead' => 'Someone else']);
+        $sentInGroup = $call(['venue' => ['city' => 'Giza', 'door' => '9']]);
+
+        expect($input->get('lead')?->hidden)->toBeTrue()
+            ->and($input->get('shifts.*.room')?->hidden)->toBeTrue()
+            // The list holding it is not offered either, since it is refused whole.
+            ->and($input->get('shifts')?->hidden)->toBeTrue()
+            ->and($input->get('shifts.*.day')?->hidden)->toBeTrue()
+            ->and($input->get('venue.city')?->hidden)->toBeFalse()
+            ->and($input->get('options_for'))->toBeNull()
+            ->and($sentInItem->structured['errors'] ?? [])->toBe($list)
+            ->and($reordered->structured['errors'] ?? [])->toBe($list)
+            ->and($emptied->structured['errors'] ?? [])->toBe($list)
+            ->and(array_keys($sentAtTop->structured['errors'] ?? []))->toBe(['lead'])
+            ->and(array_keys($sentInGroup->structured['errors'] ?? []))->toBe(['venue.door'])
+            ->and(EditOrder::$log)->toBe([])
+            // A group keyed by name keeps the withheld value beside what is sent.
+            ->and($call(['venue' => ['city' => 'Giza']])->isError)->toBeFalse()
+            ->and(EditOrder::$log[0][1]['lead'] ?? null)->toBe('Lead of Order')
+            ->and(EditOrder::$log[0][1]['venue'] ?? null)->toBe(['city' => 'Giza', 'door' => '4'])
+            ->and(array_values(EditOrder::$log[0][1]['shifts'] ?? []))->toBe([['day' => 'mon', 'room' => 'A'], ['day' => 'tue', 'room' => 'B']]);
+    });
+
+    it('holds on a form built per record: neither named nor offered under data, and refused there', function (): void {
+        configureOrderActions(['edit:reschedule' => [...ORDER_AUTHORITY, 'withhold_input' => ['room', 'extras.kind']]]);
+        $input = $this->mcpTool('filament_reschedule_order')->input;
+        $sent = $this->callMcpTool('filament_reschedule_order', ['id' => $this->order->id, 'data' => ['day' => 'mon', 'time' => '09:00', 'room' => 'drop', 'extras' => [['kind' => 'tea']]]], $this->owner);
+
+        expect($input->get('options_for')?->enum)->toBe(['data.day', 'data.time'])
+            ->and($input->get('data')?->description)->toContain('they are: day, time, moved_to.')
+            ->and($sent->structured['errors'] ?? [])->toBe([
+                'data.room' => ['[room] is never taken from an agent here; leave it out.'],
+                'data.extras' => ['[extras] holds [extras.kind] in its items, which is never taken from an agent here, and a list sent would drop or move the saved values onto other items; leave [extras] out.'],
+            ])
+            ->and(EditOrder::$log)->toBe([])
+            ->and(array_keys($this->callMcpTool('filament_reschedule_order', ['id' => $this->order->id, 'options_for' => 'data.room'], $this->owner)->structured['errors'] ?? []))->toBe(['options_for'])
+            ->and(array_keys($this->callMcpTool('filament_reschedule_order', ['id' => $this->order->id, 'options_for' => 'data.extras.*.kind'], $this->owner)->structured['errors'] ?? []))->toBe(['options_for']);
+    });
+
+    it('refuses a form with no record that requires the field, listed as an error and found by expose = all as a warning', function (): void {
+        configureOrderActions(['create:create' => [...ORDER_AUTHORITY, 'withhold_input' => ['title']]]);
+        $listed = collect(app(Linter::class)->lint(only: 'filament'))->firstWhere('subject', 'filament:'.OrderResource::class.':create:create');
+
+        config()->set('mcp-bridge.sources.filament.expose', 'all');
+        config()->set('mcp-bridge.sources.filament.scopes', ['read' => 'panel:read', 'write' => 'panel:write']);
+        config()->set('mcp-bridge.sources.filament.actions', []);
+        config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => ['withhold_input' => ['title']]]);
+        $found = collect(app(Linter::class)->lint(only: 'filament'))->firstWhere('subject', 'filament:'.OrderResource::class.':create:create');
+
+        expect($listed?->level)->toBe('error')
+            ->and($listed?->message)->toContain('its form requires [title], which withhold_input keeps an agent from filling')
+            ->and($found?->level)->toBe('warning')
+            // An edit has the record to fill it from.
+            ->and(app(ManifestCompiler::class)->compile()->names())->toContain('filament_save_order')->not->toContain('filament_create_order');
+    });
+
+    it('holds on a related page\'s form when the related resource names the field', function (): void {
+        ManageOrderNotes::$linkedResource = OrderNoteResource::class;
+        app(PanelRegistry::class)->register(Panel::make()->id('desk')->path('desk')->resources([OrderResource::class, OrderNoteResource::class]));
+        configureOrderActions(['notes:table:jot' => ORDER_AUTHORITY, 'notes:table:pin' => ORDER_AUTHORITY]);
+        config()->set('mcp-bridge.sources.filament.resources', [OrderNoteResource::class => ['withhold_input' => ['body']]]);
+
+        try {
+            // A create with no record has nothing to fill a required body from.
+            expect(collect($this->mcpTools()->refusals['filament:'.OrderResource::class.':notes:table:jot'] ?? [])->pluck('message')->implode(' '))
+                ->toContain('its form requires [body], which withhold_input keeps an agent from filling');
+
+            config()->set('mcp-bridge.sources.filament.resources', [OrderNoteResource::class => ['withhold_input' => ['user_id']]]);
+            $this->refreshMcpTools();
+
+            expect($this->mcpTool('filament_jot_order_notes')->input->get('user_id')?->hidden)->toBeTrue()
+                ->and($this->callMcpTool('filament_jot_order_notes', ['id' => $this->order->id, 'body' => 'Hi', 'user_id' => 7], $this->owner)->structured['errors'] ?? [])
+                ->toBe(['user_id' => ['[user_id] is never taken from an agent here; leave it out.']]);
+        } finally {
+            ManageOrderNotes::$linkedResource = null;
+        }
+    });
+
+    it('holds on a relation manager\'s form when the panel\'s resource for its records names the field', function (): void {
+        app(PanelRegistry::class)->register(Panel::make()->id('desk')->path('desk')->resources([OrderResource::class, OrderNoteResource::class]));
+        configureOrderActions(['edit:notes:create' => ORDER_AUTHORITY]);
+        config()->set('mcp-bridge.sources.filament.resources', [OrderNoteResource::class => ['withhold_input' => ['body']]]);
+
+        expect(collect($this->mcpTools()->refusals['filament:'.OrderResource::class.':edit:notes:create'] ?? [])->pluck('message')->implode(' '))
+            ->toContain('its form requires [body], which withhold_input keeps an agent from filling');
+    });
+
+    it('serves an action whose secret field an agent never fills, rather than refusing it', function (): void {
+        app(PanelRegistry::class)->register(Panel::make()->id('people')->path('people')->resources([AccountResource::class]));
+        config()->set('mcp-bridge.sources.filament.actions', [OrderResource::class => ['edit:invite' => [...ORDER_AUTHORITY, 'withhold_input' => ['passphrase']]]]);
+
+        expect($this->mcpTools()->refusals['filament:'.OrderResource::class.':edit:invite'] ?? [])->toBe([])
+            ->and($this->mcpTool('filament_invite_order')->input->get('passphrase')?->hidden)->toBeTrue();
+    });
+});
+
 describe('choices worked out from earlier answers', function (): void {
     beforeEach(function (): void {
         Auth::shouldUse('mcp-bridge');
@@ -1066,6 +1428,96 @@ describe('choices worked out from earlier answers', function (): void {
             ->and(PanelUser::query()->count())->toBe(1);
     });
 
+    it('answers the choices of a form built per record, named under data, for that record', function (): void {
+        configureOrderActions(['edit:reschedule' => ORDER_AUTHORITY]);
+        $input = $this->mcpTool('filament_reschedule_order')->input;
+
+        $result = $this->callMcpTool('filament_reschedule_order', ['id' => $this->order->id, 'data' => ['day' => 'mon'], 'options_for' => 'data.time'], $this->owner);
+
+        expect($input->get('options_for')?->enum)->toBe(['data.day', 'data.time', 'data.room', 'data.extras.*.kind'])
+            ->and($input->get('data')?->description)->toContain('ask for them with options_for, as data.day')
+            ->and(answered($result))->toBe(['options_for' => 'data.time', 'options' => [['value' => '09:00', 'label' => 'Nine, for Order']]])
+            ->and(EditOrder::$log)->toBe([]);
+    });
+
+    it('names a zone the picker fixes, and one worked out for the person and record only once the call has them', function (): void {
+        configureOrderActions(['edit:meet' => ORDER_AUTHORITY, 'edit:reschedule' => ORDER_AUTHORITY]);
+        $input = $this->mcpTool('filament_meet_order')->input;
+        $applied = 'A clock time in the time zone the panel applies for the person and the record, which the answer names';
+        // The panel's zone for the person, set as the request comes in.
+        FilamentTimezone::set('America/New_York');
+
+        expect($input->get('starts_at')?->description)->toContain('A clock time in Africa/Cairo, written as 2027-01-04T09:30:00; an offset sent with it is ignored.')
+            ->and($input->get('starts_at')?->format)->toBe('date-time')
+            ->and($input->get('ends_at')?->description)->toContain($applied)->not->toContain('UTC')->not->toContain('Tokyo')
+            ->and($input->get('at')?->description)->toContain($applied.', written as 09:30;')->not->toContain('UTC')
+            ->and($input->get('on')?->description)->toContain('Written as 2027-01-04.')->not->toContain('T09')->not->toContain('clock')
+            ->and($input->get('on')?->format)->toBe('date')
+            ->and($input->get('on')?->origin)->not->toContain('filament:zone')
+            ->and($this->mcpTool('filament_reschedule_order')->input->get('data')?->description)->toContain('moved_to: Moved to. A clock time in Africa/Cairo');
+
+        // Run to completion with a time written as described: read in the picker's zone.
+        $run = $this->callMcpTool('filament_meet_order', ['id' => $this->order->id, 'starts_at' => '2027-01-04T09:00:00', 'on' => '2027-01-05'], $this->owner);
+
+        expect($run->isError)->toBeFalse()
+            ->and(answered($run)['time_zones'] ?? null)->toBe(['starts_at' => 'Africa/Cairo', 'ends_at' => 'Asia/Tokyo', 'at' => 'America/New_York'])
+            ->and(EditOrder::$log[0][1]['starts_at'] ?? null)->toBe('2027-01-04 07:00:00')
+            ->and(EditOrder::$log[0][1]['on'] ?? null)->toStartWith('2027-01-05')
+            // An offset sent with it changes nothing.
+            ->and($this->callMcpTool('filament_meet_order', ['id' => $this->order->id, 'starts_at' => '2027-01-04T09:00:00+05:00'], $this->owner)->isError)->toBeFalse()
+            ->and(EditOrder::$log[1][1]['starts_at'] ?? null)->toBe('2027-01-04 07:00:00');
+    });
+
+    it('names the zones a time is read in for this person and record in the confirmation, before anything runs', function (): void {
+        configureOrderActions(['edit:meet' => [...ORDER_AUTHORITY, 'confirm' => true], 'edit:reschedule' => [...ORDER_AUTHORITY, 'confirm' => true]]);
+        FilamentTimezone::set('America/New_York');
+
+        $meet = $this->callMcpTool('filament_meet_order', ['id' => $this->order->id, 'starts_at' => '2027-01-04T09:00:00'], $this->owner);
+        $reschedule = $this->callMcpTool('filament_reschedule_order', ['id' => $this->order->id, 'data' => ['day' => 'mon']], $this->owner);
+
+        expect($meet->structured['confirmation']['time_zones'] ?? null)->toBe(['starts_at' => 'Africa/Cairo', 'ends_at' => 'Asia/Tokyo', 'at' => 'America/New_York'])
+            ->and($meet->text)->toContain('"ends_at":"Asia/Tokyo"')
+            ->and($meet->structured['confirmation'])->not->toHaveKey('description')
+            ->and($reschedule->structured['confirmation']['time_zones'] ?? null)->toBe(['data.moved_to' => 'Africa/Cairo'])
+            ->and(EditOrder::$log)->toBe([]);
+    });
+
+    it('still asks for the confirmation when the form cannot be opened to name a zone', function (): void {
+        configureOrderActions(['edit:sulks' => [...ORDER_AUTHORITY, 'confirm' => true]]);
+
+        $result = $this->callMcpTool('filament_sulks_order', ['id' => $this->order->id], $this->owner);
+
+        expect($result->isError)->toBeFalse()
+            ->and($result->structured)->toHaveKey('confirmation')
+            ->and($result->structured['confirmation'])->not->toHaveKey('time_zones');
+    });
+
+    it('answers every choice of a form built per record, a fixed list and the record\'s own alike', function (): void {
+        configureOrderActions(['edit:reschedule' => ORDER_AUTHORITY]);
+        $ask = fn (string $field): mixed => answered($this->callMcpTool('filament_reschedule_order', ['id' => $this->order->id, 'options_for' => $field], $this->owner))['options'] ?? null;
+
+        expect($ask('data.day'))->toBe([['value' => 'mon', 'label' => 'Monday'], ['value' => 'tue', 'label' => 'Tuesday']])
+            ->and($ask('data.room'))->toBe([['value' => 'keep', 'label' => 'Keep Order'], ['value' => 'drop', 'label' => 'Drop']])
+            ->and(answered($this->callMcpTool('filament_reschedule_order', ['id' => $this->order->id, 'data' => ['extras' => [['kind' => null]]], 'options_for' => 'data.extras.*.kind'], $this->owner))['items'] ?? null)
+            ->toBe([['path' => 'data.extras.0.kind', 'options' => [['value' => 'tea', 'label' => 'Tea'], ['value' => 'coffee', 'label' => 'Coffee']]]])
+            ->and(EditOrder::$log)->toBe([]);
+    });
+
+    it('answers the choices of a field of a list\'s items for each item sent, by its place in the list', function (): void {
+        configureOrderActions(['edit:plan' => ORDER_AUTHORITY]);
+
+        $result = $this->callMcpTool('filament_plan_order', ['id' => $this->order->id, 'slots' => [['day' => 'mon'], ['day' => 'tue']], 'options_for' => 'slots.*.time'], $this->owner);
+
+        expect($this->mcpTool('filament_plan_order')->input->get('options_for')?->enum)->toBe(['slots.*.time'])
+            ->and(answered($result))->toBe(['options_for' => 'slots.*.time', 'items' => [
+                ['path' => 'slots.0.time', 'options' => [['value' => '09:00', 'label' => 'Nine in the morning'], ['value' => '10:00', 'label' => 'Ten in the morning']]],
+                ['path' => 'slots.1.time', 'options' => [['value' => '14:00', 'label' => 'Two in the afternoon']]],
+            ]])
+            ->and(answered($this->callMcpTool('filament_plan_order', ['id' => $this->order->id, 'options_for' => 'slots.*.time'], $this->owner))['items'] ?? null)->toBe([])
+            ->and($this->callMcpTool('filament_plan_order', ['id' => $this->order->id, 'slots' => [['day' => 'tue', 'time' => '14:00']]], $this->owner)->isError)->toBeFalse()
+            ->and(EditOrder::$log[0][0] ?? null)->toBe('plan');
+    });
+
     it('names the choices in the error when the answer is not one of them', function (): void {
         $result = $this->confirmMcpTool('filament_book_order', ['id' => $this->order->id, 'day' => 'tue', 'time' => '09:00'], $this->owner);
 
@@ -1108,7 +1560,14 @@ describe('narrowing a list as its table does', function (): void {
             ->and($input->get('filter.created.from')?->format)->toBe('date')
             ->and($input->get('filter.created.until'))->not->toBeNull()
             // Offered, and asked about the caller when they call.
-            ->and($input->get('filter.owner'))->not->toBeNull();
+            ->and($input->get('filter.owner'))->not->toBeNull()
+            // Rows of a relationship: a key, found through a read tool.
+            ->and($input->get('filter.author'))->not->toBeNull()
+            ->and($input->get('filter.author')?->enum)->toBe([]);
+    });
+
+    it('filters by a relationship filter\'s key, as the table does', function (): void {
+        expect(ordered($this->callMcpTool('filament_list_orders', ['filter' => ['author' => (string) $this->clerk->id], 'sort' => 'title'], $this->admin)))->toBe(['Alpha', 'Delta']);
     });
 
     it('searches, orders both ways and filters through the table, its defaults left in place', function (): void {
@@ -1157,6 +1616,33 @@ describe('narrowing a list as its table does', function (): void {
             ->and($input->get('filter.status'))->not->toBeNull()
             ->and($sorted->errorCode)->toBe('MCP_BRIDGE_VALIDATION')
             ->and(array_keys($sorted->structured['errors'] ?? []))->toBe(['sort']);
+    });
+
+    it('offers no relationship filter on a withheld relation, its title or its foreign key', function (): void {
+        foreach (['user_id', 'user', 'user.name'] as $withheld) {
+            config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => [...ORDER_AUTHORITY, 'withhold' => [$withheld]]]);
+            $this->refreshMcpTools();
+
+            expect($this->mcpTool('filament_list_orders')->input->get('filter.author'))->toBeNull();
+        }
+    });
+
+    it('says when no tool lists the records a relationship filter takes, and not when one does', function (): void {
+        $said = 'No tool lists the records it takes';
+
+        expect($this->mcpTool('filament_list_orders')->input->get('filter.author')?->description)->toContain($said);
+
+        app(PanelRegistry::class)->register(Panel::make()->id('desk')->path('desk')->resources([OrderResource::class, AccountResource::class]));
+        config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => ORDER_AUTHORITY, AccountResource::class => ORDER_AUTHORITY]);
+        $this->refreshMcpTools();
+
+        expect($this->mcpTool('filament_list_orders')->input->get('filter.author')?->description)->not->toContain($said);
+
+        config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => ORDER_AUTHORITY, AccountResource::class => ['exclude' => true]]);
+        config()->set('mcp-bridge.sources.filament.expose', 'all');
+        $this->refreshMcpTools();
+
+        expect($this->mcpTool('filament_list_orders')->input->get('filter.author')?->description)->toContain($said);
     });
 
     it('applies the table\'s default filter and sort, and clears a default the way a person can', function (): void {
@@ -1243,5 +1729,53 @@ describe('a Filament that lacks what running an action relies on', function (): 
             ->and($result->text)->toContain('callMountedActionNow')
             ->and($result->text)->toContain('filament/filament v')
             ->and($order->fresh()?->status)->toBe('draft');
+    });
+});
+
+describe('a record key the model refuses', function (): void {
+    it('answers a malformed UUID as a record that does not exist, in get, the confirmation and the run', function (): void {
+        Schema::create('vouchers', function (Blueprint $table): void {
+            $table->uuid('id')->primary();
+            $table->foreignUuid('parent_id')->nullable();
+            $table->string('code');
+            $table->timestamps();
+        });
+        app(PanelRegistry::class)->register(Panel::make()->id('desk')->path('desk')->resources([OrderResource::class, VoucherResource::class]));
+        config()->set('mcp-bridge.sources.filament.resources', [VoucherResource::class => ORDER_AUTHORITY]);
+        config()->set('mcp-bridge.sources.filament.actions', [VoucherResource::class => ['table:void' => ORDER_AUTHORITY]]);
+        Auth::shouldUse('mcp-bridge');
+        $agent = orderAgent();
+        $voucher = Voucher::query()->create(['code' => 'SPRING']);
+
+        expect($this->callMcpTool('filament_get_voucher', ['id' => $voucher->id], $agent)->isError)->toBeFalse()
+            ->and($this->callMcpTool('filament_get_voucher', ['id' => 'not-a-uuid'], $agent)->errorCode)->toBe('MCP_BRIDGE_NOT_FOUND')
+            ->and($this->callMcpTool('filament_void_voucher', ['id' => 'not-a-uuid'], $agent)->errorCode)->toBe('MCP_BRIDGE_NOT_FOUND');
+
+        config()->set('mcp-bridge.sources.filament.actions', [VoucherResource::class => ['table:void' => [...ORDER_AUTHORITY, 'confirm' => false]]]);
+        $this->refreshMcpTools();
+
+        expect($this->callMcpTool('filament_void_voucher', ['id' => 'not-a-uuid'], $agent)->errorCode)->toBe('MCP_BRIDGE_NOT_FOUND')
+            ->and($this->callMcpTool('filament_void_voucher', ['id' => $voucher->id], $agent)->isError)->toBeFalse()
+            ->and($voucher->fresh()?->code)->toBe('void');
+    });
+
+    it('answers a malformed related key as not found, before the database is asked', function (): void {
+        Schema::create('vouchers', function (Blueprint $table): void {
+            $table->uuid('id')->primary();
+            $table->foreignUuid('parent_id')->nullable();
+            $table->string('code');
+            $table->timestamps();
+        });
+        app(PanelRegistry::class)->register(Panel::make()->id('desk')->path('desk')->resources([OrderResource::class, VoucherResource::class]));
+        config()->set('mcp-bridge.sources.filament.actions', [VoucherResource::class => ['children:table:stamp' => ORDER_AUTHORITY]]);
+        Auth::shouldUse('mcp-bridge');
+        $agent = orderAgent();
+        $voucher = Voucher::query()->create(['code' => 'SPRING']);
+        $child = Voucher::query()->create(['code' => 'SPRING-1', 'parent_id' => $voucher->id]);
+        $stamp = fn (string $key): ToolResult => $this->callMcpTool('filament_stamp_voucher_children', ['id' => $voucher->id, 'child_id' => $key], $agent);
+
+        expect($stamp('not-a-uuid')->errorCode)->toBe('MCP_BRIDGE_NOT_FOUND')
+            ->and($stamp($child->id)->isError)->toBeFalse()
+            ->and($child->fresh()?->code)->toBe('stamped');
     });
 });

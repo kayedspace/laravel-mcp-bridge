@@ -10,7 +10,8 @@ namespace KayedSpace\McpBridge\Data;
  * Apart from the resource's read target because an action lives on a page,
  * not on the resource: the page decides how the record is found and who may
  * open it, and `table` names the record actions of the resource's index
- * table rather than a page of its own.
+ * table rather than a page of its own. On a page that manages a record's
+ * related records, the relation `table` names that page's table.
  *
  * @phpstan-type FilamentActionTargetArray array{type: 'filament_action', resource: class-string, panel: string, page: string, action: string, preview?: list<string>, relation?: string}
  */
@@ -19,7 +20,7 @@ final readonly class FilamentActionTarget implements Target
     /**
      * @param  class-string  $resource
      * @param  list<string>  $preview  the fields a confirmation names beside the record's title, from the record or the arguments
-     * @param  string|null  $relation  the relationship whose relation manager, on the page, offers the action
+     * @param  string|null  $relation  the relationship whose relation manager, on the page, offers the action, or `table` for the table of a page that manages related records
      */
     public function __construct(
         public string $resource,
@@ -37,7 +38,11 @@ final readonly class FilamentActionTarget implements Target
 
     public function describe(): string
     {
-        $where = $this->relation === null ? '' : " [{$this->relation}] relation manager on the";
+        $where = match ($this->relation) {
+            null => '',
+            'table' => ' table on the',
+            default => " [{$this->relation}] relation manager on the",
+        };
 
         return "the [{$this->action}] action on {$this->resource}'s{$where} [{$this->page}] page in the [{$this->panel}] panel";
     }

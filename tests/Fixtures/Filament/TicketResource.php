@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace KayedSpace\McpBridge\Tests\Fixtures\Filament;
 
+use Filament\Infolists\Components\ImageEntry;
 use Filament\Infolists\Components\RepeatableEntry;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
+use Filament\Tables\Columns\ImageColumn;
 use Filament\Tables\Columns\Layout\Stack;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
@@ -43,6 +45,7 @@ class TicketResource extends Resource
             TextColumn::make('summary')->state(fn (Ticket $record): string => "#{$record->id}"),
             TextColumn::make('created_at')->toggleable(isToggledHiddenByDefault: true),
             TextColumn::make('replies_count')->counts('replies'),
+            ImageColumn::make('photo'),
             Stack::make([TextColumn::make('internal_note')])->visible(fn (): bool => true),
         ]);
     }
@@ -57,6 +60,7 @@ class TicketResource extends Resource
                 TextEntry::make('author'),
                 TextEntry::make('internal_code')->hidden(fn (): bool => false),
                 TextEntry::make('reply_summary')->state(fn (Ticket $record): string => 'replies'),
+                ImageEntry::make('photo'),
             ]),
             Group::make()->relationship('author')->schema([
                 TextEntry::make('email'),

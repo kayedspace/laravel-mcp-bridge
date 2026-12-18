@@ -8,11 +8,13 @@ use Filament\Actions\Action;
 use Filament\Actions\DeleteAction;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\TimePicker;
 use Filament\Forms\Components\Toggle;
 use Filament\Resources\Pages\EditRecord;
 use Filament\Schemas\Components\Section;
@@ -101,6 +103,27 @@ class EditOrder extends EditRecord
             Action::make('fails')
                 ->failureNotificationTitle('The courier refused it')
                 ->action(fn (Action $action) => $action->failure()),
+
+            // Read in the picker's zone, a zone worked out per record, the
+            // panel's, and a date with no time at all.
+            Action::make('meet')
+                ->schema([
+                    DateTimePicker::make('starts_at')->timezone('Africa/Cairo'),
+                    // Worked out for the record, as a person's or a schedule's zone is.
+                    DateTimePicker::make('ends_at')->timezone(fn (?Order $record): string => $record?->exists ? 'Asia/Tokyo' : 'UTC'),
+                    TimePicker::make('at')->seconds(false),
+                    DatePicker::make('on')->native(false),
+                ])
+                ->action(function (array $data): void {
+                    static::$log[] = ['meet', $data];
+                }),
+
+            // Its modal cannot say what it would do.
+            Action::make('sulks')
+                ->schema([DateTimePicker::make('at')])
+                ->fillForm(fn (): array => throw new RuntimeException('sulked'))
+                ->modalDescription(fn (): string => throw new RuntimeException('sulked'))
+                ->action(fn () => null),
 
             Action::make('throws')
                 ->action(fn () => throw new RuntimeException('boom')),
@@ -217,6 +240,61 @@ class EditOrder extends EditRecord
                 ])
                 ->action(function (array $data): void {
                     static::$log[] = ['unlock', $data];
+                }),
+
+            // A form built per record whose times follow the day chosen.
+            Action::make('reschedule')
+                ->schema(fn (Order $record): array => [
+                    Select::make('day')->options(['mon' => 'Monday', 'tue' => 'Tuesday'])->live()->required(),
+                    Select::make('time')
+                        ->options(fn (Get $get): array => match ($get('day')) {
+                            'mon' => ['09:00' => "Nine, for {$record->title}"],
+                            'tue' => ['14:00' => 'Two in the afternoon'],
+                            default => [],
+                        })
+                        ->required(),
+                    // Written down, but for this record only.
+                    Select::make('room')->options(['keep' => "Keep {$record->title}", 'drop' => 'Drop']),
+                    Repeater::make('extras')->schema([Select::make('kind')->options(['tea' => 'Tea', 'coffee' => 'Coffee'])])->defaultItems(0),
+                    DateTimePicker::make('moved_to')->timezone('Africa/Cairo'),
+                ])
+                ->action(function (array $data): void {
+                    static::$log[] = ['reschedule', $data];
+                }),
+
+            // Slots in a Repeater, each item's times following its own day.
+            Action::make('plan')
+                ->schema([
+                    TextInput::make('note'),
+                    Repeater::make('slots')->schema([
+                        Select::make('day')->options(['mon' => 'Monday', 'tue' => 'Tuesday'])->live()->required(),
+                        Select::make('time')
+                            ->options(fn (Get $get): array => match ($get('day')) {
+                                'mon' => ['09:00' => 'Nine in the morning', '10:00' => 'Ten in the morning'],
+                                'tue' => ['14:00' => 'Two in the afternoon'],
+                                default => [],
+                            })
+                            ->required(),
+                    ])->defaultItems(0),
+                ])
+                ->action(function (array $data): void {
+                    static::$log[] = ['plan', $data];
+                }),
+
+            // Filled from what is saved, as an edit modal is.
+            Action::make('roster')
+                ->fillForm(fn (Order $record): array => [
+                    'lead' => "Lead of {$record->title}",
+                    'shifts' => [['day' => 'mon', 'room' => 'A'], ['day' => 'tue', 'room' => 'B']],
+                    'venue' => ['city' => 'Cairo', 'door' => '4'],
+                ])
+                ->schema([
+                    TextInput::make('lead'),
+                    Section::make()->statePath('venue')->schema([TextInput::make('city'), TextInput::make('door')]),
+                    Repeater::make('shifts')->schema([TextInput::make('day'), Select::make('room')->options(['A' => 'Room A', 'B' => 'Room B'])])->defaultItems(0),
+                ])
+                ->action(function (array $data): void {
+                    static::$log[] = ['roster', $data];
                 }),
 
             DeleteAction::make(),

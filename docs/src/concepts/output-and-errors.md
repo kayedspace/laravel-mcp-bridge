@@ -88,7 +88,7 @@ A call to a tool the caller cannot see is a tool error, not a protocol error, wi
 
 An exception thrown inside the call pipeline, by an [`execution.middleware`](/reference/php-api#middleware-around-a-call) class, the source or the shaping, never escapes to the client:
 
-- `ToolRunner` catches it and reports it to the application's exception handler, so it reaches your logs and error tracker.
+- `ToolRunner` catches it and reports it to the application's exception handler, so it reaches your logs and error tracker. So does one a source caught and answered as a server error: an action, a model or a command that threw, a job that could not be dispatched, an unreachable remote MCP server or OpenAPI API, or a confirmation's preview that threw. To keep one kind out of your tracker, use Laravel's own `dontReport` or `reportable` in `bootstrap/app.php`.
 - The agent receives `MCP_BRIDGE_SERVER_ERROR`, with the detail only when `security.expose_error_details` is on.
 - The audit trail records the call as `failed`.
 - The idempotency key is released, so a retry runs.

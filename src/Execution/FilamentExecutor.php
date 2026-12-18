@@ -9,6 +9,7 @@ use Closure;
 use Filament\Facades\Filament;
 use Filament\Models\Contracts\FilamentUser;
 use Filament\Panel;
+use Filament\Resources\Pages\ManageRelatedRecords;
 use Filament\Resources\Resource;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\EloquentUserProvider;
@@ -27,6 +28,7 @@ use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Collection;
 use JsonSerializable;
 use KayedSpace\McpBridge\Contracts\ExecutesTools;
+use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\FilamentActionTarget;
 use KayedSpace\McpBridge\Data\FilamentTarget;
 use KayedSpace\McpBridge\Data\SourceResult;
@@ -166,17 +168,29 @@ class FilamentExecutor implements ExecutesTools
 
             // The modal's words are the application's own sentences, which
             // withhold and redact cannot reach, so they are stated only when
-            // the application says they may be.
-            if (! $target instanceof FilamentActionTarget || ! $subject->successful() || ! $this->config->boolean('mcp-bridge.sources.filament.modal_in_confirmation', false)) {
+            // the application says they may be. The zone each time is read
+            // in, for this person and record, is stated whenever there is one.
+            $words = $this->config->boolean('mcp-bridge.sources.filament.modal_in_confirmation', false);
+            $clock = array_filter($call->definition->input->fields, fn (Field $field): bool => in_array('filament:zone', $field->origin, true)) !== [];
+
+            if (! $target instanceof FilamentActionTarget || ! $subject->successful() || (! $words && ! $clock)) {
                 return $subject;
             }
 
             // The action mounted as its modal opens, for what the modal says.
-            $modal = $this->actions->run($target, $resource, $call, preview: true);
+            // Mounted only to name zones, a form that fails to open leaves the
+            // confirmation as it was; the call meets the failure itself.
+            try {
+                $modal = $this->actions->run($target, $resource, $call, preview: true);
+            } catch (Throwable $exception) {
+                return $words ? throw $exception : $subject;
+            }
 
-            return $modal->successful() && is_array($subject->payload) && is_array($modal->payload)
-                ? SourceResult::ok([...$subject->payload, ...$modal->payload])
-                : $modal;
+            if (! $modal->successful() || ! is_array($subject->payload) || ! is_array($modal->payload)) {
+                return $words ? $modal : $subject;
+            }
+
+            return SourceResult::ok([...$subject->payload, ...($words ? $modal->payload : array_intersect_key($modal->payload, ['time_zones' => true]))]);
         });
     }
 
@@ -365,9 +379,7 @@ class FilamentExecutor implements ExecutesTools
 
         // Through the resource's own query, so a record it does not show is
         // not found, the same answer as one that does not exist.
-        $record = is_int($key) || is_string($key)
-            ? $resource::resolveRecordRouteBinding($key, fn (Builder $query): Builder => $query->with($this->relations($query->getModel(), $fields)))
-            : null;
+        $record = FilamentActionRunner::record($resource, $key, fn (Builder $query): Builder => $query->with($this->relations($query->getModel(), $fields)));
 
         if ($record === null) {
             return FilamentActionRunner::notFound();
@@ -410,7 +422,7 @@ class FilamentExecutor implements ExecutesTools
         // record is a related one the resource's title does not name.
         if ($keyField !== null && in_array('filament:key', $keyField->origin, true) && ! ($target instanceof FilamentActionTarget && $target->relation !== null)) {
             $key = $call->argument($keyName);
-            $record = is_int($key) || is_string($key) ? $resource::resolveRecordRouteBinding($key) : null;
+            $record = FilamentActionRunner::record($resource, $key);
 
             if (! $record instanceof Model) {
                 return FilamentActionRunner::notFound();
@@ -435,6 +447,11 @@ class FilamentExecutor implements ExecutesTools
                 }
             } elseif ($page === 'edit') {
                 $resource::authorizeEdit($record);
+            } elseif (($class = FilamentActionRunner::pageClass($resource, $page)) !== null && is_subclass_of($class, ManageRelatedRecords::class)) {
+                // A page of related records asks its own question of the record.
+                if (! $class::canAccess(['record' => $record])) {
+                    throw new AuthorizationException;
+                }
             } else {
                 $resource::authorizeView($record);
             }

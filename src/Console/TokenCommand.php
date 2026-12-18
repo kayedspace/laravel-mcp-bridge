@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace KayedSpace\McpBridge\Console;
 
+use Carbon\CarbonInterface;
 use Illuminate\Config\Repository;
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Auth\Factory as AuthFactory;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Date;
 use KayedSpace\McpBridge\Console\Concerns\ReadsInput;
 use KayedSpace\McpBridge\Exceptions\TokenCannotBeBound;
@@ -101,7 +101,8 @@ class TokenCommand extends Command
         return $this->listOption('scopes', ['*']);
     }
 
-    protected function expiry(): ?Carbon
+    // An application may have the date factory make immutable dates.
+    protected function expiry(): ?CarbonInterface
     {
         $expires = $this->stringOption('expires')
             ?? $this->config->string('mcp-bridge.tokens.default_expiry', '90d');

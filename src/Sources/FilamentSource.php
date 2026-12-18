@@ -6,16 +6,20 @@ namespace KayedSpace\McpBridge\Sources;
 
 use Closure;
 use Filament\Infolists\Components\Entry;
+use Filament\Infolists\Components\ImageEntry;
 use Filament\Panel;
 use Filament\Resources\Pages\ListRecords;
+use Filament\Resources\Pages\ManageRelatedRecords;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Component;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\Column;
 use Filament\Tables\Columns\ColumnGroup;
+use Filament\Tables\Columns\ImageColumn;
 use Filament\Tables\Columns\Layout\Component as ColumnLayout;
 use Filament\Tables\Table;
 use Illuminate\Config\Repository;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
 use KayedSpace\McpBridge\Attributes\Paginate;
 use KayedSpace\McpBridge\Audit\Redactor;
@@ -144,9 +148,11 @@ class FilamentSource implements PreviewsCalls, Source
         }
 
         if ($this->exposesAll()) {
+            $excluded = array_keys(array_filter($configured, $this->excluded(...)));
+
             foreach ($resources as $resource => $listed) {
                 if (! $this->excluded($configured[$resource] ?? []) && is_subclass_of($resource, Resource::class)) {
-                    $offered = $this->actions->offered($resource);
+                    $offered = $this->actions->offered($resource, $excluded, $this->executor->panelFor($resource));
 
                     foreach ($offered['entries'] as $entry) {
                         $entries[$resource][$entry] ??= [[], false];
@@ -195,8 +201,9 @@ class FilamentSource implements PreviewsCalls, Source
      * listed is served as listed, and two listed ones collide as they
      * always have. Among those `expose = all` found, the one a page shows
      * most prominently wins, from those that can run: the edit page's,
-     * then the view page's, the create page's, the table's and the list
-     * page's header. An entry carrying `exclude` takes the name out rather
+     * then the view page's, the create page's, the table's, the list
+     * page's header and last a page that manages related records. An
+     * entry carrying `exclude` takes the name out rather
      * than handing it to the next page's action.
      *
      * @param  list<ToolCandidate>  $group
@@ -210,9 +217,11 @@ class FilamentSource implements PreviewsCalls, Source
             return $listed;
         }
 
+        // A page that manages related records comes after every other.
+        $order = ['edit' => 0, 'view' => 1, 'create' => 2, 'table' => 3, 'index' => 4];
         $rank = fn (ToolCandidate $candidate): array => [
             ($candidate->meta['problems'] ?? []) === [] ? 0 : 1,
-            array_search($candidate->meta['page'] ?? null, ['edit', 'view', 'create', 'table', 'index'], true),
+            is_string($page = $candidate->meta['page'] ?? null) ? $order[$page] ?? 5 : 5,
         ];
 
         usort($group, fn (ToolCandidate $a, ToolCandidate $b): int => $rank($a) <=> $rank($b));
@@ -419,14 +428,16 @@ class FilamentSource implements PreviewsCalls, Source
         }
 
         $fields = $operation === 'action' ? ($candidate->meta['fields'] ?? []) : [];
-        $asked = [];
+        // Each field whose choices the form works out, as options_for names
+        // it: a Repeater item's with `*` for the item, and one of a form
+        // built per record under `data`.
+        $asked = $operation === 'action' ? $this->strings($candidate->meta['options'] ?? null) : [];
 
         foreach (is_array($fields) ? $fields : [] as $read) {
             /** @var FieldArray $read written by the action reader, and only ever read back here */
             $field = Field::fromArray($read);
 
-            if (in_array('filament:options', $field->origin, true) && ! str_contains($field->path, '*')) {
-                $asked[] = $field->path;
+            if (in_array($field->path, $asked, true)) {
                 $field = $field->with(description: trim(($field->description ?? '').' Its choices depend on the answers before it: ask for them with '.ToolCall::OPTIONS_FOR.'.'));
             }
 
@@ -439,7 +450,8 @@ class FilamentSource implements PreviewsCalls, Source
             $schema = $schema->with(new Field(
                 path: ToolCall::OPTIONS_FOR,
                 type: FieldType::String,
-                description: 'Send this instead of running the action, to be answered with the choices this field offers for the answers sent with it, as the form in the panel would show them. Nothing runs and nothing is checked, so send only the answers you have.',
+                description: 'Send this instead of running the action, to be answered with the choices this field offers for the answers sent with it, as the form in the panel would show them. Nothing runs and nothing is checked, so send only the answers you have.'
+                    .(array_filter($asked, fn (string $path): bool => str_contains($path, '*')) === [] ? '' : ' A field of a list\'s items, named with *, is answered for each item sent.'),
                 enum: $asked,
                 origin: ['options'],
             ));
@@ -577,13 +589,16 @@ class FilamentSource implements PreviewsCalls, Source
         $excluded = $this->excluded($settings);
         $segments = explode(':', $entry);
         [$page, $relation, $action] = count($segments) === 3 ? $segments : [$segments[0], null, $segments[1] ?? ''];
-        $read = ['fields' => [], 'destructive' => true, 'label' => null, 'description' => null, 'record' => true, 'related' => null];
+        $read = ['fields' => [], 'destructive' => true, 'label' => null, 'description' => null, 'record' => true, 'related' => null, 'options' => []];
         $model = null;
         $key = null;
         $secrets = [];
+        $unfillable = [];
+        // The relationship of a page that manages related records.
+        $managed = null;
 
         if ($page === '' || $action === '' || $relation === '' || count($segments) > 3) {
-            $problems[] = "lists [{$entry}], which is not <page>:<action> or <page>:<relationship>:<action>, such as edit:close, table:close or edit:replies:create";
+            $problems[] = "lists [{$entry}], which is not <page>:<action> or <page>:<relationship>:<action>, such as edit:close, table:close, edit:replies:create or, on a page that manages related records, replies:table:create";
         }
 
         if ($problems === [] && ! $excluded) {
@@ -596,8 +611,23 @@ class FilamentSource implements PreviewsCalls, Source
             try {
                 $model = new ($resource::getModel());
                 $key = FilamentExecutor::keyName($resource);
-                $read = $this->actions->read($resource, $page, $action, $relation);
+                $class = FilamentActionRunner::pageClass($resource, $page);
+                $managed = $class !== null && is_subclass_of($class, ManageRelatedRecords::class) ? $class::getRelationshipName() : null;
+                // Fields an agent never fills: this action's, the resource's,
+                // and on a relationship's form the related resource's.
+                $withheld = $this->strings($settings['withhold_input'] ?? null);
+
+                foreach (array_filter([$resource, FilamentActionRunner::relatedResource($resource, $page, $relation, $panel)]) as $owner) {
+                    $withheld = [...$withheld, ...$this->strings(($this->configured()[$owner] ?? [])['withhold_input'] ?? null)];
+                }
+
+                $read = $this->actions->read($resource, $page, $action, $relation, $withheld);
                 $problems = $read['problems'];
+                $unfillable = $read['unfillable'];
+
+                if ($unfillable !== []) {
+                    $problems[] = 'its form requires '.implode(', ', array_map(fn (string $path): string => "[{$path}]", $unfillable)).', which withhold_input keeps an agent from filling, and with no record to fill it from the form could never be submitted';
+                }
 
                 // What an agent fills in passes through the company that runs
                 // it, so a password, or a field named as a secret, keeps the
@@ -614,7 +644,7 @@ class FilamentSource implements PreviewsCalls, Source
                 // the one the resource shows.
                 $shown = [...($read['record'] && $relation === null ? $this->read($resource, 'get')['fields'] : []), ...array_map(
                     fn (array $field): string => explode('.', $field['path'], 2)[0],
-                    $read['fields'],
+                    array_filter($read['fields'], fn (array $field): bool => ! $field['hidden']),
                 )];
 
                 if ($problems === [] && ($unknown = $this->unknownPreview($settings, $shown, $resource)) !== null) {
@@ -628,8 +658,10 @@ class FilamentSource implements PreviewsCalls, Source
         $label = $model === null ? 'record' : Str::lower(Str::headline(class_basename($model)));
         $where = $panel === null ? 'its panel' : "the [{$panel->getId()}] panel";
         $shown = $read['label'] ?? Str::headline($action);
-        $related = $relation === null ? null : Str::lower(Str::headline($relation));
+        $relationship = $managed ?? $relation;
+        $related = $relationship === null ? null : Str::lower(Str::headline($relationship));
         $description = match (true) {
+            $managed !== null && $relation === null => "Run the \"{$shown}\" action on one {$label}'s {$related}, as the header of its {$page} page in {$where} offers it.",
             $relation !== null => "Run the \"{$shown}\" action on one {$label}'s {$related}, as the {$related} table on its {$page} page in {$where} offers it.",
             $page === 'create' => "Create one {$label} with the form of its create page in {$where}.",
             $page === 'edit' && $action === 'save' => "Change one {$label} with the form of its edit page in {$where}. Send only the fields to change; the rest keep their values.",
@@ -644,8 +676,8 @@ class FilamentSource implements PreviewsCalls, Source
             target: new FilamentActionTarget($resource, $panel?->getId() ?? '', $page, $action, $this->strings($settings['preview'] ?? null), $relation),
             suggestedName: match (true) {
                 $model === null => null,
-                $relation !== null => $this->namer->forModel($this->nouns[$resource] ?? $model::class, $action, $this->namer->forModel($this->nouns[$resource] ?? $model::class, $action).'_'.Str::snake($relation)),
-                default => $this->namer->forModel($this->nouns[$resource] ?? $model::class, $action),
+                $relationship !== null => $this->namer->sanitised($this->namer->forAction($this->nouns[$resource] ?? $model::class, $action).'_'.Str::snake($relationship)),
+                default => $this->namer->forAction($this->nouns[$resource] ?? $model::class, $action),
             },
             description: $description,
             // Destructive unless the action was read and shown not to be.
@@ -665,11 +697,13 @@ class FilamentSource implements PreviewsCalls, Source
                 'key_type' => $model !== null && $key === $model->getKeyName() ? $model->getKeyType() : 'string',
                 'label' => $label,
                 'fields' => $read['fields'],
+                'options' => $read['options'],
                 'record' => $read['record'],
                 'related' => $read['related'],
                 'relation' => $related,
                 'excluded' => $excluded,
                 'secrets' => array_keys($secrets),
+                'unfillable' => $unfillable,
                 'problems' => $problems,
             ],
             declared: $this->declared($settings),
@@ -841,7 +875,12 @@ class FilamentSource implements PreviewsCalls, Source
         foreach ($read['filters'] as $field) {
             $name = explode('.', $field['wire']['name'] ?? '', 2)[0];
 
-            if ($kept($name) && $kept($read['attributes'][$name] ?? $name)) {
+            if (array_filter([$name, ...($read['attributes'][$name] ?? [])], fn (string $column): bool => ! $kept($column)) === []) {
+                // A key no tool here lists is one the agent may never come across.
+                if (isset($read['models'][$name]) && ! $this->lists($read['models'][$name], $resource)) {
+                    $field['description'] = trim(($field['description'] ?? '').' No tool lists the records it takes, so their keys come only from what other tools return.');
+                }
+
                 $filters[] = $field;
             } else {
                 $omitted["filter.{$name}"] = 'a filter on a withheld or redacted field';
@@ -849,6 +888,19 @@ class FilamentSource implements PreviewsCalls, Source
         }
 
         return [['search' => $search, 'sorts' => $sorts, 'tabs' => $read['tabs'], 'filters' => $filters], $omitted];
+    }
+
+    /**
+     * Whether a resource of the panel the given one is read through serves list and get for a model.
+     *
+     * @param  class-string<Model>  $model
+     */
+    protected function lists(string $model, string $resource): bool
+    {
+        $lister = $this->executor->panelFor($resource)?->getModelResource($model);
+        $settings = $lister === null ? null : $this->configured()[$lister] ?? null;
+
+        return $lister !== null && ! $this->excluded($settings ?? []) && ($settings !== null || $this->exposesAll());
     }
 
     /**
@@ -1035,11 +1087,17 @@ class FilamentSource implements PreviewsCalls, Source
     }
 
     /**
-     * Why a column or entry cannot be read without a request, or null when
-     * it can.
+     * Why a column or entry is left out: it shows an image, or it cannot be
+     * read without a request. Null when it is read.
      */
     protected function unreadable(object $component): ?string
     {
+        // An image's value is a file or its address, which a form's file
+        // upload never takes from an agent either.
+        if ($component instanceof ImageColumn || $component instanceof ImageEntry) {
+            return 'it shows an image, which never reaches an agent';
+        }
+
         $reason = $this->visibility($component);
 
         if ($reason !== null) {
