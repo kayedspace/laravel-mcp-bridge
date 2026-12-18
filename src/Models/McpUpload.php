@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace KayedSpace\McpBridge\Models;
 
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Carbon;
 use KayedSpace\McpBridge\Models\Concerns\OnBridgeConnection;
 
 /**
@@ -22,8 +22,8 @@ use KayedSpace\McpBridge\Models\Concerns\OnBridgeConnection;
  * @property string $name
  * @property string|null $mime_type
  * @property int $size
- * @property Carbon|null $claimed_at
- * @property Carbon|null $expires_at
+ * @property CarbonInterface|null $claimed_at
+ * @property CarbonInterface|null $expires_at
  */
 class McpUpload extends Model
 {

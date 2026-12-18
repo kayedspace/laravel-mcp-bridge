@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Schema\Builder;
 use Illuminate\Support\Facades\Auth;
@@ -304,6 +305,25 @@ describe('the commands', function (): void {
             ->assertSuccessful();
 
         expect(McpToken::query()->first()?->scopes)->toBe([]);
+    });
+
+    it('issues, lists and prunes when the application makes its dates immutable', function (): void {
+        Date::use(CarbonImmutable::class);
+        Date::setTestNow('2026-12-14 12:00:00');
+
+        try {
+            actor()->forceFill(['email' => 'ops@example.com'])->save();
+
+            $this->artisan('mcp-bridge:token ops@example.com --scopes=courses:read --expires=1d')->assertSuccessful();
+            $this->artisan('mcp-bridge:token ops@example.com --scopes=courses:read')->assertSuccessful();
+            $this->artisan('mcp-bridge:tokens')->assertSuccessful();
+            $this->artisan('mcp-bridge:prune-tokens --days=30')->assertSuccessful();
+
+            expect(McpToken::query()->orderBy('id')->get()->map(fn (McpToken $token): ?string => $token->expires_at?->toDateTimeString())->all())
+                ->toBe(['2026-12-15 12:00:00', '2027-03-14 12:00:00']);
+        } finally {
+            Date::useDefault();
+        }
     });
 
     it('says so when no user matches', function (): void {
