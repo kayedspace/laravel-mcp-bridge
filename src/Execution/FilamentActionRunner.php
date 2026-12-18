@@ -11,6 +11,7 @@ use Filament\Actions\ActionGroup;
 use Filament\Actions\Concerns\InteractsWithActions;
 use Filament\Actions\Enums\ActionStatus;
 use Filament\Actions\Events\ActionCalled;
+use Filament\Facades\Filament;
 use Filament\Forms\Components\BaseFileUpload;
 use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\Field as FormField;
@@ -22,6 +23,7 @@ use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\ToggleButtons;
 use Filament\Notifications\NotificationMailbox;
 use Filament\Pages\Concerns\InteractsWithHeaderActions;
+use Filament\Panel;
 use Filament\Resources\Events\RecordSaved;
 use Filament\Resources\Pages\CreateRecord;
 use Filament\Resources\Pages\EditRecord;
@@ -51,6 +53,7 @@ use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Arr;
 use Illuminate\Validation\ValidationException;
 use KayedSpace\McpBridge\Audit\Redactor;
@@ -283,6 +286,12 @@ class FilamentActionRunner
         $perRecord = $call->definition->input->get('data')?->origin === ['filament:data'];
         $field = $perRecord && str_starts_with($name, 'data.') ? substr($name, 5) : $name;
 
+        if ($call->definition->target instanceof FilamentActionTarget && $this->covers($this->withheldInput($call->definition->target), str_replace('.*', '', $field))) {
+            return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => [
+                ToolCall::OPTIONS_FOR => ["[{$name}] is never taken from an agent here, so it offers no choices."],
+            ]]);
+        }
+
         if ($schema !== null && str_contains($field, '*')) {
             return SourceResult::ok(['data' => ['options_for' => $name, 'items' => $this->itemChoices($schema, $prefix, $field, $perRecord, $perRecord ? 'data.' : '')]]);
         }
@@ -363,7 +372,7 @@ class FilamentActionRunner
         $withheld = $this->names($this->settings($target)['withhold_input'] ?? null);
 
         // The resource's own, and on a relationship's form the related resource's.
-        foreach (array_filter([$target->resource, self::relatedResource($target->resource, $target->page, $target->relation)]) as $resource) {
+        foreach (array_filter([$target->resource, self::relatedResource($target->resource, $target->page, $target->relation, Filament::getPanels()[$target->panel] ?? null)]) as $resource) {
             $settings = is_array($resources) && is_array($resources[$resource] ?? null) ? $resources[$resource] : [];
             $withheld = [...$withheld, ...$this->names($settings['withhold_input'] ?? null)];
         }
@@ -1230,10 +1239,12 @@ class FilamentActionRunner
 
     /**
      * The resource whose records a relation manager or a page that manages
-     * related records shows, when it names one, for an entry's page and
-     * relationship as `<page>:<relationship>:<action>` gives them.
+     * related records shows, for an entry's page and relationship as
+     * `<page>:<relationship>:<action>` gives them: the one it names, or else
+     * the panel's resource for the relationship's model, as a person sees
+     * those records there.
      */
-    public static function relatedResource(string $resource, string $page, ?string $relation): ?string
+    public static function relatedResource(string $resource, string $page, ?string $relation, ?Panel $panel): ?string
     {
         if (! is_subclass_of($resource, Resource::class)) {
             return null;
@@ -1241,7 +1252,17 @@ class FilamentActionRunner
 
         $class = $relation !== null && $relation !== 'table' ? self::relationManager($resource, $relation) : self::pageClass($resource, $page);
 
-        return $class !== null && (is_subclass_of($class, RelationManager::class) || is_subclass_of($class, ManageRelatedRecords::class)) ? $class::getRelatedResource() : null;
+        if ($class === null || (! is_subclass_of($class, RelationManager::class) && ! is_subclass_of($class, ManageRelatedRecords::class))) {
+            return null;
+        }
+
+        try {
+            $related = $class::getRelatedResource() ?? (new ($resource::getModel()))->{$class::getRelationshipName()}();
+        } catch (Throwable) {
+            return null;
+        }
+
+        return $related instanceof Relation ? $panel?->getModelResource($related->getRelated()) : (is_string($related) ? $related : null);
     }
 
     /**

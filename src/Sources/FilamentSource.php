@@ -152,7 +152,7 @@ class FilamentSource implements PreviewsCalls, Source
 
             foreach ($resources as $resource => $listed) {
                 if (! $this->excluded($configured[$resource] ?? []) && is_subclass_of($resource, Resource::class)) {
-                    $offered = $this->actions->offered($resource, $excluded);
+                    $offered = $this->actions->offered($resource, $excluded, $this->executor->panelFor($resource));
 
                     foreach ($offered['entries'] as $entry) {
                         $entries[$resource][$entry] ??= [[], false];
@@ -617,7 +617,7 @@ class FilamentSource implements PreviewsCalls, Source
                 // and on a relationship's form the related resource's.
                 $withheld = $this->strings($settings['withhold_input'] ?? null);
 
-                foreach (array_filter([$resource, FilamentActionRunner::relatedResource($resource, $page, $relation)]) as $owner) {
+                foreach (array_filter([$resource, FilamentActionRunner::relatedResource($resource, $page, $relation, $panel)]) as $owner) {
                     $withheld = [...$withheld, ...$this->strings(($this->configured()[$owner] ?? [])['withhold_input'] ?? null)];
                 }
 

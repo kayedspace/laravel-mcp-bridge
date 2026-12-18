@@ -548,6 +548,16 @@ describe('calling', function (): void {
         Exceptions::assertReported(fn (RuntimeException $exception): bool => $exception->getMessage() === 'boom');
     });
 
+    it('reports an exception the confirmation\'s preview of the action throws', function (): void {
+        configureOrderActions(['edit:sulks' => [...ORDER_AUTHORITY, 'confirm' => true]]);
+        config()->set('mcp-bridge.sources.filament.modal_in_confirmation', true);
+        Exceptions::fake();
+
+        expect($this->callMcpTool('filament_sulks_order', ['id' => $this->order->id], $this->owner)->errorCode)->toBe('MCP_BRIDGE_SERVER_ERROR');
+
+        Exceptions::assertReported(fn (RuntimeException $exception): bool => $exception->getMessage() === 'sulked');
+    });
+
     it('puts both guards, the default guard and the panel back as it found them, whatever the answer', function (string $outcome, ?string $code): void {
         $signedIn = orderAgent();
         Auth::guard('web')->setUser($signedIn);
@@ -1094,6 +1104,14 @@ describe('a page that manages related records', function (): void {
             $this->refreshMcpTools();
 
             expect($found())->toBe([]);
+
+            // Named by neither page: the panel's resource for the notes' model.
+            ManageOrderNotes::$linkedResource = null;
+            NotesRelationManager::$linkedResource = null;
+            app(PanelRegistry::class)->register(Panel::make()->id('desk')->path('desk')->resources([OrderResource::class, LedgerResource::class, OrderNoteResource::class]));
+            $this->refreshMcpTools();
+
+            expect($found())->toBe([]);
         } finally {
             ManageOrderNotes::$linkedResource = null;
             NotesRelationManager::$linkedResource = null;
@@ -1266,7 +1284,9 @@ describe('fields an agent never fills', function (): void {
                 'data.room' => ['[room] is never taken from an agent here; leave it out.'],
                 'data.extras.kind' => ['[extras.kind] is never taken from an agent here; leave it out.'],
             ])
-            ->and(EditOrder::$log)->toBe([]);
+            ->and(EditOrder::$log)->toBe([])
+            ->and(array_keys($this->callMcpTool('filament_reschedule_order', ['id' => $this->order->id, 'options_for' => 'data.room'], $this->owner)->structured['errors'] ?? []))->toBe(['options_for'])
+            ->and(array_keys($this->callMcpTool('filament_reschedule_order', ['id' => $this->order->id, 'options_for' => 'data.extras.*.kind'], $this->owner)->structured['errors'] ?? []))->toBe(['options_for']);
     });
 
     it('refuses a form with no record that requires the field, listed as an error and found by expose = all as a warning', function (): void {
@@ -1306,6 +1326,15 @@ describe('fields an agent never fills', function (): void {
         } finally {
             ManageOrderNotes::$linkedResource = null;
         }
+    });
+
+    it('holds on a relation manager\'s form when the panel\'s resource for its records names the field', function (): void {
+        app(PanelRegistry::class)->register(Panel::make()->id('desk')->path('desk')->resources([OrderResource::class, OrderNoteResource::class]));
+        configureOrderActions(['edit:notes:create' => ORDER_AUTHORITY]);
+        config()->set('mcp-bridge.sources.filament.resources', [OrderNoteResource::class => ['withhold_input' => ['body']]]);
+
+        expect(collect($this->mcpTools()->refusals['filament:'.OrderResource::class.':edit:notes:create'] ?? [])->pluck('message')->implode(' '))
+            ->toContain('its form requires [body], which withhold_input keeps an agent from filling');
     });
 
     it('serves an action whose secret field an agent never fills, rather than refusing it', function (): void {
@@ -1410,7 +1439,10 @@ describe('choices worked out from earlier answers', function (): void {
 
         // What the description says is what the form does.
         expect($this->callMcpTool('filament_meet_order', ['id' => $this->order->id, 'starts_at' => '2027-01-04 09:00:00'], $this->owner)->isError)->toBeFalse()
-            ->and(EditOrder::$log[0][1]['starts_at'] ?? null)->toBe('2027-01-04 07:00:00');
+            ->and(EditOrder::$log[0][1]['starts_at'] ?? null)->toBe('2027-01-04 07:00:00')
+            // An offset sent with it changes nothing.
+            ->and($this->callMcpTool('filament_meet_order', ['id' => $this->order->id, 'starts_at' => '2027-01-04T09:00:00+05:00'], $this->owner)->isError)->toBeFalse()
+            ->and(EditOrder::$log[1][1]['starts_at'] ?? null)->toBe('2027-01-04 07:00:00');
     });
 
     it('answers every choice of a form built per record, a fixed list and the record\'s own alike', function (): void {

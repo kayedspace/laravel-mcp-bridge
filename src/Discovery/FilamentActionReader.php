@@ -31,6 +31,7 @@ use Filament\Forms\Components\TagsInput;
 use Filament\Forms\Components\TimePicker;
 use Filament\Forms\Components\Toggle;
 use Filament\Forms\Components\ToggleButtons;
+use Filament\Panel;
 use Filament\Resources\Pages\CreateRecord;
 use Filament\Resources\Pages\CreateRecord\Concerns\HasWizard as CreateWizard;
 use Filament\Resources\Pages\EditRecord;
@@ -180,7 +181,7 @@ class FilamentActionReader
      * @param  list<string>  $excluded  the resources whose tools are switched off
      * @return array{entries: list<string>, problems: array<string, string>}
      */
-    public function offered(string $resource, array $excluded = []): array
+    public function offered(string $resource, array $excluded = [], ?Panel $panel = null): array
     {
         $entries = [];
         $problems = [];
@@ -191,7 +192,7 @@ class FilamentActionReader
         foreach (array_keys($resource::getPages()) as $page) {
             $class = FilamentActionRunner::pageClass($resource, $page);
 
-            if (! in_array($page, $pages, true) && $class !== null && is_subclass_of($class, ManageRelatedRecords::class) && ! in_array($class::getRelatedResource(), $excluded, true)) {
+            if (! in_array($page, $pages, true) && $class !== null && is_subclass_of($class, ManageRelatedRecords::class) && ! in_array(FilamentActionRunner::relatedResource($resource, $page, null, $panel), $excluded, true)) {
                 $pages[] = $page;
             }
         }
@@ -256,11 +257,12 @@ class FilamentActionReader
                 }
 
                 foreach (FilamentActionRunner::relationManagers($resource) as $manager) {
-                    if (in_array($manager::getRelatedResource(), $excluded, true)) {
+                    $relation = $manager::getRelationshipName();
+
+                    if (in_array(FilamentActionRunner::relatedResource($resource, $page, $relation, $panel), $excluded, true)) {
                         continue;
                     }
 
-                    $relation = $manager::getRelationshipName();
                     $table = $this->livewire->new($manager);
 
                     if (! $table instanceof RelationManager) {

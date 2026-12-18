@@ -117,6 +117,11 @@ class EditOrder extends EditRecord
                     static::$log[] = ['meet', $data];
                 }),
 
+            // Its modal cannot say what it would do.
+            Action::make('sulks')
+                ->modalDescription(fn (): string => throw new RuntimeException('sulked'))
+                ->action(fn () => null),
+
             Action::make('throws')
                 ->action(fn () => throw new RuntimeException('boom')),
 

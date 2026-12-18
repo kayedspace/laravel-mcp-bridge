@@ -159,6 +159,10 @@ class ToolRunner
         }
 
         if (! $preview->successful()) {
+            if ($preview->status >= 500 && $preview->exception !== null) {
+                $this->exceptions->report($preview->exception);
+            }
+
             return $this->errors->map($preview, $call->definition);
         }
 
