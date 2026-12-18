@@ -1254,7 +1254,7 @@ describe('fields an agent never fills', function (): void {
     });
 
     it('keeps a modal\'s saved values, and refuses a list whose items hold such a field, which would move them', function (): void {
-        configureOrderActions(['edit:roster' => [...ORDER_AUTHORITY, 'withhold_input' => ['lead', 'shifts.room']]]);
+        configureOrderActions(['edit:roster' => [...ORDER_AUTHORITY, 'withhold_input' => ['lead', 'shifts.room', 'venue.door']]]);
         $input = $this->mcpTool('filament_roster_order')->input;
         $call = fn (array $arguments): ToolResult => $this->callMcpTool('filament_roster_order', ['id' => $this->order->id, ...$arguments], $this->owner);
         $list = ['shifts' => ['[shifts] holds [shifts.room] in its items, which is never taken from an agent here, and a list sent would drop or move the saved values onto other items; leave [shifts] out.']];
@@ -1263,6 +1263,7 @@ describe('fields an agent never fills', function (): void {
         $reordered = $call(['shifts' => [['day' => 'tue'], ['day' => 'mon']]]);
         $emptied = $call(['shifts' => []]);
         $sentAtTop = $call(['lead' => 'Someone else']);
+        $sentInGroup = $call(['venue' => ['city' => 'Giza', 'door' => '9']]);
 
         expect($input->get('lead')?->hidden)->toBeTrue()
             ->and($input->get('shifts.*.room')?->hidden)->toBeTrue()
@@ -1271,9 +1272,12 @@ describe('fields an agent never fills', function (): void {
             ->and($reordered->structured['errors'] ?? [])->toBe($list)
             ->and($emptied->structured['errors'] ?? [])->toBe($list)
             ->and(array_keys($sentAtTop->structured['errors'] ?? []))->toBe(['lead'])
+            ->and(array_keys($sentInGroup->structured['errors'] ?? []))->toBe(['venue.door'])
             ->and(EditOrder::$log)->toBe([])
-            ->and($call([])->isError)->toBeFalse()
+            // A group keyed by name keeps the withheld value beside what is sent.
+            ->and($call(['venue' => ['city' => 'Giza']])->isError)->toBeFalse()
             ->and(EditOrder::$log[0][1]['lead'] ?? null)->toBe('Lead of Order')
+            ->and(EditOrder::$log[0][1]['venue'] ?? null)->toBe(['city' => 'Giza', 'door' => '4'])
             ->and(array_values(EditOrder::$log[0][1]['shifts'] ?? []))->toBe([['day' => 'mon', 'room' => 'A'], ['day' => 'tue', 'room' => 'B']]);
     });
 

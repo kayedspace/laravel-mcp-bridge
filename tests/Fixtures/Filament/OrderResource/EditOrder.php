@@ -283,9 +283,11 @@ class EditOrder extends EditRecord
                 ->fillForm(fn (Order $record): array => [
                     'lead' => "Lead of {$record->title}",
                     'shifts' => [['day' => 'mon', 'room' => 'A'], ['day' => 'tue', 'room' => 'B']],
+                    'venue' => ['city' => 'Cairo', 'door' => '4'],
                 ])
                 ->schema([
                     TextInput::make('lead'),
+                    Section::make()->statePath('venue')->schema([TextInput::make('city'), TextInput::make('door')]),
                     Repeater::make('shifts')->schema([TextInput::make('day'), Select::make('room')->options(['A' => 'Room A', 'B' => 'Room B'])])->defaultItems(0),
                 ])
                 ->action(function (array $data): void {

@@ -370,7 +370,7 @@ The action is still served, without the field:
 - the field is not in the tool's input, nor in a [form built per record](#forms-built-per-record)'s `data`, and `options_for` refuses it;
 - sent anyway, it is refused by name, at the top, under `data`, or in a list's items;
 - the form keeps its own value: an edit keeps what is saved, a create takes the field's default;
-- a field of a `Repeater`'s items is named without the `*`, as `slots.room`; the list itself is then refused when sent, whatever it holds, since its items carry no key and a list an agent sends would drop or move values it never saw onto other items. The form's other fields are still the agent's to fill, and the list keeps what is saved.
+- a field of a `Repeater`'s items is named without the `*`, as `slots.room`; the list itself is then refused when sent, whatever it holds, since its items carry no key and a list an agent sends would drop or move values it never saw onto other items. The form's other fields are still the agent's to fill, and the list keeps what is saved. A field of a group with its own state path, as `venue.door`, keeps its value when the agent sends the group, since it is found by name.
 
 On a relation manager or a page that manages related records, the related resource's `withhold_input` applies as well, since the form makes that resource's records: the resource it names in `$relatedResource`, or else the panel's resource for its relationship's model. A field so named stops being a [secret](#secret-fields) the form asks for, since it is never asked.
 
