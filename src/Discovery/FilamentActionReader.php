@@ -19,6 +19,7 @@ use Filament\Forms\Components\BaseFileUpload;
 use Filament\Forms\Components\Builder;
 use Filament\Forms\Components\Checkbox;
 use Filament\Forms\Components\CheckboxList;
+use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\Field as FormField;
 use Filament\Forms\Components\Hidden;
@@ -736,6 +737,16 @@ class FilamentActionReader
     {
         $unfillable = [];
 
+        // A list whose items hold a named field is withheld whole: its items
+        // carry no key, so a list sent would move the values onto others.
+        foreach ($fields as $field) {
+            foreach ($withheld as $name) {
+                if (str_starts_with($name, str_replace('.*', '', $field->path).'.')) {
+                    $withheld[] = str_replace('.*', '', $field->path);
+                }
+            }
+        }
+
         foreach ($fields as $index => $field) {
             if ($this->withholds($withheld, $field->path)) {
                 if ($recordless && $field->required) {
@@ -823,7 +834,7 @@ class FilamentActionReader
                 .($asked === [] ? '' : ' The choices of '.implode(', ', $asked).' are this record\'s, and can depend on the answers before them: ask for them with '.ToolCall::OPTIONS_FOR.', as data.'.$asked[0].'.')
                 .implode('', array_map(fn (Field $field): string => " {$field->path}: {$field->description}", $clocks)),
             wire: new Wire(in: WireIn::Body, name: 'data'),
-            origin: ['filament:data', ...($clocks === [] ? [] : ['filament:clock'])],
+            origin: ['filament:data', ...(array_filter($clocks, fn (Field $field): bool => in_array('filament:zone', $field->origin, true)) === [] ? [] : ['filament:zone'])],
         );
     }
 
@@ -997,7 +1008,9 @@ class FilamentActionReader
         $conditional = $this->conditional($component);
         $field = $this->rules->map($path, array_values($rules), WireIn::Body);
         $label = $this->text(fn (): mixed => $component->getLabel());
-        $clock = $component instanceof DateTimePicker ? $this->clock($component) : null;
+        // Read as set, never worked out: a picker shows a time unless told not to.
+        $time = $component instanceof DateTimePicker && ! $component instanceof DatePicker && $this->setting($component, 'hasTime') !== false;
+        $clock = $component instanceof DateTimePicker ? $this->clock($component, $time) : null;
 
         $field = $field->with(
             required: $field->required && ! $conditional,
@@ -1007,6 +1020,8 @@ class FilamentActionReader
                 'filament:form',
                 ...($this->runner->worksOutOptions($component, $perRecord) ? ['filament:options'] : []),
                 ...($clock === null ? [] : ['filament:clock']),
+                // A time is read in a zone the call names.
+                ...($time ? ['filament:zone'] : []),
             ],
         );
 
@@ -1016,7 +1031,7 @@ class FilamentActionReader
 
         $field = match (true) {
             $component instanceof Toggle, $component instanceof Checkbox => $field->with(type: FieldType::Boolean),
-            $component instanceof DateTimePicker && ! $component instanceof TimePicker => $field->with(format: $component->hasTime() ? 'date-time' : 'date'),
+            $component instanceof DateTimePicker && ! $component instanceof TimePicker => $field->with(format: $time ? 'date-time' : 'date'),
             $component instanceof KeyValue => $field->with(type: FieldType::Object),
             $component instanceof Repeater, $component instanceof Builder, $multiple => $field->with(type: FieldType::Array),
             $options !== [] => $field->with(enum: $options),
@@ -1047,10 +1062,10 @@ class FilamentActionReader
      * worked out per person or per record is not known before the call;
      * the answer names it, and a confirmation of an action does.
      */
-    protected function clock(DateTimePicker $component): ?string
+    protected function clock(DateTimePicker $component, bool $time): ?string
     {
         try {
-            if (! $component->hasTime()) {
+            if (! $time) {
                 return 'Written as 2027-01-04.';
             }
 

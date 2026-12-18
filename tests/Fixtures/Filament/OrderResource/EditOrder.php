@@ -120,6 +120,8 @@ class EditOrder extends EditRecord
 
             // Its modal cannot say what it would do.
             Action::make('sulks')
+                ->schema([DateTimePicker::make('at')])
+                ->fillForm(fn (): array => throw new RuntimeException('sulked'))
                 ->modalDescription(fn (): string => throw new RuntimeException('sulked'))
                 ->action(fn () => null),
 

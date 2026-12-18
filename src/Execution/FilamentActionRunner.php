@@ -130,7 +130,7 @@ class FilamentActionRunner
         // Each item's form, for the choices a field of a list's items offers.
         Repeater::class => ['getItems'],
         // The format and zone a date or time input is read in, for its description.
-        DateTimePicker::class => ['$timezone', 'getTimezone', 'getInternalFormat', 'hasTime'],
+        DateTimePicker::class => ['$timezone', '$hasTime', 'getTimezone', 'getInternalFormat', 'hasTime'],
         // The resource a related page's records, and a relationship filter's, belong to.
         Panel::class => ['getModelResource'],
         ActionCalled::class => [],

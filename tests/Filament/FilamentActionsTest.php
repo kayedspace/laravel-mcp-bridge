@@ -1268,6 +1268,10 @@ describe('fields an agent never fills', function (): void {
 
         expect($input->get('lead')?->hidden)->toBeTrue()
             ->and($input->get('shifts.*.room')?->hidden)->toBeTrue()
+            // The list holding it is not offered either, since it is refused whole.
+            ->and($input->get('shifts')?->hidden)->toBeTrue()
+            ->and($input->get('shifts.*.day')?->hidden)->toBeTrue()
+            ->and($input->get('venue.city')?->hidden)->toBeFalse()
             ->and($input->get('options_for'))->toBeNull()
             ->and($sentInItem->structured['errors'] ?? [])->toBe($list)
             ->and($reordered->structured['errors'] ?? [])->toBe($list)
@@ -1288,7 +1292,7 @@ describe('fields an agent never fills', function (): void {
         $sent = $this->callMcpTool('filament_reschedule_order', ['id' => $this->order->id, 'data' => ['day' => 'mon', 'time' => '09:00', 'room' => 'drop', 'extras' => [['kind' => 'tea']]]], $this->owner);
 
         expect($input->get('options_for')?->enum)->toBe(['data.day', 'data.time'])
-            ->and($input->get('data')?->description)->toContain('they are: day, time, extras, moved_to.')
+            ->and($input->get('data')?->description)->toContain('they are: day, time, moved_to.')
             ->and($sent->structured['errors'] ?? [])->toBe([
                 'data.room' => ['[room] is never taken from an agent here; leave it out.'],
                 'data.extras' => ['[extras] holds [extras.kind] in its items, which is never taken from an agent here, and a list sent would drop or move the saved values onto other items; leave [extras] out.'],
@@ -1449,6 +1453,7 @@ describe('choices worked out from earlier answers', function (): void {
             ->and($input->get('at')?->description)->toContain($applied.', written as 09:30;')->not->toContain('UTC')
             ->and($input->get('on')?->description)->toContain('Written as 2027-01-04.')->not->toContain('T09')->not->toContain('clock')
             ->and($input->get('on')?->format)->toBe('date')
+            ->and($input->get('on')?->origin)->not->toContain('filament:zone')
             ->and($this->mcpTool('filament_reschedule_order')->input->get('data')?->description)->toContain('moved_to: Moved to. A clock time in Africa/Cairo');
 
         // Run to completion with a time written as described: read in the picker's zone.
@@ -1475,6 +1480,16 @@ describe('choices worked out from earlier answers', function (): void {
             ->and($meet->structured['confirmation'])->not->toHaveKey('description')
             ->and($reschedule->structured['confirmation']['time_zones'] ?? null)->toBe(['data.moved_to' => 'Africa/Cairo'])
             ->and(EditOrder::$log)->toBe([]);
+    });
+
+    it('still asks for the confirmation when the form cannot be opened to name a zone', function (): void {
+        configureOrderActions(['edit:sulks' => [...ORDER_AUTHORITY, 'confirm' => true]]);
+
+        $result = $this->callMcpTool('filament_sulks_order', ['id' => $this->order->id], $this->owner);
+
+        expect($result->isError)->toBeFalse()
+            ->and($result->structured)->toHaveKey('confirmation')
+            ->and($result->structured['confirmation'])->not->toHaveKey('time_zones');
     });
 
     it('answers every choice of a form built per record, a fixed list and the record\'s own alike', function (): void {

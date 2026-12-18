@@ -171,14 +171,20 @@ class FilamentExecutor implements ExecutesTools
             // the application says they may be. The zone each time is read
             // in, for this person and record, is stated whenever there is one.
             $words = $this->config->boolean('mcp-bridge.sources.filament.modal_in_confirmation', false);
-            $clock = array_filter($call->definition->input->fields, fn (Field $field): bool => in_array('filament:clock', $field->origin, true)) !== [];
+            $clock = array_filter($call->definition->input->fields, fn (Field $field): bool => in_array('filament:zone', $field->origin, true)) !== [];
 
             if (! $target instanceof FilamentActionTarget || ! $subject->successful() || (! $words && ! $clock)) {
                 return $subject;
             }
 
             // The action mounted as its modal opens, for what the modal says.
-            $modal = $this->actions->run($target, $resource, $call, preview: true);
+            // Mounted only to name zones, a form that fails to open leaves the
+            // confirmation as it was; the call meets the failure itself.
+            try {
+                $modal = $this->actions->run($target, $resource, $call, preview: true);
+            } catch (Throwable $exception) {
+                return $words ? throw $exception : $subject;
+            }
 
             if (! $modal->successful() || ! is_array($subject->payload) || ! is_array($modal->payload)) {
                 return $words ? $modal : $subject;
