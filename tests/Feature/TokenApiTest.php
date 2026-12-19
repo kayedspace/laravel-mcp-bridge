@@ -50,10 +50,11 @@ function enableTokenApi(array $config = []): void
  */
 function oauthConnection(int|string $user, string $client, array $scopes = ['mcp:use'], ?Carbon $expires = null, bool $revoked = false): string
 {
-    $id = Str::random(40);
+    // The length Passport writes, which fills the char(80) column PostgreSQL would otherwise pad.
+    $id = bin2hex(random_bytes(40));
 
     DB::table('oauth_access_tokens')->insert(['id' => $id, 'user_id' => $user, 'client_id' => $client, 'scopes' => json_encode($scopes), 'revoked' => $revoked, 'created_at' => now(), 'updated_at' => now(), 'expires_at' => $expires ?? now()->addDay()]);
-    DB::table('oauth_refresh_tokens')->insert(['id' => Str::random(40), 'access_token_id' => $id, 'revoked' => false, 'expires_at' => now()->addMonth()]);
+    DB::table('oauth_refresh_tokens')->insert(['id' => bin2hex(random_bytes(40)), 'access_token_id' => $id, 'revoked' => false, 'expires_at' => now()->addMonth()]);
 
     return $id;
 }
