@@ -395,16 +395,31 @@ describe('with the gate open', function (): void {
                 ->and(DB::table('oauth_access_tokens')->where('id', $staffs)->value('revoked'))->toBeFalsy();
         });
 
-        it('reads a personal access token from a client naming no provider as the api guard\'s, as Passport issues it', function (): void {
+        it('lists for nobody an unbound token from a client naming no provider that may issue personal access tokens', function (?string $secret, string $grants): void {
+            // Passport would give a personal access token from it to the api guard's provider.
             config(['auth.guards.api' => ['driver' => 'passport', 'provider' => 'staff']]);
-            $personal = (string) Str::uuid();
-            DB::table('oauth_clients')->insert(['id' => $personal, 'name' => 'Personal', 'secret' => 'hashed', 'redirect_uris' => '[]', 'grant_types' => '["personal_access"]', 'revoked' => false]);
-            $staffs = oauthConnection($this->staff->getKey(), $personal);
+            $client = (string) Str::uuid();
+            DB::table('oauth_clients')->insert(['id' => $client, 'name' => 'Mixed', 'secret' => $secret, 'redirect_uris' => '[]', 'grant_types' => $grants, 'revoked' => false]);
+            $token = oauthConnection($this->person->getKey(), $client);
+
+            foreach ([$this->person, $this->staff] as $user) {
+                $this->actingAs($user, 'sanctum')->getJson('/mcp-bridge/api/connections')->assertJsonCount(0, 'data');
+                $this->deleteJson("/mcp-bridge/api/connections/{$token}")->assertForbidden();
+            }
+        })->with([
+            'confidential, personal access only' => ['hashed', '["personal_access"]'],
+            'public, personal access only' => [null, '["personal_access"]'],
+            'an authorization code from a client that also issues personal access tokens' => [null, '["authorization_code","personal_access"]'],
+        ]);
+
+        it('lists a bound token for its server\'s people, whatever its client names or allows', function (?string $provider): void {
+            $client = (string) Str::uuid();
+            DB::table('oauth_clients')->insert(['id' => $client, 'name' => 'Mixed', 'provider' => $provider, 'secret' => 'hashed', 'redirect_uris' => '[]', 'grant_types' => '["authorization_code","personal_access"]', 'revoked' => false]);
+            $staffs = oauthConnection($this->staff->getKey(), $client, ['mcp:use', OAuthServers::SCOPE.'ops']);
 
             $this->actingAs($this->person, 'sanctum')->getJson('/mcp-bridge/api/connections')->assertJsonCount(0, 'data');
-            $this->deleteJson("/mcp-bridge/api/connections/{$staffs}")->assertForbidden();
             $this->actingAs($this->staff, 'sanctum')->getJson('/mcp-bridge/api/connections')->assertJsonPath('data.0.id', $staffs);
-        });
+        })->with(['no provider' => [null], 'another provider' => ['users']]);
 
         it('reads a client naming its provider as that provider\'s', function (): void {
             $staffClient = (string) Str::uuid();

@@ -27,7 +27,7 @@ and the text is a summary line, "Returned 2 of 2 items.", followed on the next l
 4. **Trim.** Cut a list to `maxItems` from `#[McpOutput]`, or `output.max_items` (default 25).
 5. **Compact.** Drop `null` values when `output.drop_nulls` is on (default) and truncate strings longer than `output.max_string` (default 2000).
 6. **Fit to a budget.** `output.token_budget` (default 8000 tokens, estimated at four bytes a token) drops rows from the end of a list until it fits, because `max_items` counts rows and an agent pays for bytes. One row always survives, since an empty list where rows exist reads as "there are none". A single record is never cut in half. `0` turns the budget off.
-7. **Keep pagination.** The keys `next_cursor`, `prev_cursor`, `has_more`, `current_page`, `last_page`, `per_page`, `total`, `from` and `to` survive the trimming and are returned under `pagination`.
+7. **Keep pagination.** The keys `next_cursor`, `prev_cursor`, `has_more`, `current_page`, `last_page`, `per_page`, `total`, `from` and `to` survive the trimming and are returned under `pagination`. They are read after step 2, so a withheld or redacted key, or one under a withheld key such as `meta`, is not returned.
 
 A JSON:API document's `included` records come back under `included`, keeping only those a row still shown points at through its `relationships`, so they shrink with the list. They are redacted and compacted like the rows, and counted with them against the token budget.
 

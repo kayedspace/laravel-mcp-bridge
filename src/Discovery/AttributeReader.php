@@ -65,11 +65,33 @@ class AttributeReader
             $targets[] = $reflection->getMethod($method);
         }
 
-        return $this->collect($targets);
+        return $this->collect($targets, $this->ancestors($reflection));
     }
 
-    /** @param list<ReflectionClass<object>|ReflectionMethod> $targets */
-    protected function collect(array $targets): Declarations
+    /**
+     * The traits and parent classes of a class or trait, nearest first.
+     *
+     * @param  ReflectionClass<object>  $class
+     * @return list<ReflectionClass<object>>
+     */
+    protected function ancestors(ReflectionClass $class): array
+    {
+        $ancestors = [];
+
+        foreach ($class->getTraits() as $trait) {
+            $ancestors = [...$ancestors, $trait, ...$this->ancestors($trait)];
+        }
+
+        $parent = $class->getParentClass();
+
+        return $parent === false ? $ancestors : [...$ancestors, $parent, ...$this->ancestors($parent)];
+    }
+
+    /**
+     * @param  list<ReflectionClass<object>|ReflectionMethod>  $targets
+     * @param  list<ReflectionClass<object>>  $ancestors
+     */
+    protected function collect(array $targets, array $ancestors = []): Declarations
     {
         $tool = null;
         $ignored = false;
@@ -88,6 +110,24 @@ class AttributeReader
         $groups = [];
         $safety = [];
         $raw = [];
+
+        // A parent or trait passes on only what guards: withholding, masking,
+        // abilities and confirmation, so a subclass cannot drop them by not
+        // repeating them. Nothing that would widen exposure is inherited.
+        foreach ($ancestors as $ancestor) {
+            $withhold = [...$withhold, ...($this->one($ancestor, McpOutput::class)->withhold ?? [])];
+            $confirm ??= $this->one($ancestor, McpConfirm::class);
+
+            foreach ($this->many($ancestor, McpParam::class) as $param) {
+                if ($param->withhold || $param->auditMask) {
+                    $params[] = new McpParam($param->name, withhold: $param->withhold, auditMask: $param->auditMask);
+                }
+            }
+
+            foreach ($this->many($ancestor, McpAbility::class) as $ability) {
+                $abilities[] = $ability->ability;
+            }
+        }
 
         // Class first, then method, so the method wins on every single value
         // while repeatable declarations accumulate.

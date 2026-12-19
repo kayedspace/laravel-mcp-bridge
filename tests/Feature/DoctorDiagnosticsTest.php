@@ -12,10 +12,12 @@ use KayedSpace\McpBridge\Doctor\Diagnostics\StdioActorResolves;
 use KayedSpace\McpBridge\Doctor\Diagnostics\TablesExist;
 use KayedSpace\McpBridge\Http\Middleware\EnsureMcpAccess;
 use KayedSpace\McpBridge\Security\KillSwitch;
+use KayedSpace\McpBridge\Security\ScopeRepository;
 use KayedSpace\McpBridge\Tests\Fixtures\AgentUser;
 use KayedSpace\McpBridge\Tests\Fixtures\UuidAgentUser;
 use Laravel\Doctor\Doctor;
 use Laravel\Doctor\Results\Status;
+use Laravel\Passport\Bridge\ScopeRepository as PassportScopeRepository;
 
 it('registers its checks with laravel/doctor, in one group, under the package name', function (): void {
     $registered = app(Doctor::class)->registered();
@@ -65,6 +67,10 @@ it('fails a server\'s OAuth sign-in until Passport is set up to follow it', func
     config()->set('passport.middleware', [EnsureMcpAccess::class]);
 
     expect(app(GuardsAreDefined::class)->check()->status)->toBe(Status::Pass);
+
+    app()->bind(PassportScopeRepository::class, PassportScopeRepository::class);
+
+    expect(app(GuardsAreDefined::class)->check()->remediation)->toContain(ScopeRepository::class);
 });
 
 it('fails on a cache store workers do not share, and on a missing table', function (): void {

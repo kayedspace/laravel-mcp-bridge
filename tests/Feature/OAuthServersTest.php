@@ -25,8 +25,10 @@ use Illuminate\Testing\TestResponse;
 use KayedSpace\McpBridge\Http\Middleware\EnsureMcpAccess;
 use KayedSpace\McpBridge\Http\Middleware\EnsureOAuthServer;
 use KayedSpace\McpBridge\Security\OAuthServers;
+use KayedSpace\McpBridge\Security\ScopeRepository;
 use KayedSpace\McpBridge\Tests\Fixtures\OAuthPerson;
 use KayedSpace\McpBridge\Tests\Fixtures\OAuthStaff;
+use Laravel\Passport\Bridge\ScopeRepository as PassportScopeRepository;
 use Laravel\Passport\ClientRepository;
 use Laravel\Passport\Passport;
 use Laravel\Passport\PassportServiceProvider;
@@ -362,6 +364,24 @@ it('refuses an approval answered by someone other than the person it was shown t
     expect(Passport::token()->newQuery()->count())->toBe(0);
 });
 
+it('forgets the approval once Passport answers it or refuses its token', function (string $answer): void {
+    $client = oauthServers(null, ['guard' => 'staff']);
+    signedIn(OAuthStaff::query()->create(['name' => 'Staff', 'email' => 'staff@example.com', 'password' => 'x']), 'staff');
+    // A token that names no approval is answered on the default guard.
+    signedIn(OAuthPerson::query()->create(['name' => 'Person', 'email' => 'person@example.com', 'password' => 'x']), 'web');
+
+    [, $challenge] = pkce();
+    $authToken = explode('|', (string) consent($client, '/mcp/ops', $challenge)->assertOk()->getContent())[1];
+
+    expect(session(EnsureMcpAccess::SESSION))->toBeArray();
+
+    nextRequest();
+    $body = ['state' => 'state', 'client_id' => $client, 'auth_token' => $answer === 'wrong' ? 'wrong' : $authToken];
+    $answer === 'deny' ? test()->delete('/oauth/authorize', $body) : test()->post('/oauth/authorize', $body);
+
+    expect(session(EnsureMcpAccess::SESSION))->toBeNull();
+})->with(['approve', 'deny', 'wrong']);
+
 it('asks the person again rather than reuse what someone with the same id approved', function (): void {
     $client = oauthServers(null, ['guard' => 'staff']);
     $person = OAuthPerson::query()->create(['name' => 'Person', 'email' => 'person@example.com', 'password' => 'x']);
@@ -404,6 +424,16 @@ it('asks the accessMcp gate for the server the approval is for', function (): vo
     [, $challenge] = pkce();
     consent($client, '/mcp/ops', $challenge)->assertForbidden();
 });
+
+it('refuses a server\'s consent while the application binds a scope repository that could drop its scope', function (): void {
+    $client = oauthServers(null, ['guard' => 'staff']);
+    signedIn(OAuthStaff::query()->create(['name' => 'Staff', 'email' => 'staff@example.com', 'password' => 'x']), 'staff');
+    app()->bind(PassportScopeRepository::class, PassportScopeRepository::class);
+    $this->withoutExceptionHandling();
+
+    [, $challenge] = pkce();
+    consent($client, '/mcp/ops', $challenge);
+})->throws(RuntimeException::class, ScopeRepository::class);
 
 it('refuses a server guard Passport would not follow', function (): void {
     $client = oauthServers(null, ['guard' => 'staff'], 'web');

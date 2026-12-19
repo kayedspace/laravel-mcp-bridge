@@ -11,6 +11,7 @@ use Illuminate\Contracts\Auth\Factory as Auth;
 use Illuminate\Http\Request;
 use KayedSpace\McpBridge\Security\OAuthServers;
 use KayedSpace\McpBridge\Security\ScopeGate;
+use KayedSpace\McpBridge\Security\ScopeRepository;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
@@ -60,6 +61,11 @@ final class EnsureMcpAccess
         $guard = $this->guard($server);
         $previous = $this->config->get('auth.defaults.guard');
 
+        // Refused rather than approved, since the token would come out unbound.
+        if ($server !== null && ! $this->servers->keepsScopes()) {
+            throw new RuntimeException("The [{$server}] MCP server binds its tokens with a scope the application's own Passport ScopeRepository may drop. Extend ".ScopeRepository::class.' in that binding.');
+        }
+
         if ($server !== null) {
             $request->attributes->set(OAuthServers::ATTRIBUTE, $server);
         }
@@ -97,6 +103,22 @@ final class EnsureMcpAccess
             if ($guard !== null && is_string($previous)) {
                 $this->auth->shouldUse($previous);
             }
+
+            $this->forget($request);
+        }
+    }
+
+    /** The approval kept goes once Passport has taken its own, approved, denied or refused. */
+    protected function forget(Request $request): void
+    {
+        if (! $request->hasSession()) {
+            return;
+        }
+
+        $approval = $request->session()->get(self::SESSION);
+
+        if (is_array($approval) && ($approval['auth_token'] ?? null) !== $request->session()->get('authToken')) {
+            $request->session()->forget(self::SESSION);
         }
     }
 

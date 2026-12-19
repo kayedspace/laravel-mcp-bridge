@@ -75,6 +75,27 @@ it('withholds and redacts paging as it does the rows', function (): void {
         ->and($shaped->text)->not->toContain('340')->not->toContain('abc');
 });
 
+it('withholds the paging and the meta under a withheld meta', function (): void {
+    config(['mcp-bridge.security.withhold' => ['meta']]);
+    $page = ['data' => [['id' => 1]], 'meta' => ['total' => 340, 'next_cursor' => 'abc', 'region' => 'eu']];
+
+    $shaped = app(OutputShaper::class)->shape(new SourceResult(200, $page), definition());
+
+    expect($shaped->structured)->toBe(['data' => [['id' => 1]]])
+        ->and($shaped->text)->not->toContain('340')->not->toContain('abc')->not->toContain('eu');
+});
+
+it('keeps the paging and the meta when only links are withheld', function (): void {
+    config(['mcp-bridge.security.withhold' => ['links']]);
+    $page = ['data' => [['id' => 1]], 'links' => ['next' => 'https://example.test/?page=2'], 'meta' => ['total' => 340, 'region' => 'eu']];
+
+    $shaped = app(OutputShaper::class)->shape(new SourceResult(200, $page), definition());
+
+    expect($shaped->structured['pagination'])->toBe(['total' => 340])
+        ->and($shaped->structured['meta'])->toBe(['region' => 'eu'])
+        ->and($shaped->text)->not->toContain('example.test');
+});
+
 describe('input', function (): void {
     it('hides what the attribute, the source and the entry withhold, and a list whose items hold one whole', function (): void {
         config([

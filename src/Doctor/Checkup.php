@@ -25,6 +25,7 @@ use KayedSpace\McpBridge\Schema\OpenApiFallback;
 use KayedSpace\McpBridge\Security\ActorResolver;
 use KayedSpace\McpBridge\Security\KillSwitch;
 use KayedSpace\McpBridge\Security\OAuthServers;
+use KayedSpace\McpBridge\Security\ScopeRepository;
 use KayedSpace\McpBridge\Server\GeneratedServer;
 use ReflectionFunction;
 use Throwable;
@@ -160,8 +161,9 @@ class Checkup
     /**
      * A server's own OAuth sign-in only holds when Passport follows it: its
      * guard defined, `passport.guard` left to the default guard the
-     * middleware sets, and the middleware on Passport's routes, without
-     * which the server takes no OAuth token at all.
+     * middleware sets, the middleware on Passport's routes, without which
+     * the server takes no OAuth token at all, and the scope repository that
+     * keeps the server's scope.
      */
     protected function oauthSignIn(string $server): Check
     {
@@ -173,6 +175,7 @@ class Checkup
             $guard !== null && $this->config->get("auth.guards.{$guard}") === null => "the [{$guard}] guard is not defined in config/auth.php",
             $guard !== null && $passport !== null && $passport !== $guard => 'set passport.guard to null, so Passport signs in on the guard this server names',
             ! in_array(EnsureMcpAccess::class, $middleware, true) => 'add '.EnsureMcpAccess::class.' to passport.middleware, or this server takes no OAuth token',
+            ! $this->oauth->keepsScopes() => 'extend '.ScopeRepository::class.' in the application\'s own Passport ScopeRepository binding, or this server\'s consent is refused',
             default => null,
         };
 

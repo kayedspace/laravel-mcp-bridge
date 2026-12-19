@@ -39,7 +39,11 @@ class OutputShaper
         }
 
         $withheld = $this->withheld($definition);
-        $pagination = $this->pagination($result->payload, $withheld);
+        // Paging and meta are read from the answer as the agent may see it,
+        // so withholding a key such as `meta` takes them along. The rows are
+        // flattened from the raw answer, which a JSON:API reference needs.
+        $envelope = $this->redactor->remove($result->payload, $withheld);
+        $pagination = $this->pagination($envelope);
         $payload = $this->flatten($result->payload);
 
         $maxItems = $definition->output->maxItems ?? $this->config->integer('mcp-bridge.output.max_items', 25);
@@ -64,7 +68,7 @@ class OutputShaper
             $structured['pagination'] = $pagination;
         }
 
-        $meta = $this->meta($result->payload, $withheld);
+        $meta = $this->meta($envelope);
 
         if ($meta !== []) {
             $structured['meta'] = $meta;
@@ -254,14 +258,10 @@ class OutputShaper
     }
 
     /**
-     * Read out of the answer before it is shaped, so withheld and redacted
-     * here on their own.
-     *
-     * @param  array<array-key, mixed>  $payload
-     * @param  list<string>  $withheld
+     * @param  array<array-key, mixed>  $payload  already withheld and redacted
      * @return array<string, mixed>
      */
-    protected function pagination(array $payload, array $withheld): array
+    protected function pagination(array $payload): array
     {
         $source = is_array($payload['meta'] ?? null) ? $payload['meta'] : $payload;
 
@@ -271,7 +271,7 @@ class OutputShaper
         foreach (Pagination::keys() as $key) {
             $value = $source[$key] ?? null;
 
-            if (is_scalar($value) && ! $this->redactor->isSecret($key) && ! $this->redactor->isWithheld($key, $withheld)) {
+            if (is_scalar($value)) {
                 $pagination[$key] = $value;
             }
         }
@@ -290,11 +290,10 @@ class OutputShaper
      * silently loses the only part of the answer the code went out of its way
      * to add.
      *
-     * @param  array<array-key, mixed>  $payload
-     * @param  list<string>  $withheld
+     * @param  array<array-key, mixed>  $payload  already withheld and redacted
      * @return array<string, mixed>
      */
-    protected function meta(array $payload, array $withheld): array
+    protected function meta(array $payload): array
     {
         $meta = $payload['meta'] ?? null;
 
@@ -310,10 +309,7 @@ class OutputShaper
             }
         }
 
-        /** @var array<string, mixed> $kept */
-        $kept = $this->redactor->remove($extra, $withheld);
-
-        return $kept;
+        return $extra;
     }
 
     /**

@@ -6,6 +6,7 @@ namespace KayedSpace\McpBridge\Security;
 
 use Illuminate\Config\Repository;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Container\Container;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\RedirectResponse;
@@ -14,6 +15,7 @@ use Illuminate\Routing\Redirector;
 use Illuminate\Routing\Router;
 use Illuminate\Routing\UrlGenerator;
 use Laravel\Passport\AccessToken;
+use Laravel\Passport\Bridge\ScopeRepository as PassportScopeRepository;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
 use Laravel\Passport\Token;
@@ -43,7 +45,20 @@ class OAuthServers
         protected Router $router,
         protected UrlGenerator $url,
         protected Redirector $redirect,
+        protected Container $container,
     ) {}
+
+    /**
+     * Whether Passport finalizes scopes through this package's repository,
+     * which keeps a server's scope. One the application binds in its place
+     * may drop it, and the token would come out unbound.
+     */
+    public function keepsScopes(): bool
+    {
+        // Resolved as Passport resolves it, so the application's binding shows.
+        return ! class_exists(PassportScopeRepository::class)
+            || $this->container->call(fn (PassportScopeRepository $repository): bool => $repository instanceof ScopeRepository) === true;
+    }
 
     /**
      * The server's own sign-in, or null when it has none and Passport's
@@ -197,10 +212,11 @@ class OAuthServers
      * table, narrowed to one person with `where('user_id', ...)`.
      *
      * Passport keeps only the user id, which two user tables can share. A
-     * client may name the provider its tokens are for; a token from one
-     * that names none belongs to whoever approved it: on the guard of the
-     * server it is bound to, or unbound, on Passport's own guard. A personal
-     * access token, approved by nobody, follows Passport's own rule instead.
+     * token bound to a server belongs to that server's guard. An unbound one
+     * belongs to its client's provider, or when the client names none, to
+     * Passport's guard, unless that client may also issue personal access
+     * tokens, which Passport gives to the `api` guard's provider: then whose
+     * it is cannot be told, and it is listed for nobody.
      *
      * @return Builder<Token>
      */
@@ -216,44 +232,31 @@ class OAuthServers
             }
         }
 
-        // Passport issues a personal access token from a client naming no
-        // provider to the people of the `api` guard's provider. Its grant
-        // types come from `grant_types`, or on a table from before it, from
-        // older columns, so the client says, and only a confidential one can.
-        $personal = Passport::client()->newQuery()->whereNull('provider')->whereNotNull('secret')->get()
+        // Grant types come from `grant_types`, or on a table from before it,
+        // from older columns, so the client model says, not a SQL predicate.
+        $ambiguous = Passport::client()->newQuery()->whereNull('provider')->get()
             ->filter(fn (Client $client): bool => $client->hasGrantType('personal_access'))
             ->modelKeys();
 
-        return Passport::token()->newQuery()->where(fn (Builder $query) => $query
-            ->whereHas('client', fn (Builder $client) => $client->whereIn('provider', $providers))
-            ->orWhere(fn (Builder $query) => $query
-                ->whereHas('client', fn (Builder $client) => $client->whereNull('provider'))
-                ->whereNotIn('client_id', $personal)
-                ->where(fn (Builder $query) => $this->approvedOn($query, $providers)))
-            ->when($personal !== [] && in_array($this->providerOf('api'), $providers, true), fn (Builder $query) => $query
-                ->orWhereIn('client_id', $personal)));
-    }
+        return Passport::token()->newQuery()->where(function (Builder $query) use ($providers, $ambiguous): void {
+            $query->whereRaw('1 = 0');
 
-    /**
-     * Tokens from a client naming no provider that were approved on a guard
-     * reading one of these providers.
-     *
-     * @param  Builder<Token>  $query
-     * @param  list<string>  $providers
-     */
-    protected function approvedOn(Builder $query, array $providers): void
-    {
-        $query->whereRaw('1 = 0');
-
-        foreach ($this->configured() as $server) {
-            if (in_array($this->providerOf($this->signIn($server)['guard'] ?? $this->passportGuard()), $providers, true)) {
-                $query->orWhereJsonContains('scopes', $this->scope($server));
+            foreach ($this->configured() as $server) {
+                if (in_array($this->providerOf($this->signIn($server)['guard'] ?? $this->passportGuard()), $providers, true)) {
+                    $query->orWhereJsonContains('scopes', $this->scope($server));
+                }
             }
-        }
 
-        if (in_array($this->providerOf($this->passportGuard()), $providers, true)) {
-            $query->orWhere(fn (Builder $unbound) => $unbound->whereNull('scopes')->orWhere('scopes', 'not like', '%"'.self::SCOPE.'%'));
-        }
+            // A token bound to a server no longer configured is nobody's.
+            $query->orWhere(fn (Builder $unbound) => $unbound
+                ->where(fn (Builder $scopes) => $scopes->whereNull('scopes')->orWhere('scopes', 'not like', '%"'.self::SCOPE.'%'))
+                ->where(fn (Builder $owner) => $owner
+                    ->whereHas('client', fn (Builder $client) => $client->whereIn('provider', $providers))
+                    ->when(in_array($this->providerOf($this->passportGuard()), $providers, true), fn (Builder $owner) => $owner
+                        ->orWhere(fn (Builder $consent) => $consent
+                            ->whereHas('client', fn (Builder $client) => $client->whereNull('provider'))
+                            ->whereNotIn('client_id', $ambiguous)))));
+        });
     }
 
     /** The guard Passport signs people in on: its own setting, or the default guard. */

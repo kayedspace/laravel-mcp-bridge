@@ -4,6 +4,8 @@ Every attribute this package declares lives in `KayedSpace\McpBridge\Attributes`
 
 Where a class and a method both carry an attribute, the method wins for every single-valued declaration, and repeatable ones (`#[McpScope]`, `#[McpAbility]`, `#[McpGroup]`, `#[McpParam]`, `#[McpExample]`) accumulate from both, class first.
 
+A parent class and a trait, at any depth, pass on what guards a tool, so a subclass cannot drop it by not repeating it: `#[McpOutput]`'s `withhold`, `#[McpParam]`'s `withhold` and `auditMask`, `#[McpAbility]`, and `#[McpConfirm]`, whose nearest declaration gives the message. These add up with the class's and the method's own. Nothing else is inherited, so a parent's `#[McpTool]`, `#[McpGroup]`, `#[McpScope]`, `#[McpIgnore]` or an `#[McpParam]` description is read from the class and the method alone, as before.
+
 This package never redeclares another package's attribute: `dedoc/scramble` and `laravel/mcp` attributes are read by name, so an uninstalled package cannot break discovery.
 
 | Group | Attributes |

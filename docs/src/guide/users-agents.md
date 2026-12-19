@@ -182,9 +182,9 @@ A client names the server it connects to with the `resource` parameter, as the M
 
 The application reads the server for its own consent view from the request: `$request->attributes->get('mcp.server')` holds the server's key.
 
-The server and the person are kept with the approval Passport puts on screen, so approving answers that approval and nothing else: a consent screen opened for another server since, even one Passport turned down, does not change which server's gate and guard the approval goes through, and someone else signed in on that guard since is refused with a `403`.
+The server and the person are kept with the approval Passport puts on screen, so approving answers that approval and nothing else: a consent screen opened for another server since, even one Passport turned down, does not change which server's gate and guard the approval goes through, and someone else signed in on that guard since is refused with a `403`. They are forgotten once Passport approves, denies or refuses that approval.
 
-A client's own list of allowed scopes, when its registration has one, never drops the server's scope: that scope narrows a token rather than widening it, so a token approved through a server's sign-in is always bound to it, on the code and on every refresh.
+A client's own list of allowed scopes, when its registration has one, never drops the server's scope: that scope narrows a token rather than widening it, so a token approved through a server's sign-in is always bound to it, on the code and on every refresh. The package keeps it by binding Passport's `Laravel\Passport\Bridge\ScopeRepository` to its own `KayedSpace\McpBridge\Security\ScopeRepository`. If your application binds a scope repository of its own, extend the package's: while it does not, the consent screen of a server that sets `oauth` is refused with an error naming the class, and `mcp-bridge:doctor` reports it. A token approved before such a binding still reaches Passport's token endpoint, where a refresh goes through your repository.
 
 The binding protects you when two guards read different user tables whose ids overlap: Passport stores only the user id, so the same token could otherwise be read as someone else on the other server's guard.
 
