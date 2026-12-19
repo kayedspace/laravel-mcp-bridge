@@ -65,6 +65,16 @@ describe('output', function (): void {
     });
 });
 
+it('withholds and redacts paging as it does the rows', function (): void {
+    config(['mcp-bridge.security.withhold' => ['total'], 'mcp-bridge.security.redact' => ['cursor']]);
+    $page = ['data' => [['id' => 1]], 'meta' => ['total' => 340, 'per_page' => 1, 'next_cursor' => 'abc']];
+
+    $shaped = app(OutputShaper::class)->shape(new SourceResult(200, $page), definition());
+
+    expect($shaped->structured['pagination'])->toBe(['per_page' => 1])
+        ->and($shaped->text)->not->toContain('340')->not->toContain('abc');
+});
+
 describe('input', function (): void {
     it('hides what the attribute, the source and the entry withhold, and a list whose items hold one whole', function (): void {
         config([

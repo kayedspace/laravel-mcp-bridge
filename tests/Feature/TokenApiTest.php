@@ -395,6 +395,17 @@ describe('with the gate open', function (): void {
                 ->and(DB::table('oauth_access_tokens')->where('id', $staffs)->value('revoked'))->toBeFalsy();
         });
 
+        it('reads a personal access token from a client naming no provider as the api guard\'s, as Passport issues it', function (): void {
+            config(['auth.guards.api' => ['driver' => 'passport', 'provider' => 'staff']]);
+            $personal = (string) Str::uuid();
+            DB::table('oauth_clients')->insert(['id' => $personal, 'name' => 'Personal', 'redirect_uris' => '[]', 'grant_types' => '["personal_access"]', 'revoked' => false]);
+            $staffs = oauthConnection($this->staff->getKey(), $personal);
+
+            $this->actingAs($this->person, 'sanctum')->getJson('/mcp-bridge/api/connections')->assertJsonCount(0, 'data');
+            $this->deleteJson("/mcp-bridge/api/connections/{$staffs}")->assertForbidden();
+            $this->actingAs($this->staff, 'sanctum')->getJson('/mcp-bridge/api/connections')->assertJsonPath('data.0.id', $staffs);
+        });
+
         it('reads a client naming its provider as that provider\'s', function (): void {
             $staffClient = (string) Str::uuid();
             DB::table('oauth_clients')->insert(['id' => $staffClient, 'name' => 'Ops agent', 'provider' => 'staff', 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => false]);

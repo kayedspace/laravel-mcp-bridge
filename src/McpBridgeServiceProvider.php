@@ -82,6 +82,7 @@ use KayedSpace\McpBridge\Remote\RemoteServers;
 use KayedSpace\McpBridge\Schema\FormRequestReader;
 use KayedSpace\McpBridge\Security\OAuthServers;
 use KayedSpace\McpBridge\Security\ScopeGate;
+use KayedSpace\McpBridge\Security\ScopeRepository;
 use KayedSpace\McpBridge\Security\TokenGuard;
 use KayedSpace\McpBridge\Server\GeneratedServer;
 use KayedSpace\McpBridge\Server\ServerKeyResolver;
@@ -97,6 +98,7 @@ use KayedSpace\McpBridge\Sources\SourceRegistry;
 use Laravel\Doctor\Facades\Doctor;
 use Laravel\Mcp\Facades\Mcp;
 use Laravel\Mcp\Server\McpServiceProvider;
+use Laravel\Passport\Bridge\ScopeRepository as PassportScopeRepository;
 use Laravel\Passport\Exceptions\AuthenticationException as PassportAuthenticationException;
 use RuntimeException;
 
@@ -111,6 +113,11 @@ class McpBridgeServiceProvider extends ServiceProvider
         $this->app->register(McpServiceProvider::class);
 
         $this->mergeConfigFrom(__DIR__.'/../config/mcp-bridge.php', 'mcp-bridge');
+
+        // A server's scope outlives a client's own list of allowed scopes.
+        if (class_exists(PassportScopeRepository::class)) {
+            $this->app->bind(PassportScopeRepository::class, ScopeRepository::class);
+        }
 
         $this->app->singleton(ManifestRepository::class);
         $this->app->singleton(McpBridgeManager::class);

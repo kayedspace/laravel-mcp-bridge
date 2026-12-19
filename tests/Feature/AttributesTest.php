@@ -90,8 +90,10 @@ it('builds a schema from the form request McpInput names', function () {
 it('keeps only the fields McpOutput asked for, and caps the list', function () {
     $definition = toolNamed('list_reports');
 
+    // The method's settings win, and the class's withholding stays with them.
     expect($definition->output->fields)->toBe(['id', 'total'])
-        ->and($definition->output->maxItems)->toBe(2);
+        ->and($definition->output->maxItems)->toBe(2)
+        ->and($definition->output->withhold)->toBe(['internal_notes']);
 
     $result = app(ExecutesTools::class)->execute(callTool($definition, [], new TokenUser(['*'])));
     $shaped = app(OutputShaper::class)->shape($result, $definition);

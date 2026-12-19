@@ -17,6 +17,7 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Route as RegisteredRoute;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -296,6 +297,69 @@ it('keeps the server through a refresh that asks for less', function (): void {
     // Unbound, it would be the person with the same id on the server without a sign-in of its own.
     listsOn('/mcp', $narrowed['access_token'])->assertUnauthorized();
     listsOn('/mcp/ops', $narrowed['access_token'])->assertOk();
+});
+
+it('binds the token though the consent screen is sent a refresh grant type', function (): void {
+    $client = oauthServers(null, ['guard' => 'staff']);
+    OAuthPerson::query()->create(['name' => 'Person', 'email' => 'person@example.com', 'password' => 'x']);
+    signedIn(OAuthStaff::query()->create(['name' => 'Staff', 'email' => 'staff@example.com', 'password' => 'x']), 'staff');
+
+    $ops = approved($client, '/mcp/ops', ['grant_type' => 'refresh_token']);
+
+    expect(Passport::token()->newQuery()->sole()->scopes)->toContain(OAuthServers::SCOPE.'ops');
+    listsOn('/mcp', $ops['access_token'])->assertUnauthorized();
+    listsOn('/mcp/ops', $ops['access_token'])->assertOk();
+});
+
+it('keeps the server through a client that lists its own allowed scopes, on the code and on a refresh', function (): void {
+    $client = oauthServers(null, ['guard' => 'staff']);
+    Schema::table('oauth_clients', fn (Blueprint $table) => $table->text('scopes')->nullable());
+    DB::table('oauth_clients')->where('id', $client)->update(['scopes' => json_encode(['mcp:use'])]);
+    OAuthPerson::query()->create(['name' => 'Person', 'email' => 'person@example.com', 'password' => 'x']);
+    signedIn(OAuthStaff::query()->create(['name' => 'Staff', 'email' => 'staff@example.com', 'password' => 'x']), 'staff');
+
+    $ops = approved($client, '/mcp/ops');
+
+    listsOn('/mcp', $ops['access_token'])->assertUnauthorized();
+    listsOn('/mcp/ops', $ops['access_token'])->assertOk();
+
+    $refreshed = exchanged(['grant_type' => 'refresh_token', 'client_id' => $client, 'refresh_token' => $ops['refresh_token']]);
+
+    listsOn('/mcp', $refreshed['access_token'])->assertUnauthorized();
+    listsOn('/mcp/ops', $refreshed['access_token'])->assertOk();
+});
+
+it('answers an approval for the server it was shown for, though another consent screen failed since', function (): void {
+    $client = oauthServers(['guard' => 'web'], ['guard' => 'staff']);
+    $opsOpen = true;
+    Gate::define('accessMcp', function (Authenticatable $user, string $server) use (&$opsOpen): bool {
+        return $server === 'default' || $opsOpen;
+    });
+    signedIn(OAuthPerson::query()->create(['name' => 'Person', 'email' => 'person@example.com', 'password' => 'x']), 'web');
+    signedIn(OAuthStaff::query()->create(['name' => 'Staff', 'email' => 'staff@example.com', 'password' => 'x']), 'staff');
+
+    [, $challenge] = pkce();
+    $authToken = explode('|', (string) consent($client, '/mcp/ops', $challenge)->assertOk()->getContent())[1];
+    $opsOpen = false;
+
+    expect(consent((string) Str::uuid(), '/mcp', $challenge)->isSuccessful())->toBeFalse();
+
+    nextRequest();
+    test()->post('/oauth/authorize', ['state' => 'state', 'client_id' => $client, 'auth_token' => $authToken])->assertForbidden();
+});
+
+it('refuses an approval answered by someone other than the person it was shown to', function (): void {
+    $client = oauthServers(null, ['guard' => 'staff']);
+    signedIn(OAuthStaff::query()->create(['name' => 'Staff', 'email' => 'staff@example.com', 'password' => 'x']), 'staff');
+
+    [, $challenge] = pkce();
+    $authToken = explode('|', (string) consent($client, '/mcp/ops', $challenge)->assertOk()->getContent())[1];
+
+    signedIn(OAuthStaff::query()->create(['name' => 'Other', 'email' => 'other@example.com', 'password' => 'x']), 'staff');
+
+    nextRequest();
+    test()->post('/oauth/authorize', ['state' => 'state', 'client_id' => $client, 'auth_token' => $authToken])->assertForbidden();
+    expect(Passport::token()->newQuery()->count())->toBe(0);
 });
 
 it('asks the person again rather than reuse what someone with the same id approved', function (): void {

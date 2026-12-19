@@ -118,7 +118,7 @@ Put the tables on another database with `database.connection`, and rename them w
 
 `security.redact` (default `password`, `token`, `secret`, `national_id`) is one list with three effects:
 
-- **In what the agent receives**, a key that contains any entry is removed from the result, at any depth, because naming a secret an agent cannot have only invites it to ask another way.
+- **In what the agent receives**, a key that contains any entry is removed from the result, at any depth and from its paging, because naming a secret an agent cannot have only invites it to ask another way.
 - **In the audit trail**, a key that contains any entry is written as `[redacted]`: the key stays and the value does not, because the fact that one was sent is worth keeping.
 - **In the model source's schema**, a column that contains any entry is neither filterable, sortable nor writable, because a filter on a secret is an oracle on its value even when the output never shows it. See [the models page](/sources/model#the-schema-comes-from-the-model).
 
@@ -144,7 +144,7 @@ Redaction is by key name only. A secret an agent passes under an innocuous name 
 ],
 ```
 
-- **In what the agent receives**, from every tool and from a confirmation's preview, a key equal to an entry is removed at any depth, and so is a dotted key whose last segment is, which is how a Filament field names a related record's attribute (`customer.address`).
+- **In what the agent receives**, from every tool and from a confirmation's preview, a key equal to an entry is removed at any depth and from the paging, and so is a dotted key whose last segment is, which is how a Filament field names a related record's attribute (`customer.address`).
 - **In the model source's schema**, a column it names is neither filterable nor sortable, because a filter or a sort on it answers what its value is. It stays writable: writing a value shows the agent nothing.
 - **In the audit trail**, nothing changes. The trail records what was sent, and a withheld field is not a secret; list a secret under `redact`.
 
@@ -180,7 +180,8 @@ public function store(StoreAssessmentRequest $request) { /* ... */ }
 - **In the audit trail**, the argument's value is written as `[redacted]`, as `redact` writes a secret's. A list or an object named whole is masked whole.
 - **In what the agent receives**, nothing changes: the tool's answer, and every other tool's, still carries the key in full.
 - **Paths are exact.** `answers` is the argument `answers`, not `answers_count`. `*` stands for any one key, a list's index or a map's key, so `answers.*.note` masks the note of every answer, keyed by number or by name. A list's items may also be written without it, `answers.note`, as every field path may.
-- **The three places add up**, as a route's [other lists](/sources/route#three-places-to-declare-a-route) do, and none takes away what another names. The attribute works wherever `#[McpParam]` does; `routes.<name>.audit_mask` and `McpBridge::routes()` are for routes, read when the tool is called, so a path added there holds before the manifest is cached again.
+- **The three places add up**, as a route's [other lists](/sources/route#three-places-to-declare-a-route) do, and none takes away what another names. The entry and `McpBridge::routes()` are read when the tool is called, so a path added there holds before the manifest is cached again.
+- **Route tools only.** `audit_mask` is a route setting, and masking is for route tools in this release. Filament tools have no `audit_mask`; their arguments are recorded as sent, less what `redact` masks.
 
 A refused call is recorded with the same arguments masked. Like `redact`, masking does not reach the [`ToolCalled` event](#the-event), which carries the raw arguments.
 

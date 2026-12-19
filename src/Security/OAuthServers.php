@@ -79,15 +79,11 @@ class OAuthServers
     }
 
     /**
-     * The server with its own sign-in that a resource indicator names, by
-     * its path, as `laravel/mcp`'s metadata advertises it. Null for one
-     * that names nothing, another server or none at all, which is
-     * Passport's sign-in as before, never `default`'s. `$among` looks
-     * through other servers instead, such as every one.
-     *
-     * @param  list<string>|null  $among
+     * The server a resource indicator names, by its path, as `laravel/mcp`'s
+     * metadata advertises it, with a sign-in of its own or not. Null for one
+     * that names nothing or no server, never `default`.
      */
-    public function named(mixed $resource, ?array $among = null): ?string
+    public function named(mixed $resource): ?string
     {
         if (! is_string($resource) || $resource === '') {
             return null;
@@ -95,11 +91,11 @@ class OAuthServers
 
         $path = '/'.trim((string) parse_url($resource, PHP_URL_PATH), '/');
 
-        foreach ($among ?? $this->configured() as $server) {
+        foreach (array_keys($this->config->array('mcp-bridge.servers', [])) as $server) {
             $configured = $this->config->get("mcp-bridge.servers.{$server}.path");
 
             if (is_string($configured) && '/'.trim($configured, '/') === $path) {
-                return $server;
+                return (string) $server;
             }
         }
 
@@ -202,7 +198,8 @@ class OAuthServers
      * Passport keeps only the user id, which two user tables can share. A
      * client may name the provider its tokens are for; a token from one
      * that names none belongs to whoever approved it: on the guard of the
-     * server it is bound to, or unbound, on Passport's own guard.
+     * server it is bound to, or unbound, on Passport's own guard. A personal
+     * access token, approved by nobody, follows Passport's own rule instead.
      *
      * @return Builder<Token>
      */
@@ -221,8 +218,12 @@ class OAuthServers
         return Passport::token()->newQuery()->where(fn (Builder $query) => $query
             ->whereHas('client', fn (Builder $client) => $client->whereIn('provider', $providers))
             ->orWhere(fn (Builder $query) => $query
-                ->whereHas('client', fn (Builder $client) => $client->whereNull('provider'))
-                ->where(fn (Builder $query) => $this->approvedOn($query, $providers))));
+                ->whereHas('client', fn (Builder $client) => $client->whereNull('provider')->whereJsonDoesntContain('grant_types', 'personal_access'))
+                ->where(fn (Builder $query) => $this->approvedOn($query, $providers)))
+            // Passport issues a personal access token from a client naming no
+            // provider to the people of the `api` guard's provider.
+            ->when(in_array($this->providerOf('api'), $providers, true), fn (Builder $query) => $query
+                ->orWhereHas('client', fn (Builder $client) => $client->whereNull('provider')->whereJsonContains('grant_types', 'personal_access'))));
     }
 
     /**

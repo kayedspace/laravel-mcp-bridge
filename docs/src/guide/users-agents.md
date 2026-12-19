@@ -177,10 +177,14 @@ A client names the server it connects to with the `resource` parameter, as the M
 - a token approved through one server is refused on every other one, with a 401 that points the client back to that server's sign-in;
 - a server with a sign-in of its own refuses an OAuth token approved anywhere else, a token approved without a `resource` included;
 - a client cannot ask for a server's scope itself; it is taken out of what the client asks for;
-- a refresh keeps the server: it reissues every scope the token held, whatever narrower list the client asks for;
+- a refresh keeps the server: on Passport's token endpoint it reissues every scope the token held, whatever narrower list the client asks for;
 - connecting the same client to a second server asks the person again, and so does an approval that names no server, which Passport would otherwise skip for a client someone with the same id on another user table already approved.
 
 The application reads the server for its own consent view from the request: `$request->attributes->get('mcp.server')` holds the server's key.
+
+The server and the person are kept with the approval Passport puts on screen, so approving answers that approval and nothing else: a consent screen opened for another server since, even one Passport turned down, does not change which server's gate and guard the approval goes through, and someone else signed in on that guard since is refused with a `403`.
+
+A client's own list of allowed scopes, when its registration has one, never drops the server's scope: that scope narrows a token rather than widening it, so a token approved through a server's sign-in is always bound to it, on the code and on every refresh.
 
 The binding protects you when two guards read different user tables whose ids overlap: Passport stores only the user id, so the same token could otherwise be read as someone else on the other server's guard.
 
@@ -189,7 +193,6 @@ Turning `oauth` on for a server ends the OAuth connections it already has, becau
 
 What it does not cover:
 
-- **Clients that list their scopes.** A client whose registration lists its allowed scopes drops the server's scope, so its tokens are unbound and a server with its own sign-in refuses them. Clients registered through `laravel/mcp`'s dynamic registration have no such list.
 - **Passport's device flow.** It issues tokens with no server, which a server with its own sign-in refuses.
 - **The rest of your Passport clients.** While any server sets `oauth`, every Passport client of the application, MCP or not, refreshes with every scope its token held rather than a narrower list it asks for, and every approval that names no server shows the consent screen.
 :::

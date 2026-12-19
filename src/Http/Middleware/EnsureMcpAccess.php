@@ -27,10 +27,11 @@ use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
  * A server with its own sign-in, `servers.<key>.oauth`, is named by the
  * client's resource indicator. For it this signs the person in on the
  * server's guard, asks the gate for that server, and binds the token to it
- * with a scope. The server is remembered in the session for the approve and
- * deny that follow, which carry no resource. A request naming no such
- * server is Passport's own, as before: the gate passes an account it lets
- * use at least one server. A request with nobody signed in passes: the token
+ * with a scope. The server is kept in the session with the approval Passport
+ * puts on screen, keyed by its `authToken`, for the approve or deny that
+ * answers it and carries no resource. A request naming no server is
+ * Passport's own, as before: the gate passes an account it lets use at
+ * least one server. A request with nobody signed in passes: the token
  * endpoint is the client's, and the consent screen signs the person in first.
  */
 final class EnsureMcpAccess
@@ -51,7 +52,8 @@ final class EnsureMcpAccess
     /** @param  Closure(Request): Response  $next */
     public function handle(Request $request, Closure $next): Response
     {
-        $server = $this->server($request);
+        $named = $this->named($request);
+        $server = $named !== null && $this->servers->signIn($named) !== null ? $named : null;
 
         $this->bindScopes($request, $server);
 
@@ -77,16 +79,20 @@ final class EnsureMcpAccess
             $request->route()?->flushController();
         }
 
-        // The gate is asked for the server the client names, with a sign-in
-        // of its own or not, so nobody approves a client for one it denies.
-        $asked = $server ?? ($request->routeIs('passport.authorizations.authorize')
-            ? $this->servers->named($request->query('resource'), array_map('strval', array_keys($this->config->array('mcp-bridge.servers', []))))
-            : null);
+        $signsIn = $guard ?? $this->passportGuard();
+        $pending = $request->hasSession() ? $request->session()->get('authToken') : null;
 
         try {
-            $this->authorize($request, $asked, $guard ?? $this->passportGuard());
+            // The gate is asked for the server the client names, with a sign-in
+            // of its own or not, so nobody approves a client for one it denies.
+            $this->authorize($request, $named, $signsIn);
+            $this->approver($request, $signsIn);
 
-            return $next($request);
+            $response = $next($request);
+
+            $this->remember($request, $named, $signsIn, $pending);
+
+            return $response;
         } finally {
             if ($guard !== null && is_string($previous)) {
                 $this->auth->shouldUse($previous);
@@ -95,31 +101,73 @@ final class EnsureMcpAccess
     }
 
     /**
-     * The server with its own sign-in this request is for: the one the
-     * consent screen's resource indicator names, kept for the approve or
-     * deny that follows it.
+     * The server this request is for: the one the consent screen's resource
+     * indicator names, or on approve and deny, the one of the approval they
+     * answer.
      */
-    protected function server(Request $request): ?string
+    protected function named(Request $request): ?string
     {
         if ($request->routeIs('passport.authorizations.authorize')) {
-            $server = $this->servers->named($request->query('resource'));
-
-            if ($request->hasSession()) {
-                $server === null
-                    ? $request->session()->forget(self::SESSION)
-                    : $request->session()->put(self::SESSION, $server);
-            }
-
-            return $server;
+            return $this->servers->named($request->query('resource'));
         }
 
-        if ($request->routeIs(...self::CONSENT) && $request->hasSession()) {
-            $server = $request->session()->get(self::SESSION);
+        $approval = $this->approval($request);
+        $server = $approval['server'] ?? null;
 
-            return is_string($server) && $this->servers->signIn($server) !== null ? $server : null;
+        return is_string($server) && $this->config->has("mcp-bridge.servers.{$server}") ? $server : null;
+    }
+
+    /**
+     * What `remember()` kept of the approval an approve or deny answers, or
+     * null when it answers another, which Passport then refuses.
+     *
+     * @return array<array-key, mixed>|null
+     */
+    protected function approval(Request $request): ?array
+    {
+        if (! $request->routeIs('passport.authorizations.approve', 'passport.authorizations.deny') || ! $request->hasSession()) {
+            return null;
         }
 
-        return null;
+        $approval = $request->session()->get(self::SESSION);
+        $token = $request->input('auth_token');
+
+        return is_array($approval) && is_string($token) && $token !== '' && ($approval['auth_token'] ?? null) === $token ? $approval : null;
+    }
+
+    /**
+     * Keeps the server and the person with the approval Passport has just
+     * put on screen, keyed by its `authToken`. A consent screen that fails,
+     * or is skipped, leaves Passport's pending approval as it was, and so
+     * this too.
+     */
+    protected function remember(Request $request, ?string $server, ?string $guard, mixed $pending): void
+    {
+        if (! $request->routeIs('passport.authorizations.authorize') || ! $request->hasSession()) {
+            return;
+        }
+
+        $token = $request->session()->get('authToken');
+
+        if (is_string($token) && $token !== $pending) {
+            $request->session()->put(self::SESSION, ['auth_token' => $token, 'server' => $server, 'user' => $this->auth->guard($guard)->id()]);
+        }
+    }
+
+    /**
+     * Passport approves for the person the consent screen was shown to,
+     * whoever is signed in by then, so someone else signed in on that guard
+     * since is refused.
+     */
+    protected function approver(Request $request, ?string $guard): void
+    {
+        $approval = $request->routeIs('passport.authorizations.approve') ? $this->approval($request) : null;
+        $id = $approval === null ? null : $this->auth->guard($guard)->id();
+        $shownTo = $approval['user'] ?? null;
+
+        if ($id !== null && (! is_scalar($shownTo) || (string) $id !== (string) $shownTo)) {
+            throw new AccessDeniedHttpException('This approval was shown to someone else.');
+        }
     }
 
     /**
@@ -139,7 +187,7 @@ final class EnsureMcpAccess
         // behind, and an unbound token is taken by a server without a
         // sign-in of its own, where its user id may be someone else. Asking
         // for nothing reissues every scope the token held.
-        if ($request->input('grant_type') === 'refresh_token') {
+        if ($request->routeIs('passport.token') && $request->input('grant_type') === 'refresh_token') {
             unset($request['scope']);
             $request->query->remove('scope');
 

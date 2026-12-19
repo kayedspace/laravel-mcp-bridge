@@ -38,13 +38,13 @@ class OutputShaper
             );
         }
 
-        $pagination = $this->pagination($result->payload);
+        $withheld = $this->withheld($definition);
+        $pagination = $this->pagination($result->payload, $withheld);
         $payload = $this->flatten($result->payload);
 
         $maxItems = $definition->output->maxItems ?? $this->config->integer('mcp-bridge.output.max_items', 25);
         // A row's related records cost what the row costs, so they count
         // against the budget with it and are compacted like it.
-        $withheld = $this->withheld($definition);
         $related = fn (mixed $rows): mixed => $this->compact($this->included($payload, $rows, $withheld), $maxItems);
 
         $trimmed = $this->fit($this->trim(
@@ -254,10 +254,14 @@ class OutputShaper
     }
 
     /**
+     * Read out of the answer before it is shaped, so withheld and redacted
+     * here on their own.
+     *
      * @param  array<array-key, mixed>  $payload
+     * @param  list<string>  $withheld
      * @return array<string, mixed>
      */
-    protected function pagination(array $payload): array
+    protected function pagination(array $payload, array $withheld): array
     {
         $source = is_array($payload['meta'] ?? null) ? $payload['meta'] : $payload;
 
@@ -267,7 +271,7 @@ class OutputShaper
         foreach (Pagination::keys() as $key) {
             $value = $source[$key] ?? null;
 
-            if (is_scalar($value)) {
+            if (is_scalar($value) && ! $this->redactor->isSecret($key) && ! $this->redactor->isWithheld($key, $withheld)) {
                 $pagination[$key] = $value;
             }
         }

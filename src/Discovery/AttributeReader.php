@@ -84,6 +84,7 @@ class AttributeReader
         $examples = [];
         $scopes = [];
         $abilities = [];
+        $withhold = [];
         $groups = [];
         $safety = [];
         $raw = [];
@@ -99,6 +100,8 @@ class AttributeReader
             $ignored = $this->one($target, McpIgnore::class) !== null || $ignored;
             $input = $this->one($target, McpInput::class) ?? $input;
             $output = $this->one($target, McpOutput::class) ?? $output;
+            // What one place withholds, a closer one does not give back.
+            $withhold = [...$withhold, ...($this->one($target, McpOutput::class)->withhold ?? [])];
             $confirm = $this->one($target, McpConfirm::class) ?? $confirm;
             $rateLimit = $this->one($target, McpRateLimit::class) ?? $rateLimit;
             $timeout = $this->one($target, McpTimeout::class) ?? $timeout;
@@ -138,6 +141,7 @@ class AttributeReader
             scopes: array_values(array_unique($scopes)),
             abilities: array_values(array_unique($abilities)),
             groups: array_values(array_unique($groups)),
+            outputWithhold: array_values(array_unique($withhold)),
             safety: $safety,
             raw: $raw,
         );
