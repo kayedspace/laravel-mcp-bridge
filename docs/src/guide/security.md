@@ -54,8 +54,8 @@ Which endpoint each tool is served from is decided separately; see [where a tool
 
 | Mode | Behaviour |
 | --- | --- |
-| `opt-in` (default) | Only routes whose controller or action carries `#[McpTool]`. |
-| `read-only` | Opted-in routes, plus every discovered route whose safety is read-only (`GET`). Writes still need the attribute. |
+| `opt-in` (default) | Only routes whose controller or action carries `#[McpTool]`, or whose [`routes` entry](/sources/route#three-places-to-declare-a-route) says `'tool' => true`. |
+| `read-only` | Opted-in routes, plus every discovered route whose safety is read-only (`GET`). Writes still need to be opted in. |
 | `opt-out` | Every discovered route, except what is `#[McpIgnore]`d or excluded from your API docs. |
 
 `#[McpIgnore]` wins over every opt-in, in any mode. A route that your documentation package excludes (`#[ExcludeRouteFromDocs]` in Scramble, `@hideFromAPIDocumentation` in Scribe) is also kept out when `discovery.respect_docs_exclusions` is on, which is the default.
@@ -429,7 +429,7 @@ An MCP request is a request like any other, so tenancy that a middleware on the 
 ## What leaves the application
 
 - **Redaction.** Keys containing any entry of `security.redact` are removed from what the agent receives and masked in the audit trail, matched loosely by key name, and a model column it names is left out of the model source's filters, sorts and writes. Details and limits are in [redaction](/guide/audit-and-events#redaction).
-- **Withholding.** Keys named exactly in `security.withhold`, and a Filament resource's own `withhold` fields, never reach an agent. Redaction is for secrets, and its loose match is right for them: `token` should take `api_token`. It is wrong for a field that is merely not the agent's business: redacting `address` also hides `billing_address` and `ip_address`. Withholding matches the name exactly, or the last segment of a dotted Filament field, so `address` hides `address` and `customer.address` and nothing else. See [withholding](/guide/audit-and-events#withholding).
+- **Withholding.** Keys named exactly in `security.withhold`, a Filament resource's own `withhold` fields, and a route's (`sources.route.withhold`, `routes.<name>.withhold`, `#[McpOutput(withhold:)]`), never reach an agent; a route's `withhold_input` keeps fields out of what an agent may send, see [withholding fields](/sources/route#withholding-fields). Redaction is for secrets, and its loose match is right for them: `token` should take `api_token`. It is wrong for a field that is merely not the agent's business: redacting `address` also hides `billing_address` and `ip_address`. Withholding matches the name exactly, or the last segment of a dotted Filament field, so `address` hides `address` and `customer.address` and nothing else. See [withholding](/guide/audit-and-events#withholding).
 - **Secrets going in.** Redaction and withholding guard what an agent reads; a secret an agent is asked to type passes through the company that runs the agent just the same. A Filament form field marked `password()`, or named by `security.redact` or `security.withhold`, is therefore refused as an input, at compile and again on every call, unless the entry's `accept_secrets` names it. See [secret fields](/sources/filament#secret-fields). A field a resource withholds from reads is still an input unless `withhold_input` names it too, which keeps it out of every action's input and leaves its saved value alone. See [fields an agent never fills](/sources/filament#fields-an-agent-never-fills).
 - **Errors.** A 5xx never carries internals. `security.expose_error_details` (default `false`) appends the exception message; leave it off outside local development.
 - **Cache hints.** `tools/list` is filtered per caller, so the cache scope is `private`. Asking for `public` is downgraded to `private` as soon as any tool on the server declares a scope or ability.

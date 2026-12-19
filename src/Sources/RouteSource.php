@@ -8,10 +8,12 @@ use Illuminate\Config\Repository;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Routing\Route;
 use Illuminate\Routing\Router;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 use KayedSpace\McpBridge\Contracts\ExecutesTools;
 use KayedSpace\McpBridge\Contracts\ReadsDocumentation;
 use KayedSpace\McpBridge\Contracts\Source;
+use KayedSpace\McpBridge\Data\Declared;
 use KayedSpace\McpBridge\Data\Documented;
 use KayedSpace\McpBridge\Data\InputSchema;
 use KayedSpace\McpBridge\Data\Refusal;
@@ -81,7 +83,61 @@ class RouteSource implements Source
             return InputSchema::empty();
         }
 
-        return $this->schema->forRoute($route, $candidate);
+        $schema = $this->schema->forRoute($route, $candidate);
+        $names = [
+            ...$this->withheldInput($route->getName()),
+            ...array_map(
+                fn (array $param): string => $param['name'],
+                array_filter($candidate->declared->params ?? [], fn (array $param): bool => $param['withhold'] ?? false),
+            ),
+        ];
+
+        if ($names === []) {
+            return $schema;
+        }
+
+        $fields = $schema->fields;
+
+        foreach ($fields as $path => $field) {
+            foreach ($names as $name) {
+                // A list whose items hold the field goes whole: its items
+                // carry no key, so a list sent would move saved values.
+                $sent = self::sentAs($name);
+
+                if ($path === $sent || str_starts_with($path, "{$sent}.")) {
+                    $fields[$path] = $field->hidden('route:withhold_input');
+
+                    break;
+                }
+            }
+        }
+
+        return new InputSchema($fields);
+    }
+
+    /**
+     * The fields `withhold_input` keeps from agents on this route, the
+     * source's and the entry's, read now: at compile to hide them, and when
+     * called to refuse them, so a name added holds before a recache.
+     *
+     * @return list<string>
+     */
+    protected function withheldInput(?string $routeName): array
+    {
+        $entry = $this->entry($routeName);
+
+        return array_values(array_filter([
+            ...$this->config->array('mcp-bridge.sources.route.withhold_input', []),
+            ...(is_array($entry['withhold_input'] ?? null) ? $entry['withhold_input'] : []),
+        ], 'is_string'));
+    }
+
+    /** The argument an agent would send a field in: a list's whole, for a field of its items. */
+    protected static function sentAs(string $name): string
+    {
+        $list = strstr($name, '.*', true);
+
+        return $list === false ? $name : $list;
     }
 
     public function validate(ToolCandidate $candidate): array
@@ -184,7 +240,35 @@ class RouteSource implements Source
 
     public function execute(ToolCall $call): SourceResult
     {
-        return $this->executor->execute($call);
+        return $this->withheldSent($call) ?? $this->executor->execute($call);
+    }
+
+    /**
+     * A withheld field the agent sent anyway, refused by name rather than
+     * dropped, so the agent learns the value it chose did not count.
+     */
+    protected function withheldSent(ToolCall $call): ?SourceResult
+    {
+        $target = $call->definition->target;
+        $names = $target instanceof RouteTarget ? $this->withheldInput($target->routeName) : [];
+
+        foreach ($call->definition->input->fields as $path => $field) {
+            if (in_array('route:withhold_input', $field->origin, true)) {
+                $names[] = $path;
+            }
+        }
+
+        $errors = [];
+
+        foreach ($names as $name) {
+            $sent = self::sentAs($name);
+
+            if (Arr::has($call->arguments, $sent)) {
+                $errors[$sent] = ["[{$sent}] is never taken from an agent here; leave it out."];
+            }
+        }
+
+        return $errors === [] ? null : SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => $errors]);
     }
 
     protected function candidate(Route $route, string $method): ToolCandidate
@@ -201,6 +285,8 @@ class RouteSource implements Source
             ? null
             : $this->documentation->read($class, $action);
 
+        $entry = $this->entry($route->getName());
+
         return new ToolCandidate(
             source: $this->key(),
             id: $this->id($route, $method),
@@ -214,13 +300,47 @@ class RouteSource implements Source
             safety: $this->safety($method)->with($declarations->safety),
             declarations: $declarations->raw,
             meta: [
-                'opted_in' => $declarations->optedIn(),
+                'opted_in' => $declarations->optedIn() || ($entry['tool'] ?? null) === true,
                 'ignored' => $declarations->ignored || $documented?->excluded === true,
                 'controller' => $class,
                 'action' => $action,
             ],
-            declared: $declarations->toDeclared(),
+            declared: $this->declared($declarations->toDeclared(), $entry),
         );
+    }
+
+    /**
+     * The route's entry in `mcp-bridge.routes`, which McpBridge::routes()
+     * writes to as well.
+     *
+     * @return array<array-key, mixed>
+     */
+    protected function entry(?string $name): array
+    {
+        $entry = $name === null ? null : ($this->config->array('mcp-bridge.routes', [])[$name] ?? null);
+
+        return is_array($entry) ? $entry : [];
+    }
+
+    /**
+     * The attributes with the route's entry over them: the entry's message,
+     * a confirmation when either asks for one, the abilities of both. An
+     * entry adds to what the code asks and never takes any of it away.
+     *
+     * @param  array<array-key, mixed>  $entry
+     */
+    protected function declared(Declared $declared, array $entry): Declared
+    {
+        $confirm = $entry['confirm'] ?? null;
+        $message = is_string($confirm) && $confirm !== '' ? $confirm : null;
+        $abilities = array_filter((array) ($entry['abilities'] ?? []), 'is_string');
+
+        return Declared::fromArray([
+            ...$declared->toArray(),
+            'confirm' => $confirm === true || $message !== null ? true : $declared->confirm,
+            'confirm_message' => $message ?? $declared->confirmMessage,
+            'abilities' => array_values(array_unique([...$declared->abilities, ...$abilities])),
+        ]);
     }
 
     /**

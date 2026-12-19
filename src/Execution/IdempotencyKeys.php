@@ -10,6 +10,7 @@ use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\Data\ToolResult;
 use KayedSpace\McpBridge\Support\Duration;
 use KayedSpace\McpBridge\Support\Fingerprint;
+use Ramsey\Uuid\Uuid;
 use Throwable;
 
 /**
@@ -127,6 +128,19 @@ class IdempotencyKeys
             // The work is done; failing to remember it is not worth failing
             // the call the agent is waiting on.
         }
+    }
+
+    /**
+     * The value for a route's own idempotency header: made from what this
+     * call's key is made from, so a retry with the agent's key sends the
+     * same one, and the call's request id when the agent sent no key, so
+     * every such call is new to the route.
+     */
+    public function header(ToolCall $call): string
+    {
+        $key = $this->key($call);
+
+        return $key === null ? $call->requestId : Uuid::uuid5(Uuid::NAMESPACE_URL, $key)->toString();
     }
 
     /**

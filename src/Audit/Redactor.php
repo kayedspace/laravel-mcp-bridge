@@ -58,18 +58,19 @@ class Redactor
      * agent cannot have only invites it to ask for it another way.
      *
      * @param  array<array-key, mixed>  $values
+     * @param  list<string>  $withheld  names one tool withholds besides `security.withhold`
      * @return array<array-key, mixed>
      */
-    public function remove(array $values): array
+    public function remove(array $values, array $withheld = []): array
     {
         $kept = [];
 
         foreach ($values as $key => $value) {
-            if (is_string($key) && ($this->isSecret($key) || $this->isWithheld($key))) {
+            if (is_string($key) && ($this->isSecret($key) || $this->isWithheld($key, $withheld))) {
                 continue;
             }
 
-            $kept[$key] = is_array($value) ? $this->remove($value) : $value;
+            $kept[$key] = is_array($value) ? $this->remove($value, $withheld) : $value;
         }
 
         return $kept;
@@ -92,10 +93,12 @@ class Redactor
      * Exact, and for a dotted key such as `customer.address` the last
      * segment counts too, because that is how a Filament field names an
      * attribute of a related record.
+     *
+     * @param  list<string>  $also  names one tool withholds besides `security.withhold`
      */
-    public function isWithheld(string $key): bool
+    public function isWithheld(string $key, array $also = []): bool
     {
-        $withheld = $this->withheld();
+        $withheld = [...$this->withheld(), ...$also];
         $dot = strrpos($key, '.');
 
         return in_array($key, $withheld, true)

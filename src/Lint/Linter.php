@@ -23,6 +23,7 @@ use KayedSpace\McpBridge\Data\ClassTarget;
 use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\InputSchema;
 use KayedSpace\McpBridge\Data\Refusal;
+use KayedSpace\McpBridge\Data\RouteTarget;
 use KayedSpace\McpBridge\Data\ToolCandidate;
 use KayedSpace\McpBridge\Discovery\AttributeReader;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
@@ -61,6 +62,8 @@ class Linter
         $findings = [];
         $claimed = [];
         $exposed = 0;
+        // The names the route source found, when it ran.
+        $routes = null;
 
         foreach ($this->sources->enabled() as $key => $source) {
             if ($only !== null && $key !== $only) {
@@ -71,7 +74,15 @@ class Linter
                 $findings = [...$findings, ...$this->filamentScopes()];
             }
 
+            if ($key === 'route') {
+                $routes = [];
+            }
+
             foreach ($source->discover() as $candidate) {
+                if ($routes !== null && $candidate->target instanceof RouteTarget && $candidate->target->routeName !== null) {
+                    $routes[$candidate->target->routeName] = true;
+                }
+
                 // The same two questions the compiler asks, in the same
                 // order, so the lint can never say a tool is fine when the
                 // compiler would refuse it.
@@ -96,6 +107,21 @@ class Linter
                 $exposed++;
                 $findings = [...$findings, ...$this->claim($source, $candidate, $claimed)];
                 $findings = [...$findings, ...$this->exposed($source, $candidate)];
+            }
+        }
+
+        // An entry for a route discovery never finds does nothing, and a typo
+        // in an allow-list reads like a tool that was turned on.
+        if ($routes !== null) {
+            foreach (array_keys($this->config->array('mcp-bridge.routes', [])) as $name) {
+                if (! isset($routes[$name])) {
+                    $findings[] = Finding::warning(
+                        'MCP_BRIDGE_LINT_UNKNOWN_ROUTE',
+                        "routes.{$name}",
+                        "No route named [{$name}] is discovered, so its entry changes nothing.",
+                        'Check the name with php artisan route:list, and that the discovery settings let the route through.',
+                    );
+                }
             }
         }
 
@@ -260,7 +286,8 @@ class Linter
      */
     protected function optedIn(ToolCandidate $candidate): bool
     {
-        return array_key_exists(McpTool::class, $candidate->declarations);
+        return array_key_exists(McpTool::class, $candidate->declarations)
+            || ($candidate->target instanceof RouteTarget && ($candidate->meta['opted_in'] ?? false) === true);
     }
 
     /**

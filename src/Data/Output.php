@@ -10,23 +10,25 @@ namespace KayedSpace\McpBridge\Data;
  *
  * @phpstan-import-type InputSchemaArray from InputSchema
  *
- * @phpstan-type OutputArray array{fields: list<string>, max_items: int|null, schema: InputSchemaArray|null}
+ * @phpstan-type OutputArray array{fields: list<string>, max_items: int|null, schema: InputSchemaArray|null, withhold?: list<string>}
  */
 final readonly class Output
 {
     /**
      * @param  list<string>  $fields  keep only these keys of each record
      * @param  InputSchema|null  $schema  the record's fields with their types, read from API documentation
+     * @param  list<string>  $withhold  keys removed at every depth, as `security.withhold` removes them
      */
     public function __construct(
         public array $fields = [],
         public ?int $maxItems = null,
         public ?InputSchema $schema = null,
+        public array $withhold = [],
     ) {}
 
     public function isEmpty(): bool
     {
-        return $this->fields === [] && $this->maxItems === null && $this->schema === null;
+        return $this->fields === [] && $this->maxItems === null && $this->schema === null && $this->withhold === [];
     }
 
     /** @return OutputArray */
@@ -36,6 +38,7 @@ final readonly class Output
             'fields' => $this->fields,
             'max_items' => $this->maxItems,
             'schema' => $this->schema?->toArray(),
+            'withhold' => $this->withhold,
         ];
     }
 
@@ -46,6 +49,7 @@ final readonly class Output
             fields: $data['fields'],
             maxItems: $data['max_items'],
             schema: $data['schema'] === null ? null : InputSchema::fromArray($data['schema']),
+            withhold: $data['withhold'] ?? [],
         );
     }
 }

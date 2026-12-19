@@ -15,6 +15,7 @@ The parts of the package you call or replace from application code. Everything e
 | `McpBridge::actor()` | `?Authenticatable` | Who the in-flight call is running as. |
 | `McpBridge::actingAs(Authenticatable $actor, callable $callback)` | `mixed` | Run a callback with an actor resolved as the authenticated user on the default guard, restoring the previous state afterwards. This is what keeps a command tool from running as nobody. |
 | `McpBridge::version()` | `string` | The installed package version as Composer records it, or `0.0.0` when Composer does not know it. It is the version sent to clients in `serverInfo`. |
+| `McpBridge::routes(array $routes)` | `void` | Adds route entries, keyed by route name, in the shape of the [`routes` setting](/reference/configuration#routes); call it from a service provider's `boot()`. One value given here beats the file's, lists add to the file's, and `confirm => true` keeps the file's message. See [three places to declare a route](/sources/route#three-places-to-declare-a-route). |
 
 ## Request macros
 

@@ -77,6 +77,7 @@ final readonly class Declarations
             deprecatedUntil: $this->deprecated?->until,
             outputFields: $this->output->fields ?? [],
             outputMaxItems: $this->output?->maxItems,
+            outputWithhold: $this->output->withhold ?? [],
             examples: array_map(
                 fn (McpExample $example): array => [
                     'input' => $example->input,
@@ -100,6 +101,7 @@ final readonly class Declarations
                     'type' => $param->type,
                     'hidden' => $param->hidden,
                     'from_auth' => $param->fromAuth,
+                    'withhold' => $param->withhold,
                 ],
                 $this->params,
             ),

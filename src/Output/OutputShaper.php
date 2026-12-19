@@ -9,6 +9,7 @@ use Illuminate\Config\Repository;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 use KayedSpace\McpBridge\Audit\Redactor;
+use KayedSpace\McpBridge\Data\RouteTarget;
 use KayedSpace\McpBridge\Data\SourceResult;
 use KayedSpace\McpBridge\Data\ToolDefinition;
 use KayedSpace\McpBridge\Data\ToolResult;
@@ -43,10 +44,11 @@ class OutputShaper
         $maxItems = $definition->output->maxItems ?? $this->config->integer('mcp-bridge.output.max_items', 25);
         // A row's related records cost what the row costs, so they count
         // against the budget with it and are compacted like it.
-        $related = fn (mixed $rows): mixed => $this->compact($this->included($payload, $rows), $maxItems);
+        $withheld = $this->withheld($definition);
+        $related = fn (mixed $rows): mixed => $this->compact($this->included($payload, $rows, $withheld), $maxItems);
 
         $trimmed = $this->fit($this->trim(
-            $this->select($this->redactor->remove($this->unwrap($payload)), $definition),
+            $this->select($this->redactor->remove($this->unwrap($payload), $withheld), $definition),
             $maxItems,
         ), $related);
 
@@ -62,7 +64,7 @@ class OutputShaper
             $structured['pagination'] = $pagination;
         }
 
-        $meta = $this->meta($result->payload);
+        $meta = $this->meta($result->payload, $withheld);
 
         if ($meta !== []) {
             $structured['meta'] = $meta;
@@ -73,6 +75,31 @@ class OutputShaper
             structured: $this->config->boolean('mcp-bridge.output.structured', true) ? $structured : null,
             meta: $trimmed['truncated'] ? ['truncated' => true] : [],
         );
+    }
+
+    /**
+     * The names this tool withholds besides `security.withhold`: its
+     * `#[McpOutput(withhold:)]`, and on a route `sources.route.withhold` and
+     * its own entry's, read when called as `security.withhold` is, so a
+     * name added there holds before the manifest is cached again.
+     *
+     * @return list<string>
+     */
+    protected function withheld(ToolDefinition $definition): array
+    {
+        $names = $definition->output->withhold ?? [];
+
+        if ($definition->target instanceof RouteTarget) {
+            $entry = $this->config->array('mcp-bridge.routes', [])[$definition->target->routeName ?? ''] ?? null;
+
+            $names = [
+                ...$names,
+                ...$this->config->array('mcp-bridge.sources.route.withhold', []),
+                ...(is_array($entry) && is_array($entry['withhold'] ?? null) ? $entry['withhold'] : []),
+            ];
+        }
+
+        return array_values(array_filter($names, 'is_string'));
     }
 
     /**
@@ -125,9 +152,10 @@ class OutputShaper
      * and the token budget leave, and is redacted like the rows.
      *
      * @param  array<array-key, mixed>  $payload
+     * @param  list<string>  $withheld
      * @return list<mixed>
      */
-    protected function included(array $payload, mixed $shown): array
+    protected function included(array $payload, mixed $shown, array $withheld): array
     {
         $included = $payload['included'] ?? null;
 
@@ -154,7 +182,7 @@ class OutputShaper
         return array_values($this->redactor->remove(array_values(array_filter(
             $included,
             fn (mixed $resource): bool => isset($wanted[$this->reference($resource) ?? '']),
-        ))));
+        )), $withheld));
     }
 
     /**
@@ -259,9 +287,10 @@ class OutputShaper
      * to add.
      *
      * @param  array<array-key, mixed>  $payload
+     * @param  list<string>  $withheld
      * @return array<string, mixed>
      */
-    protected function meta(array $payload): array
+    protected function meta(array $payload, array $withheld): array
     {
         $meta = $payload['meta'] ?? null;
 
@@ -278,7 +307,7 @@ class OutputShaper
         }
 
         /** @var array<string, mixed> $kept */
-        $kept = $this->redactor->remove($extra);
+        $kept = $this->redactor->remove($extra, $withheld);
 
         return $kept;
     }

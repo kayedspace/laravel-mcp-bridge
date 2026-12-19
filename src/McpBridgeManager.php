@@ -158,4 +158,40 @@ class McpBridgeManager
 
         return is_string($tool) ? $tool : null;
     }
+
+    /**
+     * Route entries, keyed by route name, in the shape of `mcp-bridge.routes`,
+     * from a service provider: an application or a module that keeps its
+     * allow-list in code. Written into that setting, so everything that reads
+     * a route's entry reads these too. One value given here beats the file's;
+     * a list adds to it, and `confirm => true` keeps the file's message.
+     *
+     * @param  array<string, array<string, mixed>>  $routes
+     */
+    public function routes(array $routes): void
+    {
+        $config = $this->container->make('config');
+        $entries = $config->get('mcp-bridge.routes');
+        $entries = is_array($entries) ? $entries : [];
+
+        foreach ($routes as $name => $entry) {
+            $current = is_array($entries[$name] ?? null) ? $entries[$name] : [];
+            $merged = [...$current, ...$entry];
+
+            foreach (['abilities', 'withhold', 'withhold_input'] as $list) {
+                $merged[$list] = array_values(array_unique(array_filter(
+                    [...(array) ($current[$list] ?? []), ...(array) ($entry[$list] ?? [])],
+                    'is_string',
+                )));
+            }
+
+            if (($entry['confirm'] ?? null) !== null && ! is_string($entry['confirm']) && is_string($current['confirm'] ?? null)) {
+                $merged['confirm'] = $current['confirm'];
+            }
+
+            $entries[$name] = $merged;
+        }
+
+        $config->set('mcp-bridge.routes', $entries);
+    }
 }

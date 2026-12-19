@@ -66,7 +66,11 @@ return [
     ],
 
     'sources' => [
-        'route' => ['enabled' => true],
+        'route' => [
+            'enabled' => true,
+            'withhold' => [],       // keys removed from every route tool's answer, matched as security.withhold
+            'withhold_input' => [], // input fields no route tool takes from an agent, by path (owner_id, items.*.price)
+        ],
 
         'command' => [
             'enabled' => false,
@@ -217,6 +221,10 @@ return [
         'idempotency' => [
             'enabled' => true,  // offers write tools an `idempotency_key`; a retried call gets the first answer
             'ttl' => '24h',
+            // A header a route tool that writes sends to its route, such as 'Idempotency-Key',
+            // for routes that require their own: a UUID made from the agent's key, the same on
+            // a retry, or a new one when the agent sends none. null sends nothing.
+            'header' => null,
         ],
     ],
 
@@ -354,9 +362,22 @@ return [
         'morph_key_type' => env('MCP_BRIDGE_MORPH_KEY_TYPE'),
     ],
 
-    // Per-route overrides, keyed by route name.
+    // Per-route settings, keyed by route name: an application's allow-list in
+    // one place. McpBridge::routes([...]) in a service provider adds entries
+    // of the same shape. Where a route is also declared by attribute, one
+    // value (name, rate_limit, the confirm message) comes from the provider,
+    // then this file, then the attribute; a route is a tool, and asks for
+    // confirmation, if any of them says so, and the lists add up.
     'routes' => [
-        // 'api.v1.courses.store' => ['name' => 'create_course', 'rate_limit' => '10/minute'],
+        // 'api.v1.courses.store' => [
+        //     'tool' => true,                     // opt the route in, as #[McpTool]
+        //     'confirm' => true,                  // or the message to show, as #[McpConfirm]
+        //     'abilities' => ['create-course'],   // Gate abilities, as #[McpAbility]
+        //     'name' => 'create_course',
+        //     'rate_limit' => '10/minute',
+        //     'withhold' => ['internal_notes'],   // keys removed from its answer
+        //     'withhold_input' => ['owner_id'],   // fields it never takes from an agent
+        // ],
     ],
 
 ];

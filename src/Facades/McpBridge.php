@@ -15,6 +15,7 @@ use KayedSpace\McpBridge\McpBridgeManager;
  * @method static \Illuminate\Contracts\Auth\Authenticatable|null actor()
  * @method static mixed actingAs(\Illuminate\Contracts\Auth\Authenticatable $actor, callable $callback)
  * @method static string version()
+ * @method static void routes(array<string, array<string, mixed>> $routes)
  *
  * @see McpBridgeManager
  */

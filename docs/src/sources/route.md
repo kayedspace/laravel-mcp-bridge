@@ -27,6 +27,84 @@ In the default `opt-in` mode, `#[McpTool]` on the controller action, or on the c
 
 Scopes and abilities are optional here. Declare `#[McpScope]` and `#[McpAbility]` when you want the tool to demand more than the route does, for example a narrow token scope for an agent.
 
+### Three places to declare a route
+
+A named route can be opted in, asked to confirm and given abilities in any of three places. Use whichever keeps your allow-list where your team looks for it.
+
+::: code-group
+
+```php [Attribute]
+#[McpTool]
+#[McpConfirm('Publish this course to every subscriber?')]
+#[McpAbility('manage-courses')]
+public function publish(Course $course) { /* ... */ }
+```
+
+```php [config/mcp-bridge.php]
+'routes' => [
+    'api.v1.courses.publish' => [
+        'tool' => true,
+        'confirm' => 'Publish this course to every subscriber?',
+        'abilities' => ['manage-courses'],
+    ],
+],
+```
+
+```php [Service provider]
+use KayedSpace\McpBridge\Facades\McpBridge;
+
+public function boot(): void
+{
+    McpBridge::routes([
+        'api.v1.courses.publish' => [
+            'tool' => true,
+            'confirm' => 'Publish this course to every subscriber?',
+            'abilities' => ['manage-courses'],
+        ],
+    ]);
+}
+```
+
+:::
+
+An entry takes the same keys wherever it is written: `tool`, `confirm` (`true`, or the message to show), `abilities`, `name`, `rate_limit`, and the [withholding](#withholding-fields) keys. `McpBridge::routes()` writes into the `routes` setting, so a module's provider can add its own routes to the application's file.
+
+When a route is declared in more than one place:
+
+- **One value** (`name`, `rate_limit`, the confirmation message) comes from the service provider, then the file, then the attribute.
+- **Exposure guards add up.** The route is a tool if any place opts it in, and asks for confirmation if any place asks. Abilities and withheld fields are the union of all three. No place takes away what another asks for: `'confirm' => false` does not remove an `#[McpConfirm]`.
+- **`#[McpIgnore]` wins** over every opt-in, as do exclusions in your API documentation.
+
+An entry needs `'tool' => true` to opt a route in: one that only renames a route or sets its limit changes nothing about whether it is served. Only a named route can be declared outside its code; an unnamed one takes the attribute. Entries are read when the manifest compiles, so with `discovery.cache` on, run `mcp-bridge:cache` after changing them, as after changing an attribute. `mcp-bridge:lint` warns about an entry whose route discovery never finds (`MCP_BRIDGE_LINT_UNKNOWN_ROUTE`).
+
+## Withholding fields
+
+Some fields are not an agent's business even on a route it may call: a margin in a list's rows, the owner of a record an agent creates. Name them, for every route tool or for one route:
+
+```php
+// config/mcp-bridge.php
+'sources' => [
+    'route' => [
+        'withhold' => ['internal_notes'],   // removed from every route tool's answer
+        'withhold_input' => ['owner_id'],   // taken from no agent on any route tool
+    ],
+],
+
+'routes' => [
+    'api.v1.invoices.store' => [
+        'withhold' => ['margin'],
+        'withhold_input' => ['discount', 'lines.*.price'],
+    ],
+],
+```
+
+The attribute twins are `#[McpOutput(withhold: ['margin'])]` and `#[McpParam('discount', withhold: true)]`, and `McpBridge::routes()` takes the same keys. Every place adds to the others.
+
+- **Output.** A withheld key is removed from the answer at any depth, from `included` and `meta` too, matched as [`security.withhold`](/guide/audit-and-events#withholding) matches: the exact name, or the last segment of a dotted one. Withholding a JSON:API relationship also drops the records it pointed at from `included`. The names are read when the tool is called, so one added to the configuration holds before the manifest is cached again. Output names do not touch the input: a list tool still takes `filter.margin` if the route allows it, as `security.withhold` does not either, so withhold the input too where a filter would give the value away a row at a time.
+- **Input.** A withheld field is left out of the tool's input and refused by name, with a `422`, when an agent sends it anyway, so the agent knows its value did not count. Write a field of a list's items as its validation rule is, `lines.*.price`: the whole `lines` list is then withheld, since its items carry no key and a list an agent sent could not keep the values it never saw. The configuration's names are read again on every call, so a name added there is refused before the manifest is cached again.
+
+A required field the agent may not send makes every call fail the route's own validation; fill it in the controller, or with [`security.fill_from_auth`](/reference/configuration#security) when it is the acting user.
+
 ## Example
 
 An ordinary controller. Nothing is written for agents except the attributes.
@@ -137,3 +215,6 @@ public function purge(): JsonResponse { /* ... */ }
 | `discovery.*` | see above | The structural filter. |
 | `security.guards` | `['mcp-bridge', 'sanctum']` | Guards handed the authenticated user. |
 | `execution.forward_headers` | `['Accept-Language', 'User-Agent']` | Outer request headers copied onto the sub-request. |
+| `execution.idempotency.header` | `null` | A header such as `Idempotency-Key` sent to every route that writes. See [a route that takes its own key](/concepts/output-and-errors#a-route-that-takes-its-own-key). |
+| `sources.route.withhold`, `sources.route.withhold_input` | `[]` | Fields every route tool withholds from its answer, and from its input. See [withholding fields](#withholding-fields). |
+| `routes` | `[]` | Entries keyed by route name. See [three places to declare a route](#three-places-to-declare-a-route). |

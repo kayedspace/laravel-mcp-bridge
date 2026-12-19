@@ -76,6 +76,8 @@ Each source has an `enabled` flag, read at compile time. See [the sources](/sour
 | Key | Default | Effect |
 | --- | --- | --- |
 | `enabled` | `true` | Turns the route source on. Compile time. |
+| `withhold` | `[]` | Keys removed from every route tool's answer, at any depth and from `included` and `meta`, matched as `security.withhold` matches. A route's own `routes.<name>.withhold` and `#[McpOutput(withhold:)]` add to it. See [withholding fields](/sources/route#withholding-fields). Call time. |
+| `withhold_input` | `[]` | Input fields no route tool takes from an agent, written as their validation rule is (`owner_id`, `lines.*.price`): hidden from the input, refused by name when sent. A field of a list's items takes the whole list out. A route's own `routes.<name>.withhold_input` and `#[McpParam(withhold: true)]` add to it. See [withholding fields](/sources/route#withholding-fields). Compile time and call time. |
 
 ### sources.command
 
@@ -200,6 +202,7 @@ See [modules](/guide/servers-and-modules#modules).
 | `execution.middleware` | `[]` | Classes with `handle(ToolCall $call, Closure $next): ToolResult`, run in order after the gate has allowed a call and before the source runs it. A middleware that returns a result instead of calling `$next` stops the call, recorded as a refusal. A listed class that does not exist stops every call with `MCP_BRIDGE_SERVER_ERROR` naming the class, and `mcp-bridge:doctor` reports it. See [middleware around a call](/reference/php-api#middleware-around-a-call). Call time. |
 | `execution.idempotency.enabled` | `true` | Offers every tool that is not read-only an `idempotency_key` input, bound to the tool, the actor and the arguments. Compile time. |
 | `execution.idempotency.ttl` | `24h` | How long a key's successful answer is remembered. A failed call releases its key. Call time. |
+| `execution.idempotency.header` | `null` | A header every route tool that is not read-only sends to its route, such as `'Idempotency-Key'`, for an API that requires its own: a UUID made from the agent's `idempotency_key` and the call, the same on a retry, or the call's request id when the agent sent no key. Set last, so neither input nor `forward_headers` can choose it; a documented header of that name is hidden from the input (compile time). See [a route that takes its own key](/concepts/output-and-errors#a-route-that-takes-its-own-key). Call time. |
 
 ## schema
 
@@ -355,8 +358,15 @@ See [audit and events](/guide/audit-and-events).
 
 ## routes
 
-Overrides keyed by route name. This is the last layer of the merge, and the only one that needs no change to the code it describes. Compile time.
+Entries keyed by route name, which `McpBridge::routes([...])` in a service provider adds to. This layer needs no change to the code it describes. Compile time, except `withhold` and `withhold_input`, which are also read when a tool is called. See [three places to declare a route](/sources/route#three-places-to-declare-a-route).
 
 | Key | Default | Effect |
 | --- | --- | --- |
-| `routes` | `[]` | `name` renames the tool, sanitised and module-prefixed like a name from the code, and `rate_limit` replaces its limit. Both beat the matching attribute, because this layer exists to change a tool without touching its code. |
+| `routes` | `[]` | One entry per route, with the keys below. |
+| `routes.<name>.tool` | unset | `true` opts the route in, as `#[McpTool]` does. `#[McpIgnore]` still keeps it out. |
+| `routes.<name>.confirm` | unset | `true`, or the message to show, asks for confirmation as `#[McpConfirm]` does. Never removes a confirmation the code or `security.destructive` asks for. |
+| `routes.<name>.abilities` | `[]` | Gate abilities the caller needs, added to those `#[McpAbility]` declares. |
+| `routes.<name>.name` | unset | Renames the tool, sanitised and module-prefixed like a name from the code. Beats `#[McpTool(name:)]`. |
+| `routes.<name>.rate_limit` | unset | Replaces the tool's limit. Beats `#[McpRateLimit]`. |
+| `routes.<name>.withhold` | `[]` | Keys removed from this route's answer, added to `sources.route.withhold`. Call time. |
+| `routes.<name>.withhold_input` | `[]` | Input fields this route never takes from an agent, added to `sources.route.withhold_input`. Compile time and call time. |
