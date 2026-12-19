@@ -163,8 +163,9 @@ class McpBridgeManager
      * Route entries, keyed by route name, in the shape of `mcp-bridge.routes`,
      * from a service provider: an application or a module that keeps its
      * allow-list in code. Written into that setting, so everything that reads
-     * a route's entry reads these too. One value given here beats the file's;
-     * a list adds to it, and `confirm => true` keeps the file's message.
+     * a route's entry reads these too. One value given here beats the file's
+     * and a list adds to it, but an opt-in or a confirmation already asked
+     * for stays: no place takes away what another asks.
      *
      * @param  array<string, array<string, mixed>>  $routes
      */
@@ -185,8 +186,15 @@ class McpBridgeManager
                 )));
             }
 
-            if (($entry['confirm'] ?? null) !== null && ! is_string($entry['confirm']) && is_string($current['confirm'] ?? null)) {
-                $merged['confirm'] = $current['confirm'];
+            if (($current['tool'] ?? null) === true) {
+                $merged['tool'] = true;
+            }
+
+            // A message given here wins; otherwise the file's message, or its `true`, stays.
+            $confirm = $current['confirm'] ?? null;
+
+            if (! (is_string($entry['confirm'] ?? null) && $entry['confirm'] !== '') && ($confirm === true || (is_string($confirm) && $confirm !== ''))) {
+                $merged['confirm'] = $confirm;
             }
 
             $entries[$name] = $merged;

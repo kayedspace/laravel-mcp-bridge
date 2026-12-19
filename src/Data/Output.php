@@ -34,11 +34,12 @@ final readonly class Output
     /** @return OutputArray */
     public function toArray(): array
     {
+        // Only when set, so an export taken before withholding existed still diffs clean.
         return [
             'fields' => $this->fields,
             'max_items' => $this->maxItems,
             'schema' => $this->schema?->toArray(),
-            'withhold' => $this->withhold,
+            ...($this->withhold === [] ? [] : ['withhold' => $this->withhold]),
         ];
     }
 

@@ -88,6 +88,14 @@ it('takes entries from a service provider over the file, adding to its lists', f
         ->and(routeTool('route:api.v1.courses.html:GET', $result))->not->toBeNull();
 });
 
+it('keeps the file asking for a tool and a confirmation when a provider says otherwise', function (): void {
+    config(['mcp-bridge.routes' => ['api.v1.courses.internal' => ['tool' => true, 'confirm' => true]]]);
+
+    McpBridge::routes(['api.v1.courses.internal' => ['tool' => false, 'confirm' => false]]);
+
+    expect(routeTool('route:api.v1.courses.internal:GET')?->authority->confirm)->toBeTrue();
+});
+
 it('names an entry for a route discovery never finds', function (): void {
     defineApiRoutes();
     config(['mcp-bridge.routes' => [
