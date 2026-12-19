@@ -21,6 +21,7 @@ Each entry says what it means for an application that upgrades and does nothing:
 
 ### Fixed
 
+- `mcp-bridge:doctor` checks each guard of a server middleware that names several, such as `auth:mcp-bridge,api`, rather than reporting a guard named `mcp-bridge,api` as undefined.
 - The Filament pages' OAuth connections are a person's only when they were issued for that person's user table: the provider their client names, or for a client naming none, the provider of the guard they were approved on. Matched on the user id alone, a person saw and could revoke the connections of someone with the same id on another user table. **Upgrade:** an application with one user table sees no change. One with several, whose ids overlap, sees each person's own connections only, and a `connectionsQuery()` override is unaffected.
 
 ### Changed

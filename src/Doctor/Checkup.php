@@ -141,7 +141,10 @@ class Checkup
     {
         $checks = [];
 
-        foreach ($this->middlewareWithPrefix('auth:') as $guard) {
+        // `auth:mcp-bridge,api` names two guards, tried in turn.
+        $guards = array_unique(array_merge(...array_map(fn (string $names): array => explode(',', $names), $this->middlewareWithPrefix('auth:'))));
+
+        foreach ($guards as $guard) {
             $defined = $this->config->get("auth.guards.{$guard}") !== null;
 
             $checks[] = new Check("Guard [{$guard}]", $defined, $defined ? '' : 'define it in config/auth.php');

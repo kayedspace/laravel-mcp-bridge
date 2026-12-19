@@ -37,6 +37,17 @@ it('passes and fails on the same facts mcp-bridge:doctor prints', function (): v
         ->and($result->remediation)->toContain('config/auth.php');
 });
 
+it('checks each guard of a middleware that names several', function (): void {
+    config()->set('mcp-bridge.servers.default.middleware', ['auth:mcp-bridge,api']);
+    config()->set('auth.guards.api', ['driver' => 'session', 'provider' => 'users']);
+
+    expect(app(GuardsAreDefined::class)->check()->status)->toBe(Status::Pass);
+
+    config()->set('auth.guards.api', null);
+
+    expect(app(GuardsAreDefined::class)->check()->summary)->toContain('Guard [api]')->not->toContain('Guard [mcp-bridge]');
+});
+
 it('fails a server\'s OAuth sign-in until Passport is set up to follow it', function (): void {
     config()->set('mcp-bridge.servers.ops.oauth', ['guard' => 'staff']);
 
