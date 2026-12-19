@@ -38,6 +38,7 @@
         "illuminate/support": "^12.41.1|^13.0",
         "laravel/mcp": "^1.2.1",
         "nikic/php-parser": "^5.9",
+        "ramsey/uuid": "^4.7",
         "symfony/process": "^7.4|^8.0"
     },
     "require-dev": {

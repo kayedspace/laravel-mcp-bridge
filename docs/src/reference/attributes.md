@@ -29,8 +29,8 @@ Targets: class, method. Opts something in as a tool and overrides how the agent 
 | Parameter | Effect |
 | --- | --- |
 | `name` | The explicit tool name. Wins over every derived name and skips the source prefix. A `routes.<name>.name` entry beats it, sanitised the same way, and `modules.always_prefix_module` still applies to both. |
-| `title` | A human title. Defaults to the headline of the name. |
-| `description` | What the agent reads. Falls back to documentation, then to a generated sentence. |
+| `title` | A human title. Defaults to the headline of the name. A route's `routes.<name>.title` entry beats it. |
+| `description` | What the agent reads. Falls back to documentation, then to a generated sentence. A route's `routes.<name>.description` entry beats it. |
 | `operations` | On a model, which of `list`, `get`, `create`, `update`, `delete` this model offers. Narrows `sources.model.operations` and never widens it: an operation named here that the configuration does not enable is refused with the reason, visible in `mcp-bridge:tools --refused`. |
 
 On a controller class it applies to every action; on a method it overrides the class. On a command, job or action class it is what opts that item in, and the class is the only level there is. On a model it opts the model in and may narrow its operations; a model's tool names are generated and prefixed whatever `name` says, `title` is read, and `description` is not, because each operation describes itself (the lint says so).

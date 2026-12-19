@@ -67,11 +67,11 @@ public function boot(): void
 
 :::
 
-An entry takes the same keys wherever it is written: `tool`, `confirm` (`true`, or the message to show), `abilities`, `name`, `rate_limit`, and the [withholding](#withholding-fields) keys. `McpBridge::routes()` writes into the `routes` setting, so a module's provider can add its own routes to the application's file.
+An entry takes the same keys wherever it is written: `tool`, `confirm` (`true`, or the message to show), `abilities`, `name`, `title`, `description`, `rate_limit`, and the [withholding](#withholding-fields) keys. `McpBridge::routes()` writes into the `routes` setting, so a module's provider can add its own routes to the application's file.
 
 When a route is declared in more than one place:
 
-- **One value** (`name`, `rate_limit`, the confirmation message) comes from the service provider, then the file, then the attribute.
+- **One value** (`name`, `title`, `description`, `rate_limit`, the confirmation message) comes from the service provider, then the file, then the attribute.
 - **Exposure guards add up.** The route is a tool if any place opts it in, and asks for confirmation if any place asks. Abilities and withheld fields are the union of all three. No place takes away what another asks for: `'confirm' => false` does not remove an `#[McpConfirm]`.
 - **`#[McpIgnore]` wins** over every opt-in, as do exclusions in your API documentation.
 
@@ -100,10 +100,10 @@ Some fields are not an agent's business even on a route it may call: a margin in
 
 The attribute twins are `#[McpOutput(withhold: ['margin'])]` and `#[McpParam('discount', withhold: true)]`, and `McpBridge::routes()` takes the same keys. Every place adds to the others.
 
-- **Output.** A withheld key is removed from the answer at any depth, from `included` and `meta` too, matched as [`security.withhold`](/guide/audit-and-events#withholding) matches: the exact name, or the last segment of a dotted one. Withholding a JSON:API relationship also drops the records it pointed at from `included`. The names are read when the tool is called, so one added to the configuration holds before the manifest is cached again. Output names do not touch the input: a list tool still takes `filter.margin` if the route allows it, as `security.withhold` does not either, so withhold the input too where a filter would give the value away a row at a time.
-- **Input.** A withheld field is left out of the tool's input and refused by name, with a `422`, when an agent sends it anyway, so the agent knows its value did not count. Write a field of a list's items as its validation rule is, `lines.*.price`: the whole `lines` list is then withheld, since its items carry no key and a list an agent sent could not keep the values it never saw. The configuration's names are read again on every call, so a name added there is refused before the manifest is cached again.
+- **Output.** A withheld key is removed from the answer at any depth, from `included` and `meta` too, matched as [`security.withhold`](/guide/audit-and-events#withholding) matches: the exact name, or the last segment of a dotted one. Withholding a JSON:API relationship also drops the records it pointed at from `included`. The names are read when the tool is called, so one added to the configuration holds before the manifest is cached again. Output names do not touch the input: a list tool still takes `filter.margin` if the route allows it, as `security.withhold` does not either, so withhold the input too where a filter would give the value away a row at a time. The tool's advertised output schema still names a withheld key when `#[McpOutput(fields:)]` or API documentation lists it, as it does for `security.withhold`: leave the key out of `fields` too.
+- **Input.** A withheld field is left out of the tool's input and refused by name, with a `422`, when an agent sends it anyway, so the agent knows its value did not count. A field of a list's items is named with or without its `*`, `lines.*.price` or `lines.price`, as on every source: the whole `lines` list is then withheld, since its items carry no key and a list an agent sent could not keep the values it never saw. The configuration's names are read again on every call, so a name added there is refused before the manifest is cached again.
 
-A required field the agent may not send makes every call fail the route's own validation; fill it in the controller, or with [`security.fill_from_auth`](/reference/configuration#security) when it is the acting user.
+A required field the agent may not send makes every call fail the route's own validation; fill it in the controller, or with [`security.fill_from_auth`](/reference/configuration#security) when it is the acting user. A withheld field sent to a tool that asks for confirmation is refused when the confirmed call runs, after the confirmation step, so the agent is asked to confirm a call that will then be refused.
 
 ## Example
 

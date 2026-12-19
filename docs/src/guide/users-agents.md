@@ -185,7 +185,13 @@ The application reads the server for its own consent view from the request: `$re
 The binding protects you when two guards read different user tables whose ids overlap: Passport stores only the user id, so the same token could otherwise be read as someone else on the other server's guard.
 
 ::: warning Upgrading a server to its own sign-in
-Turning `oauth` on for a server ends the OAuth connections it already has, because they were approved without one; people connect again once. A client whose registration lists its allowed scopes drops the server's scope; clients registered through `laravel/mcp`'s dynamic registration have no such list. Passport's device flow issues tokens with no server either, so a server with its own sign-in refuses them.
+Turning `oauth` on for a server ends the OAuth connections it already has, because they were approved without one; people connect again once.
+
+What it does not cover:
+
+- **Clients that list their scopes.** A client whose registration lists its allowed scopes drops the server's scope, so its tokens are unbound and a server with its own sign-in refuses them. Clients registered through `laravel/mcp`'s dynamic registration have no such list.
+- **Passport's device flow.** It issues tokens with no server, which a server with its own sign-in refuses.
+- **The rest of your Passport clients.** While any server sets `oauth`, every Passport client of the application, MCP or not, refreshes with every scope its token held rather than a narrower list it asks for, and every approval that names no server shows the consent screen.
 :::
 
 `php artisan mcp-bridge:doctor` checks each server's sign-in: the guard defined, `passport.guard` left `null` and the middleware in place.

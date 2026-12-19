@@ -1286,6 +1286,17 @@ describe('fields an agent never fills', function (): void {
             ->and(array_values(EditOrder::$log[0][1]['shifts'] ?? []))->toBe([['day' => 'mon', 'room' => 'A'], ['day' => 'tue', 'room' => 'B']]);
     });
 
+    it('reads a field of a repeater\'s items with or without its star', function (): void {
+        configureOrderActions(['edit:roster' => [...ORDER_AUTHORITY, 'withhold_input' => ['shifts.*.room']]]);
+        $input = $this->mcpTool('filament_roster_order')->input;
+        $sent = $this->callMcpTool('filament_roster_order', ['id' => $this->order->id, 'shifts' => [['day' => 'wed']]], $this->owner);
+
+        expect($input->get('shifts.*.room')?->hidden)->toBeTrue()
+            ->and($input->get('shifts')?->hidden)->toBeTrue()
+            ->and(array_keys($sent->structured['errors'] ?? []))->toBe(['shifts'])
+            ->and(EditOrder::$log)->toBe([]);
+    });
+
     it('holds on a form built per record: neither named nor offered under data, and refused there', function (): void {
         configureOrderActions(['edit:reschedule' => [...ORDER_AUTHORITY, 'withhold_input' => ['room', 'extras.kind']]]);
         $input = $this->mcpTool('filament_reschedule_order')->input;

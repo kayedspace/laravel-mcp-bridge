@@ -82,9 +82,12 @@ class OAuthServers
      * The server with its own sign-in that a resource indicator names, by
      * its path, as `laravel/mcp`'s metadata advertises it. Null for one
      * that names nothing, another server or none at all, which is
-     * Passport's sign-in as before, never `default`'s.
+     * Passport's sign-in as before, never `default`'s. `$among` looks
+     * through other servers instead, such as every one.
+     *
+     * @param  list<string>|null  $among
      */
-    public function named(mixed $resource): ?string
+    public function named(mixed $resource, ?array $among = null): ?string
     {
         if (! is_string($resource) || $resource === '') {
             return null;
@@ -92,7 +95,7 @@ class OAuthServers
 
         $path = '/'.trim((string) parse_url($resource, PHP_URL_PATH), '/');
 
-        foreach ($this->configured() as $server) {
+        foreach ($among ?? $this->configured() as $server) {
             $configured = $this->config->get("mcp-bridge.servers.{$server}.path");
 
             if (is_string($configured) && '/'.trim($configured, '/') === $path) {

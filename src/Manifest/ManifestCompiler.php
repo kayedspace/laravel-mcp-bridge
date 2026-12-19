@@ -215,7 +215,11 @@ class ManifestCompiler
                     $candidate->suggestedName === null => 'candidate-id',
                     default => 'source',
                 },
-                'description' => $candidate->description === null ? 'generated' : 'attribute',
+                'description' => match (true) {
+                    $this->override($candidate, 'description') !== null => 'config',
+                    $candidate->description === null => 'generated',
+                    default => 'attribute',
+                },
                 'safety' => $declared->safety === [] ? 'inferred' : 'attribute',
                 'rate_limit' => match (true) {
                     $this->override($candidate, 'rate_limit') !== null => 'config',

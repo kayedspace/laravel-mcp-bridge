@@ -77,8 +77,14 @@ final class EnsureMcpAccess
             $request->route()?->flushController();
         }
 
+        // The gate is asked for the server the client names, with a sign-in
+        // of its own or not, so nobody approves a client for one it denies.
+        $asked = $server ?? ($request->routeIs('passport.authorizations.authorize')
+            ? $this->servers->named($request->query('resource'), array_map('strval', array_keys($this->config->array('mcp-bridge.servers', []))))
+            : null);
+
         try {
-            $this->authorize($request, $server, $guard ?? $this->passportGuard());
+            $this->authorize($request, $asked, $guard ?? $this->passportGuard());
 
             return $next($request);
         } finally {

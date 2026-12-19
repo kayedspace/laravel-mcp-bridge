@@ -88,6 +88,27 @@ it('takes entries from a service provider over the file, adding to its lists', f
         ->and(routeTool('route:api.v1.courses.html:GET', $result))->not->toBeNull();
 });
 
+it('describes a route from its entry, the provider over the file over the attribute, and lints it clean', function (): void {
+    config(['mcp-bridge.routes' => [
+        'api.v1.courses.internal' => ['tool' => true, 'description' => 'From the file.', 'title' => 'Internal courses'],
+        'api.v1.courses.index' => ['description' => 'From the file.'],
+    ]]);
+
+    McpBridge::routes(['api.v1.courses.index' => ['description' => 'From the provider.']]);
+
+    $result = compileFixtures();
+    $internal = routeTool('route:api.v1.courses.internal:GET', $result);
+
+    expect($internal->title)->toBe('Internal courses')
+        ->and($internal->description)->toStartWith('From the file.')
+        ->and($internal->origin['description'])->toBe('config')
+        ->and(routeTool('route:api.v1.courses.index:GET', $result)->description)->toStartWith('From the provider.')
+        ->and(array_filter(
+            app(Linter::class)->lint(),
+            fn (Finding $finding): bool => $finding->code === 'MCP_BRIDGE_LINT_NO_DESCRIPTION' && $finding->subject === 'route:api.v1.courses.internal:GET',
+        ))->toBe([]);
+});
+
 it('keeps the file asking for a tool and a confirmation when a provider says otherwise', function (): void {
     config(['mcp-bridge.routes' => ['api.v1.courses.internal' => ['tool' => true, 'confirm' => true]]]);
 

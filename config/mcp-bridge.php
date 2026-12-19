@@ -365,15 +365,16 @@ return [
     // Per-route settings, keyed by route name: an application's allow-list in
     // one place. McpBridge::routes([...]) in a service provider adds entries
     // of the same shape. Where a route is also declared by attribute, one
-    // value (name, rate_limit, the confirm message) comes from the provider,
-    // then this file, then the attribute; a route is a tool, and asks for
-    // confirmation, if any of them says so, and the lists add up.
+    // value (name, title, description, rate_limit, the confirm message) comes
+    // from the provider, then this file, then the attribute; a route is a tool,
+    // and asks for confirmation, if any of them says so, and the lists add up.
     'routes' => [
         // 'api.v1.courses.store' => [
         //     'tool' => true,                     // opt the route in, as #[McpTool]
         //     'confirm' => true,                  // or the message to show, as #[McpConfirm]
         //     'abilities' => ['create-course'],   // Gate abilities, as #[McpAbility]
         //     'name' => 'create_course',
+        //     'description' => 'Create a draft course.', // and 'title', as #[McpTool]
         //     'rate_limit' => '10/minute',
         //     'withhold' => ['internal_notes'],   // keys removed from its answer
         //     'withhold_input' => ['owner_id'],   // fields it never takes from an agent

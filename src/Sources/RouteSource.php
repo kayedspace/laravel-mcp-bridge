@@ -15,6 +15,7 @@ use KayedSpace\McpBridge\Contracts\ReadsDocumentation;
 use KayedSpace\McpBridge\Contracts\Source;
 use KayedSpace\McpBridge\Data\Declared;
 use KayedSpace\McpBridge\Data\Documented;
+use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\InputSchema;
 use KayedSpace\McpBridge\Data\Refusal;
 use KayedSpace\McpBridge\Data\RouteTarget;
@@ -102,7 +103,7 @@ class RouteSource implements Source
             foreach ($names as $name) {
                 // A list whose items hold the field goes whole: its items
                 // carry no key, so a list sent would move saved values.
-                $sent = self::sentAs($name);
+                $sent = self::sentAs($name, array_keys($schema->fields));
 
                 if ($path === $sent || str_starts_with($path, "{$sent}.")) {
                     $fields[$path] = $field->hidden('route:withhold_input');
@@ -132,12 +133,28 @@ class RouteSource implements Source
         ], 'is_string'));
     }
 
-    /** The argument an agent would send a field in: a list's whole, for a field of its items. */
-    protected static function sentAs(string $name): string
+    /**
+     * The argument an agent would send a field in: for a field of a list's
+     * items, named with or without its `*`, the whole list.
+     *
+     * @param  list<string>  $paths  the tool's field paths
+     */
+    protected static function sentAs(string $name, array $paths): string
     {
+        $flat = Field::unstarred($name);
+
+        foreach ($paths as $path) {
+            $list = strstr($path, '.*', true);
+
+            if ($list !== false && Field::unstarred($path) === $flat) {
+                return $list;
+            }
+        }
+
+        // A field the rules do not describe: only its own `*` can say.
         $list = strstr($name, '.*', true);
 
-        return $list === false ? $name : $list;
+        return $list === false ? $flat : $list;
     }
 
     public function validate(ToolCandidate $candidate): array
@@ -261,7 +278,7 @@ class RouteSource implements Source
         $errors = [];
 
         foreach ($names as $name) {
-            $sent = self::sentAs($name);
+            $sent = self::sentAs($name, array_keys($call->definition->input->fields));
 
             if (Arr::has($call->arguments, $sent)) {
                 $errors[$sent] = ["[{$sent}] is never taken from an agent here; leave it out."];
@@ -286,6 +303,8 @@ class RouteSource implements Source
             : $this->documentation->read($class, $action);
 
         $entry = $this->entry($route->getName());
+        $title = is_string($entry['title'] ?? null) && $entry['title'] !== '' ? $entry['title'] : null;
+        $description = is_string($entry['description'] ?? null) && $entry['description'] !== '' ? $entry['description'] : null;
 
         return new ToolCandidate(
             source: $this->key(),
@@ -294,8 +313,8 @@ class RouteSource implements Source
             suggestedName: $this->namer->forRoute($route, $method, $declarations->tool?->name),
             // ?? short-circuits the whole left side, so the plain arrow is
             // safe here even though #[McpTool] may be absent.
-            title: $declarations->tool->title ?? $documented?->title,
-            description: $declarations->tool->description ?? $documented?->description,
+            title: $title ?? $declarations->tool->title ?? $documented?->title,
+            description: $description ?? $declarations->tool->description ?? $documented?->description,
             groups: $this->groups($declarations, $documented),
             safety: $this->safety($method)->with($declarations->safety),
             declarations: $declarations->raw,

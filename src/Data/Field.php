@@ -136,6 +136,16 @@ final readonly class Field
         );
     }
 
+    /**
+     * A path without the `*` of its lists' items, the one spelling field
+     * names in settings are compared in: `lines.*.price` and `lines.price`
+     * name the same field.
+     */
+    public static function unstarred(string $path): string
+    {
+        return str_replace('.*', '', $path);
+    }
+
     /** @return FieldArray */
     public function toArray(): array
     {

@@ -99,6 +99,17 @@ describe('input', function (): void {
             ->and($result->structured['errors'])->toHaveKeys(['discount', 'note', 'lines']);
     });
 
+    it('reads a field of a list\'s items with or without its star', function (): void {
+        config(['mcp-bridge.routes' => ['api.v1.invoices.store' => ['withhold_input' => ['lines.price']]]]);
+        $tool = invoiceTool('create_invoice');
+
+        $result = app(ToolRunner::class)->run(callTool($tool, ['customer' => 'Acme', 'lines' => [['item' => 'Chair']]]));
+
+        expect($tool->input->get('lines')->hidden)->toBeTrue()
+            ->and($tool->input->get('lines.*.price')->hidden)->toBeTrue()
+            ->and($result->structured['errors'])->toHaveKeys(['lines']);
+    });
+
     it('runs the route when nothing withheld is sent', function (): void {
         config(['mcp-bridge.sources.route.withhold_input' => ['discount']]);
 
