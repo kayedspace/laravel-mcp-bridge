@@ -77,6 +77,7 @@ Returned after a source ran, mapped by `ErrorMapper`.
 | `MCP_BRIDGE_LINT_RULES_UNREADABLE` | error, or warning | The rules of a FormRequest or data object threw when read, so the tool has none of the fields they describe. A warning instead when the document `schema.openapi` names described the inputs (see [the OpenAPI fallback](/concepts/schema#the-openapi-fallback)). The message names the class, the exception and its message; the hint points at `schema.context`. See [rules that need request state](/concepts/schema#rules-that-need-request-state). |
 | `MCP_BRIDGE_LINT_NO_DESCRIPTION` | warning | A description will be generated. |
 | `MCP_BRIDGE_LINT_DIVERGENCE` | warning | A documentation attribute and an MCP attribute describe the same field differently. |
+| `MCP_BRIDGE_LINT_UNKNOWN_ROUTE` | warning | An entry under `routes`, from the file or `McpBridge::routes()`, names a route discovery never finds, so it changes nothing. The subject is `routes.<name>`. |
 | `MCP_BRIDGE_LINT_EMPTY` | warning | The application exposes no tools. The hint: "Add #[McpTool] to an action. mcp-bridge:tools --refused lists what was found and why it is not exposed." |
 | `MCP_BRIDGE_LINT_NO_RULES` | warning | A model `create` or `update` tool with no `#[McpInput]` rules, so the database is its only validator. |
 | `MCP_BRIDGE_LINT_HIDDEN_DOC` | note | A documented parameter the agent never sees. |

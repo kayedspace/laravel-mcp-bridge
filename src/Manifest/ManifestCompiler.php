@@ -22,6 +22,7 @@ use KayedSpace\McpBridge\Data\ToolCandidate;
 use KayedSpace\McpBridge\Data\ToolDefinition;
 use KayedSpace\McpBridge\Discovery\ToolNamer;
 use KayedSpace\McpBridge\Enums\FieldType;
+use KayedSpace\McpBridge\Enums\WireIn;
 use KayedSpace\McpBridge\Execution\IdempotencyKeys;
 use KayedSpace\McpBridge\Integrations\ScrambleResponses;
 use KayedSpace\McpBridge\Modules\ModuleRegistry;
@@ -187,6 +188,7 @@ class ManifestCompiler
         $output = new Output(
             fields: $declared->outputFields,
             maxItems: $declared->outputMaxItems,
+            withhold: $declared->outputWithhold,
             schema: $this->responses->read($candidate),
         );
         $authority = $this->authority->authority($candidate, $safety);
@@ -213,7 +215,11 @@ class ManifestCompiler
                     $candidate->suggestedName === null => 'candidate-id',
                     default => 'source',
                 },
-                'description' => $candidate->description === null ? 'generated' : 'attribute',
+                'description' => match (true) {
+                    $this->override($candidate, 'description') !== null => 'config',
+                    $candidate->description === null => 'generated',
+                    default => 'attribute',
+                },
                 'safety' => $declared->safety === [] ? 'inferred' : 'attribute',
                 'rate_limit' => match (true) {
                     $this->override($candidate, 'rate_limit') !== null => 'config',
@@ -224,6 +230,10 @@ class ManifestCompiler
             output: $output->isEmpty() ? null : $output,
             deprecated: $deprecation,
             queue: $declared->queue,
+            auditMask: array_values(array_map(
+                fn (array $param): string => $param['name'],
+                array_filter($declared->params, fn (array $param): bool => $param['audit_mask'] ?? false),
+            )),
         );
     }
 
@@ -253,6 +263,18 @@ class ManifestCompiler
                     'and it will answer with the first result instead of doing the work again.',
                 origin: ['idempotency'],
             ));
+        }
+
+        // The route's own idempotency header is filled from that key, so a
+        // documented header of the same name is not the agent's to send.
+        $header = $this->config->get('mcp-bridge.execution.idempotency.header');
+
+        if ($safety->readOnly === false && is_string($header) && $header !== '') {
+            foreach ($schema->fields as $field) {
+                if ($field->wire?->in === WireIn::Header && strcasecmp($field->wire->name, $header) === 0) {
+                    $schema = new InputSchema([...$schema->fields, $field->path => $field->hidden('idempotency:header')]);
+                }
+            }
         }
 
         if (! $authority->confirm) {
@@ -321,7 +343,7 @@ class ManifestCompiler
                 description: $param['description'],
                 enum: $param['enum'] === [] ? null : $param['enum'],
                 examples: $param['example'] === null ? null : [$param['example']],
-                hidden: $param['hidden'] || $existing->hidden,
+                hidden: $param['hidden'] || ($param['withhold'] ?? false) || $existing->hidden,
                 origin: in_array('attribute:McpParam', $existing->origin, true) ? null : [...$existing->origin, 'attribute:McpParam'],
             );
 

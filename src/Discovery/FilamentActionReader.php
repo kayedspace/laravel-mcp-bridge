@@ -736,13 +736,14 @@ class FilamentActionReader
     protected function withholdInput(array $fields, array $withheld, bool $recordless): array
     {
         $unfillable = [];
+        $withheld = array_map(Field::unstarred(...), $withheld);
 
         // A list whose items hold a named field is withheld whole: its items
         // carry no key, so a list sent would move the values onto others.
         foreach ($fields as $field) {
             foreach ($withheld as $name) {
-                if (str_starts_with($name, str_replace('.*', '', $field->path).'.')) {
-                    $withheld[] = str_replace('.*', '', $field->path);
+                if (str_starts_with($name, Field::unstarred($field->path).'.')) {
+                    $withheld[] = Field::unstarred($field->path);
                 }
             }
         }
@@ -774,15 +775,15 @@ class FilamentActionReader
 
     /**
      * Whether a field is one `withhold_input` names, or inside one: a list's
-     * items are named without their `*`, as `accept_secrets` names them.
+     * items are named with or without their `*`.
      *
      * @param  list<string>  $withheld
      */
     protected function withholds(array $withheld, string $path): bool
     {
-        $path = str_replace('.*', '', $path);
+        $path = Field::unstarred($path);
 
-        foreach ($withheld as $name) {
+        foreach (array_map(Field::unstarred(...), $withheld) as $name) {
             if ($path === $name || str_starts_with($path, "{$name}.")) {
                 return true;
             }

@@ -9,7 +9,9 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
 use KayedSpace\McpBridge\Contracts\StoresAudit;
 use KayedSpace\McpBridge\Data\AuditEntry;
+use KayedSpace\McpBridge\Data\RouteTarget;
 use KayedSpace\McpBridge\Data\ToolCall;
+use KayedSpace\McpBridge\Data\ToolDefinition;
 use KayedSpace\McpBridge\Data\ToolResult;
 use KayedSpace\McpBridge\Enums\Outcome;
 use KayedSpace\McpBridge\Security\CurrentToken;
@@ -40,6 +42,7 @@ class AuditRecorder
             status: $status,
             durationMs: $durationMs,
             confirmed: $call->confirm !== null,
+            masked: $this->masked($call->definition),
         ));
     }
 
@@ -56,8 +59,11 @@ class AuditRecorder
         }
     }
 
-    /** @param  array<string, mixed>  $arguments */
-    protected function entry(string $tool, string $source, string $server, Authenticatable $actor, array $arguments, ?string $client, string $requestId, Outcome $outcome, ToolResult $result, ?int $status = null, int $durationMs = 0, bool $confirmed = false): AuditEntry
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @param  list<string>  $masked
+     */
+    protected function entry(string $tool, string $source, string $server, Authenticatable $actor, array $arguments, ?string $client, string $requestId, Outcome $outcome, ToolResult $result, ?int $status = null, int $durationMs = 0, bool $confirmed = false, array $masked = []): AuditEntry
     {
         $id = $actor->getAuthIdentifier();
         $token = CurrentToken::of($actor);
@@ -70,7 +76,7 @@ class AuditRecorder
             actorId: is_scalar($id) ? (string) $id : null,
             client: $client,
             requestId: $requestId,
-            arguments: $this->redactor->mask($arguments),
+            arguments: $this->redactor->mask($arguments, $masked),
             outcome: $outcome,
             errorCode: $result->errorCode,
             status: $status,
@@ -79,6 +85,26 @@ class AuditRecorder
             tokenId: $this->tokenKey($token),
             tokenType: $token?->getMorphClass(),
         );
+    }
+
+    /**
+     * The arguments this tool keeps out of the trail: its
+     * `#[McpParam(auditMask: true)]`, and on a route its entry's
+     * `audit_mask`, read when called as withholding is, so a path added
+     * there holds before the manifest is cached again.
+     *
+     * @return list<string>
+     */
+    protected function masked(ToolDefinition $definition): array
+    {
+        $paths = $definition->auditMask;
+
+        if ($definition->target instanceof RouteTarget) {
+            $entry = $this->config->array('mcp-bridge.routes', [])[$definition->target->routeName ?? ''] ?? null;
+            $paths = [...$paths, ...(is_array($entry) && is_array($entry['audit_mask'] ?? null) ? $entry['audit_mask'] : [])];
+        }
+
+        return array_values(array_filter($paths, 'is_string'));
     }
 
     protected function tokenKey(?Model $token): ?string

@@ -78,7 +78,7 @@ Marking routes one by one is the default, not the only way. The `mode` setting d
 
 | Mode | Routes exposed |
 | --- | --- |
-| `opt-in` (default) | Only routes marked with `#[McpTool]` |
+| `opt-in` (default) | Only routes marked with `#[McpTool]`, or listed under [`routes`](/sources/route#three-places-to-declare-a-route) |
 | `read-only` | Marked routes, plus every discovered `GET` route |
 | `opt-out` | Every discovered route, except those marked `#[McpIgnore]` |
 

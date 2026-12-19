@@ -158,4 +158,48 @@ class McpBridgeManager
 
         return is_string($tool) ? $tool : null;
     }
+
+    /**
+     * Route entries, keyed by route name, in the shape of `mcp-bridge.routes`,
+     * from a service provider: an application or a module that keeps its
+     * allow-list in code. Written into that setting, so everything that reads
+     * a route's entry reads these too. One value given here beats the file's
+     * and a list adds to it, but an opt-in or a confirmation already asked
+     * for stays: no place takes away what another asks.
+     *
+     * @param  array<string, array<string, mixed>>  $routes
+     */
+    public function routes(array $routes): void
+    {
+        $config = $this->container->make('config');
+        $entries = $config->get('mcp-bridge.routes');
+        $entries = is_array($entries) ? $entries : [];
+
+        foreach ($routes as $name => $entry) {
+            $current = is_array($entries[$name] ?? null) ? $entries[$name] : [];
+            $merged = [...$current, ...$entry];
+
+            foreach (['abilities', 'withhold', 'withhold_input', 'audit_mask'] as $list) {
+                $merged[$list] = array_values(array_unique(array_filter(
+                    [...(array) ($current[$list] ?? []), ...(array) ($entry[$list] ?? [])],
+                    'is_string',
+                )));
+            }
+
+            if (($current['tool'] ?? null) === true) {
+                $merged['tool'] = true;
+            }
+
+            // A message given here wins; otherwise the file's message, or its `true`, stays.
+            $confirm = $current['confirm'] ?? null;
+
+            if (! (is_string($entry['confirm'] ?? null) && $entry['confirm'] !== '') && ($confirm === true || (is_string($confirm) && $confirm !== ''))) {
+                $merged['confirm'] = $confirm;
+            }
+
+            $entries[$name] = $merged;
+        }
+
+        $config->set('mcp-bridge.routes', $entries);
+    }
 }

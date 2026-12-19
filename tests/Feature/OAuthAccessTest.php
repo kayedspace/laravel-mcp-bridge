@@ -24,7 +24,7 @@ describe('the consent screen', function (): void {
         // Passport's authorize route as Passport registers it: the group
         // carries `passport.middleware`, the route carries `web`.
         Route::group(['prefix' => 'oauth', 'middleware' => [EnsureMcpAccess::class]], function (): void {
-            Route::get('/authorize', ['uses' => fn (): string => 'Approve Claude?', 'middleware' => 'web']);
+            Route::get('/authorize', ['uses' => fn (): string => 'Approve Claude?', 'middleware' => 'web'])->name('passport.authorizations.authorize');
         });
     });
 
@@ -48,6 +48,13 @@ describe('the consent screen', function (): void {
         Gate::define('accessMcp', fn (TestUser $user, string $server): bool => $server === 'ops');
 
         $this->actingAs(new TestUser(2))->get('/oauth/authorize')->assertOk();
+    });
+
+    it('asks the gate for the server the client names, with a sign-in of its own or not', function (): void {
+        Gate::define('accessMcp', fn (TestUser $user, string $server): bool => $server === 'default');
+
+        $this->actingAs(new TestUser(2))->get('/oauth/authorize?resource='.urlencode(url('/mcp/ops')))->assertForbidden();
+        $this->actingAs(new TestUser(2))->get('/oauth/authorize?resource='.urlencode(url('/mcp')))->assertOk();
     });
 
     it('passes nobody signed in, and everyone while no gate is defined', function (): void {

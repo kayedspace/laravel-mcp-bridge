@@ -58,6 +58,7 @@ use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Arr;
 use Illuminate\Validation\ValidationException;
 use KayedSpace\McpBridge\Audit\Redactor;
+use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\FilamentActionTarget;
 use KayedSpace\McpBridge\Data\SourceResult;
 use KayedSpace\McpBridge\Data\ToolCall;
@@ -291,7 +292,7 @@ class FilamentActionRunner
         $perRecord = in_array('filament:data', $call->definition->input->get('data')->origin ?? [], true);
         $field = $perRecord && str_starts_with($name, 'data.') ? substr($name, 5) : $name;
 
-        if ($call->definition->target instanceof FilamentActionTarget && $this->covers($this->withheldInput($call->definition->target), str_replace('.*', '', $field))) {
+        if ($call->definition->target instanceof FilamentActionTarget && $this->covers($this->withheldInput($call->definition->target), Field::unstarred($field))) {
             return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => [
                 ToolCall::OPTIONS_FOR => ["[{$name}] is never taken from an agent here, so it offers no choices."],
             ]]);
@@ -366,8 +367,9 @@ class FilamentActionRunner
     }
 
     /**
-     * The fields an agent never fills, by path: `withhold_input`, the
-     * resource's and the entry's, read when called as `accept_secrets` is.
+     * The fields an agent never fills, by path without list stars:
+     * `withhold_input`, the resource's and the entry's, read when called as
+     * `accept_secrets` is.
      *
      * @return list<string>
      */
@@ -382,7 +384,7 @@ class FilamentActionRunner
             $withheld = [...$withheld, ...$this->names($settings['withhold_input'] ?? null)];
         }
 
-        return $withheld;
+        return array_map(Field::unstarred(...), $withheld);
     }
 
     /** @return array<array-key, mixed> the target's own entry under `actions` */

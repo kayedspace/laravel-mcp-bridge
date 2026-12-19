@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace KayedSpace\McpBridge\Policies;
 
+use Illuminate\Config\Repository;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
 use KayedSpace\McpBridge\Http\Middleware\Authorize;
 use KayedSpace\McpBridge\Models\McpToken;
+use KayedSpace\McpBridge\Security\OAuthServers;
 
 /**
- * Who may list, issue and revoke tokens through the token API. The panel
+ * Who may list, issue and revoke tokens and OAuth connections through the
+ * token API. The panel
  * answers the same with its middleware and an owner-scoped lookup, which
  * makes someone else's token a 404; a JSON client is owed a 403 for a record
  * that is not theirs, and that answer is a policy's to give.
@@ -28,16 +31,32 @@ final class McpTokenPolicy
     /** What a Sanctum or Passport token must carry to reach the token API. */
     public const ABILITY = 'mcp-bridge:tokens';
 
-    public function __construct(protected Authorize $authorize) {}
+    public function __construct(
+        protected Authorize $authorize,
+        protected Repository $config,
+        protected OAuthServers $servers,
+    ) {}
 
     public function viewAny(Authenticatable $user): bool
     {
         return $this->allows($user);
     }
 
+    /** Refused for everyone under `api.issue = false`, where tokens are handed out by someone else. */
     public function create(Authenticatable $user): bool
     {
-        return $this->allows($user);
+        return $this->config->boolean('mcp-bridge.api.issue', true) && $this->allows($user);
+    }
+
+    /**
+     * Only the person who approved an OAuth connection revokes it: one of
+     * their own Passport tokens, by the rule the connection list reads.
+     */
+    public function revokeConnection(Authenticatable $user, Model $connection): bool
+    {
+        return $user instanceof Model
+            && $this->allows($user)
+            && $this->servers->connections($user)->where('user_id', $user->getKey())->whereKey($connection->getKey())->exists();
     }
 
     /**

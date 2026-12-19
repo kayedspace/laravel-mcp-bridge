@@ -17,6 +17,7 @@ use KayedSpace\McpBridge\Attributes\McpTool;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[McpGroup('reports')]
+#[McpOutput(withhold: ['internal_notes'])]
 class ReportController
 {
     #[McpTool(description: 'Revenue by course.')]

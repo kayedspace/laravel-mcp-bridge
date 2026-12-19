@@ -6,6 +6,7 @@ namespace KayedSpace\McpBridge\Server;
 
 use Illuminate\Config\Repository;
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Contracts\Routing\UrlGenerator;
 
 /**
  * Which configured server the current connection is talking to.
@@ -19,7 +20,31 @@ class ServerKeyResolver
     public function __construct(
         protected Repository $config,
         protected Application $app,
+        protected UrlGenerator $url,
     ) {}
+
+    /**
+     * Each server an agent can connect to, with the address on this host,
+     * for whoever was just handed a token and needs to know where it goes.
+     *
+     * @return list<array{key: string, name: string, url: string}>
+     */
+    public function addresses(): array
+    {
+        $addresses = [];
+
+        foreach ($this->config->array('mcp-bridge.servers', []) as $key => $server) {
+            $path = is_array($server) ? ($server['path'] ?? null) : null;
+
+            if (is_string($path) && $path !== '') {
+                $name = $server['name'] ?? null;
+
+                $addresses[] = ['key' => (string) $key, 'name' => is_string($name) ? $name : (string) $key, 'url' => $this->url->to($path)];
+            }
+        }
+
+        return $addresses;
+    }
 
     /**
      * The server a stdio process is serving, set when `mcp:start <handle>`

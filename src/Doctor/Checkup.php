@@ -16,6 +16,7 @@ use Illuminate\Routing\Route;
 use Illuminate\Routing\Router;
 use KayedSpace\McpBridge\Contracts\AddsAuditContext;
 use KayedSpace\McpBridge\Contracts\ResolvesTenant;
+use KayedSpace\McpBridge\Http\Middleware\EnsureMcpAccess;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Models\McpKill;
@@ -23,6 +24,8 @@ use KayedSpace\McpBridge\Models\McpToken;
 use KayedSpace\McpBridge\Schema\OpenApiFallback;
 use KayedSpace\McpBridge\Security\ActorResolver;
 use KayedSpace\McpBridge\Security\KillSwitch;
+use KayedSpace\McpBridge\Security\OAuthServers;
+use KayedSpace\McpBridge\Security\ScopeRepository;
 use KayedSpace\McpBridge\Server\GeneratedServer;
 use ReflectionFunction;
 use Throwable;
@@ -47,6 +50,7 @@ class Checkup
         protected KillSwitch $kill,
         protected ActorResolver $actors,
         protected OpenApiFallback $openapi,
+        protected OAuthServers $oauth,
     ) {}
 
     /** @return list<Check> */
@@ -138,13 +142,44 @@ class Checkup
     {
         $checks = [];
 
-        foreach ($this->middlewareWithPrefix('auth:') as $guard) {
+        // `auth:mcp-bridge,api` names two guards, tried in turn.
+        $guards = array_unique(array_merge(...array_map(fn (string $names): array => explode(',', $names), $this->middlewareWithPrefix('auth:'))));
+
+        foreach ($guards as $guard) {
             $defined = $this->config->get("auth.guards.{$guard}") !== null;
 
             $checks[] = new Check("Guard [{$guard}]", $defined, $defined ? '' : 'define it in config/auth.php');
         }
 
+        foreach ($this->oauth->configured() as $server) {
+            $checks[] = $this->oauthSignIn($server);
+        }
+
         return $checks;
+    }
+
+    /**
+     * A server's own OAuth sign-in only holds when Passport follows it: its
+     * guard defined, `passport.guard` left to the default guard the
+     * middleware sets, the middleware on Passport's routes, without which
+     * the server takes no OAuth token at all, and the scope repository that
+     * keeps the server's scope.
+     */
+    protected function oauthSignIn(string $server): Check
+    {
+        $guard = $this->oauth->signIn($server)['guard'] ?? null;
+        $passport = $this->config->get('passport.guard');
+        $middleware = (array) $this->config->get('passport.middleware', []);
+
+        $problem = match (true) {
+            $guard !== null && $this->config->get("auth.guards.{$guard}") === null => "the [{$guard}] guard is not defined in config/auth.php",
+            $guard !== null && $passport !== null && $passport !== $guard => 'set passport.guard to null, so Passport signs in on the guard this server names',
+            ! in_array(EnsureMcpAccess::class, $middleware, true) => 'add '.EnsureMcpAccess::class.' to passport.middleware, or this server takes no OAuth token',
+            ! $this->oauth->keepsScopes() => 'extend '.ScopeRepository::class.' in the application\'s own Passport ScopeRepository binding, or this server\'s consent is refused',
+            default => null,
+        };
+
+        return new Check("OAuth sign-in [{$server}]", $problem === null, $problem ?? ($guard ?? 'Passport\'s guard'));
     }
 
     /** @return list<Check> */

@@ -34,6 +34,7 @@ return [
         'last_call' => 'last call',
         'issued_heading' => 'Token issued. It is shown once.',
         'issued_body' => 'Copy it now: only its hash is stored, and this page will not show it again.',
+        'issued_servers' => 'Paste it into your agent with the address of the server it connects to:',
         'list_heading' => 'Your tokens',
         'issue' => 'Issue a token',
         'cannot_hold_heading' => 'This account cannot hold a token yet',

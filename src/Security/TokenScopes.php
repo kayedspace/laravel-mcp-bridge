@@ -103,7 +103,12 @@ class TokenScopes
             return $token;
         }
 
-        $delegates = $listed === [Registrar::OAUTH_SCOPE];
+        // The scope that binds a token to its server grants nothing, so it
+        // does not stop the token delegating.
+        $delegates = $listed !== null && array_values(array_filter(
+            $listed,
+            fn (string $scope): bool => ! str_starts_with($scope, OAuthServers::SCOPE),
+        )) === [Registrar::OAUTH_SCOPE];
 
         return fn (string $scope): bool => ($delegates || $token($scope)) && $this->grants($person, $scope);
     }

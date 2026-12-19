@@ -4,6 +4,8 @@ Every attribute this package declares lives in `KayedSpace\McpBridge\Attributes`
 
 Where a class and a method both carry an attribute, the method wins for every single-valued declaration, and repeatable ones (`#[McpScope]`, `#[McpAbility]`, `#[McpGroup]`, `#[McpParam]`, `#[McpExample]`) accumulate from both, class first.
 
+A parent class and a trait, at any depth, pass on what guards a tool, so a subclass cannot drop it by not repeating it: `#[McpOutput]`'s `withhold`, `#[McpParam]`'s `withhold` and `auditMask`, `#[McpAbility]`, and `#[McpConfirm]`, whose nearest declaration gives the message. These add up with the class's and the method's own. Nothing else is inherited, so a parent's `#[McpTool]`, `#[McpGroup]`, `#[McpScope]`, `#[McpIgnore]` or an `#[McpParam]` description is read from the class and the method alone, as before.
+
 This package never redeclares another package's attribute: `dedoc/scramble` and `laravel/mcp` attributes are read by name, so an uninstalled package cannot break discovery.
 
 | Group | Attributes |
@@ -24,13 +26,13 @@ This package never redeclares another package's attribute: `dedoc/scramble` and 
 #[McpTool(?string $name = null, ?string $title = null, ?string $description = null, array $operations = [])]
 ```
 
-Targets: class, method. Opts something in as a tool and overrides how the agent sees it.
+Targets: class, method. Opts something in as a tool and overrides how the agent sees it. A named route can be opted in from `routes.<name>.tool` instead; see [three places to declare a route](/sources/route#three-places-to-declare-a-route).
 
 | Parameter | Effect |
 | --- | --- |
 | `name` | The explicit tool name. Wins over every derived name and skips the source prefix. A `routes.<name>.name` entry beats it, sanitised the same way, and `modules.always_prefix_module` still applies to both. |
-| `title` | A human title. Defaults to the headline of the name. |
-| `description` | What the agent reads. Falls back to documentation, then to a generated sentence. |
+| `title` | A human title. Defaults to the headline of the name. A route's `routes.<name>.title` entry beats it. |
+| `description` | What the agent reads. Falls back to documentation, then to a generated sentence. A route's `routes.<name>.description` entry beats it. |
 | `operations` | On a model, which of `list`, `get`, `create`, `update`, `delete` this model offers. Narrows `sources.model.operations` and never widens it: an operation named here that the configuration does not enable is refused with the reason, visible in `mcp-bridge:tools --refused`. |
 
 On a controller class it applies to every action; on a method it overrides the class. On a command, job or action class it is what opts that item in, and the class is the only level there is. On a model it opts the model in and may narrow its operations; a model's tool names are generated and prefixed whatever `name` says, `title` is read, and `description` is not, because each operation describes itself (the lint says so).
@@ -79,7 +81,7 @@ Read by: `AuthorityRequirement` at compile time (refuses a non-route candidate w
 
 Targets: class, method; repeatable. Requires a Gate ability of the resolved actor, so your application's own Gate answers "who may", not this package.
 
-Read by: `AuthorityRequirement` and `ScopeGate` (`Gate::forUser($actor)->allows($ability)`), on listing and on every call. For jobs, `ReauthorizesJob` asks the Gate again when the queued job runs.
+Read by: `AuthorityRequirement` and `ScopeGate` (`Gate::forUser($actor)->allows($ability)`), on listing and on every call. For jobs, `ReauthorizesJob` asks the Gate again when the queued job runs. On a route, `routes.<name>.abilities` adds to the abilities declared here.
 
 ### McpConfirm
 
@@ -89,7 +91,7 @@ Read by: `AuthorityRequirement` and `ScopeGate` (`Gate::forUser($actor)->allows(
 
 Targets: class, method. Asks the user before this runs. The protocol is stateless, so confirmation is a handle the agent passes back on a second call, and the handle carries its own contents.
 
-Read by: `AuthorityRequirement::authority()`, which turns confirmation on regardless of `security.destructive`, and `ScopeGate`, which uses `message` as the preview text. The handle is minted by `ConfirmationHandles`. Destructive tools confirm without this attribute when `security.destructive` is `confirm`.
+Read by: `AuthorityRequirement::authority()`, which turns confirmation on regardless of `security.destructive`, and `ScopeGate`, which uses `message` as the preview text. The handle is minted by `ConfirmationHandles`. Destructive tools confirm without this attribute when `security.destructive` is `confirm`. On a route, `routes.<name>.confirm` asks too, and a message there beats this one.
 
 ## Limits
 
@@ -132,7 +134,7 @@ Read by: `JobExecutor`, and `JobSource`, whose description says when a job runs 
 ### McpParam
 
 ```php
-#[McpParam(string $name, ?string $description = null, mixed $example = null, array $enum = [], ?string $type = null, bool $hidden = false, ?bool $fromAuth = null)]
+#[McpParam(string $name, ?string $description = null, mixed $example = null, array $enum = [], ?string $type = null, bool $hidden = false, ?bool $fromAuth = null, bool $withhold = false)]
 ```
 
 Targets: class, method; repeatable. Describes, retypes, constrains, hides or fills one input field by its dot path, on every source; on a route it can also add one. The most specific layer of the schema merge, so it beats rules, route parameters and documentation attributes alike.
@@ -144,6 +146,8 @@ Targets: class, method; repeatable. Describes, retypes, constrains, hides or fil
 | `type` | A field type name; an unknown name is ignored. |
 | `hidden` | Keep the field in the schema for the executor but never show it to the agent or take it from the agent. The value is dropped, not filled. |
 | `fromAuth` | The per-tool form of `security.fill_from_auth`. `true` hides the field and, on a create, fills it with the acting user's id; an update leaves it, and a remote or OpenAPI tool drops it. `false` keeps a name the global list hides in the agent's hands for this tool, which is what an admin tool that assigns records to other users needs. On a job or action parameter typed as a user model, it is required: `true` passes the caller itself, refused when the caller is not that type, and `false` lets the agent name one by id. See [user parameters](/sources/action#user-parameters). |
+| `withhold` | Hide the field as `hidden` does. On a route tool, an agent that sends it anyway is refused by name, and a field of a list's items (`lines.*.price`) withholds the whole list: the attribute form of `routes.<name>.withhold_input`. See [withholding fields](/sources/route#withholding-fields). |
+| `auditMask` | Mask the argument's value in the audit trail, and nowhere else, by exact path: `answers`, or `answers.*.note` with `*` for any list index or map key. A path the tool's input does not describe is masked too, and adds no field. The attribute form of `routes.<name>.audit_mask`. See [masking one tool's arguments](/guide/audit-and-events#masking-one-tool-s-arguments). |
 
 Read by: `SchemaBuilder::applyParams()` for route tools, where a param may add a field; `ManifestCompiler::applyParams()` for every source, shaping a field the source produced; and `Linter`, which compares it with documentation attributes for `MCP_BRIDGE_LINT_DIVERGENCE` and reports a param naming a field a non-route tool does not have as `MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE`.
 
@@ -164,10 +168,10 @@ Read by: `SchemaBuilder::rulesFor()` for routes, `ModelSource` and `ModelSchema`
 ### McpOutput
 
 ```php
-#[McpOutput(array $fields = [], ?int $maxItems = null)]
+#[McpOutput(array $fields = [], ?int $maxItems = null, array $withhold = [])]
 ```
 
-Targets: class, method. Shapes and trims what the agent receives. `fields` keeps only these keys of each record. `maxItems` caps a list, overriding `output.max_items` for this tool both on the way out and in the `per_page` the agent may ask for.
+Targets: class, method. Shapes and trims what the agent receives. On both, the method's `fields` and `maxItems` win, and the keys each withholds add up. `fields` keeps only these keys of each record. `maxItems` caps a list, overriding `output.max_items` for this tool both on the way out and in the `per_page` the agent may ask for. `withhold` removes these keys at every depth, from `included` and `meta` too, matched as `security.withhold` matches; on a route it adds to `sources.route.withhold` and the route's `routes.<name>.withhold`. See [withholding fields](/sources/route#withholding-fields).
 
 Read by: `OutputShaper` (selection and trimming), `QuerySchema` and `ModelSchema` (the `per_page` cap), and `GeneratedTool::outputSchema()`, which advertises the declared keys, typed when `integrations.scramble.responses` inferred them. The [built-in tools](/sources/#built-in-tools) (`upload_file`, `job_status`, `search_tools`, `execute_tools`) shape their own outputs and read no attributes.
 

@@ -10,11 +10,14 @@ use KayedSpace\McpBridge\Doctor\Diagnostics\KillSwitchIsClear;
 use KayedSpace\McpBridge\Doctor\Diagnostics\ManifestIsCurrent;
 use KayedSpace\McpBridge\Doctor\Diagnostics\StdioActorResolves;
 use KayedSpace\McpBridge\Doctor\Diagnostics\TablesExist;
+use KayedSpace\McpBridge\Http\Middleware\EnsureMcpAccess;
 use KayedSpace\McpBridge\Security\KillSwitch;
+use KayedSpace\McpBridge\Security\ScopeRepository;
 use KayedSpace\McpBridge\Tests\Fixtures\AgentUser;
 use KayedSpace\McpBridge\Tests\Fixtures\UuidAgentUser;
 use Laravel\Doctor\Doctor;
 use Laravel\Doctor\Results\Status;
+use Laravel\Passport\Bridge\ScopeRepository as PassportScopeRepository;
 
 it('registers its checks with laravel/doctor, in one group, under the package name', function (): void {
     $registered = app(Doctor::class)->registered();
@@ -34,6 +37,40 @@ it('passes and fails on the same facts mcp-bridge:doctor prints', function (): v
     expect($result->status)->toBe(Status::Fail)
         ->and($result->summary)->toContain('Guard [mcp-bridge]')
         ->and($result->remediation)->toContain('config/auth.php');
+});
+
+it('checks each guard of a middleware that names several', function (): void {
+    config()->set('mcp-bridge.servers.default.middleware', ['auth:mcp-bridge,api']);
+    config()->set('auth.guards.api', ['driver' => 'session', 'provider' => 'users']);
+
+    expect(app(GuardsAreDefined::class)->check()->status)->toBe(Status::Pass);
+
+    config()->set('auth.guards.api', null);
+
+    expect(app(GuardsAreDefined::class)->check()->summary)->toContain('Guard [api]')->not->toContain('Guard [mcp-bridge]');
+});
+
+it('fails a server\'s OAuth sign-in until Passport is set up to follow it', function (): void {
+    config()->set('mcp-bridge.servers.ops.oauth', ['guard' => 'staff']);
+
+    expect(app(GuardsAreDefined::class)->check()->remediation)->toContain('[staff] guard is not defined');
+
+    config()->set('auth.guards.staff', ['driver' => 'session', 'provider' => 'users']);
+    config()->set('passport.guard', 'web');
+
+    expect(app(GuardsAreDefined::class)->check()->remediation)->toContain('set passport.guard to null');
+
+    config()->set('passport.guard', null);
+
+    expect(app(GuardsAreDefined::class)->check()->remediation)->toContain('passport.middleware');
+
+    config()->set('passport.middleware', [EnsureMcpAccess::class]);
+
+    expect(app(GuardsAreDefined::class)->check()->status)->toBe(Status::Pass);
+
+    app()->bind(PassportScopeRepository::class, PassportScopeRepository::class);
+
+    expect(app(GuardsAreDefined::class)->check()->remediation)->toContain(ScopeRepository::class);
 });
 
 it('fails on a cache store workers do not share, and on a missing table', function (): void {

@@ -148,6 +148,57 @@ With the [Filament plugin](/guide/filament#oauth-connections) on, the person see
 
 Any client can register itself through the dynamic registration endpoint, so treat the person's answer as what they may do through any agent. Turn people on with the [`accessMcp` gate](#decide-who-may-connect): an OAuth user it turns away sees no tool and is refused every call, the `upload_file` tool included.
 
+### A sign-in per server
+
+Passport signs everyone in on one guard and issues tokens that any of your MCP servers would take. When your servers are for different people, say one for customers who sign in on `web` and one for staff who sign in on `staff`, give each server its own sign-in:
+
+```php
+'servers' => [
+    'default' => [
+        'path' => '/mcp',
+        'middleware' => ['auth:api', 'throttle:mcp'],
+        'oauth' => ['guard' => 'web', 'login' => 'login'],
+    ],
+    'ops' => [
+        'path' => '/mcp/ops',
+        'middleware' => ['auth:api-staff', 'throttle:mcp-ops'],
+        'oauth' => ['guard' => 'staff', 'login' => '/staff/login'],
+    ],
+],
+```
+
+`guard` is the session guard the person approves the client on, and `login` is the route name or address a guest is sent to. Leave either out, or set it to `null`, and Passport's own guard or the application's own sign-in page apply. Then:
+
+1. Set `passport.guard` to `null` in `config/passport.php`, so Passport signs in on the default guard, which the middleware sets to the server's guard for the request.
+2. Add `EnsureMcpAccess` to `passport.middleware`, as in step 5 above. Without it a server with a sign-in of its own takes no OAuth token at all.
+
+A client names the server it connects to with the `resource` parameter, as the MCP authorization specification requires, and the server is read from it. The consent screen then signs the person in on that server's guard, asks your [`accessMcp` gate](#decide-who-may-connect) for that server only, and lists "Use" and the server's `name` beside "Use MCP server". The token it issues holds the scope `mcp-bridge:server:ops`, which binds it:
+
+- a token approved through one server is refused on every other one, with a 401 that points the client back to that server's sign-in;
+- a server with a sign-in of its own refuses an OAuth token approved anywhere else, a token approved without a `resource` included;
+- a client cannot ask for a server's scope itself; it is taken out of what the client asks for;
+- a refresh keeps the server: on Passport's token endpoint it reissues every scope the token held, whatever narrower list the client asks for;
+- connecting the same client to a second server asks the person again, and so does an approval that names no server, which Passport would otherwise skip for a client someone with the same id on another user table already approved.
+
+The application reads the server for its own consent view from the request: `$request->attributes->get('mcp.server')` holds the server's key.
+
+The server and the person are kept with the approval Passport puts on screen, so approving answers that approval and nothing else: a consent screen opened for another server since, even one Passport turned down, does not change which server's gate and guard the approval goes through, and someone else signed in on that guard since is refused with a `403`. They are forgotten once Passport approves, denies or refuses that approval.
+
+A client's own list of allowed scopes, when its registration has one, never drops the server's scope: that scope narrows a token rather than widening it, so a token approved through a server's sign-in is always bound to it, on the code and on every refresh. The package keeps it by binding Passport's `Laravel\Passport\Bridge\ScopeRepository` to its own `KayedSpace\McpBridge\Security\ScopeRepository`. If your application binds a scope repository of its own, extend the package's: while it does not, the consent screen of a server that sets `oauth` is refused with an error naming the class, and `mcp-bridge:doctor` reports it. A token approved before such a binding still reaches Passport's token endpoint, where a refresh goes through your repository.
+
+The binding protects you when two guards read different user tables whose ids overlap: Passport stores only the user id, so the same token could otherwise be read as someone else on the other server's guard.
+
+::: warning Upgrading a server to its own sign-in
+Turning `oauth` on for a server ends the OAuth connections it already has, because they were approved without one; people connect again once.
+
+What it does not cover:
+
+- **Passport's device flow.** It issues tokens with no server, which a server with its own sign-in refuses.
+- **The rest of your Passport clients.** While any server sets `oauth`, every Passport client of the application, MCP or not, refreshes with every scope its token held rather than a narrower list it asks for, and every approval that names no server shows the consent screen.
+:::
+
+`php artisan mcp-bridge:doctor` checks each server's sign-in: the guard defined, `passport.guard` left `null` and the middleware in place.
+
 ### One host or many
 
 `laravel/mcp` builds its discovery metadata, the issuer and the authorization server address, from `url('/')`, the host the request arrived on. Leave `mcp.authorization_server` unset and each host advertises itself, which is what an application that serves a tenant per host needs. Set it only when one central server signs everyone in.

@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 use KayedSpace\McpBridge\Attributes\McpRateLimit;
 use KayedSpace\McpBridge\Contracts\ExecutesTools;
+use KayedSpace\McpBridge\Discovery\AttributeReader;
 use KayedSpace\McpBridge\Enums\FieldType;
 use KayedSpace\McpBridge\Output\OutputShaper;
+use KayedSpace\McpBridge\Tests\Fixtures\LedgerController;
 use KayedSpace\McpBridge\Tests\Fixtures\TokenUser;
 
 beforeEach(fn () => config(['mcp-bridge.mode' => 'opt-in']));
@@ -90,8 +92,10 @@ it('builds a schema from the form request McpInput names', function () {
 it('keeps only the fields McpOutput asked for, and caps the list', function () {
     $definition = toolNamed('list_reports');
 
+    // The method's settings win, and the class's withholding stays with them.
     expect($definition->output->fields)->toBe(['id', 'total'])
-        ->and($definition->output->maxItems)->toBe(2);
+        ->and($definition->output->maxItems)->toBe(2)
+        ->and($definition->output->withhold)->toBe(['internal_notes']);
 
     $result = app(ExecutesTools::class)->execute(callTool($definition, [], new TokenUser(['*'])));
     $shaped = app(OutputShaper::class)->shape($result, $definition);
@@ -147,4 +151,28 @@ it('sanitises a configured name like one the code suggested', function () {
 it('writes a rate limit per second when asked', function () {
     expect((new McpRateLimit(5, perSeconds: 10))->toLimit())->toBe('5/10seconds')
         ->and((new McpRateLimit(5, perMinutes: 2))->toLimit())->toBe('5/2minutes');
+});
+
+describe('guards a parent class or a trait declares', function () {
+    it('keeps what a parent class withholds, requires and confirms, and nothing that widens', function () {
+        $declared = app(AttributeReader::class)->read(LedgerController::class, 'store');
+        $note = collect($declared->params)->firstWhere('name', 'note');
+
+        expect($declared->outputWithhold)->toContain('cost', 'margin')
+            ->and($declared->abilities)->toContain('manage-ledgers')
+            ->and($declared->confirm?->message)->toBe('Change the ledger?')
+            ->and($note?->withhold)->toBeTrue()
+            ->and($note?->description)->toBeNull()
+            ->and(collect($declared->params)->pluck('name')->all())->not->toContain('reason')
+            ->and($declared->output?->fields)->toBe([])
+            ->and($declared->groups)->toBe([]);
+    });
+
+    it('keeps what a trait withholds, masks and requires', function () {
+        $declared = app(AttributeReader::class)->read(LedgerController::class, 'store');
+
+        expect($declared->outputWithhold)->toContain('customer_email')
+            ->and($declared->abilities)->toContain('see-customers')
+            ->and(collect($declared->params)->firstWhere('name', 'customer')?->auditMask)->toBeTrue();
+    });
 });

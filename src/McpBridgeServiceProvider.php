@@ -8,10 +8,14 @@ use Filament\Facades\Filament;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Config\Repository;
 use Illuminate\Console\Events\CommandStarting;
+use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Foundation\Console\AboutCommand;
+use Illuminate\Foundation\Exceptions\Handler;
 use Illuminate\Foundation\Http\Kernel;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Event;
@@ -59,11 +63,13 @@ use KayedSpace\McpBridge\Doctor\Diagnostics\TablesExist;
 use KayedSpace\McpBridge\Execution\FilamentExecutor;
 use KayedSpace\McpBridge\Execution\RouteExecutor;
 use KayedSpace\McpBridge\Http\Controllers\ApiActivityController;
+use KayedSpace\McpBridge\Http\Controllers\ApiConnectionsController;
 use KayedSpace\McpBridge\Http\Controllers\ApiTokensController;
 use KayedSpace\McpBridge\Http\Controllers\PanelActivityController;
 use KayedSpace\McpBridge\Http\Controllers\PanelTokensController;
 use KayedSpace\McpBridge\Http\Middleware\Authorize;
 use KayedSpace\McpBridge\Http\Middleware\EnsureMcpAccess;
+use KayedSpace\McpBridge\Http\Middleware\EnsureOAuthServer;
 use KayedSpace\McpBridge\Integrations\DocumentationReader;
 use KayedSpace\McpBridge\Integrations\ScrambleDocument;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
@@ -74,7 +80,9 @@ use KayedSpace\McpBridge\Modules\PathRepositoryLocator;
 use KayedSpace\McpBridge\Query\QueryReader;
 use KayedSpace\McpBridge\Remote\RemoteServers;
 use KayedSpace\McpBridge\Schema\FormRequestReader;
+use KayedSpace\McpBridge\Security\OAuthServers;
 use KayedSpace\McpBridge\Security\ScopeGate;
+use KayedSpace\McpBridge\Security\ScopeRepository;
 use KayedSpace\McpBridge\Security\TokenGuard;
 use KayedSpace\McpBridge\Server\GeneratedServer;
 use KayedSpace\McpBridge\Server\ServerKeyResolver;
@@ -90,6 +98,8 @@ use KayedSpace\McpBridge\Sources\SourceRegistry;
 use Laravel\Doctor\Facades\Doctor;
 use Laravel\Mcp\Facades\Mcp;
 use Laravel\Mcp\Server\McpServiceProvider;
+use Laravel\Passport\Bridge\ScopeRepository as PassportScopeRepository;
+use Laravel\Passport\Exceptions\AuthenticationException as PassportAuthenticationException;
 use RuntimeException;
 
 class McpBridgeServiceProvider extends ServiceProvider
@@ -103,6 +113,11 @@ class McpBridgeServiceProvider extends ServiceProvider
         $this->app->register(McpServiceProvider::class);
 
         $this->mergeConfigFrom(__DIR__.'/../config/mcp-bridge.php', 'mcp-bridge');
+
+        // A server's scope outlives a client's own list of allowed scopes.
+        if (class_exists(PassportScopeRepository::class)) {
+            $this->app->bind(PassportScopeRepository::class, ScopeRepository::class);
+        }
 
         $this->app->singleton(ManifestRepository::class);
         $this->app->singleton(McpBridgeManager::class);
@@ -169,13 +184,25 @@ class McpBridgeServiceProvider extends ServiceProvider
         // Passport puts `passport.middleware` ahead of the `web` group its
         // consent routes carry, so without a place in the priority list the
         // gate would be asked before the session says who is signed in, and
-        // would let everyone through. Last in the list, after the session and
-        // authentication, wherever it is listed.
+        // would let everyone through. After the session, and before
+        // authentication, which on Passport's approve route must already
+        // check the guard of the server the approval is for.
         $this->callAfterResolving(HttpKernel::class, function (mixed $kernel): void {
             if ($kernel instanceof Kernel) {
-                $kernel->appendToMiddlewarePriority(EnsureMcpAccess::class);
+                $kernel->addToMiddlewarePriorityBefore(AuthenticatesRequests::class, EnsureMcpAccess::class);
             }
         });
+
+        // Passport sends a guest on its consent screen to the application's
+        // sign-in. A server with a sign-in page of its own sends them there
+        // instead; every other guest redirect is left to the application.
+        if (class_exists(PassportAuthenticationException::class)) {
+            $this->callAfterResolving(ExceptionHandler::class, function (mixed $handler): void {
+                if ($handler instanceof Handler) {
+                    $handler->renderable(fn (PassportAuthenticationException $exception, Request $request): ?RedirectResponse => $this->app->make(OAuthServers::class)->loginRedirect($request));
+                }
+            });
+        }
 
         if (McpBridgeManager::runsMigrations()) {
             $this->loadMigrationsFrom(__DIR__.'/../database/migrations');
@@ -275,6 +302,8 @@ class McpBridgeServiceProvider extends ServiceProvider
                 Route::get('tokens', [ApiTokensController::class, 'index'])->name('tokens.index');
                 Route::post('tokens', [ApiTokensController::class, 'store'])->name('tokens.store');
                 Route::delete('tokens/{token}', [ApiTokensController::class, 'destroy'])->name('tokens.destroy')->whereNumber('token');
+                Route::get('connections', [ApiConnectionsController::class, 'index'])->name('connections.index');
+                Route::delete('connections/{connection}', [ApiConnectionsController::class, 'destroy'])->name('connections.destroy');
                 Route::get('activity', [ApiActivityController::class, 'index'])->name('activity');
             });
     }
@@ -463,7 +492,9 @@ class McpBridgeServiceProvider extends ServiceProvider
                     ? array_values(array_filter($server['middleware'], 'is_string'))
                     : [];
 
-                Mcp::web($path, GeneratedServer::class)->middleware($middleware);
+                // Last, so the caller is authenticated by the time it asks
+                // which server their OAuth token was approved for.
+                Mcp::web($path, GeneratedServer::class)->middleware([...$middleware, EnsureOAuthServer::class.':'.$key]);
             }
 
             // The same server over stdio, under the server's own key as the

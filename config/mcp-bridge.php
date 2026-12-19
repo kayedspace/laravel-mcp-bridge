@@ -28,6 +28,13 @@ return [
             'prompts' => [],     // laravel/mcp Prompt classes; nothing discovers these
             'tools' => [],       // your own laravel/mcp Tool classes, served beside the generated ones
             'resources' => [],   // your own laravel/mcp Resource classes
+            // OAuth through Passport with this server's own sign-in, chosen by the client's
+            // resource indicator: ['guard' => 'web', 'login' => 'login'], the guard a person
+            // approves a client on and the route name or URL a guest is sent to. A token
+            // approved here works on this server only, and this server takes no OAuth token
+            // approved elsewhere. Needs passport.guard null and EnsureMcpAccess in
+            // passport.middleware. null is Passport's one sign-in, as before.
+            'oauth' => null,
         ],
 
         'ops' => [
@@ -37,6 +44,7 @@ return [
             'middleware' => ['auth:mcp-bridge', 'throttle:mcp-ops'],
             'groups' => ['ops'],
             'sources' => ['command', 'job', 'action', 'model', 'filament', 'remote', 'openapi'], // a source on no server lands on default
+            'oauth' => null, // as on default
         ],
     ],
 
@@ -58,7 +66,11 @@ return [
     ],
 
     'sources' => [
-        'route' => ['enabled' => true],
+        'route' => [
+            'enabled' => true,
+            'withhold' => [],       // keys removed from every route tool's answer, matched as security.withhold
+            'withhold_input' => [], // input fields no route tool takes from an agent, by path (owner_id, items.*.price)
+        ],
 
         'command' => [
             'enabled' => false,
@@ -209,6 +221,10 @@ return [
         'idempotency' => [
             'enabled' => true,  // offers write tools an `idempotency_key`; a retried call gets the first answer
             'ttl' => '24h',
+            // A header a route tool that writes sends to its route, such as 'Idempotency-Key',
+            // for routes that require their own: a UUID made from the agent's key, the same on
+            // a retry, or a new one when the agent sends none. null sends nothing.
+            'header' => null,
         ],
     ],
 
@@ -311,14 +327,18 @@ return [
     ],
 
     // JSON endpoints for a front end that builds its own token screen: the
-    // signed-in user's tokens and the calls made as them, under the panel's
-    // `viewMcpBridge` rule. Off unless asked for. Read at boot, so a cached
-    // route table is rebuilt after changing it. The middleware is the
-    // application's own stack, and names the guard its front end signs in on.
+    // signed-in user's tokens, OAuth connections and the calls made as them,
+    // under the panel's `viewMcpBridge` rule. Off unless asked for. Read at
+    // boot, so a cached route table is rebuilt after changing it. The
+    // middleware is the application's own stack, and names the guard its
+    // front end signs in on.
     'api' => [
         'enabled' => env('MCP_BRIDGE_API', false),
         'prefix' => env('MCP_BRIDGE_API_PREFIX', 'mcp-bridge/api'),
         'middleware' => ['api', 'auth:sanctum'],
+        // false when someone else hands tokens out: people still list and
+        // revoke their own, and the issue call answers 403. Read per request.
+        'issue' => true,
     ],
 
     'uploads' => [
@@ -342,9 +362,24 @@ return [
         'morph_key_type' => env('MCP_BRIDGE_MORPH_KEY_TYPE'),
     ],
 
-    // Per-route overrides, keyed by route name.
+    // Per-route settings, keyed by route name: an application's allow-list in
+    // one place. McpBridge::routes([...]) in a service provider adds entries
+    // of the same shape. Where a route is also declared by attribute, one
+    // value (name, title, description, rate_limit, the confirm message) comes
+    // from the provider, then this file, then the attribute; a route is a tool,
+    // and asks for confirmation, if any of them says so, and the lists add up.
     'routes' => [
-        // 'api.v1.courses.store' => ['name' => 'create_course', 'rate_limit' => '10/minute'],
+        // 'api.v1.courses.store' => [
+        //     'tool' => true,                     // opt the route in, as #[McpTool]
+        //     'confirm' => true,                  // or the message to show, as #[McpConfirm]
+        //     'abilities' => ['create-course'],   // Gate abilities, as #[McpAbility]
+        //     'name' => 'create_course',
+        //     'description' => 'Create a draft course.', // and 'title', as #[McpTool]
+        //     'rate_limit' => '10/minute',
+        //     'withhold' => ['internal_notes'],   // keys removed from its answer
+        //     'withhold_input' => ['owner_id'],   // fields it never takes from an agent
+        //     'audit_mask' => ['answers.*.note'], // arguments masked in the audit trail only
+        // ],
     ],
 
 ];

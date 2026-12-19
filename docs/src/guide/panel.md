@@ -59,7 +59,7 @@ The tokens page lists the user's tokens with their scopes, client and expiry. Be
 <img class="screenshot light-only" src="/screenshots/panel-issue-light.png" alt="The issue dialog: name, scope checkboxes, other scopes, client and expiry in days.">
 <img class="screenshot dark-only" src="/screenshots/panel-issue-dark.png" alt="The issue dialog: name, scope checkboxes, other scopes, client and expiry in days.">
 
-The plain token is shown once, on the page after the redirect, and only its hash is stored.
+The plain token is shown once, on the page after the redirect, and only its hash is stored. Under it is the address of every configured server on this host, so the person knows where to paste it.
 
 With [token binding](/guide/multi-tenancy#binding-tokens-to-a-tenant) on, the token is bound to the current tenant; there is no field for it. Where no tenant is current, the dialog refuses with an error under the name.
 
@@ -98,7 +98,7 @@ The panel's user must be an Eloquent model, because that is where the token is a
 
 ## A JSON API for your own screen
 
-An application with its own front end, a single-page app for instance, can draw the token screen itself from four JSON endpoints. They answer for the signed-in user only, and ask the same `viewMcpBridge` rule as the page.
+An application with its own front end, a single-page app for instance, can draw the token screen itself from six JSON endpoints. They answer for the signed-in user only, and ask the same `viewMcpBridge` rule as the page.
 
 They are off until you switch them on:
 
@@ -108,19 +108,26 @@ They are off until you switch them on:
     'enabled' => true,                             // or MCP_BRIDGE_API=true
     'prefix' => 'mcp-bridge/api',
     'middleware' => ['api', 'auth:sanctum'],
+    'issue' => true,
 ],
 ```
+
+Set `api.issue` to `false` when people should not issue their own tokens, because a manager or an operator hands them out. They still list and revoke theirs; the issue call answers `403`, and `meta.issue` in the token list is `false`, so the front end can leave its issue button out.
 
 `api.middleware` is yours to set: the stack and the guard your front end signs in on. `auth:sanctum` suits a first-party SPA on Sanctum. The API is a person's own screen, so it answers a session, and a token only when the token was issued for it: an MCP token is always refused, and a Sanctum or Passport token must carry the `mcp-bridge:tokens` ability or scope (or `*`). Otherwise a token issued for `orders:read` could mint one that reaches everything. The routes are registered at boot, and only when `api.enabled` is `true`, so with a cached route table run `php artisan route:cache` after turning them on or off.
 
 | Method | Path | Name | Answers |
 | --- | --- | --- | --- |
-| `GET` | `/mcp-bridge/api/tokens` | `mcp-bridge.api.tokens.index` | The user's tokens under `data`, newest first, and under `meta.scopes` the scopes a tool on the manifest declares |
-| `POST` | `/mcp-bridge/api/tokens` | `mcp-bridge.api.tokens.store` | `201` with the new token under `data` and its plain text under `plain_text` |
+| `GET` | `/mcp-bridge/api/tokens` | `mcp-bridge.api.tokens.index` | The user's tokens under `data`, newest first; under `meta.scopes` the scopes a tool on the manifest declares, and under `meta.issue` whether the user may issue one |
+| `POST` | `/mcp-bridge/api/tokens` | `mcp-bridge.api.tokens.store` | `201` with the new token under `data`, its plain text under `plain_text`, and each server's address under `servers` |
 | `DELETE` | `/mcp-bridge/api/tokens/{token}` | `mcp-bridge.api.tokens.destroy` | Revokes one of the user's tokens and returns it under `data` |
+| `GET` | `/mcp-bridge/api/connections` | `mcp-bridge.api.connections.index` | The user's live OAuth connections under `data`, newest first; empty without Passport |
+| `DELETE` | `/mcp-bridge/api/connections/{connection}` | `mcp-bridge.api.connections.destroy` | Revokes one of the user's connections with its refresh token, and returns it under `data` |
 | `GET` | `/mcp-bridge/api/activity` | `mcp-bridge.api.activity` | The calls made as the user, newest first, 25 to a page, as Laravel's paginator JSON; `?page=2` for the next |
 
 Every response gives a token the same fields, the ones the page shows: `id`, `name`, `scopes`, `client`, `usable` (neither revoked nor expired), `last_used_at`, `expires_at`, `revoked_at` and `created_at`. Its hash and its owner are never in the JSON. An activity row has `id`, `tool`, `outcome`, `error_code`, `credential`, `token_id`, `client`, `duration_ms`, the redacted `arguments` and `created_at`. `token_id` is set for a call made with a package token, and is that token's `id` in the list; for any other credential it is `null`. What your application adds to the audit context stays in the trail.
+
+Each answer is built from an API resource, `McpTokenResource`, `McpConnectionResource` and `McpActivityResource` under `KayedSpace\McpBridge\Http\Resources`, so an OpenAPI generator such as [Scramble](https://scramble.dedoc.co) describes the fields when the API's prefix is one it documents.
 
 ### Issuing through the API
 
@@ -152,15 +159,34 @@ The response is the only place the plain token appears; it cannot be asked for a
         "revoked_at": null,
         "created_at": "2026-12-14T10:00:00.000000Z"
     },
-    "plain_text": "mcpb_..."
+    "plain_text": "mcpb_...",
+    "servers": [
+        { "key": "default", "name": "Acme API", "url": "https://acme.test/mcp" },
+        { "key": "ops", "name": "Acme Operations", "url": "https://acme.test/mcp/ops" }
+    ]
 }
 ```
 
+`servers` lists every configured server with a path, its address on the host the request came to, so the front end can show where the token goes.
+
 Errors are Laravel's `422` validation JSON, each under the field it concerns, for a request sent with `Accept: application/json`. A user model without `HasMcpTokens`, and a token with no tenant to bind to, are refused under `name`, as in the dialog.
+
+### OAuth connections
+
+With [OAuth through Passport](/guide/users-agents#oauth-with-passport), an agent the person connected holds a Passport access token rather than a package token. The connections endpoints list and revoke those, as the [Filament pages](/guide/filament#oauth-connections) do. A connection has `id`, `client` (the client's name), `scopes`, `server` (the server it is [bound to](/guide/users-agents#a-sign-in-per-server), or `null`), `last_used_at` (its last call in the audit trail), `expires_at` and `created_at`. Revoking one revokes its refresh token too, or the client would mint a new access token at once.
+
+Passport stores only the user id, and two user tables can share one, so a connection is the person's when its user id is theirs and it was issued for their user table:
+
+- a token [bound to a server](/guide/users-agents#a-sign-in-per-server) belongs to the provider of that server's guard, whatever its client names;
+- an unbound token belongs to the provider its client names;
+- an unbound token from a client that names none belongs to the provider of the guard it was approved on, `passport.guard` or the default guard;
+- except when that client may also issue personal access tokens, public or confidential: Passport gives those to the `api` guard's provider, and the token does not say which kind it is, so it is listed for nobody and nobody can revoke it here. Give such a client a `provider`, or revoke its tokens through Passport in your own code.
+
+A client's grant types are read when the list is, so taking `personal_access` away from a client gives its earlier unbound tokens to the guard they were approved on, even ones it issued as personal access tokens. A token bound to a server no longer configured is listed for nobody. Only Eloquent user providers are matched: the connections of people a custom `UserProvider` reads are not listed.
 
 ### Someone else's token
 
-Every endpoint asks `KayedSpace\McpBridge\Policies\McpTokenPolicy`, which the `McpToken` model names with `#[UsePolicy]`. `viewAny` and `create` ask the panel's rule above. `delete` also asks that the token is the user's own, so someone else's token answers `403`, where the page answers `404`. A token that does not exist answers `404`. Register your own policy for `McpToken` with `Gate::policy()` to decide differently.
+Every endpoint asks `KayedSpace\McpBridge\Policies\McpTokenPolicy`, which the `McpToken` model names with `#[UsePolicy]`. `viewAny` and `create` ask the panel's rule above, and `create` is refused for everyone under `api.issue = false`. `delete` also asks that the token is the user's own, so someone else's token answers `403`, where the page answers `404`; `revokeConnection` does the same for an OAuth connection. A token or a connection that does not exist answers `404`. Register your own policy for `McpToken` with `Gate::policy()` to decide differently.
 
 The controllers carry [`#[McpIgnore]`](/reference/attributes#mcpignore), so the endpoints never become tools, whatever the [mode](/guide/security#routes-follow-the-mode) and prefix: an agent holding a narrow token cannot call them to mint itself a wider one.
 
