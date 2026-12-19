@@ -323,6 +323,7 @@ See [a JSON API for your own screen](/guide/panel#a-json-api-for-your-own-screen
 | `api.enabled` (`MCP_BRIDGE_API`) | `false` | Registers the token API's routes; off, they do not exist. Boot: with a cached route table, run `route:cache` after changing it. |
 | `api.prefix` (`MCP_BRIDGE_API_PREFIX`) | `mcp-bridge/api` | Where the endpoints live. Boot. |
 | `api.middleware` | `['api', 'auth:sanctum']` | The stack and guard the endpoints run under: set the one your front end signs in on. Who may use them is decided by `McpTokenPolicy`, which asks the `viewMcpBridge` rule whatever this holds. Boot. |
+| `api.issue` | `true` | Whether people issue their own tokens through the API. `false` answers the issue call `403` and says so in the list's `meta.issue`; listing and revoking tokens and OAuth connections still work. The page and the Filament plugin are not affected. Call time. |
 
 ## uploads
 

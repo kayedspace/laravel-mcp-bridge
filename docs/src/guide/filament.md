@@ -89,7 +89,7 @@ With `laravel/passport` installed, both pages show a second table under the toke
 
 **Revoke** marks the access token revoked and every refresh token issued with it, so the client stops at its next request and cannot come back without the person approving it again. A queued job the connection started stops too, as for a package token.
 
-The query is a public method on each page, `connectionsQuery()`, narrowed in a subclass as `tokensQuery()` is. Without Passport the table is not there.
+The query is a public method on each page, `connectionsQuery()`, narrowed in a subclass as `tokensQuery()` is. Without Passport the table is not there. A connection is someone's when its user id is theirs and it was issued for their user table, by the rule the [JSON API](/guide/panel#oauth-connections) uses, so with two user tables whose ids overlap one person never sees another's. A front end of your own lists and revokes the same connections through that API.
 
 ## Activity
 

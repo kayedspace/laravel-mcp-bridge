@@ -6,6 +6,8 @@ namespace KayedSpace\McpBridge\Security;
 
 use Illuminate\Config\Repository;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Redirector;
@@ -13,6 +15,7 @@ use Illuminate\Routing\Router;
 use Illuminate\Routing\UrlGenerator;
 use Laravel\Passport\AccessToken;
 use Laravel\Passport\Passport;
+use Laravel\Passport\Token;
 
 /**
  * The servers that sign people in for OAuth themselves, under
@@ -187,6 +190,73 @@ class OAuthServers
         if ($scopes !== []) {
             Passport::tokensCan([...Passport::$scopes, ...$scopes]);
         }
+    }
+
+    /**
+     * Passport's access tokens issued to the people of this model's user
+     * table, narrowed to one person with `where('user_id', ...)`.
+     *
+     * Passport keeps only the user id, which two user tables can share. A
+     * client may name the provider its tokens are for; a token from one
+     * that names none belongs to whoever approved it: on the guard of the
+     * server it is bound to, or unbound, on Passport's own guard.
+     *
+     * @return Builder<Token>
+     */
+    public function connections(Model $model): Builder
+    {
+        $providers = [];
+
+        foreach ($this->config->array('auth.providers', []) as $name => $provider) {
+            $class = is_array($provider) && ($provider['driver'] ?? null) === 'eloquent' ? ($provider['model'] ?? null) : null;
+
+            if (is_string($class) && $model instanceof $class) {
+                $providers[] = (string) $name;
+            }
+        }
+
+        return Passport::token()->newQuery()->where(fn (Builder $query) => $query
+            ->whereHas('client', fn (Builder $client) => $client->whereIn('provider', $providers))
+            ->orWhere(fn (Builder $query) => $query
+                ->whereHas('client', fn (Builder $client) => $client->whereNull('provider'))
+                ->where(fn (Builder $query) => $this->approvedOn($query, $providers))));
+    }
+
+    /**
+     * Tokens from a client naming no provider that were approved on a guard
+     * reading one of these providers.
+     *
+     * @param  Builder<Token>  $query
+     * @param  list<string>  $providers
+     */
+    protected function approvedOn(Builder $query, array $providers): void
+    {
+        $query->whereRaw('1 = 0');
+
+        foreach ($this->configured() as $server) {
+            if (in_array($this->providerOf($this->signIn($server)['guard'] ?? $this->passportGuard()), $providers, true)) {
+                $query->orWhereJsonContains('scopes', $this->scope($server));
+            }
+        }
+
+        if (in_array($this->providerOf($this->passportGuard()), $providers, true)) {
+            $query->orWhere(fn (Builder $unbound) => $unbound->whereNull('scopes')->orWhere('scopes', 'not like', '%"'.self::SCOPE.'%'));
+        }
+    }
+
+    /** The guard Passport signs people in on: its own setting, or the default guard. */
+    protected function passportGuard(): string
+    {
+        $guard = $this->config->get('passport.guard');
+
+        return is_string($guard) && $guard !== '' ? $guard : $this->config->string('auth.defaults.guard');
+    }
+
+    protected function providerOf(string $guard): ?string
+    {
+        $provider = $this->config->get("auth.guards.{$guard}.provider");
+
+        return is_string($provider) ? $provider : null;
     }
 
     /**

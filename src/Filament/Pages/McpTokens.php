@@ -26,12 +26,13 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\App;
-use Illuminate\Support\Facades\URL;
 use KayedSpace\McpBridge\Exceptions\TokenCannotBeBound;
 use KayedSpace\McpBridge\Filament\Widgets\McpConnections;
 use KayedSpace\McpBridge\Http\Middleware\Authorize;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Models\McpToken;
+use KayedSpace\McpBridge\Security\OAuthServers;
+use KayedSpace\McpBridge\Server\ServerKeyResolver;
 use Laravel\Passport\Passport;
 use Laravel\Passport\Token;
 use RuntimeException;
@@ -114,14 +115,17 @@ class McpTokens extends Page implements HasTable
 
     /**
      * The OAuth connections the footer lists and revokes, when Passport is
-     * installed: the signed-in person's own access tokens. Public, because
-     * the widget asks; override it as tokensQuery() is.
+     * installed: the signed-in person's own access tokens, by user id on
+     * their own user table. Public, because the widget asks; override it as
+     * tokensQuery() is.
      *
      * @return Builder<Token>
      */
     public function connectionsQuery(): Builder
     {
-        return Passport::token()->newQuery()->where('user_id', $this->user()->getKey());
+        $user = $this->user();
+
+        return App::make(OAuthServers::class)->connections($user)->where('user_id', $user->getKey());
     }
 
     /** @return list<WidgetConfiguration> */
@@ -160,16 +164,10 @@ class McpTokens extends Page implements HasTable
                         // The only moment the plain token exists. Persistent, so it
                         // is not gone before it was copied, and beside the address
                         // of each server, on this host, that an agent connects to.
-                        $servers = [];
-
-                        foreach (App::make('config')->array('mcp-bridge.servers', []) as $server) {
-                            if (is_array($server) && is_string($server['path'] ?? null) && $server['path'] !== '') {
-                                $servers[] = e(__('mcp-bridge::filament.tokens.notifications.server', [
-                                    'name' => is_string($server['name'] ?? null) ? $server['name'] : '',
-                                    'url' => URL::to($server['path']),
-                                ]));
-                            }
-                        }
+                        $servers = array_map(
+                            fn (array $server): string => e(__('mcp-bridge::filament.tokens.notifications.server', ['name' => $server['name'], 'url' => $server['url']])),
+                            App::make(ServerKeyResolver::class)->addresses(),
+                        );
 
                         Notification::make()
                             ->title(__('mcp-bridge::filament.tokens.notifications.issued'))

@@ -63,6 +63,7 @@ use KayedSpace\McpBridge\Doctor\Diagnostics\TablesExist;
 use KayedSpace\McpBridge\Execution\FilamentExecutor;
 use KayedSpace\McpBridge\Execution\RouteExecutor;
 use KayedSpace\McpBridge\Http\Controllers\ApiActivityController;
+use KayedSpace\McpBridge\Http\Controllers\ApiConnectionsController;
 use KayedSpace\McpBridge\Http\Controllers\ApiTokensController;
 use KayedSpace\McpBridge\Http\Controllers\PanelActivityController;
 use KayedSpace\McpBridge\Http\Controllers\PanelTokensController;
@@ -294,6 +295,8 @@ class McpBridgeServiceProvider extends ServiceProvider
                 Route::get('tokens', [ApiTokensController::class, 'index'])->name('tokens.index');
                 Route::post('tokens', [ApiTokensController::class, 'store'])->name('tokens.store');
                 Route::delete('tokens/{token}', [ApiTokensController::class, 'destroy'])->name('tokens.destroy')->whereNumber('token');
+                Route::get('connections', [ApiConnectionsController::class, 'index'])->name('connections.index');
+                Route::delete('connections/{connection}', [ApiConnectionsController::class, 'destroy'])->name('connections.destroy');
                 Route::get('activity', [ApiActivityController::class, 'index'])->name('activity');
             });
     }
