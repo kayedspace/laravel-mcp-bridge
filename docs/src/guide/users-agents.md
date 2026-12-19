@@ -148,6 +148,48 @@ With the [Filament plugin](/guide/filament#oauth-connections) on, the person see
 
 Any client can register itself through the dynamic registration endpoint, so treat the person's answer as what they may do through any agent. Turn people on with the [`accessMcp` gate](#decide-who-may-connect): an OAuth user it turns away sees no tool and is refused every call, the `upload_file` tool included.
 
+### A sign-in per server
+
+Passport signs everyone in on one guard and issues tokens that any of your MCP servers would take. When your servers are for different people, say one for customers who sign in on `web` and one for staff who sign in on `staff`, give each server its own sign-in:
+
+```php
+'servers' => [
+    'default' => [
+        'path' => '/mcp',
+        'middleware' => ['auth:api', 'throttle:mcp'],
+        'oauth' => ['guard' => 'web', 'login' => 'login'],
+    ],
+    'ops' => [
+        'path' => '/mcp/ops',
+        'middleware' => ['auth:api-staff', 'throttle:mcp-ops'],
+        'oauth' => ['guard' => 'staff', 'login' => '/staff/login'],
+    ],
+],
+```
+
+`guard` is the session guard the person approves the client on, and `login` is the route name or address a guest is sent to. Leave either out, or set it to `null`, and Passport's own guard or the application's own sign-in page apply. Then:
+
+1. Set `passport.guard` to `null` in `config/passport.php`, so Passport signs in on the default guard, which the middleware sets to the server's guard for the request.
+2. Add `EnsureMcpAccess` to `passport.middleware`, as in step 5 above. Without it a server with a sign-in of its own takes no OAuth token at all.
+
+A client names the server it connects to with the `resource` parameter, as the MCP authorization specification requires, and the server is read from it. The consent screen then signs the person in on that server's guard, asks your [`accessMcp` gate](#decide-who-may-connect) for that server only, and lists "Use" and the server's `name` beside "Use MCP server". The token it issues holds the scope `mcp-bridge:server:ops`, which binds it:
+
+- a token approved through one server is refused on every other one, with a 401 that points the client back to that server's sign-in;
+- a server with a sign-in of its own refuses an OAuth token approved anywhere else, a token approved without a `resource` included;
+- a client cannot ask for a server's scope itself; it is taken out of what the client asks for;
+- a refresh keeps the server: it reissues every scope the token held, whatever narrower list the client asks for;
+- connecting the same client to a second server asks the person again, and so does an approval that names no server, which Passport would otherwise skip for a client someone with the same id on another user table already approved.
+
+The application reads the server for its own consent view from the request: `$request->attributes->get('mcp.server')` holds the server's key.
+
+The binding protects you when two guards read different user tables whose ids overlap: Passport stores only the user id, so the same token could otherwise be read as someone else on the other server's guard.
+
+::: warning Upgrading a server to its own sign-in
+Turning `oauth` on for a server ends the OAuth connections it already has, because they were approved without one; people connect again once. A client whose registration lists its allowed scopes drops the server's scope; clients registered through `laravel/mcp`'s dynamic registration have no such list. Passport's device flow issues tokens with no server either, so a server with its own sign-in refuses them.
+:::
+
+`php artisan mcp-bridge:doctor` checks each server's sign-in: the guard defined, `passport.guard` left `null` and the middleware in place.
+
 ### One host or many
 
 `laravel/mcp` builds its discovery metadata, the issuer and the authorization server address, from `url('/')`, the host the request arrived on. Leave `mcp.authorization_server` unset and each host advertises itself, which is what an application that serves a tenant per host needs. Set it only when one central server signs everyone in.

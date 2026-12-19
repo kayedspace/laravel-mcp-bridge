@@ -10,6 +10,7 @@ use KayedSpace\McpBridge\Doctor\Diagnostics\KillSwitchIsClear;
 use KayedSpace\McpBridge\Doctor\Diagnostics\ManifestIsCurrent;
 use KayedSpace\McpBridge\Doctor\Diagnostics\StdioActorResolves;
 use KayedSpace\McpBridge\Doctor\Diagnostics\TablesExist;
+use KayedSpace\McpBridge\Http\Middleware\EnsureMcpAccess;
 use KayedSpace\McpBridge\Security\KillSwitch;
 use KayedSpace\McpBridge\Tests\Fixtures\AgentUser;
 use KayedSpace\McpBridge\Tests\Fixtures\UuidAgentUser;
@@ -34,6 +35,25 @@ it('passes and fails on the same facts mcp-bridge:doctor prints', function (): v
     expect($result->status)->toBe(Status::Fail)
         ->and($result->summary)->toContain('Guard [mcp-bridge]')
         ->and($result->remediation)->toContain('config/auth.php');
+});
+
+it('fails a server\'s OAuth sign-in until Passport is set up to follow it', function (): void {
+    config()->set('mcp-bridge.servers.ops.oauth', ['guard' => 'staff']);
+
+    expect(app(GuardsAreDefined::class)->check()->remediation)->toContain('[staff] guard is not defined');
+
+    config()->set('auth.guards.staff', ['driver' => 'session', 'provider' => 'users']);
+    config()->set('passport.guard', 'web');
+
+    expect(app(GuardsAreDefined::class)->check()->remediation)->toContain('set passport.guard to null');
+
+    config()->set('passport.guard', null);
+
+    expect(app(GuardsAreDefined::class)->check()->remediation)->toContain('passport.middleware');
+
+    config()->set('passport.middleware', [EnsureMcpAccess::class]);
+
+    expect(app(GuardsAreDefined::class)->check()->status)->toBe(Status::Pass);
 });
 
 it('fails on a cache store workers do not share, and on a missing table', function (): void {

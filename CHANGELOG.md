@@ -4,6 +4,17 @@ Every release of `kayedspace/laravel-mcp-bridge`, newest first, in the shape of 
 
 Each entry says what it means for an application that upgrades and does nothing: a new setting keeps today's behaviour unless the entry says it fixes a bug or a security weakness.
 
+## [Unreleased]
+
+### Added
+
+- `servers.<key>.oauth`: a server's own OAuth sign-in through Passport, `['guard' => ..., 'login' => ...]`, chosen by the `resource` the client names. The consent screen signs the person in on the server's guard, sends a guest to the server's `login` page, asks the `accessMcp` gate for that server, and lists "Use" and the server's name. The token it issues holds the scope `mcp-bridge:server:<key>`: it works on that server only, a server with a sign-in of its own refuses an OAuth token approved elsewhere or without a `resource`, a client cannot ask for the scope itself, and a refresh keeps it by reissuing every scope the token held. An approval that names no server always shows the consent screen, since Passport would skip it for a client someone with the same id on another user table approved. This keeps a token from being read as someone else when two guards read user tables whose ids overlap. The server travels in the session from the consent screen to its approve and deny, and a consent view reads it as the request attribute `mcp.server`. `mcp-bridge:doctor` checks each sign-in. Default `null` keeps Passport's one sign-in. **Upgrade:** nothing changes until a server sets `oauth`. Then set `passport.guard` to `null` and keep `EnsureMcpAccess` in `passport.middleware`; the server's existing OAuth connections stop working, since they were approved without it, and people connect again once. While any server sets `oauth`, every Passport client of the application refreshes with the scopes its token held, and approvals that name no server are never skipped.
+
+### Changed
+
+- `EnsureMcpAccess` runs before authentication in the middleware priority rather than last, so on Passport's approve route it can set the guard the server signs in on. It still runs after the session starts. With no server setting `oauth` it does what it did.
+- Passport's consent controller is built again on each request to its consent routes while a server sets `oauth`, since a route keeps the controller it built, with the guard it was given, across requests under Octane.
+
 ## [0.2.5] - 2026-12-18
 
 ### Added

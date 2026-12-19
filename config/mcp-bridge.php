@@ -28,6 +28,13 @@ return [
             'prompts' => [],     // laravel/mcp Prompt classes; nothing discovers these
             'tools' => [],       // your own laravel/mcp Tool classes, served beside the generated ones
             'resources' => [],   // your own laravel/mcp Resource classes
+            // OAuth through Passport with this server's own sign-in, chosen by the client's
+            // resource indicator: ['guard' => 'web', 'login' => 'login'], the guard a person
+            // approves a client on and the route name or URL a guest is sent to. A token
+            // approved here works on this server only, and this server takes no OAuth token
+            // approved elsewhere. Needs passport.guard null and EnsureMcpAccess in
+            // passport.middleware. null is Passport's one sign-in, as before.
+            'oauth' => null,
         ],
 
         'ops' => [
@@ -37,6 +44,7 @@ return [
             'middleware' => ['auth:mcp-bridge', 'throttle:mcp-ops'],
             'groups' => ['ops'],
             'sources' => ['command', 'job', 'action', 'model', 'filament', 'remote', 'openapi'], // a source on no server lands on default
+            'oauth' => null, // as on default
         ],
     ],
 

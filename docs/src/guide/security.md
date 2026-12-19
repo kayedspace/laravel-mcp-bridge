@@ -159,7 +159,7 @@ Gate::define('accessMcp', fn (User $user, string $server): bool => match ($serve
 
 The gate receives the server's key, so `default` can follow a subscription while `ops` stays with staff. It covers every source on the server, not only routes. It is asked before scopes and abilities, on every listing and every call: an account it denies sees no tools, and a call answers `MCP_BRIDGE_ACCESS`. Because it is asked on each call, a subscription that lapses takes effect on the next request, with no token to revoke.
 
-With [OAuth](/guide/users-agents#oauth-with-passport), ask it at the consent screen too, so an account it denies is turned away before it approves a client rather than handed a token that can do nothing. Add `KayedSpace\McpBridge\Http\Middleware\EnsureMcpAccess` to Passport's routes through `passport.middleware`. The consent screen comes before any server is chosen, so it lets an account through when the gate allows it at least one configured server, and passes a request with nobody signed in, which Passport then signs in.
+With [OAuth](/guide/users-agents#oauth-with-passport), ask it at the consent screen too, so an account it denies is turned away before it approves a client rather than handed a token that can do nothing. Add `KayedSpace\McpBridge\Http\Middleware\EnsureMcpAccess` to Passport's routes through `passport.middleware`. When the client names a server with [a sign-in of its own](/guide/users-agents#a-sign-in-per-server), the gate is asked for that server. Otherwise the consent screen comes before any server is chosen, so it lets an account through when the gate allows it at least one configured server. It passes a request with nobody signed in, which Passport then signs in.
 
 
 ### With middleware instead

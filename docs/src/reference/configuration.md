@@ -43,6 +43,7 @@ Each entry becomes an MCP endpoint. See [servers and modules](/guide/servers-and
 | `servers.<key>.prompts` | `[]` | `Prompt` classes served as they are. Call time. |
 | `servers.<key>.tools` | `[]` | Your own `laravel/mcp` `Tool` classes, served as they are beside the generated tools. An entry that is not a `Tool` is dropped. Call time. |
 | `servers.<key>.resources` | `[]` | Your own `laravel/mcp` `Resource` classes, served as they are. An entry that is not a `Resource` is dropped. Call time. |
+| `servers.<key>.oauth` | `null` | The server's own OAuth sign-in through Passport: `['guard' => 'staff', 'login' => '/staff/login']`, the session guard a person approves a client on and the route name or address a guest is sent to, either `null` for Passport's own. A token approved here works on this server only, and the server takes no OAuth token approved elsewhere. Needs `passport.guard` set to `null` and `EnsureMcpAccess` in `passport.middleware`. `null` keeps Passport's one sign-in. See [a sign-in per server](/guide/users-agents#a-sign-in-per-server). Call time. |
 
 ## discovery
 

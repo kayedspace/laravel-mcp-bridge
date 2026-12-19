@@ -50,7 +50,7 @@ it('renders the panel in the locale\'s direction and words', function (): void {
 });
 
 it('ships an Arabic catalog with every line the English one has, read right to left', function (): void {
-    foreach (['panel', 'filament'] as $file) {
+    foreach (['panel', 'filament', 'oauth'] as $file) {
         $english = Arr::dot(require __DIR__."/../../resources/lang/en/{$file}.php");
         $arabic = Arr::dot(require __DIR__."/../../resources/lang/ar/{$file}.php");
 
