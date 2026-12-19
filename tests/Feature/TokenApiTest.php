@@ -398,7 +398,7 @@ describe('with the gate open', function (): void {
         it('reads a personal access token from a client naming no provider as the api guard\'s, as Passport issues it', function (): void {
             config(['auth.guards.api' => ['driver' => 'passport', 'provider' => 'staff']]);
             $personal = (string) Str::uuid();
-            DB::table('oauth_clients')->insert(['id' => $personal, 'name' => 'Personal', 'redirect_uris' => '[]', 'grant_types' => '["personal_access"]', 'revoked' => false]);
+            DB::table('oauth_clients')->insert(['id' => $personal, 'name' => 'Personal', 'secret' => 'hashed', 'redirect_uris' => '[]', 'grant_types' => '["personal_access"]', 'revoked' => false]);
             $staffs = oauthConnection($this->staff->getKey(), $personal);
 
             $this->actingAs($this->person, 'sanctum')->getJson('/mcp-bridge/api/connections')->assertJsonCount(0, 'data');

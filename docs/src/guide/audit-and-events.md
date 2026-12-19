@@ -181,7 +181,7 @@ public function store(StoreAssessmentRequest $request) { /* ... */ }
 - **In what the agent receives**, nothing changes: the tool's answer, and every other tool's, still carries the key in full.
 - **Paths are exact.** `answers` is the argument `answers`, not `answers_count`. `*` stands for any one key, a list's index or a map's key, so `answers.*.note` masks the note of every answer, keyed by number or by name. A list's items may also be written without it, `answers.note`, as every field path may.
 - **The three places add up**, as a route's [other lists](/sources/route#three-places-to-declare-a-route) do, and none takes away what another names. The entry and `McpBridge::routes()` are read when the tool is called, so a path added there holds before the manifest is cached again.
-- **Route tools only.** `audit_mask` is a route setting, and masking is for route tools in this release. Filament tools have no `audit_mask`; their arguments are recorded as sent, less what `redact` masks.
+- **A route setting.** `audit_mask` is a route entry, and Filament's configuration has no such key in this release: a Filament tool's arguments are recorded as sent, less what `redact` masks. The attribute masks any tool it is declared on.
 
 A refused call is recorded with the same arguments masked. Like `redact`, masking does not reach the [`ToolCalled` event](#the-event), which carries the raw arguments.
 

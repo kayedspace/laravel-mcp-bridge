@@ -14,6 +14,7 @@ use Illuminate\Routing\Redirector;
 use Illuminate\Routing\Router;
 use Illuminate\Routing\UrlGenerator;
 use Laravel\Passport\AccessToken;
+use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
 use Laravel\Passport\Token;
 
@@ -215,15 +216,22 @@ class OAuthServers
             }
         }
 
+        // Passport issues a personal access token from a client naming no
+        // provider to the people of the `api` guard's provider. Its grant
+        // types come from `grant_types`, or on a table from before it, from
+        // older columns, so the client says, and only a confidential one can.
+        $personal = Passport::client()->newQuery()->whereNull('provider')->whereNotNull('secret')->get()
+            ->filter(fn (Client $client): bool => $client->hasGrantType('personal_access'))
+            ->modelKeys();
+
         return Passport::token()->newQuery()->where(fn (Builder $query) => $query
             ->whereHas('client', fn (Builder $client) => $client->whereIn('provider', $providers))
             ->orWhere(fn (Builder $query) => $query
-                ->whereHas('client', fn (Builder $client) => $client->whereNull('provider')->whereJsonDoesntContain('grant_types', 'personal_access'))
+                ->whereHas('client', fn (Builder $client) => $client->whereNull('provider'))
+                ->whereNotIn('client_id', $personal)
                 ->where(fn (Builder $query) => $this->approvedOn($query, $providers)))
-            // Passport issues a personal access token from a client naming no
-            // provider to the people of the `api` guard's provider.
-            ->when(in_array($this->providerOf('api'), $providers, true), fn (Builder $query) => $query
-                ->orWhereHas('client', fn (Builder $client) => $client->whereNull('provider')->whereJsonContains('grant_types', 'personal_access'))));
+            ->when($personal !== [] && in_array($this->providerOf('api'), $providers, true), fn (Builder $query) => $query
+                ->orWhereIn('client_id', $personal)));
     }
 
     /**

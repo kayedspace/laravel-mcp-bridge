@@ -9,6 +9,8 @@ use KayedSpace\McpBridge\Attributes\McpOutput;
 use KayedSpace\McpBridge\Attributes\McpParam;
 use KayedSpace\McpBridge\Attributes\McpTool;
 
+// On the class, with a method describing the same field: withholding is not given back.
+#[McpParam('note', withhold: true)]
 class InvoiceController
 {
     #[McpTool(description: 'List invoices.')]
@@ -22,7 +24,7 @@ class InvoiceController
     }
 
     #[McpTool(description: 'Create an invoice.')]
-    #[McpParam('note', withhold: true)]
+    #[McpParam('note', description: 'A note for the customer.')]
     #[McpParam('customer', auditMask: true)]
     #[McpParam('lines.*.memo', auditMask: true)]
     public function store(InvoiceRequest $request): JsonResponse
