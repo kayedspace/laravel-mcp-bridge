@@ -23,6 +23,8 @@ class InvoiceController
 
     #[McpTool(description: 'Create an invoice.')]
     #[McpParam('note', withhold: true)]
+    #[McpParam('customer', auditMask: true)]
+    #[McpParam('lines.*.memo', auditMask: true)]
     public function store(InvoiceRequest $request): JsonResponse
     {
         return new JsonResponse(['data' => $request->validated()], 201);

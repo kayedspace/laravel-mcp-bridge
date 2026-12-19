@@ -15,7 +15,7 @@ namespace KayedSpace\McpBridge\Data;
  *
  * @phpstan-import-type QueuedArray from Queued
  *
- * @phpstan-type ParamArray array{name: string, description: string|null, example: mixed, enum: list<string>, type: string|null, hidden: bool, from_auth: bool|null, withhold?: bool}
+ * @phpstan-type ParamArray array{name: string, description: string|null, example: mixed, enum: list<string>, type: string|null, hidden: bool, from_auth: bool|null, withhold?: bool, audit_mask?: bool}
  * @phpstan-type DeclaredArray array{scopes: list<string>, abilities: list<string>, confirm: bool|null, confirm_message: string|null, rate_limit: string|null, timeout: int|null, deprecated_message: string|null, deprecated_until: string|null, output_fields: list<string>, output_max_items: int|null, output_withhold?: list<string>, examples: list<ExampleArray>, safety: array<string, bool>, queue: QueuedArray|null, params: list<ParamArray>}
  */
 final readonly class Declared

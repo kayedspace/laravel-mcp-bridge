@@ -371,3 +371,4 @@ Entries keyed by route name, which `McpBridge::routes([...])` in a service provi
 | `routes.<name>.rate_limit` | unset | Replaces the tool's limit. Beats `#[McpRateLimit]`. |
 | `routes.<name>.withhold` | `[]` | Keys removed from this route's answer, added to `sources.route.withhold`. Call time. |
 | `routes.<name>.withhold_input` | `[]` | Input fields this route never takes from an agent, added to `sources.route.withhold_input`. Compile time and call time. |
+| `routes.<name>.audit_mask` | `[]` | Arguments this route's calls have masked in the audit trail, by exact path (`answers`, `answers.*.note`), added to `#[McpParam(auditMask: true)]`. Output is untouched. See [masking one tool's arguments](/guide/audit-and-events#masking-one-tool-s-arguments). Call time. |

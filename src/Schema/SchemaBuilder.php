@@ -246,7 +246,8 @@ class SchemaBuilder
             // Adding a field needs the wire, which only a route knows here.
             // Shaping one the rules produced is the compiler's job, for
             // every source alike, so it is not done twice.
-            if ($schema->get($param->name) !== null) {
+            // A path masked in the audit names an argument, not a field to add.
+            if ($schema->get($param->name) !== null || $param->auditMask) {
                 continue;
             }
 

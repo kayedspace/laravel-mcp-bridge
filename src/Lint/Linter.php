@@ -437,7 +437,7 @@ class Linter
                 : [];
 
             foreach ($candidate->declared->params ?? [] as $param) {
-                if ($schema->get($param['name']) === null && ! in_array($param['name'], $fillable, true)) {
+                if ($schema->get($param['name']) === null && ! in_array($param['name'], $fillable, true) && ! ($param['audit_mask'] ?? false)) {
                     $findings[] = Finding::warning(
                         'MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE',
                         $candidate->id,

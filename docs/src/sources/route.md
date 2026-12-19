@@ -67,12 +67,12 @@ public function boot(): void
 
 :::
 
-An entry takes the same keys wherever it is written: `tool`, `confirm` (`true`, or the message to show), `abilities`, `name`, `title`, `description`, `rate_limit`, and the [withholding](#withholding-fields) keys. `McpBridge::routes()` writes into the `routes` setting, so a module's provider can add its own routes to the application's file.
+An entry takes the same keys wherever it is written: `tool`, `confirm` (`true`, or the message to show), `abilities`, `name`, `title`, `description`, `rate_limit`, the [withholding](#withholding-fields) keys and [`audit_mask`](/guide/audit-and-events#masking-one-tool-s-arguments). `McpBridge::routes()` writes into the `routes` setting, so a module's provider can add its own routes to the application's file.
 
 When a route is declared in more than one place:
 
 - **One value** (`name`, `title`, `description`, `rate_limit`, the confirmation message) comes from the service provider, then the file, then the attribute.
-- **Exposure guards add up.** The route is a tool if any place opts it in, and asks for confirmation if any place asks. Abilities and withheld fields are the union of all three. No place takes away what another asks for: `'confirm' => false` does not remove an `#[McpConfirm]`.
+- **Exposure guards add up.** The route is a tool if any place opts it in, and asks for confirmation if any place asks. Abilities, withheld fields and masked arguments are the union of all three. No place takes away what another asks for: `'confirm' => false` does not remove an `#[McpConfirm]`.
 - **`#[McpIgnore]` wins** over every opt-in, as do exclusions in your API documentation.
 
 An entry needs `'tool' => true` to opt a route in: one that only renames a route or sets its limit changes nothing about whether it is served. Only a named route can be declared outside its code; an unnamed one takes the attribute. Entries are read when the manifest compiles, so with `discovery.cache` on, run `mcp-bridge:cache` after changing them, as after changing an attribute. `mcp-bridge:lint` warns about an entry whose route discovery never finds (`MCP_BRIDGE_LINT_UNKNOWN_ROUTE`).

@@ -179,7 +179,7 @@ class McpBridgeManager
             $current = is_array($entries[$name] ?? null) ? $entries[$name] : [];
             $merged = [...$current, ...$entry];
 
-            foreach (['abilities', 'withhold', 'withhold_input'] as $list) {
+            foreach (['abilities', 'withhold', 'withhold_input', 'audit_mask'] as $list) {
                 $merged[$list] = array_values(array_unique(array_filter(
                     [...(array) ($current[$list] ?? []), ...(array) ($entry[$list] ?? [])],
                     'is_string',

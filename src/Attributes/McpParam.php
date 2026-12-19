@@ -23,6 +23,9 @@ use Attribute;
  * `withhold` is the attribute form of `routes.<name>.withhold_input`: the
  * field is hidden as `hidden` hides it, and on a route tool an agent that
  * sends it anyway is refused by name rather than ignored.
+ *
+ * `auditMask` is the attribute form of `routes.<name>.audit_mask`: the
+ * argument's value is masked in the audit trail, and only there.
  */
 #[Attribute(Attribute::TARGET_CLASS | Attribute::TARGET_METHOD | Attribute::IS_REPEATABLE)]
 final readonly class McpParam
@@ -37,5 +40,6 @@ final readonly class McpParam
         public bool $hidden = false,
         public ?bool $fromAuth = null,
         public bool $withhold = false,
+        public bool $auditMask = false,
     ) {}
 }

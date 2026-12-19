@@ -230,6 +230,10 @@ class ManifestCompiler
             output: $output->isEmpty() ? null : $output,
             deprecated: $deprecation,
             queue: $declared->queue,
+            auditMask: array_values(array_map(
+                fn (array $param): string => $param['name'],
+                array_filter($declared->params, fn (array $param): bool => $param['audit_mask'] ?? false),
+            )),
         );
     }
 

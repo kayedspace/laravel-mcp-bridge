@@ -152,6 +152,38 @@ Use it instead of `redact` for a field that is not a secret: `redact` matches an
 
 Read at call time for output and at compile time for the model schema, as `redact` is.
 
+## Masking one tool's arguments
+
+`redact` reaches every tool on every server, matched loosely, and removes the key from output as well. Some arguments are not secrets but should not sit in a trail that administrators read for months: the free-text notes an assistant sends while drafting a record, say. Name them on the tool, and they are masked in the audit trail only:
+
+::: code-group
+
+```php [config/mcp-bridge.php]
+'routes' => [
+    'api.v1.assessments.store' => ['audit_mask' => ['answers']],
+],
+```
+
+```php [A service provider]
+McpBridge::routes([
+    'api.v1.assessments.store' => ['audit_mask' => ['answers.*.note']],
+]);
+```
+
+```php [The controller]
+#[McpParam('answers', auditMask: true)]
+public function store(StoreAssessmentRequest $request) { /* ... */ }
+```
+
+:::
+
+- **In the audit trail**, the argument's value is written as `[redacted]`, as `redact` writes a secret's. A list or an object named whole is masked whole.
+- **In what the agent receives**, nothing changes: the tool's answer, and every other tool's, still carries the key in full.
+- **Paths are exact.** `answers` is the argument `answers`, not `answers_count`. `*` stands for any one key, a list's index or a map's key, so `answers.*.note` masks the note of every answer, keyed by number or by name. A list's items may also be written without it, `answers.note`, as every field path may.
+- **The three places add up**, as a route's [other lists](/sources/route#three-places-to-declare-a-route) do, and none takes away what another names. The attribute works wherever `#[McpParam]` does; `routes.<name>.audit_mask` and `McpBridge::routes()` are for routes, read when the tool is called, so a path added there holds before the manifest is cached again.
+
+A refused call is recorded with the same arguments masked. Like `redact`, masking does not reach the [`ToolCalled` event](#the-event), which carries the raw arguments.
+
 ## Log context
 
 For the length of a call, three keys sit on Laravel's log context, so every line the route, command or action writes during it names the call that caused it:

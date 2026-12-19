@@ -102,6 +102,7 @@ final readonly class Declarations
                     'hidden' => $param->hidden,
                     'from_auth' => $param->fromAuth,
                     'withhold' => $param->withhold,
+                    'audit_mask' => $param->auditMask,
                 ],
                 $this->params,
             ),

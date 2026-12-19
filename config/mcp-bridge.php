@@ -378,6 +378,7 @@ return [
         //     'rate_limit' => '10/minute',
         //     'withhold' => ['internal_notes'],   // keys removed from its answer
         //     'withhold_input' => ['owner_id'],   // fields it never takes from an agent
+        //     'audit_mask' => ['answers.*.note'], // arguments masked in the audit trail only
         // ],
     ],
 
