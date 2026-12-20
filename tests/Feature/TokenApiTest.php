@@ -395,8 +395,8 @@ describe('with the gate open', function (): void {
                 ->and(DB::table('oauth_access_tokens')->where('id', $staffs)->value('revoked'))->toBeFalsy();
         });
 
-        it('lists for nobody an unbound token from a client naming no provider that may issue personal access tokens', function (?string $secret, string $grants): void {
-            // Passport would give a personal access token from it to the api guard's provider.
+        it('lists for nobody an unbound token from a client naming no provider that may issue personal access or password tokens for another table', function (?string $secret, string $grants): void {
+            // Passport would give a personal access or password token from it to the api guard's provider.
             config(['auth.guards.api' => ['driver' => 'passport', 'provider' => 'staff']]);
             $client = (string) Str::uuid();
             DB::table('oauth_clients')->insert(['id' => $client, 'name' => 'Mixed', 'secret' => $secret, 'redirect_uris' => '[]', 'grant_types' => $grants, 'revoked' => false]);
@@ -410,7 +410,21 @@ describe('with the gate open', function (): void {
             'confidential, personal access only' => ['hashed', '["personal_access"]'],
             'public, personal access only' => [null, '["personal_access"]'],
             'an authorization code from a client that also issues personal access tokens' => [null, '["authorization_code","personal_access"]'],
+            'confidential, password' => ['hashed', '["password"]'],
+            'an authorization code from a client that also issues password tokens' => ['hashed', '["authorization_code","password"]'],
         ]);
+
+        it('lists such a token for its people, and lets them revoke it, when the api guard reads their table too', function (): void {
+            config(['auth.guards.api' => ['driver' => 'passport', 'provider' => 'users']]);
+            $client = (string) Str::uuid();
+            DB::table('oauth_clients')->insert(['id' => $client, 'name' => 'Mixed', 'secret' => 'hashed', 'redirect_uris' => '[]', 'grant_types' => '["authorization_code","personal_access","password"]', 'revoked' => false]);
+            $token = oauthConnection($this->person->getKey(), $client);
+
+            $this->actingAs($this->staff, 'sanctum')->getJson('/mcp-bridge/api/connections')->assertJsonCount(0, 'data');
+            $this->deleteJson("/mcp-bridge/api/connections/{$token}")->assertForbidden();
+            $this->actingAs($this->person, 'sanctum')->getJson('/mcp-bridge/api/connections')->assertJsonPath('data.0.id', $token);
+            $this->deleteJson("/mcp-bridge/api/connections/{$token}")->assertOk();
+        });
 
         it('lists a bound token for its server\'s people, whatever its client names or allows', function (?string $provider): void {
             $client = (string) Str::uuid();

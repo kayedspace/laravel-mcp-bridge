@@ -106,15 +106,18 @@ class AttributeReader
         $examples = [];
         $scopes = [];
         $abilities = [];
+        $inheritedScopes = [];
+        $inheritedAbilities = [];
         $withhold = [];
         $groups = [];
         $safety = [];
         $raw = [];
 
-        // A parent or trait passes on only what guards: withholding, masking,
-        // abilities and confirmation, so a subclass cannot drop them by not
-        // repeating them. Nothing that would widen exposure is inherited.
+        // A parent or trait passes on only what guards, so a subclass cannot
+        // drop it by not repeating it. Its scopes and abilities are kept
+        // apart: they guard a tool the class exposes, never expose one.
         foreach ($ancestors as $ancestor) {
+            $ignored = $ignored || $this->one($ancestor, McpIgnore::class) !== null;
             $withhold = [...$withhold, ...($this->one($ancestor, McpOutput::class)->withhold ?? [])];
             $confirm ??= $this->one($ancestor, McpConfirm::class);
 
@@ -124,8 +127,12 @@ class AttributeReader
                 }
             }
 
+            foreach ($this->many($ancestor, McpScope::class) as $scope) {
+                $inheritedScopes[] = $scope->scope;
+            }
+
             foreach ($this->many($ancestor, McpAbility::class) as $ability) {
-                $abilities[] = $ability->ability;
+                $inheritedAbilities[] = $ability->ability;
             }
         }
 
@@ -180,6 +187,8 @@ class AttributeReader
             examples: $examples,
             scopes: array_values(array_unique($scopes)),
             abilities: array_values(array_unique($abilities)),
+            inheritedScopes: array_values(array_unique($inheritedScopes)),
+            inheritedAbilities: array_values(array_unique($inheritedAbilities)),
             groups: array_values(array_unique($groups)),
             outputWithhold: array_values(array_unique($withhold)),
             safety: $safety,

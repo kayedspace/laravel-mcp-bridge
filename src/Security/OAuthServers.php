@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace KayedSpace\McpBridge\Security;
 
+use Defuse\Crypto\Crypto;
 use Illuminate\Config\Repository;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Container\Container;
+use Illuminate\Contracts\Encryption\Encrypter;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\RedirectResponse;
@@ -19,6 +21,7 @@ use Laravel\Passport\Bridge\ScopeRepository as PassportScopeRepository;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
 use Laravel\Passport\Token;
+use Throwable;
 
 /**
  * The servers that sign people in for OAuth themselves, under
@@ -58,6 +61,29 @@ class OAuthServers
         // Resolved as Passport resolves it, so the application's binding shows.
         return ! class_exists(PassportScopeRepository::class)
             || $this->container->call(fn (PassportScopeRepository $repository): bool => $repository instanceof ScopeRepository) === true;
+    }
+
+    /**
+     * The scopes a refresh token or an authorization code carries, decrypted
+     * as Passport decrypts it, or none when it cannot be read, which Passport
+     * then refuses itself.
+     *
+     * @return list<string>
+     */
+    public function scopesOf(mixed $grant): array
+    {
+        try {
+            $payload = json_decode(Crypto::decryptWithPassword(
+                is_string($grant) ? $grant : '',
+                Passport::tokenEncryptionKey($this->container->make(Encrypter::class)),
+            ), true);
+        } catch (Throwable) {
+            return [];
+        }
+
+        $scopes = is_array($payload) && is_array($payload['scopes'] ?? null) ? $payload['scopes'] : [];
+
+        return array_values(array_filter($scopes, 'is_string'));
     }
 
     /**
@@ -214,9 +240,9 @@ class OAuthServers
      * Passport keeps only the user id, which two user tables can share. A
      * token bound to a server belongs to that server's guard. An unbound one
      * belongs to its client's provider, or when the client names none, to
-     * Passport's guard, unless that client may also issue personal access
-     * tokens, which Passport gives to the `api` guard's provider: then whose
-     * it is cannot be told, and it is listed for nobody.
+     * Passport's guard. Such a client's personal access and password tokens
+     * are the `api` guard's provider's, though, so where that is another
+     * provider, an unbound token from a client allowing either is nobody's.
      *
      * @return Builder<Token>
      */
@@ -232,13 +258,15 @@ class OAuthServers
             }
         }
 
+        $consent = $this->providerOf($this->passportGuard());
+
         // Grant types come from `grant_types`, or on a table from before it,
         // from older columns, so the client model says, not a SQL predicate.
-        $ambiguous = Passport::client()->newQuery()->whereNull('provider')->get()
-            ->filter(fn (Client $client): bool => $client->hasGrantType('personal_access'))
+        $ambiguous = $consent === $this->providerOf('api') || ! in_array($consent, $providers, true) ? [] : Passport::client()->newQuery()->whereNull('provider')->get()
+            ->filter(fn (Client $client): bool => $client->hasGrantType('personal_access') || $client->hasGrantType('password'))
             ->modelKeys();
 
-        return Passport::token()->newQuery()->where(function (Builder $query) use ($providers, $ambiguous): void {
+        return Passport::token()->newQuery()->where(function (Builder $query) use ($providers, $consent, $ambiguous): void {
             $query->whereRaw('1 = 0');
 
             foreach ($this->configured() as $server) {
@@ -252,7 +280,7 @@ class OAuthServers
                 ->where(fn (Builder $scopes) => $scopes->whereNull('scopes')->orWhere('scopes', 'not like', '%"'.self::SCOPE.'%'))
                 ->where(fn (Builder $owner) => $owner
                     ->whereHas('client', fn (Builder $client) => $client->whereIn('provider', $providers))
-                    ->when(in_array($this->providerOf($this->passportGuard()), $providers, true), fn (Builder $owner) => $owner
+                    ->when(in_array($consent, $providers, true), fn (Builder $owner) => $owner
                         ->orWhere(fn (Builder $consent) => $consent
                             ->whereHas('client', fn (Builder $client) => $client->whereNull('provider'))
                             ->whereNotIn('client_id', $ambiguous)))));

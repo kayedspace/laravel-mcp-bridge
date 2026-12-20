@@ -85,6 +85,19 @@ it('withholds the paging and the meta under a withheld meta', function (): void 
         ->and($shaped->text)->not->toContain('340')->not->toContain('abc')->not->toContain('eu');
 });
 
+it('withholds the related records under a withheld included', function (bool $flatten): void {
+    config(['mcp-bridge.security.withhold' => ['included'], 'mcp-bridge.output.jsonapi' => $flatten]);
+    $document = [
+        'data' => [['type' => 'courses', 'id' => '1', 'attributes' => ['title' => 'Algebra'], 'relationships' => ['teacher' => ['data' => ['type' => 'people', 'id' => '9']]]]],
+        'included' => [['type' => 'people', 'id' => '9', 'attributes' => ['name' => 'Ms Hidden']]],
+    ];
+
+    $shaped = app(OutputShaper::class)->shape(new SourceResult(200, $document), definition());
+
+    expect($shaped->structured)->not->toHaveKey('included')
+        ->and($shaped->text)->not->toContain('Ms Hidden');
+})->with(['as sent' => [false], 'flattened' => [true]]);
+
 it('keeps the paging and the meta when only links are withheld', function (): void {
     config(['mcp-bridge.security.withhold' => ['links']]);
     $page = ['data' => [['id' => 1]], 'links' => ['next' => 'https://example.test/?page=2'], 'meta' => ['total' => 340, 'region' => 'eu']];

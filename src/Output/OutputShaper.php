@@ -40,11 +40,12 @@ class OutputShaper
 
         $withheld = $this->withheld($definition);
         // Paging and meta are read from the answer as the agent may see it,
-        // so withholding a key such as `meta` takes them along. The rows are
-        // flattened from the raw answer, which a JSON:API reference needs.
+        // so withholding a key such as `meta` takes them along, and so does
+        // `included` its records. The rows are flattened from the raw answer,
+        // which a JSON:API reference needs.
         $envelope = $this->redactor->remove($result->payload, $withheld);
         $pagination = $this->pagination($envelope);
-        $payload = $this->flatten($result->payload);
+        $payload = $this->flatten(array_key_exists('included', $envelope) ? $result->payload : Arr::except($result->payload, 'included'));
 
         $maxItems = $definition->output->maxItems ?? $this->config->integer('mcp-bridge.output.max_items', 25);
         // A row's related records cost what the row costs, so they count

@@ -2,11 +2,15 @@
 
 declare(strict_types=1);
 
+use Illuminate\Contracts\Console\Kernel;
 use KayedSpace\McpBridge\Attributes\McpRateLimit;
 use KayedSpace\McpBridge\Contracts\ExecutesTools;
 use KayedSpace\McpBridge\Discovery\AttributeReader;
 use KayedSpace\McpBridge\Enums\FieldType;
 use KayedSpace\McpBridge\Output\OutputShaper;
+use KayedSpace\McpBridge\Tests\Fixtures\Commands\GuardedStats;
+use KayedSpace\McpBridge\Tests\Fixtures\Commands\HiddenStats;
+use KayedSpace\McpBridge\Tests\Fixtures\Commands\InheritedAuthorityStats;
 use KayedSpace\McpBridge\Tests\Fixtures\LedgerController;
 use KayedSpace\McpBridge\Tests\Fixtures\TokenUser;
 
@@ -159,7 +163,8 @@ describe('guards a parent class or a trait declares', function () {
         $note = collect($declared->params)->firstWhere('name', 'note');
 
         expect($declared->outputWithhold)->toContain('cost', 'margin')
-            ->and($declared->abilities)->toContain('manage-ledgers')
+            ->and($declared->inheritedAbilities)->toContain('manage-ledgers')
+            ->and($declared->abilities)->toBe([])
             ->and($declared->confirm?->message)->toBe('Change the ledger?')
             ->and($note?->withhold)->toBeTrue()
             ->and($note?->description)->toBeNull()
@@ -172,7 +177,22 @@ describe('guards a parent class or a trait declares', function () {
         $declared = app(AttributeReader::class)->read(LedgerController::class, 'store');
 
         expect($declared->outputWithhold)->toContain('customer_email')
-            ->and($declared->abilities)->toContain('see-customers')
+            ->and($declared->inheritedAbilities)->toContain('see-customers')
             ->and(collect($declared->params)->firstWhere('name', 'customer')?->auditMask)->toBeTrue();
+    });
+
+    it('adds their scopes, abilities and McpIgnore to a tool, and never exposes one the class does not', function () {
+        foreach ([InheritedAuthorityStats::class, GuardedStats::class, HiddenStats::class] as $command) {
+            app(Kernel::class)->registerCommand(app($command));
+        }
+
+        $result = compileCommandFixtures();
+        $authority = toolNamed('guarded_stats', $result)->authority;
+
+        expect($result->names())->not->toContain('inherited_stats')
+            ->and($result->names())->not->toContain('hidden_stats')
+            ->and($result->refusals['command:stats:inherited'][0]->code ?? null)->toBe('MCP_BRIDGE_SOURCE_REFUSED')
+            ->and($authority->scopes)->toBe(['ops:read', 'ops:guarded'])
+            ->and($authority->abilities)->toBe(['run-reports', 'guard-commands']);
     });
 });

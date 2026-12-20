@@ -31,8 +31,10 @@ final readonly class Declarations
      * @param  list<McpExample>  $examples
      * @param  list<string>  $scopes
      * @param  list<string>  $abilities
+     * @param  list<string>  $inheritedScopes  `#[McpScope]` on a parent class or a trait, which only guards
+     * @param  list<string>  $inheritedAbilities  `#[McpAbility]` on a parent class or a trait, which only guards
      * @param  list<string>  $groups
-     * @param  list<string>  $outputWithhold  `#[McpOutput(withhold:)]` from the class and the method together
+     * @param  list<string>  $outputWithhold  `#[McpOutput(withhold:)]` from the class, the method, its parents and traits
      * @param  array<string, bool>  $safety  explicit overrides, keyed read_only, destructive, idempotent, open_world
      * @param  array<string, array<array-key, mixed>>  $raw  every attribute found, keyed by class name
      */
@@ -50,6 +52,8 @@ final readonly class Declarations
         public array $examples = [],
         public array $scopes = [],
         public array $abilities = [],
+        public array $inheritedScopes = [],
+        public array $inheritedAbilities = [],
         public array $groups = [],
         public array $outputWithhold = [],
         public array $safety = [],
@@ -72,6 +76,8 @@ final readonly class Declarations
         return new Declared(
             scopes: $this->scopes,
             abilities: $this->abilities,
+            inheritedScopes: $this->inheritedScopes,
+            inheritedAbilities: $this->inheritedAbilities,
             confirm: $this->confirm !== null ? true : null,
             confirmMessage: $this->confirm?->message,
             rateLimit: $this->rateLimit?->toLimit(),

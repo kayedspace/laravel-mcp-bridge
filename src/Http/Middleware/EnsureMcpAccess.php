@@ -205,6 +205,19 @@ final class EnsureMcpAccess
 
         $this->servers->registerScopes();
 
+        // Refused rather than issued, since the token would come out unbound.
+        if ($request->routeIs('passport.token') && ! $this->servers->keepsScopes()) {
+            $grant = match ($request->input('grant_type')) {
+                'refresh_token' => $request->input('refresh_token'),
+                'authorization_code' => $request->input('code'),
+                default => null,
+            };
+
+            if ($this->servers->bound($this->servers->scopesOf($grant)) !== []) {
+                throw new RuntimeException('A token bound to an MCP server is issued only while Passport keeps its scope. Extend '.ScopeRepository::class." in the application's own Passport ScopeRepository binding.");
+            }
+        }
+
         // A refresh that asks for fewer scopes could leave the server's
         // behind, and an unbound token is taken by a server without a
         // sign-in of its own, where its user id may be someone else. Asking

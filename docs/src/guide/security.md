@@ -37,7 +37,7 @@ Every refusal above happens at build time, so a tool that should not exist never
 | Source | Exposure | Declares authority | Extra requirement |
 | --- | --- | --- | --- |
 | Route | Follows `mode` (`opt-in`, `opt-out`, `read-only`). `#[McpIgnore]` always wins. | Optional. The route's own middleware and policies apply. | None. |
-| Command | `#[McpTool]` on the class, in every mode. | `#[McpScope]` and `#[McpAbility]`, mandatory. | Not on the deny list, inside `sources.command.namespaces`. |
+| Command | `#[McpTool]` on the class, in every mode. | `#[McpScope]` and `#[McpAbility]`, mandatory, on the command itself: a parent's or trait's only add to them. | Not on the deny list, inside `sources.command.namespaces`. |
 | Job | `#[McpTool]` on the class, in every mode. | Mandatory. | Constructor buildable from JSON. |
 | Action | `#[McpTool]` on the class, in every mode. | Mandatory. | Signature buildable from JSON, or `rules()`. |
 | Model | `#[McpTool]` on the model, in every mode. | Mandatory. | A registered policy with a method for each operation. |

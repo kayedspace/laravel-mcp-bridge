@@ -435,6 +435,37 @@ it('refuses a server\'s consent while the application binds a scope repository t
     consent($client, '/mcp/ops', $challenge);
 })->throws(RuntimeException::class, ScopeRepository::class);
 
+it('refuses to refresh a bound token, and only a bound one, while the application binds a scope repository that could drop its scope', function (): void {
+    $client = oauthServers(null, ['guard' => 'staff']);
+    signedIn(OAuthPerson::query()->create(['name' => 'Person', 'email' => 'person@example.com', 'password' => 'x']), 'web');
+    signedIn(OAuthStaff::query()->create(['name' => 'Staff', 'email' => 'staff@example.com', 'password' => 'x']), 'staff');
+    $people = approved($client, '/mcp');
+    $ops = approved($client, '/mcp/ops');
+
+    app()->bind(PassportScopeRepository::class, PassportScopeRepository::class);
+
+    exchanged(['grant_type' => 'refresh_token', 'client_id' => $client, 'refresh_token' => $people['refresh_token']]);
+
+    $this->withoutExceptionHandling();
+    nextRequest();
+    test()->post('/oauth/token', ['grant_type' => 'refresh_token', 'client_id' => $client, 'refresh_token' => $ops['refresh_token']]);
+})->throws(RuntimeException::class, ScopeRepository::class);
+
+it('refuses to exchange a bound code while the application binds a scope repository that could drop its scope', function (): void {
+    $client = oauthServers(null, ['guard' => 'staff']);
+    signedIn(OAuthStaff::query()->create(['name' => 'Staff', 'email' => 'staff@example.com', 'password' => 'x']), 'staff');
+
+    [$verifier, $challenge] = pkce();
+    $authToken = explode('|', (string) consent($client, '/mcp/ops', $challenge)->assertOk()->getContent())[1];
+    nextRequest();
+    parse_str((string) parse_url((string) test()->post('/oauth/authorize', ['state' => 'state', 'client_id' => $client, 'auth_token' => $authToken])->headers->get('Location'), PHP_URL_QUERY), $query);
+
+    app()->bind(PassportScopeRepository::class, PassportScopeRepository::class);
+    $this->withoutExceptionHandling();
+    nextRequest();
+    test()->post('/oauth/token', ['grant_type' => 'authorization_code', 'client_id' => $client, 'redirect_uri' => 'https://client.test/callback', 'code_verifier' => $verifier, 'code' => $query['code']]);
+})->throws(RuntimeException::class, ScopeRepository::class);
+
 it('refuses a server guard Passport would not follow', function (): void {
     $client = oauthServers(null, ['guard' => 'staff'], 'web');
     $this->withoutExceptionHandling();
