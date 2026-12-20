@@ -12,6 +12,9 @@ use Illuminate\Http\Request;
 use KayedSpace\McpBridge\Security\OAuthServers;
 use KayedSpace\McpBridge\Security\ScopeGate;
 use KayedSpace\McpBridge\Security\ScopeRepository;
+use Laravel\Passport\Exceptions\OAuthServerException;
+use League\OAuth2\Server\Exception\OAuthServerException as LeagueException;
+use Psr\Log\LoggerInterface;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
@@ -48,6 +51,7 @@ final class EnsureMcpAccess
         protected Repository $config,
         protected Auth $auth,
         protected OAuthServers $servers,
+        protected LoggerInterface $logger,
     ) {}
 
     /** @param  Closure(Request): Response  $next */
@@ -206,6 +210,8 @@ final class EnsureMcpAccess
         $this->servers->registerScopes();
 
         // Refused rather than issued, since the token would come out unbound.
+        // The client is told its grant is no good, so it signs in again and
+        // meets the consent screen's error; the log keeps the cause.
         if ($request->routeIs('passport.token') && ! $this->servers->keepsScopes()) {
             $grant = match ($request->input('grant_type')) {
                 'refresh_token' => $request->input('refresh_token'),
@@ -213,8 +219,10 @@ final class EnsureMcpAccess
                 default => null,
             };
 
-            if ($this->servers->bound($this->servers->scopesOf($grant)) !== []) {
-                throw new RuntimeException('A token bound to an MCP server is issued only while Passport keeps its scope. Extend '.ScopeRepository::class." in the application's own Passport ScopeRepository binding.");
+            if (($bound = $this->servers->bound($this->servers->scopesOf($grant))) !== []) {
+                $this->logger->warning('Refused a token bound to the ['.implode(', ', $bound).'] MCP server: Passport is given a ScopeRepository that is not '.ScopeRepository::class.' or a subclass of it, and would issue the token unbound.');
+
+                throw new OAuthServerException(LeagueException::invalidGrant('The token is bound to an MCP server that cannot issue it now.'));
             }
         }
 

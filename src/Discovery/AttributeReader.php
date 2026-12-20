@@ -60,12 +60,30 @@ class AttributeReader
         $reflection = new ReflectionClass($class);
 
         $targets = [$reflection];
+        $target = $method !== null && $reflection->hasMethod($method) ? $reflection->getMethod($method) : null;
 
-        if ($method !== null && $reflection->hasMethod($method)) {
-            $targets[] = $reflection->getMethod($method);
+        if ($target !== null) {
+            $targets[] = $target;
         }
 
-        return $this->collect($targets, $this->ancestors($reflection));
+        $ancestors = [];
+
+        // Each parent and trait, after the method it declares that the one
+        // read overrides. A trait's method reports the class using it as its
+        // own, so the one read is told apart by where it is written.
+        foreach ($this->ancestors($reflection) as $ancestor) {
+            $overridden = $target !== null && $ancestor->hasMethod($target->getName()) ? $ancestor->getMethod($target->getName()) : null;
+
+            if ($overridden !== null
+                && $overridden->getDeclaringClass()->getName() === $ancestor->getName()
+                && [$overridden->getFileName(), $overridden->getStartLine()] !== [$target->getFileName(), $target->getStartLine()]) {
+                $ancestors[] = $overridden;
+            }
+
+            $ancestors[] = $ancestor;
+        }
+
+        return $this->collect($targets, $ancestors);
     }
 
     /**
@@ -89,7 +107,7 @@ class AttributeReader
 
     /**
      * @param  list<ReflectionClass<object>|ReflectionMethod>  $targets
-     * @param  list<ReflectionClass<object>>  $ancestors
+     * @param  list<ReflectionClass<object>|ReflectionMethod>  $ancestors
      */
     protected function collect(array $targets, array $ancestors = []): Declarations
     {
@@ -113,9 +131,10 @@ class AttributeReader
         $safety = [];
         $raw = [];
 
-        // A parent or trait passes on only what guards, so a subclass cannot
-        // drop it by not repeating it. Its scopes and abilities are kept
-        // apart: they guard a tool the class exposes, never expose one.
+        // A parent, a trait or an overridden method passes on only what
+        // guards, so a subclass cannot drop it by not repeating it. Scopes
+        // and abilities are kept apart: they guard an exposed tool, never
+        // expose one.
         foreach ($ancestors as $ancestor) {
             $ignored = $ignored || $this->one($ancestor, McpIgnore::class) !== null;
             $withhold = [...$withhold, ...($this->one($ancestor, McpOutput::class)->withhold ?? [])];

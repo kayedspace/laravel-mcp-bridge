@@ -19,6 +19,7 @@ use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
@@ -445,11 +446,17 @@ it('refuses to refresh a bound token, and only a bound one, while the applicatio
     app()->bind(PassportScopeRepository::class, PassportScopeRepository::class);
 
     exchanged(['grant_type' => 'refresh_token', 'client_id' => $client, 'refresh_token' => $people['refresh_token']]);
+    $issued = Passport::token()->newQuery()->count();
+    Log::spy();
 
-    $this->withoutExceptionHandling();
     nextRequest();
-    test()->post('/oauth/token', ['grant_type' => 'refresh_token', 'client_id' => $client, 'refresh_token' => $ops['refresh_token']]);
-})->throws(RuntimeException::class, ScopeRepository::class);
+    test()->post('/oauth/token', ['grant_type' => 'refresh_token', 'client_id' => $client, 'refresh_token' => $ops['refresh_token']])
+        ->assertStatus(400)
+        ->assertJsonPath('error', 'invalid_grant');
+
+    expect(Passport::token()->newQuery()->count())->toBe($issued);
+    Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message): bool => str_contains($message, '[ops]') && str_contains($message, ScopeRepository::class));
+});
 
 it('refuses to exchange a bound code while the application binds a scope repository that could drop its scope', function (): void {
     $client = oauthServers(null, ['guard' => 'staff']);
@@ -461,10 +468,16 @@ it('refuses to exchange a bound code while the application binds a scope reposit
     parse_str((string) parse_url((string) test()->post('/oauth/authorize', ['state' => 'state', 'client_id' => $client, 'auth_token' => $authToken])->headers->get('Location'), PHP_URL_QUERY), $query);
 
     app()->bind(PassportScopeRepository::class, PassportScopeRepository::class);
-    $this->withoutExceptionHandling();
+    Log::spy();
+
     nextRequest();
-    test()->post('/oauth/token', ['grant_type' => 'authorization_code', 'client_id' => $client, 'redirect_uri' => 'https://client.test/callback', 'code_verifier' => $verifier, 'code' => $query['code']]);
-})->throws(RuntimeException::class, ScopeRepository::class);
+    test()->post('/oauth/token', ['grant_type' => 'authorization_code', 'client_id' => $client, 'redirect_uri' => 'https://client.test/callback', 'code_verifier' => $verifier, 'code' => $query['code']])
+        ->assertStatus(400)
+        ->assertJsonPath('error', 'invalid_grant');
+
+    expect(Passport::token()->newQuery()->count())->toBe(0);
+    Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message): bool => str_contains($message, '[ops]'));
+});
 
 it('refuses a server guard Passport would not follow', function (): void {
     $client = oauthServers(null, ['guard' => 'staff'], 'web');

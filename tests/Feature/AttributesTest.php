@@ -182,6 +182,17 @@ describe('guards a parent class or a trait declares', function () {
             ->and(collect($declared->params)->firstWhere('name', 'customer')?->auditMask)->toBeTrue();
     });
 
+    it('passes an overridden parent method\'s guards to the override, and not its opt-in', function () {
+        $destroy = app(AttributeReader::class)->read(LedgerController::class, 'destroy');
+        $store = app(AttributeReader::class)->read(LedgerController::class, 'store');
+
+        expect($destroy->outputWithhold)->toContain('refund_reference')
+            ->and($destroy->ignored)->toBeTrue()
+            ->and($destroy->tool)->toBeNull()
+            ->and($store->ignored)->toBeFalse()
+            ->and($store->outputWithhold)->not->toContain('refund_reference');
+    });
+
     it('adds their scopes, abilities and McpIgnore to a tool, and never exposes one the class does not', function () {
         foreach ([InheritedAuthorityStats::class, ScopeOnlyStats::class, GuardedStats::class, HiddenStats::class] as $command) {
             app(Kernel::class)->registerCommand(app($command));

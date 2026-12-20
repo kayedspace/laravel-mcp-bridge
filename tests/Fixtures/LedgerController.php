@@ -18,4 +18,9 @@ class LedgerController extends LedgerBaseController
     {
         return new JsonResponse(['id' => 1]);
     }
+
+    public function destroy(): JsonResponse
+    {
+        return new JsonResponse(null, 204);
+    }
 }
