@@ -23,4 +23,9 @@ class LedgerController extends LedgerBaseController
     {
         return new JsonResponse(null, 204);
     }
+
+    public function refund(): JsonResponse
+    {
+        return new JsonResponse(null, 204);
+    }
 }
