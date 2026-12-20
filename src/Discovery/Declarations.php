@@ -21,7 +21,8 @@ use KayedSpace\McpBridge\Data\Queued;
  * What the attributes on a class and method add up to.
  *
  * Single-valued declarations take the method's version over the class's;
- * repeatable ones collect from both, class first.
+ * repeatable ones collect from both, class first, and so do the keys an
+ * `#[McpOutput]` withholds.
  */
 final readonly class Declarations
 {
@@ -31,6 +32,7 @@ final readonly class Declarations
      * @param  list<string>  $scopes
      * @param  list<string>  $abilities
      * @param  list<string>  $groups
+     * @param  list<string>  $outputWithhold  `#[McpOutput(withhold:)]` from the class, the method, its parents and traits
      * @param  array<string, bool>  $safety  explicit overrides, keyed read_only, destructive, idempotent, open_world
      * @param  array<string, array<array-key, mixed>>  $raw  every attribute found, keyed by class name
      */
@@ -49,6 +51,7 @@ final readonly class Declarations
         public array $scopes = [],
         public array $abilities = [],
         public array $groups = [],
+        public array $outputWithhold = [],
         public array $safety = [],
         public array $raw = [],
     ) {}
@@ -77,6 +80,7 @@ final readonly class Declarations
             deprecatedUntil: $this->deprecated?->until,
             outputFields: $this->output->fields ?? [],
             outputMaxItems: $this->output?->maxItems,
+            outputWithhold: array_values(array_unique([...$this->outputWithhold, ...($this->output->withhold ?? [])])),
             examples: array_map(
                 fn (McpExample $example): array => [
                     'input' => $example->input,
@@ -100,6 +104,8 @@ final readonly class Declarations
                     'type' => $param->type,
                     'hidden' => $param->hidden,
                     'from_auth' => $param->fromAuth,
+                    'withhold' => $param->withhold,
+                    'audit_mask' => $param->auditMask,
                 ],
                 $this->params,
             ),

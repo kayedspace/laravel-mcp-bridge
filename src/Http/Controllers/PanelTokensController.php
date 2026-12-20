@@ -18,6 +18,7 @@ use KayedSpace\McpBridge\Http\Requests\IssueTokenRequest;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Models\McpToken;
+use KayedSpace\McpBridge\Server\ServerKeyResolver;
 use KayedSpace\McpBridge\Support\Duration;
 
 /**
@@ -39,6 +40,7 @@ final class PanelTokensController
         protected Redirector $redirect,
         protected ManifestRepository $manifest,
         protected Repository $config,
+        protected ServerKeyResolver $servers,
     ) {}
 
     public function index(Request $request): View
@@ -67,6 +69,7 @@ final class PanelTokensController
             'holdsTokens' => $this->holdsTokens($user),
             'defaultDays' => min($maxDays ?? PHP_INT_MAX, max(1, (int) round(Duration::seconds($this->config->get('mcp-bridge.tokens.default_expiry'), 90 * 86400) / 86400))),
             'maxDays' => $maxDays,
+            'servers' => $this->servers->addresses(),
         ]);
     }
 

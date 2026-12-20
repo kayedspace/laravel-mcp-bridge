@@ -61,6 +61,7 @@ class ScrambleController
     #[BodyParameter(name: 'meta[source]', description: 'Where the course came from.', type: 'string')]
     #[BodyParameter(name: 'internal_flag', description: 'Not for agents.', type: 'boolean')]
     #[IgnoreParam('internal_flag')]
+    #[HeaderParameter(name: 'Idempotency-Key', description: 'A key the endpoint requires on every write.', required: true)]
     #[McpParam('meta.source', description: 'Our wording for the source.')]
     public function store(): JsonResponse
     {

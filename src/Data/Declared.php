@@ -15,8 +15,8 @@ namespace KayedSpace\McpBridge\Data;
  *
  * @phpstan-import-type QueuedArray from Queued
  *
- * @phpstan-type ParamArray array{name: string, description: string|null, example: mixed, enum: list<string>, type: string|null, hidden: bool, from_auth: bool|null}
- * @phpstan-type DeclaredArray array{scopes: list<string>, abilities: list<string>, confirm: bool|null, confirm_message: string|null, rate_limit: string|null, timeout: int|null, deprecated_message: string|null, deprecated_until: string|null, output_fields: list<string>, output_max_items: int|null, examples: list<ExampleArray>, safety: array<string, bool>, queue: QueuedArray|null, params: list<ParamArray>}
+ * @phpstan-type ParamArray array{name: string, description: string|null, example: mixed, enum: list<string>, type: string|null, hidden: bool, from_auth: bool|null, withhold?: bool, audit_mask?: bool}
+ * @phpstan-type DeclaredArray array{scopes: list<string>, abilities: list<string>, confirm: bool|null, confirm_message: string|null, rate_limit: string|null, timeout: int|null, deprecated_message: string|null, deprecated_until: string|null, output_fields: list<string>, output_max_items: int|null, output_withhold?: list<string>, examples: list<ExampleArray>, safety: array<string, bool>, queue: QueuedArray|null, params: list<ParamArray>}
  */
 final readonly class Declared
 {
@@ -24,6 +24,7 @@ final readonly class Declared
      * @param  list<string>  $scopes
      * @param  list<string>  $abilities
      * @param  list<string>  $outputFields
+     * @param  list<string>  $outputWithhold
      * @param  list<array{input: array<string, mixed>, description: string|null}>  $examples
      * @param  array<string, bool>  $safety  explicit overrides, keyed read_only, destructive, idempotent, open_world
      * @param  list<ParamArray>  $params  every #[McpParam], as data, so the compiler can shape a field on any source
@@ -44,6 +45,7 @@ final readonly class Declared
         public array $safety = [],
         public ?Queued $queue = null,
         public array $params = [],
+        public array $outputWithhold = [],
     ) {}
 
     public function isDeprecated(): bool
@@ -65,6 +67,7 @@ final readonly class Declared
             'deprecated_until' => $this->deprecatedUntil,
             'output_fields' => $this->outputFields,
             'output_max_items' => $this->outputMaxItems,
+            'output_withhold' => $this->outputWithhold,
             'examples' => $this->examples,
             'safety' => $this->safety,
             'queue' => $this->queue?->toArray(),
@@ -90,6 +93,7 @@ final readonly class Declared
             safety: $data['safety'],
             queue: $data['queue'] === null ? null : Queued::fromArray($data['queue']),
             params: $data['params'],
+            outputWithhold: $data['output_withhold'] ?? [],
         );
     }
 }

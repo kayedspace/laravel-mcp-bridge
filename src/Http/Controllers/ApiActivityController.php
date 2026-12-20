@@ -9,6 +9,7 @@ use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use KayedSpace\McpBridge\Attributes\McpIgnore;
 use KayedSpace\McpBridge\Http\Concerns\ResolvesPanelUser;
+use KayedSpace\McpBridge\Http\Resources\McpActivityResource;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Models\McpToken;
 
@@ -24,37 +25,19 @@ final class ApiActivityController
 
     public function __construct(protected Gate $gate) {}
 
-    /** @return LengthAwarePaginator<int, array<string, mixed>> */
+    /**
+     * Laravel's paginator as it is, with each call as a resource, so the
+     * answer keeps its shape and still describes its items.
+     *
+     * @return LengthAwarePaginator<int, McpActivityResource>
+     */
     public function index(Request $request): LengthAwarePaginator
     {
         // Whoever may see their tokens may see what was done with them, so
         // it is the same question, asked of the same policy.
         $this->gate->authorize('viewAny', McpToken::class);
 
-        return $this->callsOf($this->user($request))->latest('id')->paginate(25)->through($this->present(...));
-    }
-
-    /**
-     * A call as the page shows it, field by field, so what an application
-     * adds to the audit context stays in the trail and out of this response.
-     * A token id is given only for a package token, the one kind the
-     * caller's token list can name.
-     *
-     * @return array<string, mixed>
-     */
-    protected function present(McpAuditEntry $call): array
-    {
-        return [
-            'id' => $call->getKey(),
-            'tool' => $call->tool,
-            'outcome' => $call->outcome,
-            'error_code' => $call->getAttribute('error_code'),
-            'credential' => $call->credential,
-            'token_id' => $call->token_type === (new McpToken)->getMorphClass() ? $call->token_id : null,
-            'client' => $call->getAttribute('client'),
-            'duration_ms' => $call->getAttribute('duration_ms'),
-            'arguments' => $call->arguments,
-            'created_at' => $call->created_at,
-        ];
+        return $this->callsOf($this->user($request))->latest('id')->paginate(25)
+            ->through(fn (McpAuditEntry $call): McpActivityResource => new McpActivityResource($call));
     }
 }

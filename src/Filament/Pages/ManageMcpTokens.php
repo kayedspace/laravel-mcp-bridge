@@ -24,7 +24,7 @@ use KayedSpace\McpBridge\Filament\Concerns\ReadsOwners;
 use KayedSpace\McpBridge\Http\Middleware\Authorize;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Models\McpToken;
-use Laravel\Passport\Passport;
+use KayedSpace\McpBridge\Security\OAuthServers;
 use Laravel\Passport\Token;
 use RuntimeException;
 
@@ -98,7 +98,7 @@ class ManageMcpTokens extends McpTokens
     {
         $owners = $this->owners();
 
-        return Passport::token()->newQuery()->whereIn('user_id', $owners->select($owners->getModel()->getQualifiedKeyName()));
+        return App::make(OAuthServers::class)->connections($owners->getModel())->whereIn('user_id', $owners->select($owners->getModel()->getQualifiedKeyName()));
     }
 
     /**

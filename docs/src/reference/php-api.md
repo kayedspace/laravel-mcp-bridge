@@ -15,6 +15,7 @@ The parts of the package you call or replace from application code. Everything e
 | `McpBridge::actor()` | `?Authenticatable` | Who the in-flight call is running as. |
 | `McpBridge::actingAs(Authenticatable $actor, callable $callback)` | `mixed` | Run a callback with an actor resolved as the authenticated user on the default guard, restoring the previous state afterwards. This is what keeps a command tool from running as nobody. |
 | `McpBridge::version()` | `string` | The installed package version as Composer records it, or `0.0.0` when Composer does not know it. It is the version sent to clients in `serverInfo`. |
+| `McpBridge::routes(array $routes)` | `void` | Adds route entries, keyed by route name, in the shape of the [`routes` setting](/reference/configuration#routes); call it from a service provider's `boot()`. One value given here beats the file's, lists add to the file's, and `confirm => true` keeps the file's message. See [three places to declare a route](/sources/route#three-places-to-declare-a-route). |
 
 ## Request macros
 
@@ -71,7 +72,7 @@ The model names its policy with `#[UsePolicy]`: `KayedSpace\McpBridge\Policies\M
 
 ## Filament
 
-`KayedSpace\McpBridge\Http\Middleware\EnsureMcpAccess` asks the `accessMcp` gate before a person approves an OAuth client; put it on Passport's routes through `passport.middleware`. See [who may use MCP at all](/guide/security#who-may-use-mcp-at-all).
+`KayedSpace\McpBridge\Http\Middleware\EnsureMcpAccess` asks the `accessMcp` gate before a person approves an OAuth client, and for a server with [a sign-in of its own](/guide/users-agents#a-sign-in-per-server) signs the person in on its guard and binds the token to it; put it on Passport's routes through `passport.middleware`. See [who may use MCP at all](/guide/security#who-may-use-mcp-at-all). `KayedSpace\McpBridge\Http\Middleware\EnsureOAuthServer` is added to every server's endpoint by the package and refuses an OAuth token approved for another server.
 
 `KayedSpace\McpBridge\Filament\McpBridgePlugin::make()` is a Filament plugin that adds three pages: `KayedSpace\McpBridge\Filament\Pages\McpTokens`, where a signed-in user issues and revokes their own package tokens, `ManageMcpTokens`, where whoever the `manageMcpTokens` gate allows manages everyone's, and `McpActivity`, where they read the audit trail. Register it with `$panel->plugin(McpBridgePlugin::make())`; `->pages([...])` registers only the pages given, such as a subclass that overrides `tokensQuery()`, `connectionsQuery()`, `owners()`, `issuableTo()` or, on the activity page, `entriesQuery()`. With Passport installed, both pages show `KayedSpace\McpBridge\Filament\Widgets\McpConnections` in their footer. See [Filament](/guide/filament#narrowing-the-pages-for-your-application).
 

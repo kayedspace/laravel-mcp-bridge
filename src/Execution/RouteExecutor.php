@@ -50,6 +50,7 @@ class RouteExecutor implements ExecutesTools
         protected WireSerializer $wire,
         protected UploadStore $uploads,
         protected Repository $config,
+        protected IdempotencyKeys $idempotency,
     ) {}
 
     public function execute(ToolCall $call): SourceResult
@@ -117,6 +118,14 @@ class RouteExecutor implements ExecutesTools
         $this->forwardAuthorization($request, $outer);
         $this->forwardHeaders($request, $outer);
         $this->setDocumentedHeaders($request, $call);
+
+        // Last, so neither the input nor a forwarded header can choose it.
+        $header = $this->config->get('mcp-bridge.execution.idempotency.header');
+
+        if (is_string($header) && $header !== '' && $call->definition->safety->readOnly === false) {
+            $request->headers->set($header, $this->idempotency->header($call));
+        }
+
         $this->attachUploads($request, $call);
 
         // Application code can detect an agent call without forking a

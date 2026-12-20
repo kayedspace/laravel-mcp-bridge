@@ -18,13 +18,14 @@ namespace KayedSpace\McpBridge\Data;
  * @phpstan-import-type DeprecationArray from Deprecation
  * @phpstan-import-type QueuedArray from Queued
  *
- * @phpstan-type ToolDefinitionArray array{name: string, candidate_id: string, source: string, description: string, target: TargetArray, input: InputSchemaArray, safety: SafetyArray, authority: AuthorityArray, limits: LimitsArray, server: string, module: string|null, title: string|null, groups: list<string>, origin: array<string, string>, output: OutputArray|null, deprecated: DeprecationArray|null, queue: QueuedArray|null}
+ * @phpstan-type ToolDefinitionArray array{name: string, candidate_id: string, source: string, description: string, target: TargetArray, input: InputSchemaArray, safety: SafetyArray, authority: AuthorityArray, limits: LimitsArray, server: string, module: string|null, title: string|null, groups: list<string>, origin: array<string, string>, output: OutputArray|null, deprecated: DeprecationArray|null, queue: QueuedArray|null, audit_mask?: list<string>}
  */
 final readonly class ToolDefinition
 {
     /**
      * @param  list<string>  $groups
      * @param  array<string, string>  $origin  which config layer set each option
+     * @param  list<string>  $auditMask  argument paths `#[McpParam(auditMask: true)]` masks in the audit trail
      */
     public function __construct(
         public string $name,
@@ -44,6 +45,7 @@ final readonly class ToolDefinition
         public ?Output $output = null,
         public ?Deprecation $deprecated = null,
         public ?Queued $queue = null,
+        public array $auditMask = [],
     ) {}
 
     /** @return ToolDefinitionArray */
@@ -67,6 +69,8 @@ final readonly class ToolDefinition
             'output' => $this->output?->toArray(),
             'deprecated' => $this->deprecated?->toArray(),
             'queue' => $this->queue?->toArray(),
+            // Only when set, so an export taken before masking existed still diffs clean.
+            ...($this->auditMask === [] ? [] : ['audit_mask' => $this->auditMask]),
         ];
     }
 
@@ -91,6 +95,7 @@ final readonly class ToolDefinition
             output: $data['output'] === null ? null : Output::fromArray($data['output']),
             deprecated: $data['deprecated'] === null ? null : Deprecation::fromArray($data['deprecated']),
             queue: $data['queue'] === null ? null : Queued::fromArray($data['queue']),
+            auditMask: $data['audit_mask'] ?? [],
         );
     }
 }

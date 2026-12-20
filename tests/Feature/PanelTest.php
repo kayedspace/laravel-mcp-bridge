@@ -100,8 +100,8 @@ it('issues a token from ticked and typed scopes and shows the plain text once', 
         ->and($token->expires_at?->isSameDay(now()->addDays(30)))->toBeTrue();
 
     $response->assertRedirect('/mcp-bridge');
-    $this->followRedirects($response)->assertSee('shown once')->assertSee('mcpb_');
-    $this->get('/mcp-bridge')->assertDontSee('mcpb_');
+    $this->followRedirects($response)->assertSee('shown once')->assertSee('mcpb_')->assertSee(url('/mcp'))->assertSee(url('/mcp/ops'));
+    $this->get('/mcp-bridge')->assertDontSee('mcpb_')->assertDontSee(url('/mcp/ops'));
 });
 
 it('collapses a ticked star to every scope, and nothing ticked to nothing', function (): void {

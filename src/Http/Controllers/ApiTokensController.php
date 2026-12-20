@@ -7,11 +7,14 @@ namespace KayedSpace\McpBridge\Http\Controllers;
 use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use KayedSpace\McpBridge\Attributes\McpIgnore;
 use KayedSpace\McpBridge\Http\Concerns\ResolvesPanelUser;
 use KayedSpace\McpBridge\Http\Requests\IssueApiTokenRequest;
+use KayedSpace\McpBridge\Http\Resources\McpTokenResource;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Models\McpToken;
+use KayedSpace\McpBridge\Server\ServerKeyResolver;
 
 /**
  * The panel's tokens page as JSON, for a front end that draws its own: the
@@ -29,38 +32,47 @@ final class ApiTokensController
     public function __construct(
         protected Gate $gate,
         protected ManifestRepository $manifest,
+        protected ServerKeyResolver $servers,
     ) {}
 
     /**
      * The scopes travel with the list because the issue call accepts no
-     * other, and a front end has nowhere else to learn them.
+     * other, and a front end has nowhere else to learn them; `issue` says
+     * whether it may offer the issue call at all.
      *
-     * @return array{data: array<int, array<string, mixed>>, meta: array{scopes: list<string>}}
+     * @return array{data: AnonymousResourceCollection, meta: array{scopes: list<string>, issue: bool}}
      */
     public function index(Request $request): array
     {
         $this->gate->authorize('viewAny', McpToken::class);
 
         return [
-            'data' => $this->tokensOf($this->user($request))->latest()->get()
-                ->map(fn (McpToken $token): array => $this->present($token))
-                ->all(),
-            'meta' => ['scopes' => $this->manifest->scopes()],
+            'data' => McpTokenResource::collection($this->tokensOf($this->user($request))->latest()->get()),
+            'meta' => [
+                'scopes' => $this->manifest->scopes(),
+                'issue' => $this->gate->allows('create', McpToken::class),
+            ],
         ];
     }
 
-    /** The only response that carries the plain token; it is never stored, so it cannot be asked for again. */
+    /**
+     * The only response that carries the plain token; it is never stored, so
+     * it cannot be asked for again. Beside it, each server's address on this
+     * host, which is where the token is pasted along with it.
+     */
     public function store(IssueApiTokenRequest $request): JsonResponse
     {
         $issued = $this->issueToken($this->user($request), $request);
 
         return new JsonResponse([
-            'data' => $this->present($issued->accessToken),
+            'data' => new McpTokenResource($issued->accessToken),
             'plain_text' => $issued->plainText,
+            'servers' => $this->servers->addresses(),
         ], 201);
     }
 
-    public function destroy(string $token): JsonResponse
+    /** @return array{data: McpTokenResource} */
+    public function destroy(string $token): array
     {
         // Found for anyone and then authorised, so someone else's token is a
         // 403 rather than the panel's 404. By key rather than route binding,
@@ -71,27 +83,6 @@ final class ApiTokensController
 
         $record->revoke();
 
-        return new JsonResponse(['data' => $this->present($record)]);
-    }
-
-    /**
-     * A token as the panel shows it, field by field, so a column the table
-     * gains, the hash among them, is never published by accident.
-     *
-     * @return array<string, mixed>
-     */
-    protected function present(McpToken $token): array
-    {
-        return [
-            'id' => $token->getKey(),
-            'name' => $token->name,
-            'scopes' => $token->scopes,
-            'client' => $token->client,
-            'usable' => $token->isUsable(),
-            'last_used_at' => $token->last_used_at,
-            'expires_at' => $token->expires_at,
-            'revoked_at' => $token->revoked_at,
-            'created_at' => $token->getAttribute('created_at'),
-        ];
+        return ['data' => new McpTokenResource($record)];
     }
 }

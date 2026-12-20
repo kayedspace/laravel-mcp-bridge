@@ -18,6 +18,14 @@
             <h2>{{ __('mcp-bridge::panel.tokens.issued_heading') }}</h2>
             <p>{{ __('mcp-bridge::panel.tokens.issued_body') }}</p>
             <code>{{ session('mcp-bridge.plain') }}</code>
+            @if ($servers !== [])
+                <p>{{ __('mcp-bridge::panel.tokens.issued_servers') }}</p>
+                <ul>
+                    @foreach ($servers as $server)
+                        <li>{{ $server['name'] }}: <code>{{ $server['url'] }}</code></li>
+                    @endforeach
+                </ul>
+            @endif
         </section>
     @endif
 

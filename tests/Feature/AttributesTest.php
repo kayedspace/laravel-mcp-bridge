@@ -2,10 +2,17 @@
 
 declare(strict_types=1);
 
+use Illuminate\Contracts\Console\Kernel;
 use KayedSpace\McpBridge\Attributes\McpRateLimit;
 use KayedSpace\McpBridge\Contracts\ExecutesTools;
+use KayedSpace\McpBridge\Discovery\AttributeReader;
 use KayedSpace\McpBridge\Enums\FieldType;
 use KayedSpace\McpBridge\Output\OutputShaper;
+use KayedSpace\McpBridge\Tests\Fixtures\Commands\GuardedStats;
+use KayedSpace\McpBridge\Tests\Fixtures\Commands\HiddenStats;
+use KayedSpace\McpBridge\Tests\Fixtures\Commands\InheritedAuthorityStats;
+use KayedSpace\McpBridge\Tests\Fixtures\Commands\ScopeOnlyStats;
+use KayedSpace\McpBridge\Tests\Fixtures\LedgerController;
 use KayedSpace\McpBridge\Tests\Fixtures\TokenUser;
 
 beforeEach(fn () => config(['mcp-bridge.mode' => 'opt-in']));
@@ -90,8 +97,10 @@ it('builds a schema from the form request McpInput names', function () {
 it('keeps only the fields McpOutput asked for, and caps the list', function () {
     $definition = toolNamed('list_reports');
 
+    // The method's settings win, and the class's withholding stays with them.
     expect($definition->output->fields)->toBe(['id', 'total'])
-        ->and($definition->output->maxItems)->toBe(2);
+        ->and($definition->output->maxItems)->toBe(2)
+        ->and($definition->output->withhold)->toBe(['internal_notes']);
 
     $result = app(ExecutesTools::class)->execute(callTool($definition, [], new TokenUser(['*'])));
     $shaped = app(OutputShaper::class)->shape($result, $definition);
@@ -147,4 +156,57 @@ it('sanitises a configured name like one the code suggested', function () {
 it('writes a rate limit per second when asked', function () {
     expect((new McpRateLimit(5, perSeconds: 10))->toLimit())->toBe('5/10seconds')
         ->and((new McpRateLimit(5, perMinutes: 2))->toLimit())->toBe('5/2minutes');
+});
+
+describe('what a parent class, a trait or an overridden method hides', function () {
+    it('keeps what a parent class withholds, and nothing that exposes, requires or confirms', function () {
+        $declared = app(AttributeReader::class)->read(LedgerController::class, 'store');
+        $note = collect($declared->params)->firstWhere('name', 'note');
+
+        expect($declared->outputWithhold)->toContain('cost', 'margin')
+            ->and($declared->abilities)->toBe([])
+            ->and($declared->confirm)->toBeNull()
+            ->and($note?->withhold)->toBeTrue()
+            ->and($note?->description)->toBeNull()
+            ->and(collect($declared->params)->pluck('name')->all())->not->toContain('reason')
+            ->and($declared->output?->fields)->toBe([])
+            ->and($declared->groups)->toBe([]);
+    });
+
+    it('keeps what a trait withholds and masks', function () {
+        $declared = app(AttributeReader::class)->read(LedgerController::class, 'store');
+
+        expect($declared->outputWithhold)->toContain('customer_email')
+            ->and($declared->abilities)->toBe([])
+            ->and(collect($declared->params)->firstWhere('name', 'customer')?->auditMask)->toBeTrue();
+    });
+
+    it('passes what an overridden parent or trait method withholds to the override, and not its McpIgnore or opt-in', function (string $method, string $withheld) {
+        $override = app(AttributeReader::class)->read(LedgerController::class, $method);
+        $store = app(AttributeReader::class)->read(LedgerController::class, 'store');
+
+        expect($override->outputWithhold)->toContain($withheld)
+            ->and($override->ignored)->toBeFalse()
+            ->and($override->tool)->toBeNull()
+            ->and($store->outputWithhold)->not->toContain($withheld);
+    })->with([
+        'parent' => ['destroy', 'refund_reference'],
+        'trait' => ['refund', 'card_number'],
+    ]);
+
+    it('leaves the tool set and each tool\'s authority as the class and method declare them', function () {
+        foreach ([InheritedAuthorityStats::class, ScopeOnlyStats::class, GuardedStats::class, HiddenStats::class] as $command) {
+            app(Kernel::class)->registerCommand(app($command));
+        }
+
+        $result = compileCommandFixtures();
+        $authority = toolNamed('guarded_stats', $result)->authority;
+
+        expect($result->refusals['command:stats:scope-only'][0]->code ?? null)->toBe('MCP_BRIDGE_SOURCE_REFUSED')
+            ->and($result->refusals['command:stats:inherited'][0]->code ?? null)->toBe('MCP_BRIDGE_SOURCE_REFUSED')
+            ->and($result->names())->not->toContain('inherited_stats')
+            ->and($result->names())->toContain('hidden_stats')
+            ->and($authority->scopes)->toBe(['ops:read'])
+            ->and($authority->abilities)->toBe(['run-reports']);
+    });
 });

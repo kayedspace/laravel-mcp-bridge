@@ -51,6 +51,19 @@ describe('Scramble attributes', function (): void {
         expect($input->get('X-Trace-Id')?->wire?->in->value)->toBe('header');
     });
 
+    it('hides a documented header the idempotency header fills', function (): void {
+        config()->set('mcp-bridge.integrations.scramble.read_headers', true);
+
+        expect(toolNamed('create_documented', documented())->input->get('Idempotency-Key')?->hidden)->toBeFalse();
+
+        config()->set('mcp-bridge.execution.idempotency.header', 'idempotency-key');
+
+        $field = toolNamed('create_documented', documented())->input->get('Idempotency-Key');
+
+        expect($field?->hidden)->toBeTrue()
+            ->and($field?->required)->toBeFalse();
+    });
+
     it('sends a documented header as a header, not as input', function (): void {
         config()->set('mcp-bridge.integrations.scramble.read_headers', true);
 

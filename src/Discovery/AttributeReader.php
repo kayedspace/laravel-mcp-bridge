@@ -60,16 +60,56 @@ class AttributeReader
         $reflection = new ReflectionClass($class);
 
         $targets = [$reflection];
+        $target = $method !== null && $reflection->hasMethod($method) ? $reflection->getMethod($method) : null;
 
-        if ($method !== null && $reflection->hasMethod($method)) {
-            $targets[] = $reflection->getMethod($method);
+        if ($target !== null) {
+            $targets[] = $target;
         }
 
-        return $this->collect($targets);
+        $ancestors = [];
+
+        // Each parent and trait, after the method it declares that the one
+        // read overrides. A trait's method reports the class using it as its
+        // own, so the one read is told apart by where it is written.
+        foreach ($this->ancestors($reflection) as $ancestor) {
+            $overridden = $target !== null && $ancestor->hasMethod($target->getName()) ? $ancestor->getMethod($target->getName()) : null;
+
+            if ($overridden !== null
+                && $overridden->getDeclaringClass()->getName() === $ancestor->getName()
+                && [$overridden->getFileName(), $overridden->getStartLine()] !== [$target->getFileName(), $target->getStartLine()]) {
+                $ancestors[] = $overridden;
+            }
+
+            $ancestors[] = $ancestor;
+        }
+
+        return $this->collect($targets, $ancestors);
     }
 
-    /** @param list<ReflectionClass<object>|ReflectionMethod> $targets */
-    protected function collect(array $targets): Declarations
+    /**
+     * The traits and parent classes of a class or trait, nearest first.
+     *
+     * @param  ReflectionClass<object>  $class
+     * @return list<ReflectionClass<object>>
+     */
+    protected function ancestors(ReflectionClass $class): array
+    {
+        $ancestors = [];
+
+        foreach ($class->getTraits() as $trait) {
+            $ancestors = [...$ancestors, $trait, ...$this->ancestors($trait)];
+        }
+
+        $parent = $class->getParentClass();
+
+        return $parent === false ? $ancestors : [...$ancestors, $parent, ...$this->ancestors($parent)];
+    }
+
+    /**
+     * @param  list<ReflectionClass<object>|ReflectionMethod>  $targets
+     * @param  list<ReflectionClass<object>|ReflectionMethod>  $ancestors
+     */
+    protected function collect(array $targets, array $ancestors = []): Declarations
     {
         $tool = null;
         $ignored = false;
@@ -84,9 +124,24 @@ class AttributeReader
         $examples = [];
         $scopes = [];
         $abilities = [];
+        $withhold = [];
         $groups = [];
         $safety = [];
         $raw = [];
+
+        // A parent, a trait or an overridden method passes on only what hides
+        // data, so a subclass cannot show it by not repeating it. Whether a
+        // tool exists, and who may call it, is read from the class and the
+        // method alone, so inheriting never changes the tool set.
+        foreach ($ancestors as $ancestor) {
+            $withhold = [...$withhold, ...($this->one($ancestor, McpOutput::class)->withhold ?? [])];
+
+            foreach ($this->many($ancestor, McpParam::class) as $param) {
+                if ($param->withhold || $param->auditMask) {
+                    $params[] = new McpParam($param->name, withhold: $param->withhold, auditMask: $param->auditMask);
+                }
+            }
+        }
 
         // Class first, then method, so the method wins on every single value
         // while repeatable declarations accumulate.
@@ -99,6 +154,8 @@ class AttributeReader
             $ignored = $this->one($target, McpIgnore::class) !== null || $ignored;
             $input = $this->one($target, McpInput::class) ?? $input;
             $output = $this->one($target, McpOutput::class) ?? $output;
+            // What one place withholds, a closer one does not give back.
+            $withhold = [...$withhold, ...($this->one($target, McpOutput::class)->withhold ?? [])];
             $confirm = $this->one($target, McpConfirm::class) ?? $confirm;
             $rateLimit = $this->one($target, McpRateLimit::class) ?? $rateLimit;
             $timeout = $this->one($target, McpTimeout::class) ?? $timeout;
@@ -138,6 +195,7 @@ class AttributeReader
             scopes: array_values(array_unique($scopes)),
             abilities: array_values(array_unique($abilities)),
             groups: array_values(array_unique($groups)),
+            outputWithhold: array_values(array_unique($withhold)),
             safety: $safety,
             raw: $raw,
         );

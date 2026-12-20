@@ -43,6 +43,7 @@ Each entry becomes an MCP endpoint. See [servers and modules](/guide/servers-and
 | `servers.<key>.prompts` | `[]` | `Prompt` classes served as they are. Call time. |
 | `servers.<key>.tools` | `[]` | Your own `laravel/mcp` `Tool` classes, served as they are beside the generated tools. An entry that is not a `Tool` is dropped. Call time. |
 | `servers.<key>.resources` | `[]` | Your own `laravel/mcp` `Resource` classes, served as they are. An entry that is not a `Resource` is dropped. Call time. |
+| `servers.<key>.oauth` | `null` | The server's own OAuth sign-in through Passport: `['guard' => 'staff', 'login' => '/staff/login']`, the session guard a person approves a client on, required, and the route name or address a guest is sent to, `null` for the application's own sign-in page. A token approved here works on this server only, and the server takes no OAuth token approved elsewhere. Needs `passport.guard` set to `null` and `EnsureMcpAccess` in `passport.middleware`. `null` keeps Passport's one sign-in. See [a sign-in per server](/guide/users-agents#a-sign-in-per-server). Call time. |
 
 ## discovery
 
@@ -75,6 +76,8 @@ Each source has an `enabled` flag, read at compile time. See [the sources](/sour
 | Key | Default | Effect |
 | --- | --- | --- |
 | `enabled` | `true` | Turns the route source on. Compile time. |
+| `withhold` | `[]` | Keys removed from every route tool's answer, at any depth and from `included` and `meta`, matched as `security.withhold` matches. A route's own `routes.<name>.withhold` and `#[McpOutput(withhold:)]` add to it. See [withholding fields](/sources/route#withholding-fields). Call time. |
+| `withhold_input` | `[]` | Input fields no route tool takes from an agent, by path (`owner_id`, or `lines.*.price` or `lines.price` for a field of a list's items): hidden from the input, refused by name when sent. A field of a list's items takes the whole list out. A route's own `routes.<name>.withhold_input` and `#[McpParam(withhold: true)]` add to it. See [withholding fields](/sources/route#withholding-fields). Compile time and call time. |
 
 ### sources.command
 
@@ -140,7 +143,7 @@ See [Filament resources](/sources/filament). Each resource entry takes `scopes`,
 | `resources` | `[]` | Resource classes, each keyed to its `scopes`, `abilities` and optional `panel`, `confirm`, `rate_limit`, `preview`, `withhold`, `withhold_input` and `exclude`. A resource without both `scopes` and `abilities` is refused, unless `expose` is `all`, which supplies them. Compile time, except `withhold`, which is also read when a preview is. |
 | `actions` | `[]` | Resource classes, each keyed to `'<page>:<action>' => ['scopes' => [...], 'abilities' => [...]]`, where `<page>` is `index`, `edit`, `view` or `table`, or the entry is `create:create`, `edit:save`, `<page>:<relationship>:<action>` for a relation manager's action, or `<page>:<action>` and `<page>:table:<action>` for a page that manages related records, and each entry may also carry `confirm`, `rate_limit`, `preview`, `accept_secrets`, `withhold_input` and `exclude`. Under `listed`, only the actions listed become tools, each with its own authority, never the resource's, and an entry without both `scopes` and `abilities` is refused. Under `all`, an entry overrides or excludes one the panel offers. See [actions](/sources/filament#actions). Compile time. |
 | `actions.<Resource>.<entry>.accept_secrets` | `[]` | Form fields this action may take although they are secrets: a field marked `password()`, or named by `security.redact` or `security.withhold`. Without it such an action is refused. See [secret fields](/sources/filament#secret-fields). Compile time and call time. |
-| `resources.<Resource>.withhold_input`, `actions.<Resource>.<entry>.withhold_input` | `[]` | Form fields an agent never fills, by path (`meeting_url`, or `slots.room` for a field of a `Repeater`'s items): left out of the input, refused by name when sent, and left at the form's own value, so an edit keeps what is saved. A `Repeater` whose items hold one is left out of the input too, and refused when sent. The resource's names reach every action of it, and on a relation manager or a related page the related resource's do too: the one it names in `$relatedResource`, or else the panel's resource for its relationship's model. A form with no record that requires such a field is refused. See [fields an agent never fills](/sources/filament#fields-an-agent-never-fills). Compile time and call time. |
+| `resources.<Resource>.withhold_input`, `actions.<Resource>.<entry>.withhold_input` | `[]` | Form fields an agent never fills, by path (`meeting_url`, or `slots.room` or `slots.*.room` for a field of a `Repeater`'s items): left out of the input, refused by name when sent, and left at the form's own value, so an edit keeps what is saved. A `Repeater` whose items hold one is left out of the input too, and refused when sent. The resource's names reach every action of it, and on a relation manager or a related page the related resource's do too: the one it names in `$relatedResource`, or else the panel's resource for its relationship's model. A form with no record that requires such a field is refused. See [fields an agent never fills](/sources/filament#fields-an-agent-never-fills). Compile time and call time. |
 | `rate_limit` | `null` | A limit such as `30/minute` for every Filament tool whose entry sets none, or `['read' => ..., 'write' => ...]` for one per kind (call time, compiled per tool). |
 | `modal_in_confirmation` | `false` | A confirmation also states the action's custom `modalHeading()` and its `modalDescription()`, worked out for the record as the caller. Off by default, since `withhold` and `redact` cannot reach a sentence. A confirmation of an action with a time field names the zone each time is read in, `time_zones`, whatever this says. See [destructive actions](/sources/filament#destructive-actions). Call time. |
 
@@ -199,6 +202,7 @@ See [modules](/guide/servers-and-modules#modules).
 | `execution.middleware` | `[]` | Classes with `handle(ToolCall $call, Closure $next): ToolResult`, run in order after the gate has allowed a call and before the source runs it. A middleware that returns a result instead of calling `$next` stops the call, recorded as a refusal. A listed class that does not exist stops every call with `MCP_BRIDGE_SERVER_ERROR` naming the class, and `mcp-bridge:doctor` reports it. See [middleware around a call](/reference/php-api#middleware-around-a-call). Call time. |
 | `execution.idempotency.enabled` | `true` | Offers every tool that is not read-only an `idempotency_key` input, bound to the tool, the actor and the arguments. Compile time. |
 | `execution.idempotency.ttl` | `24h` | How long a key's successful answer is remembered. A failed call releases its key. Call time. |
+| `execution.idempotency.header` | `null` | A header every route tool that is not read-only sends to its route, such as `'Idempotency-Key'`, for an API that requires its own: a UUID made from the agent's `idempotency_key` and the call, the same on a retry, or the call's request id when the agent sent no key. Set last, so neither input nor `forward_headers` can choose it; a documented header of that name is hidden from the input (compile time). See [a route that takes its own key](/concepts/output-and-errors#a-route-that-takes-its-own-key). Call time. |
 
 ## schema
 
@@ -322,6 +326,7 @@ See [a JSON API for your own screen](/guide/panel#a-json-api-for-your-own-screen
 | `api.enabled` (`MCP_BRIDGE_API`) | `false` | Registers the token API's routes; off, they do not exist. Boot: with a cached route table, run `route:cache` after changing it. |
 | `api.prefix` (`MCP_BRIDGE_API_PREFIX`) | `mcp-bridge/api` | Where the endpoints live. Boot. |
 | `api.middleware` | `['api', 'auth:sanctum']` | The stack and guard the endpoints run under: set the one your front end signs in on. Who may use them is decided by `McpTokenPolicy`, which asks the `viewMcpBridge` rule whatever this holds. Boot. |
+| `api.issue` | `true` | Whether people issue their own tokens through the API. `false` answers the issue call `403` and says so in the list's `meta.issue`; listing and revoking tokens and OAuth connections still work. The page and the Filament plugin are not affected. Call time. |
 
 ## uploads
 
@@ -353,8 +358,17 @@ See [audit and events](/guide/audit-and-events).
 
 ## routes
 
-Overrides keyed by route name. This is the last layer of the merge, and the only one that needs no change to the code it describes. Compile time.
+Entries keyed by route name, which `McpBridge::routes([...])` in a service provider adds to. This layer needs no change to the code it describes. Compile time, except `withhold` and `withhold_input`, which are also read when a tool is called. See [three places to declare a route](/sources/route#three-places-to-declare-a-route).
 
 | Key | Default | Effect |
 | --- | --- | --- |
-| `routes` | `[]` | `name` renames the tool, sanitised and module-prefixed like a name from the code, and `rate_limit` replaces its limit. Both beat the matching attribute, because this layer exists to change a tool without touching its code. |
+| `routes` | `[]` | One entry per route, with the keys below. |
+| `routes.<name>.tool` | unset | `true` opts the route in, as `#[McpTool]` does. `#[McpIgnore]` still keeps it out. |
+| `routes.<name>.confirm` | unset | `true`, or the message to show, asks for confirmation as `#[McpConfirm]` does. Never removes a confirmation the code or `security.destructive` asks for. |
+| `routes.<name>.abilities` | `[]` | Gate abilities the caller needs, added to those `#[McpAbility]` declares. |
+| `routes.<name>.description`, `routes.<name>.title` | unset | What the agent reads about the tool. Beat `#[McpTool(description:, title:)]` and API documentation. |
+| `routes.<name>.name` | unset | Renames the tool, sanitised and module-prefixed like a name from the code. Beats `#[McpTool(name:)]`. |
+| `routes.<name>.rate_limit` | unset | Replaces the tool's limit. Beats `#[McpRateLimit]`. |
+| `routes.<name>.withhold` | `[]` | Keys removed from this route's answer, added to `sources.route.withhold`. Call time. |
+| `routes.<name>.withhold_input` | `[]` | Input fields this route never takes from an agent, added to `sources.route.withhold_input`. Compile time and call time. |
+| `routes.<name>.audit_mask` | `[]` | Arguments this route's calls have masked in the audit trail, by exact path (`answers`, `answers.*.note`), added to `#[McpParam(auditMask: true)]`. Output is untouched. See [masking one tool's arguments](/guide/audit-and-events#masking-one-tool-s-arguments). Call time. |

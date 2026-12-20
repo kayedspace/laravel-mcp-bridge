@@ -22,12 +22,12 @@ and the text is a summary line, "Returned 2 of 2 items.", followed on the next l
 `OutputShaper` runs these in order on a successful result:
 
 1. **Unwrap** the `data` envelope that API Resources and collections add. A document whose other members are only `meta`, `links`, `included` or `jsonapi`, which covers Laravel's `JsonApiResource`, is unwrapped to its `data` too, so a JSON:API list is trimmed and budgeted as a list.
-2. **Redact and withhold.** Remove every key that contains an entry of `security.redact`, and every key named exactly in `security.withhold`. See [redaction](/guide/audit-and-events#redaction) and [withholding](/guide/audit-and-events#withholding).
+2. **Redact and withhold.** Remove every key that contains an entry of `security.redact`, and every key named exactly in `security.withhold` or in the tool's own withheld names (`#[McpOutput(withhold:)]`, and on a route [its withholding settings](/sources/route#withholding-fields)). See [redaction](/guide/audit-and-events#redaction) and [withholding](/guide/audit-and-events#withholding).
 3. **Select.** If the tool declares [`#[McpOutput(fields: [...])]`](/reference/attributes#mcpoutput), keep only those keys, on a record or on every record of a list.
 4. **Trim.** Cut a list to `maxItems` from `#[McpOutput]`, or `output.max_items` (default 25).
 5. **Compact.** Drop `null` values when `output.drop_nulls` is on (default) and truncate strings longer than `output.max_string` (default 2000).
 6. **Fit to a budget.** `output.token_budget` (default 8000 tokens, estimated at four bytes a token) drops rows from the end of a list until it fits, because `max_items` counts rows and an agent pays for bytes. One row always survives, since an empty list where rows exist reads as "there are none". A single record is never cut in half. `0` turns the budget off.
-7. **Keep pagination.** The keys `next_cursor`, `prev_cursor`, `has_more`, `current_page`, `last_page`, `per_page`, `total`, `from` and `to` survive the trimming and are returned under `pagination`.
+7. **Keep pagination.** The keys `next_cursor`, `prev_cursor`, `has_more`, `current_page`, `last_page`, `per_page`, `total`, `from` and `to` survive the trimming and are returned under `pagination`. They are read after step 2, so a withheld or redacted key, or one under a withheld key such as `meta`, is not returned.
 
 A JSON:API document's `included` records come back under `included`, keeping only those a row still shown points at through its `relationships`, so they shrink with the list. They are redacted and compacted like the rows, and counted with them against the token budget.
 
@@ -109,6 +109,25 @@ Every tool that is not read-only offers an optional `idempotency_key` input whil
 - **How long it lasts.** A successful answer is kept for `execution.idempotency.ttl` (default `24h`), in the cache.
 
 Unlike a confirmation handle, this fails open. A cache that cannot answer means a write may run twice; refusing instead would mean an agent cannot write at all, and for an operation whose point is to happen, not happening is not the safer outcome.
+
+### A route that takes its own key
+
+Some APIs already require an idempotency header on every write, such as `Idempotency-Key`, and refuse a request without one. Name it, and every route tool that is not read-only sends it:
+
+```php
+'execution' => [
+    'idempotency' => [
+        'header' => 'Idempotency-Key',
+    ],
+],
+```
+
+- **The value follows the agent's key.** It is a UUID made from what the package's own key is made from: the tool, the actor, the key and the arguments. A retry with the same key and arguments sends the same value, so the route's own protection holds even after the package's record of the first answer has expired.
+- **Without a key, every call is new.** An agent that sends no `idempotency_key` gets the call's request id, the `X-Request-Id` the route also receives, so the route never mistakes one call for another.
+- **The package sets it, last.** Neither the agent's input nor `execution.forward_headers` can choose it, and a header of the same name your API documentation describes is hidden from the agent's input.
+- **Reads send nothing.** A read-only tool runs twice at no cost, so it is left alone.
+
+Default `null` sends no header. The setting is read on every call; with `discovery.cache` on, run `mcp-bridge:cache` for a documented header to be hidden.
 
 ## Deprecation
 

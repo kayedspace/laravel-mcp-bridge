@@ -10,6 +10,7 @@ use KayedSpace\McpBridge\Contracts\AuthorizesTools;
 use KayedSpace\McpBridge\Contracts\GrantsMcpScopes;
 use KayedSpace\McpBridge\Lint\Linter;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
+use KayedSpace\McpBridge\Security\OAuthServers;
 use KayedSpace\McpBridge\Security\TokenScopes;
 use KayedSpace\McpBridge\Tests\Fixtures\Commands\AbilityOnlyStats;
 use KayedSpace\McpBridge\Tests\Fixtures\LevelsController;
@@ -139,6 +140,12 @@ describe('GrantsMcpScopes', function (): void {
 
         $person->answer = ['courses:read'];
         expect($gate->check(callTool($report, actor: $oauth))?->errorCode)->toBe('MCP_BRIDGE_SCOPE');
+    });
+
+    it('lets a token bound to its server still hold what the person holds', function (): void {
+        grants(['reports:read']);
+
+        expect(app(AuthorizesTools::class)->check(callTool(toolNamed('list_reports'), actor: new OAuthUser(['mcp:use', OAuthServers::SCOPE.'default']))))->toBeNull();
     });
 
     it('reads a Sanctum token\'s abilities to decide whether it holds only mcp:use', function (): void {

@@ -100,7 +100,7 @@ The `mode` setting, or `MCP_BRIDGE_MODE`, decides which routes become tools:
 
 | Mode | Routes exposed |
 | --- | --- |
-| `opt-in` (default) | Only routes marked with `#[McpTool]`, on the action or on the whole controller |
+| `opt-in` (default) | Only routes marked with `#[McpTool]`, on the action or on the whole controller, or listed with `'tool' => true` under `routes` in the config file or from a service provider |
 | `read-only` | Marked routes, plus every discovered `GET` route |
 | `opt-out` | Every discovered route, except those marked `#[McpIgnore]` or excluded from your API docs |
 
