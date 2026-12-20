@@ -11,6 +11,7 @@ use KayedSpace\McpBridge\Output\OutputShaper;
 use KayedSpace\McpBridge\Tests\Fixtures\Commands\GuardedStats;
 use KayedSpace\McpBridge\Tests\Fixtures\Commands\HiddenStats;
 use KayedSpace\McpBridge\Tests\Fixtures\Commands\InheritedAuthorityStats;
+use KayedSpace\McpBridge\Tests\Fixtures\Commands\ScopeOnlyStats;
 use KayedSpace\McpBridge\Tests\Fixtures\LedgerController;
 use KayedSpace\McpBridge\Tests\Fixtures\TokenUser;
 
@@ -182,16 +183,18 @@ describe('guards a parent class or a trait declares', function () {
     });
 
     it('adds their scopes, abilities and McpIgnore to a tool, and never exposes one the class does not', function () {
-        foreach ([InheritedAuthorityStats::class, GuardedStats::class, HiddenStats::class] as $command) {
+        foreach ([InheritedAuthorityStats::class, ScopeOnlyStats::class, GuardedStats::class, HiddenStats::class] as $command) {
             app(Kernel::class)->registerCommand(app($command));
         }
 
         $result = compileCommandFixtures();
         $authority = toolNamed('guarded_stats', $result)->authority;
 
-        expect($result->names())->not->toContain('inherited_stats')
-            ->and($result->names())->not->toContain('hidden_stats')
+        // A parent's ability never completes the authority a command declares itself.
+        expect($result->refusals['command:stats:scope-only'][0]->code ?? null)->toBe('MCP_BRIDGE_SOURCE_REFUSED')
             ->and($result->refusals['command:stats:inherited'][0]->code ?? null)->toBe('MCP_BRIDGE_SOURCE_REFUSED')
+            ->and($result->names())->not->toContain('inherited_stats')
+            ->and($result->names())->not->toContain('hidden_stats')
             ->and($authority->scopes)->toBe(['ops:read', 'ops:guarded'])
             ->and($authority->abilities)->toBe(['run-reports', 'guard-commands']);
     });

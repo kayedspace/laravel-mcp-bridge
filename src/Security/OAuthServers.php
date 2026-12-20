@@ -241,8 +241,8 @@ class OAuthServers
      * token bound to a server belongs to that server's guard. An unbound one
      * belongs to its client's provider, or when the client names none, to
      * Passport's guard. Such a client's personal access and password tokens
-     * are the `api` guard's provider's, though, so where that is another
-     * provider, an unbound token from a client allowing either is nobody's.
+     * are the `api` guard's provider's, though, so where that is another or
+     * none, an unbound token from a client allowing either is nobody's.
      *
      * @return Builder<Token>
      */
