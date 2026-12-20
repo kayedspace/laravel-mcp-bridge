@@ -396,9 +396,10 @@ describe('with the gate open', function (): void {
                 ->and(DB::table('oauth_refresh_tokens')->where('access_token_id', $staffs)->value('revoked'))->toBeTruthy();
         });
 
-        it('lists an unbound token for nobody where two user tables share ids, whatever its client names or the default guard', function (?string $provider, string $default): void {
+        it('lists an unbound token for nobody where two user tables share ids, whatever its client names or the guard the request signs in on', function (?string $provider, string $signsIn): void {
             // A client naming the staff provider says nothing of who approved through it: here a person did.
-            config(['auth.defaults.guard' => $default]);
+            // The request's guard becomes the default, which once stood for the consent guard.
+            config(['auth.guards.sanctum.provider' => $signsIn]);
             $client = (string) Str::uuid();
             DB::table('oauth_clients')->insert(['id' => $client, 'name' => 'Mixed', 'provider' => $provider, 'redirect_uris' => '[]', 'grant_types' => '["authorization_code"]', 'revoked' => false]);
             $token = oauthConnection($this->person->getKey(), $client);
@@ -408,9 +409,9 @@ describe('with the gate open', function (): void {
                 $this->deleteJson("/mcp-bridge/api/connections/{$token}")->assertForbidden();
             }
         })->with([
-            'a client naming the staff provider' => ['staff', 'web'],
-            'a client naming the people provider' => ['users', 'web'],
-            'a client naming none, with staff the default guard' => [null, 'staff'],
+            'a client naming the staff provider' => ['staff', 'users'],
+            'a client naming the people provider' => ['users', 'users'],
+            'a client naming none, signed in on a guard reading staff' => [null, 'staff'],
         ]);
 
         it('tells apart two models whose class extends the other, on tables of their own', function (): void {
