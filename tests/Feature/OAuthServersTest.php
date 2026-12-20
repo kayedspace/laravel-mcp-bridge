@@ -391,6 +391,27 @@ it('forgets the approval once Passport answers it or refuses its token', functio
     expect(session(EnsureMcpAccess::SESSION))->toBeNull();
 })->with(['approve', 'deny', 'wrong']);
 
+it('ends an approval whose server is set up wrongly by the time it is answered', function (string $answer, string $change): void {
+    $client = oauthServers(null, ['guard' => 'staff']);
+    signedIn(OAuthStaff::query()->create(['name' => 'Staff', 'email' => 'staff@example.com', 'password' => 'x']), 'staff');
+
+    [, $challenge] = pkce();
+    $authToken = explode('|', (string) consent($client, '/mcp/ops', $challenge)->assertOk()->getContent())[1];
+
+    $change === 'scope repository'
+        ? app()->bind(PassportScopeRepository::class, PassportScopeRepository::class)
+        : config(['mcp-bridge.servers.ops.oauth' => ['login' => '/staff/login']]);
+
+    nextRequest();
+    $body = ['state' => 'state', 'client_id' => $client, 'auth_token' => $authToken];
+    ($answer === 'deny' ? test()->delete('/oauth/authorize', $body) : test()->post('/oauth/authorize', $body))->assertServerError();
+
+    expect(session('authToken'))->toBeNull()
+        ->and(session('authRequest'))->toBeNull()
+        ->and(session(EnsureMcpAccess::SESSION))->toBeNull()
+        ->and(Passport::token()->newQuery()->count())->toBe(0);
+})->with(['approve', 'deny'])->with(['scope repository', 'no guard']);
+
 it('asks the person again rather than reuse what someone with the same id approved', function (): void {
     $client = oauthServers(null, ['guard' => 'staff']);
     $person = OAuthPerson::query()->create(['name' => 'Person', 'email' => 'person@example.com', 'password' => 'x']);

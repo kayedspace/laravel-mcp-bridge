@@ -20,6 +20,7 @@ use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Models\McpToken;
 use KayedSpace\McpBridge\Policies\McpTokenPolicy;
 use KayedSpace\McpBridge\Security\OAuthServers;
+use KayedSpace\McpBridge\Tests\Fixtures\ContextualUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Member;
 use KayedSpace\McpBridge\Tests\Fixtures\OAuthPerson;
 use KayedSpace\McpBridge\Tests\Fixtures\OAuthStaff;
@@ -453,6 +454,22 @@ describe('with the gate open', function (): void {
             $this->deleteJson("/mcp-bridge/api/connections/{$unbound}")->assertOk();
             $this->deleteJson("/mcp-bridge/api/connections/{$bound}")->assertOk();
         })->with(['no provider' => [null], 'its provider' => ['users']]);
+
+        it('reads a provider whose model cannot be built as another user table, rather than failing', function (): void {
+            config([
+                'auth.providers' => ['users' => ['driver' => 'eloquent', 'model' => OAuthPerson::class], 'tenants' => ['driver' => 'eloquent', 'model' => ContextualUser::class]],
+                'auth.guards.staff' => null,
+                'mcp-bridge.servers.ops.oauth' => ['guard' => 'web'],
+            ]);
+            $unbound = oauthConnection($this->person->getKey(), $this->client);
+            $bound = oauthConnection($this->person->getKey(), $this->client, ['mcp:use', OAuthServers::SCOPE.'ops']);
+
+            $this->actingAs($this->person, 'sanctum')->getJson('/mcp-bridge/api/connections')
+                ->assertOk()
+                ->assertJsonCount(1, 'data')
+                ->assertJsonPath('data.0.id', $bound);
+            $this->deleteJson("/mcp-bridge/api/connections/{$unbound}")->assertForbidden();
+        });
     });
 });
 

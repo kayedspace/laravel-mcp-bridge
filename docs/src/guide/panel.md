@@ -180,7 +180,7 @@ Passport stores only the user id, and two user tables can share one, so a connec
 - A token [bound to a server](/guide/users-agents#a-sign-in-per-server) is the person's when its user id is theirs and the provider of that server's `oauth.guard` reads their class and table.
 - An unbound token is the person's when its user id is theirs, only where every user provider reads the same class and table. With more than one user table it is listed for nobody and nobody can revoke it here, whatever its client names: a client's `provider` does not say who approved through it. Revoke those through Passport in your own code.
 
-Someone no user provider reads sees an empty list. A token bound to a server no longer configured is listed for nobody. Only Eloquent user providers are matched, and one that is not Eloquent counts as another user table.
+Someone no user provider reads sees an empty list. A token bound to a server no longer configured is listed for nobody. Only Eloquent user providers are matched, and one that is not Eloquent, or whose model cannot be built outside the context it needs, counts as another user table.
 
 ### Someone else's token
 

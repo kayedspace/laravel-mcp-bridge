@@ -62,12 +62,12 @@ final class EnsureMcpAccess
 
         $this->bindScopes($request, $server);
 
-        $guard = $this->guard($server);
+        $guard = $this->guard($request, $server);
         $previous = $this->config->get('auth.defaults.guard');
 
         // Refused rather than approved, since the token would come out unbound.
         if ($server !== null && ! $this->servers->keepsScopes()) {
-            throw new RuntimeException("The [{$server}] MCP server binds its tokens with a scope the application's own Passport ScopeRepository may drop. Extend ".ScopeRepository::class.' in that binding.');
+            $this->refuse($request, new RuntimeException("The [{$server}] MCP server binds its tokens with a scope the application's own Passport ScopeRepository may drop. Extend ".ScopeRepository::class.' in that binding.'));
         }
 
         if ($server !== null) {
@@ -197,16 +197,17 @@ final class EnsureMcpAccess
     }
 
     /**
-     * Refused with a 403. An approve or deny refused ends the approval it
-     * answers, Passport's with the one kept here, so nobody answers it later.
+     * Refused with a 403, or with the setup error given. An approve or deny
+     * refused ends the approval it answers, Passport's with the one kept
+     * here, so nobody answers it later.
      */
-    protected function refuse(Request $request, string $message): never
+    protected function refuse(Request $request, string|RuntimeException $refusal): never
     {
         if ($request->hasSession() && $request->routeIs('passport.authorizations.approve', 'passport.authorizations.deny')) {
             $request->session()->forget(['authToken', 'authRequest', self::SESSION]);
         }
 
-        throw new AccessDeniedHttpException($message);
+        throw is_string($refusal) ? new AccessDeniedHttpException($refusal) : $refusal;
     }
 
     /**
@@ -314,7 +315,7 @@ final class EnsureMcpAccess
      * rather than worked round, because a token bound to a server but
      * approved on another guard is the very thing this prevents.
      */
-    protected function guard(?string $server): ?string
+    protected function guard(Request $request, ?string $server): ?string
     {
         if ($server === null) {
             return null;
@@ -325,11 +326,11 @@ final class EnsureMcpAccess
 
         // Its tokens belong to this guard's people, so it is never guessed.
         if ($guard === null) {
-            throw new RuntimeException("The [{$server}] MCP server signs people in on no guard. Set servers.{$server}.oauth.guard.");
+            $this->refuse($request, new RuntimeException("The [{$server}] MCP server signs people in on no guard. Set servers.{$server}.oauth.guard."));
         }
 
         if ($passport !== null && $passport !== $guard) {
-            throw new RuntimeException("The [{$server}] MCP server signs people in on the [{$guard}] guard, which Passport follows only when passport.guard is null. Set passport.guard to null.");
+            $this->refuse($request, new RuntimeException("The [{$server}] MCP server signs people in on the [{$guard}] guard, which Passport follows only when passport.guard is null. Set passport.guard to null."));
         }
 
         return $guard;

@@ -270,7 +270,7 @@ class OAuthServers
     /**
      * The class and table each user provider signs people in from, the ones
      * `auth.providers` lists and the ones a guard names, or null for one that
-     * is not an Eloquent model.
+     * is not an Eloquent model or cannot be built.
      *
      * @return array<array-key, array{class-string<Model>, string}|null>
      */
@@ -290,7 +290,12 @@ class OAuthServers
             $config = $this->config->get("auth.providers.{$provider}");
             $class = is_array($config) && ($config['driver'] ?? null) === 'eloquent' ? ($config['model'] ?? null) : null;
 
-            $identities[$provider] = is_string($class) && is_a($class, Model::class, true) ? [$class, (new $class)->getTable()] : null;
+            try {
+                $identities[$provider] = is_string($class) && is_a($class, Model::class, true) ? [$class, (new $class)->getTable()] : null;
+            } catch (Throwable) {
+                // A model that needs context to be built matches nobody.
+                $identities[$provider] = null;
+            }
         }
 
         return $identities;
