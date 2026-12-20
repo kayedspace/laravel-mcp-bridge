@@ -114,9 +114,10 @@ class McpBridgeServiceProvider extends ServiceProvider
 
         $this->mergeConfigFrom(__DIR__.'/../config/mcp-bridge.php', 'mcp-bridge');
 
-        // A server's scope outlives a client's own list of allowed scopes.
+        // A server's scope outlives a client's own list of allowed scopes. One
+        // bound already is kept, and a server's consent then checks it.
         if (class_exists(PassportScopeRepository::class)) {
-            $this->app->bind(PassportScopeRepository::class, ScopeRepository::class);
+            $this->app->bindIf(PassportScopeRepository::class, ScopeRepository::class);
         }
 
         $this->app->singleton(ManifestRepository::class);

@@ -13,7 +13,7 @@ use KayedSpace\McpBridge\Attributes\McpOutput;
 use KayedSpace\McpBridge\Attributes\McpParam;
 use KayedSpace\McpBridge\Attributes\McpTool;
 
-/** Guards a parent declares for every ledger controller, and a group it does not pass on. */
+/** What a parent hides for every ledger controller, and what it does not pass on. */
 #[McpOutput(fields: ['id'], withhold: ['cost'])]
 #[McpParam('note', description: 'Not inherited.', withhold: true)]
 #[McpParam('reason', description: 'Not inherited either.')]
@@ -22,7 +22,7 @@ use KayedSpace\McpBridge\Attributes\McpTool;
 #[McpGroup('ledgers')]
 abstract class LedgerBaseController
 {
-    /** Its guards reach an override; its own opt-in would not. */
+    /** What it withholds reaches an override; its McpIgnore and opt-in do not. */
     #[McpTool(description: 'Not inherited.')]
     #[McpOutput(withhold: ['refund_reference'])]
     #[McpIgnore]

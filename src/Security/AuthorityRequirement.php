@@ -41,9 +41,9 @@ class AuthorityRequirement
             return [];
         }
 
-        // Asked without the safety, so neither a default scope nor a parent's
-        // or trait's guard counts: the rule is that the code declares its own
-        // authority, and a setting or a base class is not the code saying so.
+        // Asked without the safety, so a default scope never counts: the
+        // rule is that the code declares its own authority, and a setting
+        // that hands every tool a scope is not the code saying so.
         return $this->authority($candidate)->isDeclared()
             ? []
             : [Refusal::missingAuthority($candidate->id)];
@@ -116,22 +116,15 @@ class AuthorityRequirement
      * Given the compiled safety, a tool that declares no scope gets the read
      * or write one from `security.default_scopes`. The compiled safety, not
      * the candidate's: an override that turns a GET into a write must not
-     * leave the tool behind the read scope. The scopes and abilities of its
-     * parents and traits are then added, so they only ever ask for more.
+     * leave the tool behind the read scope.
      */
     public function authority(ToolCandidate $candidate, ?Safety $safety = null): Authority
     {
         $declared = $candidate->declared ?? new Declared;
         $scopes = $declared->scopes;
-        $abilities = $declared->abilities;
 
         if ($scopes === [] && $safety !== null && is_array($defaults = $this->defaultScopes())) {
             $scopes = [$safety->readOnly ? $defaults['read'] : $defaults['write']];
-        }
-
-        if ($safety !== null) {
-            $scopes = array_values(array_unique([...$scopes, ...$declared->inheritedScopes]));
-            $abilities = array_values(array_unique([...$abilities, ...$declared->inheritedAbilities]));
         }
 
         // A declared answer wins either way: a configuration entry may turn
@@ -145,7 +138,7 @@ class AuthorityRequirement
 
         return new Authority(
             scopes: $scopes,
-            abilities: $abilities,
+            abilities: $declared->abilities,
             confirm: $confirm,
             confirmMessage: $declared->confirmMessage,
         );

@@ -18,7 +18,6 @@ use Illuminate\Routing\Router;
 use Illuminate\Routing\UrlGenerator;
 use Laravel\Passport\AccessToken;
 use Laravel\Passport\Bridge\ScopeRepository as PassportScopeRepository;
-use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
 use Laravel\Passport\Token;
 use Throwable;
@@ -237,67 +236,69 @@ class OAuthServers
      * Passport's access tokens issued to the people of this model's user
      * table, narrowed to one person with `where('user_id', ...)`.
      *
-     * Passport keeps only the user id, which two user tables can share. A
-     * token bound to a server belongs to that server's guard. An unbound one
-     * belongs to its client's provider, or when the client names none, to
-     * Passport's guard. Such a client's personal access and password tokens
-     * are the `api` guard's provider's, though, so where that is another or
-     * none, an unbound token from a client allowing either is nobody's.
+     * Passport keeps only the user id, which two user tables can share, so
+     * ownership is read from what is stored and configured, never guessed.
+     * The model is matched by its exact class and table against every user
+     * provider. A token bound to a server belongs to the provider of that
+     * server's `oauth.guard`. An unbound one belongs to its user id only
+     * where every user provider reads the same class and table; anywhere
+     * else it is nobody's here, and Passport still revokes it.
      *
      * @return Builder<Token>
      */
     public function connections(Model $model): Builder
     {
-        $providers = [];
+        $identities = $this->identities();
+        $mine = array_map('strval', array_keys($identities, [$model::class, $model->getTable()], true));
 
-        foreach ($this->config->array('auth.providers', []) as $name => $provider) {
-            $class = is_array($provider) && ($provider['driver'] ?? null) === 'eloquent' ? ($provider['model'] ?? null) : null;
-
-            if (is_string($class) && $model instanceof $class) {
-                $providers[] = (string) $name;
-            }
-        }
-
-        $consent = $this->providerOf($this->passportGuard());
-
-        // Grant types come from `grant_types`, or on a table from before it,
-        // from older columns, so the client model says, not a SQL predicate.
-        $ambiguous = $consent === $this->providerOf('api') || ! in_array($consent, $providers, true) ? [] : Passport::client()->newQuery()->whereNull('provider')->get()
-            ->filter(fn (Client $client): bool => $client->hasGrantType('personal_access') || $client->hasGrantType('password'))
-            ->modelKeys();
-
-        return Passport::token()->newQuery()->where(function (Builder $query) use ($providers, $consent, $ambiguous): void {
+        return Passport::token()->newQuery()->where(function (Builder $query) use ($identities, $mine): void {
             $query->whereRaw('1 = 0');
 
             foreach ($this->configured() as $server) {
-                if (in_array($this->providerOf($this->signIn($server)['guard'] ?? $this->passportGuard()), $providers, true)) {
+                if (in_array($this->providerOf($this->signIn($server)['guard'] ?? null), $mine, true)) {
                     $query->orWhereJsonContains('scopes', $this->scope($server));
                 }
             }
 
             // A token bound to a server no longer configured is nobody's.
-            $query->orWhere(fn (Builder $unbound) => $unbound
-                ->where(fn (Builder $scopes) => $scopes->whereNull('scopes')->orWhere('scopes', 'not like', '%"'.self::SCOPE.'%'))
-                ->where(fn (Builder $owner) => $owner
-                    ->whereHas('client', fn (Builder $client) => $client->whereIn('provider', $providers))
-                    ->when(in_array($consent, $providers, true), fn (Builder $owner) => $owner
-                        ->orWhere(fn (Builder $consent) => $consent
-                            ->whereHas('client', fn (Builder $client) => $client->whereNull('provider'))
-                            ->whereNotIn('client_id', $ambiguous)))));
+            if ($mine !== [] && count($mine) === count($identities)) {
+                $query->orWhere(fn (Builder $unbound) => $unbound->whereNull('scopes')->orWhere('scopes', 'not like', '%"'.self::SCOPE.'%'));
+            }
         });
     }
 
-    /** The guard Passport signs people in on: its own setting, or the default guard. */
-    protected function passportGuard(): string
+    /**
+     * The class and table each user provider signs people in from, the ones
+     * `auth.providers` lists and the ones a guard names, or null for one that
+     * is not an Eloquent model.
+     *
+     * @return array<array-key, array{class-string<Model>, string}|null>
+     */
+    protected function identities(): array
     {
-        $guard = $this->config->get('passport.guard');
+        $providers = array_keys($this->config->array('auth.providers', []));
 
-        return is_string($guard) && $guard !== '' ? $guard : $this->config->string('auth.defaults.guard');
+        foreach ($this->config->array('auth.guards', []) as $guard) {
+            if (is_array($guard) && is_string($guard['provider'] ?? null)) {
+                $providers[] = $guard['provider'];
+            }
+        }
+
+        $identities = [];
+
+        foreach (array_unique($providers) as $provider) {
+            $config = $this->config->get("auth.providers.{$provider}");
+            $class = is_array($config) && ($config['driver'] ?? null) === 'eloquent' ? ($config['model'] ?? null) : null;
+
+            $identities[$provider] = is_string($class) && is_a($class, Model::class, true) ? [$class, (new $class)->getTable()] : null;
+        }
+
+        return $identities;
     }
 
-    protected function providerOf(string $guard): ?string
+    protected function providerOf(?string $guard): ?string
     {
-        $provider = $this->config->get("auth.guards.{$guard}.provider");
+        $provider = $guard === null ? null : $this->config->get("auth.guards.{$guard}.provider");
 
         return is_string($provider) ? $provider : null;
     }

@@ -172,14 +172,15 @@ class Checkup
         $middleware = (array) $this->config->get('passport.middleware', []);
 
         $problem = match (true) {
-            $guard !== null && $this->config->get("auth.guards.{$guard}") === null => "the [{$guard}] guard is not defined in config/auth.php",
-            $guard !== null && $passport !== null && $passport !== $guard => 'set passport.guard to null, so Passport signs in on the guard this server names',
+            $guard === null => "set servers.{$server}.oauth.guard to the guard this server's people sign in on, or its consent is refused",
+            $this->config->get("auth.guards.{$guard}") === null => "the [{$guard}] guard is not defined in config/auth.php",
+            $passport !== null && $passport !== $guard => 'set passport.guard to null, so Passport signs in on the guard this server names',
             ! in_array(EnsureMcpAccess::class, $middleware, true) => 'add '.EnsureMcpAccess::class.' to passport.middleware, or this server takes no OAuth token',
             ! $this->oauth->keepsScopes() => 'extend '.ScopeRepository::class.' in the application\'s own Passport ScopeRepository binding, or this server\'s consent is refused',
             default => null,
         };
 
-        return new Check("OAuth sign-in [{$server}]", $problem === null, $problem ?? ($guard ?? 'Passport\'s guard'));
+        return new Check("OAuth sign-in [{$server}]", $problem === null, $problem ?? (string) $guard);
     }
 
     /** @return list<Check> */

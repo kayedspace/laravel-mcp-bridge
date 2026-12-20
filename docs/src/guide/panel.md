@@ -175,14 +175,12 @@ Errors are Laravel's `422` validation JSON, each under the field it concerns, fo
 
 With [OAuth through Passport](/guide/users-agents#oauth-with-passport), an agent the person connected holds a Passport access token rather than a package token. The connections endpoints list and revoke those, as the [Filament pages](/guide/filament#oauth-connections) do. A connection has `id`, `client` (the client's name), `scopes`, `server` (the server it is [bound to](/guide/users-agents#a-sign-in-per-server), or `null`), `last_used_at` (its last call in the audit trail), `expires_at` and `created_at`. Revoking one revokes its refresh token too, or the client would mint a new access token at once.
 
-Passport stores only the user id, and two user tables can share one, so a connection is the person's when its user id is theirs and it was issued for their user table:
+Passport stores only the user id, and two user tables can share one, so a connection is read as the person's only from what is stored and configured. The signed-in person is matched by their model's exact class and table against every user provider, the ones `auth.providers` lists and the ones a guard names; a model that extends another, on a table of its own, is not the other.
 
-- a token [bound to a server](/guide/users-agents#a-sign-in-per-server) belongs to the provider of that server's guard, whatever its client names;
-- an unbound token belongs to the provider its client names;
-- an unbound token from a client that names none belongs to the provider of the guard it was approved on, `passport.guard` or the default guard;
-- except when that client may also issue personal access or password tokens, public or confidential, and no `api` guard is defined or it reads another provider than that guard: Passport gives those tokens to the `api` guard's provider, and the token does not say which kind it is, so it is listed for nobody and nobody can revoke it here. Give such a client a `provider`, or revoke its tokens through Passport in your own code.
+- A token [bound to a server](/guide/users-agents#a-sign-in-per-server) is the person's when its user id is theirs and the provider of that server's `oauth.guard` reads their class and table.
+- An unbound token is the person's when its user id is theirs, only where every user provider reads the same class and table. With more than one user table it is listed for nobody and nobody can revoke it here, whatever its client names: a client's `provider` does not say who approved through it. Revoke those through Passport in your own code.
 
-A client's grant types are read when the list is, so taking `personal_access` or `password` away from a client gives its earlier unbound tokens to the guard they were approved on, even ones it issued for the `api` guard. A token bound to a server no longer configured is listed for nobody. Only Eloquent user providers are matched: the connections of people a custom `UserProvider` reads are not listed.
+Someone no user provider reads sees an empty list. A token bound to a server no longer configured is listed for nobody. Only Eloquent user providers are matched, and one that is not Eloquent counts as another user table.
 
 ### Someone else's token
 

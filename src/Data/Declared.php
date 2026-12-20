@@ -16,15 +16,13 @@ namespace KayedSpace\McpBridge\Data;
  * @phpstan-import-type QueuedArray from Queued
  *
  * @phpstan-type ParamArray array{name: string, description: string|null, example: mixed, enum: list<string>, type: string|null, hidden: bool, from_auth: bool|null, withhold?: bool, audit_mask?: bool}
- * @phpstan-type DeclaredArray array{scopes: list<string>, abilities: list<string>, inherited_scopes?: list<string>, inherited_abilities?: list<string>, confirm: bool|null, confirm_message: string|null, rate_limit: string|null, timeout: int|null, deprecated_message: string|null, deprecated_until: string|null, output_fields: list<string>, output_max_items: int|null, output_withhold?: list<string>, examples: list<ExampleArray>, safety: array<string, bool>, queue: QueuedArray|null, params: list<ParamArray>}
+ * @phpstan-type DeclaredArray array{scopes: list<string>, abilities: list<string>, confirm: bool|null, confirm_message: string|null, rate_limit: string|null, timeout: int|null, deprecated_message: string|null, deprecated_until: string|null, output_fields: list<string>, output_max_items: int|null, output_withhold?: list<string>, examples: list<ExampleArray>, safety: array<string, bool>, queue: QueuedArray|null, params: list<ParamArray>}
  */
 final readonly class Declared
 {
     /**
      * @param  list<string>  $scopes
      * @param  list<string>  $abilities
-     * @param  list<string>  $inheritedScopes  a parent's or trait's, added to a tool's scopes and never enough to expose one
-     * @param  list<string>  $inheritedAbilities  a parent's or trait's, added to a tool's abilities and never enough to expose one
      * @param  list<string>  $outputFields
      * @param  list<string>  $outputWithhold
      * @param  list<array{input: array<string, mixed>, description: string|null}>  $examples
@@ -48,8 +46,6 @@ final readonly class Declared
         public ?Queued $queue = null,
         public array $params = [],
         public array $outputWithhold = [],
-        public array $inheritedScopes = [],
-        public array $inheritedAbilities = [],
     ) {}
 
     public function isDeprecated(): bool
@@ -63,8 +59,6 @@ final readonly class Declared
         return [
             'scopes' => $this->scopes,
             'abilities' => $this->abilities,
-            'inherited_scopes' => $this->inheritedScopes,
-            'inherited_abilities' => $this->inheritedAbilities,
             'confirm' => $this->confirm,
             'confirm_message' => $this->confirmMessage,
             'rate_limit' => $this->rateLimit,
@@ -100,8 +94,6 @@ final readonly class Declared
             queue: $data['queue'] === null ? null : Queued::fromArray($data['queue']),
             params: $data['params'],
             outputWithhold: $data['output_withhold'] ?? [],
-            inheritedScopes: $data['inherited_scopes'] ?? [],
-            inheritedAbilities: $data['inherited_abilities'] ?? [],
         );
     }
 }

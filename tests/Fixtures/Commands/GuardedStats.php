@@ -9,7 +9,7 @@ use KayedSpace\McpBridge\Attributes\McpScope;
 use KayedSpace\McpBridge\Attributes\McpTool;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
-#[McpTool(description: 'Print statistics, guarded by itself and its parent.')]
+#[McpTool(description: 'Print statistics, guarded by itself.')]
 #[McpScope('ops:read')]
 #[McpAbility('run-reports')]
 #[IsReadOnly]

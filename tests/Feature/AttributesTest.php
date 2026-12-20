@@ -158,15 +158,14 @@ it('writes a rate limit per second when asked', function () {
         ->and((new McpRateLimit(5, perMinutes: 2))->toLimit())->toBe('5/2minutes');
 });
 
-describe('guards a parent class or a trait declares', function () {
-    it('keeps what a parent class withholds, requires and confirms, and nothing that widens', function () {
+describe('what a parent class, a trait or an overridden method hides', function () {
+    it('keeps what a parent class withholds, and nothing that exposes, requires or confirms', function () {
         $declared = app(AttributeReader::class)->read(LedgerController::class, 'store');
         $note = collect($declared->params)->firstWhere('name', 'note');
 
         expect($declared->outputWithhold)->toContain('cost', 'margin')
-            ->and($declared->inheritedAbilities)->toContain('manage-ledgers')
             ->and($declared->abilities)->toBe([])
-            ->and($declared->confirm?->message)->toBe('Change the ledger?')
+            ->and($declared->confirm)->toBeNull()
             ->and($note?->withhold)->toBeTrue()
             ->and($note?->description)->toBeNull()
             ->and(collect($declared->params)->pluck('name')->all())->not->toContain('reason')
@@ -174,29 +173,28 @@ describe('guards a parent class or a trait declares', function () {
             ->and($declared->groups)->toBe([]);
     });
 
-    it('keeps what a trait withholds, masks and requires', function () {
+    it('keeps what a trait withholds and masks', function () {
         $declared = app(AttributeReader::class)->read(LedgerController::class, 'store');
 
         expect($declared->outputWithhold)->toContain('customer_email')
-            ->and($declared->inheritedAbilities)->toContain('see-customers')
+            ->and($declared->abilities)->toBe([])
             ->and(collect($declared->params)->firstWhere('name', 'customer')?->auditMask)->toBeTrue();
     });
 
-    it('passes an overridden parent or trait method\'s guards to the override, and not its opt-in', function (string $method, string $withheld) {
+    it('passes what an overridden parent or trait method withholds to the override, and not its McpIgnore or opt-in', function (string $method, string $withheld) {
         $override = app(AttributeReader::class)->read(LedgerController::class, $method);
         $store = app(AttributeReader::class)->read(LedgerController::class, 'store');
 
         expect($override->outputWithhold)->toContain($withheld)
-            ->and($override->ignored)->toBeTrue()
+            ->and($override->ignored)->toBeFalse()
             ->and($override->tool)->toBeNull()
-            ->and($store->ignored)->toBeFalse()
             ->and($store->outputWithhold)->not->toContain($withheld);
     })->with([
         'parent' => ['destroy', 'refund_reference'],
         'trait' => ['refund', 'card_number'],
     ]);
 
-    it('adds their scopes, abilities and McpIgnore to a tool, and never exposes one the class does not', function () {
+    it('leaves the tool set and each tool\'s authority as the class and method declare them', function () {
         foreach ([InheritedAuthorityStats::class, ScopeOnlyStats::class, GuardedStats::class, HiddenStats::class] as $command) {
             app(Kernel::class)->registerCommand(app($command));
         }
@@ -204,12 +202,11 @@ describe('guards a parent class or a trait declares', function () {
         $result = compileCommandFixtures();
         $authority = toolNamed('guarded_stats', $result)->authority;
 
-        // A parent's ability never completes the authority a command declares itself.
         expect($result->refusals['command:stats:scope-only'][0]->code ?? null)->toBe('MCP_BRIDGE_SOURCE_REFUSED')
             ->and($result->refusals['command:stats:inherited'][0]->code ?? null)->toBe('MCP_BRIDGE_SOURCE_REFUSED')
             ->and($result->names())->not->toContain('inherited_stats')
-            ->and($result->names())->not->toContain('hidden_stats')
-            ->and($authority->scopes)->toBe(['ops:read', 'ops:guarded'])
-            ->and($authority->abilities)->toBe(['run-reports', 'guard-commands']);
+            ->and($result->names())->toContain('hidden_stats')
+            ->and($authority->scopes)->toBe(['ops:read'])
+            ->and($authority->abilities)->toBe(['run-reports']);
     });
 });

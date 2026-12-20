@@ -9,8 +9,8 @@ use KayedSpace\McpBridge\Attributes\McpScope;
 use KayedSpace\McpBridge\Attributes\McpTool;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
-/** Opted in with its own authority, and ignored through a trait. */
-#[McpTool(description: 'Print statistics nobody may reach.')]
+/** Opted in with its own authority, and served though a trait it uses declares McpIgnore. */
+#[McpTool(description: 'Print statistics, ignored only by a trait.')]
 #[McpScope('ops:read')]
 #[McpAbility('run-reports')]
 #[IsReadOnly]

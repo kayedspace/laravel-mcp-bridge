@@ -51,6 +51,10 @@ it('checks each guard of a middleware that names several', function (): void {
 });
 
 it('fails a server\'s OAuth sign-in until Passport is set up to follow it', function (): void {
+    config()->set('mcp-bridge.servers.ops.oauth', ['login' => '/staff/login']);
+
+    expect(app(GuardsAreDefined::class)->check()->remediation)->toContain('set servers.ops.oauth.guard');
+
     config()->set('mcp-bridge.servers.ops.oauth', ['guard' => 'staff']);
 
     expect(app(GuardsAreDefined::class)->check()->remediation)->toContain('[staff] guard is not defined');

@@ -192,8 +192,21 @@ final class EnsureMcpAccess
         $shownTo = $approval['user'] ?? null;
 
         if ($id !== null && (! is_scalar($shownTo) || (string) $id !== (string) $shownTo)) {
-            throw new AccessDeniedHttpException('This approval was shown to someone else.');
+            $this->refuse($request, 'This approval was shown to someone else.');
         }
+    }
+
+    /**
+     * Refused with a 403. An approve or deny refused ends the approval it
+     * answers, Passport's with the one kept here, so nobody answers it later.
+     */
+    protected function refuse(Request $request, string $message): never
+    {
+        if ($request->hasSession() && $request->routeIs('passport.authorizations.approve', 'passport.authorizations.deny')) {
+            $request->session()->forget(['authToken', 'authRequest', self::SESSION]);
+        }
+
+        throw new AccessDeniedHttpException($message);
     }
 
     /**
@@ -303,10 +316,19 @@ final class EnsureMcpAccess
      */
     protected function guard(?string $server): ?string
     {
-        $guard = $server === null ? null : ($this->servers->signIn($server)['guard'] ?? null);
+        if ($server === null) {
+            return null;
+        }
+
+        $guard = $this->servers->signIn($server)['guard'] ?? null;
         $passport = $this->passportGuard();
 
-        if ($guard !== null && $passport !== null && $passport !== $guard) {
+        // Its tokens belong to this guard's people, so it is never guessed.
+        if ($guard === null) {
+            throw new RuntimeException("The [{$server}] MCP server signs people in on no guard. Set servers.{$server}.oauth.guard.");
+        }
+
+        if ($passport !== null && $passport !== $guard) {
             throw new RuntimeException("The [{$server}] MCP server signs people in on the [{$guard}] guard, which Passport follows only when passport.guard is null. Set passport.guard to null.");
         }
 
@@ -337,6 +359,6 @@ final class EnsureMcpAccess
             }
         }
 
-        throw new AccessDeniedHttpException('This account does not have access to MCP.');
+        $this->refuse($request, 'This account does not have access to MCP.');
     }
 }

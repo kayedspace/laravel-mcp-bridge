@@ -23,6 +23,7 @@ use KayedSpace\McpBridge\Security\OAuthServers;
 use KayedSpace\McpBridge\Tests\Fixtures\Member;
 use KayedSpace\McpBridge\Tests\Fixtures\OAuthPerson;
 use KayedSpace\McpBridge\Tests\Fixtures\OAuthStaff;
+use KayedSpace\McpBridge\Tests\Fixtures\OAuthStaffMember;
 use KayedSpace\McpBridge\Tests\Fixtures\SanctumAgentUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Tenancy\TenantResolver;
 use Laravel\Passport\Passport;
@@ -355,51 +356,51 @@ describe('with the gate open', function (): void {
             DB::table('oauth_clients')->insert(['id' => $this->client, 'name' => 'Claude', 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => false]);
         });
 
-        it('lists the person\'s own live connections, never one that someone with the same id on another user table approved', function (): void {
+        it('lists a bound token for its server\'s people only, with its last call', function (): void {
             expect($this->person->getKey())->toBe($this->staff->getKey());
 
-            $mine = oauthConnection($this->person->getKey(), $this->client);
             $staffs = oauthConnection($this->staff->getKey(), $this->client, ['mcp:use', OAuthServers::SCOPE.'ops']);
-            oauthConnection($this->person->getKey(), $this->client, expires: now()->subMinute());
-            oauthConnection($this->person->getKey(), $this->client, revoked: true);
-            McpAuditEntry::query()->forceCreate(['tool' => 'list_orders', 'source' => 'route', 'server' => 'default', 'outcome' => 'allowed', 'request_id' => 'r', 'arguments' => [], 'duration_ms' => 1, 'token_type' => Passport::token()->getMorphClass(), 'token_id' => $mine, 'created_at' => '2026-12-15 10:00:00']);
-
-            $this->actingAs($this->person, 'sanctum')->getJson('/mcp-bridge/api/connections')
-                ->assertOk()
-                ->assertJsonCount(1, 'data')
-                ->assertJsonPath('data.0.id', $mine)
-                ->assertJsonPath('data.0.client', 'Claude')
-                ->assertJsonPath('data.0.scopes', ['mcp:use'])
-                ->assertJsonPath('data.0.server', null)
-                ->assertJsonPath('data.0.last_used_at', fn (string $used): bool => str_starts_with($used, '2026-12-15T10:00:00'));
+            oauthConnection($this->staff->getKey(), $this->client, ['mcp:use', OAuthServers::SCOPE.'ops'], expires: now()->subMinute());
+            oauthConnection($this->staff->getKey(), $this->client, ['mcp:use', OAuthServers::SCOPE.'ops'], revoked: true);
+            McpAuditEntry::query()->forceCreate(['tool' => 'list_orders', 'source' => 'route', 'server' => 'ops', 'outcome' => 'allowed', 'request_id' => 'r', 'arguments' => [], 'duration_ms' => 1, 'token_type' => Passport::token()->getMorphClass(), 'token_id' => $staffs, 'created_at' => '2026-12-15 10:00:00']);
 
             $this->actingAs($this->staff, 'sanctum')->getJson('/mcp-bridge/api/connections')
                 ->assertOk()
                 ->assertJsonCount(1, 'data')
                 ->assertJsonPath('data.0.id', $staffs)
+                ->assertJsonPath('data.0.client', 'Claude')
                 ->assertJsonPath('data.0.scopes', ['mcp:use'])
-                ->assertJsonPath('data.0.server', 'ops');
+                ->assertJsonPath('data.0.server', 'ops')
+                ->assertJsonPath('data.0.last_used_at', fn (string $used): bool => str_starts_with($used, '2026-12-15T10:00:00'));
+
+            $this->actingAs($this->person, 'sanctum')->getJson('/mcp-bridge/api/connections')->assertOk()->assertJsonCount(0, 'data');
         });
 
-        it('revokes the person\'s own connection with its refresh token, and refuses anyone else\'s', function (): void {
-            $mine = oauthConnection($this->person->getKey(), $this->client);
-            $staffs = oauthConnection($this->staff->getKey(), $this->client, ['mcp:use', OAuthServers::SCOPE.'ops']);
-            $this->actingAs($this->person, 'sanctum');
-
-            $this->deleteJson("/mcp-bridge/api/connections/{$staffs}")->assertForbidden();
-            $this->deleteJson('/mcp-bridge/api/connections/nothing')->assertNotFound();
-            $this->deleteJson("/mcp-bridge/api/connections/{$mine}")->assertOk()->assertJsonPath('data.id', $mine);
-
-            expect(DB::table('oauth_access_tokens')->where('id', $mine)->value('revoked'))->toBeTruthy()
-                ->and(DB::table('oauth_refresh_tokens')->where('access_token_id', $mine)->value('revoked'))->toBeTruthy()
-                ->and(DB::table('oauth_access_tokens')->where('id', $staffs)->value('revoked'))->toBeFalsy();
-        });
-
-        it('lists for nobody an unbound token from a client naming no provider that may issue personal access or password tokens for another table', function (?string $secret, string $grants): void {
-            // Passport would give a personal access or password token from it to the api guard's provider.
-            config(['auth.guards.api' => ['driver' => 'passport', 'provider' => 'staff']]);
+        it('lists a bound token for its server\'s people, whatever provider its client names', function (?string $provider): void {
             $client = (string) Str::uuid();
-            DB::table('oauth_clients')->insert(['id' => $client, 'name' => 'Mixed', 'secret' => $secret, 'redirect_uris' => '[]', 'grant_types' => $grants, 'revoked' => false]);
+            DB::table('oauth_clients')->insert(['id' => $client, 'name' => 'Mixed', 'provider' => $provider, 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => false]);
+            $staffs = oauthConnection($this->staff->getKey(), $client, ['mcp:use', OAuthServers::SCOPE.'ops']);
+
+            $this->actingAs($this->person, 'sanctum')->getJson('/mcp-bridge/api/connections')->assertJsonCount(0, 'data');
+            $this->actingAs($this->staff, 'sanctum')->getJson('/mcp-bridge/api/connections')->assertJsonPath('data.0.id', $staffs);
+        })->with(['no provider' => [null], 'another provider' => ['users']]);
+
+        it('revokes a bound token for its server\'s people with its refresh token, and refuses anyone else', function (): void {
+            $staffs = oauthConnection($this->staff->getKey(), $this->client, ['mcp:use', OAuthServers::SCOPE.'ops']);
+
+            $this->actingAs($this->person, 'sanctum')->deleteJson("/mcp-bridge/api/connections/{$staffs}")->assertForbidden();
+            $this->deleteJson('/mcp-bridge/api/connections/nothing')->assertNotFound();
+            $this->actingAs($this->staff, 'sanctum')->deleteJson("/mcp-bridge/api/connections/{$staffs}")->assertOk()->assertJsonPath('data.id', $staffs);
+
+            expect(DB::table('oauth_access_tokens')->where('id', $staffs)->value('revoked'))->toBeTruthy()
+                ->and(DB::table('oauth_refresh_tokens')->where('access_token_id', $staffs)->value('revoked'))->toBeTruthy();
+        });
+
+        it('lists an unbound token for nobody where two user tables share ids, whatever its client names or the default guard', function (?string $provider, string $default): void {
+            // A client naming the staff provider says nothing of who approved through it: here a person did.
+            config(['auth.defaults.guard' => $default]);
+            $client = (string) Str::uuid();
+            DB::table('oauth_clients')->insert(['id' => $client, 'name' => 'Mixed', 'provider' => $provider, 'redirect_uris' => '[]', 'grant_types' => '["authorization_code"]', 'revoked' => false]);
             $token = oauthConnection($this->person->getKey(), $client);
 
             foreach ([$this->person, $this->staff] as $user) {
@@ -407,42 +408,50 @@ describe('with the gate open', function (): void {
                 $this->deleteJson("/mcp-bridge/api/connections/{$token}")->assertForbidden();
             }
         })->with([
-            'confidential, personal access only' => ['hashed', '["personal_access"]'],
-            'public, personal access only' => [null, '["personal_access"]'],
-            'an authorization code from a client that also issues personal access tokens' => [null, '["authorization_code","personal_access"]'],
-            'confidential, password' => ['hashed', '["password"]'],
-            'an authorization code from a client that also issues password tokens' => ['hashed', '["authorization_code","password"]'],
+            'a client naming the staff provider' => ['staff', 'web'],
+            'a client naming the people provider' => ['users', 'web'],
+            'a client naming none, with staff the default guard' => [null, 'staff'],
         ]);
 
-        it('lists such a token for its people, and lets them revoke it, when the api guard reads their table too', function (): void {
-            config(['auth.guards.api' => ['driver' => 'passport', 'provider' => 'users']]);
-            $client = (string) Str::uuid();
-            DB::table('oauth_clients')->insert(['id' => $client, 'name' => 'Mixed', 'secret' => 'hashed', 'redirect_uris' => '[]', 'grant_types' => '["authorization_code","personal_access","password"]', 'revoked' => false]);
-            $token = oauthConnection($this->person->getKey(), $client);
+        it('tells apart two models whose class extends the other, on tables of their own', function (): void {
+            config([
+                'auth.providers.staff' => ['driver' => 'eloquent', 'model' => OAuthStaffMember::class],
+                'mcp-bridge.servers.default.oauth' => ['guard' => 'web'],
+            ]);
+            $people = oauthConnection($this->person->getKey(), $this->client, ['mcp:use', OAuthServers::SCOPE.'default']);
+            $staffs = oauthConnection($this->staff->getKey(), $this->client, ['mcp:use', OAuthServers::SCOPE.'ops']);
 
-            $this->actingAs($this->staff, 'sanctum')->getJson('/mcp-bridge/api/connections')->assertJsonCount(0, 'data');
+            $this->actingAs(OAuthStaffMember::query()->findOrFail($this->staff->getKey()), 'sanctum')->getJson('/mcp-bridge/api/connections')
+                ->assertJsonCount(1, 'data')
+                ->assertJsonPath('data.0.id', $staffs);
+            $this->deleteJson("/mcp-bridge/api/connections/{$people}")->assertForbidden();
+            $this->actingAs($this->person, 'sanctum')->getJson('/mcp-bridge/api/connections')
+                ->assertJsonCount(1, 'data')
+                ->assertJsonPath('data.0.id', $people);
+        });
+
+        it('lists nothing for, and lets revoke nothing to, someone no user provider reads', function (): void {
+            $token = oauthConnection($this->member->getKey(), $this->client);
+
+            $this->actingAs($this->member, 'sanctum')->getJson('/mcp-bridge/api/connections')->assertOk()->assertJsonCount(0, 'data');
             $this->deleteJson("/mcp-bridge/api/connections/{$token}")->assertForbidden();
-            $this->actingAs($this->person, 'sanctum')->getJson('/mcp-bridge/api/connections')->assertJsonPath('data.0.id', $token);
-            $this->deleteJson("/mcp-bridge/api/connections/{$token}")->assertOk();
         });
 
-        it('lists a bound token for its server\'s people, whatever its client names or allows', function (?string $provider): void {
+        it('lists and revokes every connection by its user id where one user table is all there is', function (?string $provider): void {
+            config([
+                'auth.providers' => ['users' => ['driver' => 'eloquent', 'model' => OAuthPerson::class]],
+                'auth.guards.staff' => null,
+                'mcp-bridge.servers.ops.oauth' => ['guard' => 'web'],
+            ]);
             $client = (string) Str::uuid();
-            DB::table('oauth_clients')->insert(['id' => $client, 'name' => 'Mixed', 'provider' => $provider, 'secret' => 'hashed', 'redirect_uris' => '[]', 'grant_types' => '["authorization_code","personal_access"]', 'revoked' => false]);
-            $staffs = oauthConnection($this->staff->getKey(), $client, ['mcp:use', OAuthServers::SCOPE.'ops']);
+            DB::table('oauth_clients')->insert(['id' => $client, 'name' => 'Mixed', 'provider' => $provider, 'redirect_uris' => '[]', 'grant_types' => '["authorization_code","personal_access","password"]', 'revoked' => false]);
+            $unbound = oauthConnection($this->person->getKey(), $client);
+            $bound = oauthConnection($this->person->getKey(), $client, ['mcp:use', OAuthServers::SCOPE.'ops']);
 
-            $this->actingAs($this->person, 'sanctum')->getJson('/mcp-bridge/api/connections')->assertJsonCount(0, 'data');
-            $this->actingAs($this->staff, 'sanctum')->getJson('/mcp-bridge/api/connections')->assertJsonPath('data.0.id', $staffs);
-        })->with(['no provider' => [null], 'another provider' => ['users']]);
-
-        it('reads a client naming its provider as that provider\'s', function (): void {
-            $staffClient = (string) Str::uuid();
-            DB::table('oauth_clients')->insert(['id' => $staffClient, 'name' => 'Ops agent', 'provider' => 'staff', 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => false]);
-            $staffs = oauthConnection($this->staff->getKey(), $staffClient);
-
-            $this->actingAs($this->person, 'sanctum')->getJson('/mcp-bridge/api/connections')->assertJsonCount(0, 'data');
-            $this->actingAs($this->staff, 'sanctum')->getJson('/mcp-bridge/api/connections')->assertJsonPath('data.0.id', $staffs);
-        });
+            $this->actingAs($this->person, 'sanctum')->getJson('/mcp-bridge/api/connections')->assertJsonCount(2, 'data');
+            $this->deleteJson("/mcp-bridge/api/connections/{$unbound}")->assertOk();
+            $this->deleteJson("/mcp-bridge/api/connections/{$bound}")->assertOk();
+        })->with(['no provider' => [null], 'its provider' => ['users']]);
     });
 });
 

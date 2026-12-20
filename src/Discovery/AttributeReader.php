@@ -124,34 +124,22 @@ class AttributeReader
         $examples = [];
         $scopes = [];
         $abilities = [];
-        $inheritedScopes = [];
-        $inheritedAbilities = [];
         $withhold = [];
         $groups = [];
         $safety = [];
         $raw = [];
 
-        // A parent, a trait or an overridden method passes on only what
-        // guards, so a subclass cannot drop it by not repeating it. Scopes
-        // and abilities are kept apart: they guard an exposed tool, never
-        // expose one.
+        // A parent, a trait or an overridden method passes on only what hides
+        // data, so a subclass cannot show it by not repeating it. Whether a
+        // tool exists, and who may call it, is read from the class and the
+        // method alone, so inheriting never changes the tool set.
         foreach ($ancestors as $ancestor) {
-            $ignored = $ignored || $this->one($ancestor, McpIgnore::class) !== null;
             $withhold = [...$withhold, ...($this->one($ancestor, McpOutput::class)->withhold ?? [])];
-            $confirm ??= $this->one($ancestor, McpConfirm::class);
 
             foreach ($this->many($ancestor, McpParam::class) as $param) {
                 if ($param->withhold || $param->auditMask) {
                     $params[] = new McpParam($param->name, withhold: $param->withhold, auditMask: $param->auditMask);
                 }
-            }
-
-            foreach ($this->many($ancestor, McpScope::class) as $scope) {
-                $inheritedScopes[] = $scope->scope;
-            }
-
-            foreach ($this->many($ancestor, McpAbility::class) as $ability) {
-                $inheritedAbilities[] = $ability->ability;
             }
         }
 
@@ -206,8 +194,6 @@ class AttributeReader
             examples: $examples,
             scopes: array_values(array_unique($scopes)),
             abilities: array_values(array_unique($abilities)),
-            inheritedScopes: array_values(array_unique($inheritedScopes)),
-            inheritedAbilities: array_values(array_unique($inheritedAbilities)),
             groups: array_values(array_unique($groups)),
             outputWithhold: array_values(array_unique($withhold)),
             safety: $safety,

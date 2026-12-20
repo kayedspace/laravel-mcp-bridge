@@ -25,6 +25,7 @@ use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use KayedSpace\McpBridge\Http\Middleware\EnsureMcpAccess;
 use KayedSpace\McpBridge\Http\Middleware\EnsureOAuthServer;
+use KayedSpace\McpBridge\McpBridgeServiceProvider;
 use KayedSpace\McpBridge\Security\OAuthServers;
 use KayedSpace\McpBridge\Security\ScopeRepository;
 use KayedSpace\McpBridge\Tests\Fixtures\OAuthPerson;
@@ -332,7 +333,7 @@ it('keeps the server through a client that lists its own allowed scopes, on the 
     listsOn('/mcp/ops', $refreshed['access_token'])->assertOk();
 });
 
-it('answers an approval for the server it was shown for, though another consent screen failed since', function (): void {
+it('answers an approval for the server it was shown for, though another consent screen failed since, and ends it once refused', function (): void {
     $client = oauthServers(['guard' => 'web'], ['guard' => 'staff']);
     $opsOpen = true;
     Gate::define('accessMcp', function (Authenticatable $user, string $server) use (&$opsOpen): bool {
@@ -349,9 +350,13 @@ it('answers an approval for the server it was shown for, though another consent 
 
     nextRequest();
     test()->post('/oauth/authorize', ['state' => 'state', 'client_id' => $client, 'auth_token' => $authToken])->assertForbidden();
+
+    expect(session('authToken'))->toBeNull()
+        ->and(session('authRequest'))->toBeNull()
+        ->and(session(EnsureMcpAccess::SESSION))->toBeNull();
 });
 
-it('refuses an approval answered by someone other than the person it was shown to', function (): void {
+it('refuses an approval answered by someone other than the person it was shown to, and ends it', function (): void {
     $client = oauthServers(null, ['guard' => 'staff']);
     signedIn(OAuthStaff::query()->create(['name' => 'Staff', 'email' => 'staff@example.com', 'password' => 'x']), 'staff');
 
@@ -362,7 +367,10 @@ it('refuses an approval answered by someone other than the person it was shown t
 
     nextRequest();
     test()->post('/oauth/authorize', ['state' => 'state', 'client_id' => $client, 'auth_token' => $authToken])->assertForbidden();
-    expect(Passport::token()->newQuery()->count())->toBe(0);
+    expect(Passport::token()->newQuery()->count())->toBe(0)
+        ->and(session('authToken'))->toBeNull()
+        ->and(session('authRequest'))->toBeNull()
+        ->and(session(EnsureMcpAccess::SESSION))->toBeNull();
 });
 
 it('forgets the approval once Passport answers it or refuses its token', function (string $answer): void {
@@ -435,6 +443,31 @@ it('refuses a server\'s consent while the application binds a scope repository t
     [, $challenge] = pkce();
     consent($client, '/mcp/ops', $challenge);
 })->throws(RuntimeException::class, ScopeRepository::class);
+
+it('refuses a server\'s consent while its sign-in names no guard, rather than guess one', function (): void {
+    $client = oauthServers(null, ['login' => '/staff/login']);
+    signedIn(OAuthPerson::query()->create(['name' => 'Person', 'email' => 'person@example.com', 'password' => 'x']), 'web');
+    $this->withoutExceptionHandling();
+
+    [, $challenge] = pkce();
+    consent($client, '/mcp/ops', $challenge);
+})->throws(RuntimeException::class, 'servers.ops.oauth.guard');
+
+it('keeps a scope repository the application bound before the package, and checks it', function (string $order): void {
+    $provider = new McpBridgeServiceProvider(app());
+
+    if ($order === 'before') {
+        app()->offsetUnset(PassportScopeRepository::class);
+        app()->bind(PassportScopeRepository::class, PassportScopeRepository::class);
+        $provider->register();
+    } else {
+        $provider->register();
+        app()->bind(PassportScopeRepository::class, PassportScopeRepository::class);
+    }
+
+    expect(app(PassportScopeRepository::class))->not->toBeInstanceOf(ScopeRepository::class)
+        ->and(app(OAuthServers::class)->keepsScopes())->toBeFalse();
+})->with(['before', 'after']);
 
 it('refuses to refresh a bound token, and only a bound one, while the application binds a scope repository that could drop its scope', function (): void {
     $client = oauthServers(null, ['guard' => 'staff']);
