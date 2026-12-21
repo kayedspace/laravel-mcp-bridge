@@ -13,25 +13,23 @@ use KayedSpace\McpBridge\Models\McpToken;
  * table gains, the hash among them, is never published by accident, and an
  * OpenAPI generator reading the API can describe it.
  *
- * @property McpToken $resource
+ * @mixin McpToken
  */
 final class McpTokenResource extends JsonResource
 {
     /** @return array<string, mixed> */
     public function toArray(Request $request): array
     {
-        $token = $this->resource;
-
         return [
-            'id' => $token->id,
-            'name' => $token->name,
-            'scopes' => $token->scopes,
-            'client' => $token->client,
-            'usable' => $token->isUsable(),
-            'last_used_at' => $token->last_used_at,
-            'expires_at' => $token->expires_at,
-            'revoked_at' => $token->revoked_at,
-            'created_at' => $token->created_at,
+            'id' => $this->id,
+            'name' => $this->name,
+            'scopes' => $this->scopes,
+            'client' => $this->client,
+            'usable' => $this->isUsable(),
+            'last_used_at' => $this->last_used_at,
+            'expires_at' => $this->expires_at,
+            'revoked_at' => $this->revoked_at,
+            'created_at' => $this->created_at,
         ];
     }
 }

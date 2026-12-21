@@ -46,8 +46,10 @@ it('describes its answers to an OpenAPI generator: lists of typed objects, strin
         ->and($schemas['McpConnectionResource']['properties']['id'])->toBe(['type' => 'string']);
 
     // What an older Scramble reads of a typed property differs.
-    if (version_compare((string) InstalledVersions::getPrettyVersion('dedoc/scramble'), '0.13.52', '>=')) {
-        expect($schemas['McpTokenResource']['properties']['created_at']['format'])->toBe('date-time')
+    if (version_compare((string) InstalledVersions::getPrettyVersion('dedoc/scramble'), '0.13.50', '>=')) {
+        expect($schemas['McpTokenResource']['properties']['id'])->toBe(['type' => 'integer'])
+            ->and($schemas['McpActivityResource']['properties']['duration_ms'])->toBe(['type' => 'integer'])
+            ->and($schemas['McpTokenResource']['properties']['created_at']['format'])->toBe('date-time')
             ->and($schemas['McpConnectionResource']['properties']['expires_at'])->toBe(['type' => ['string', 'null'], 'format' => 'date-time']);
     }
 })->skip(! class_exists(Generator::class), 'dedoc/scramble is not installed');

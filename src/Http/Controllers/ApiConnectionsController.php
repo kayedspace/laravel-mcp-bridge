@@ -36,15 +36,13 @@ final class ApiConnectionsController
     /**
      * The person's live connections, newest first. Empty without Passport,
      * so a front end draws the same screen either way.
-     *
-     * @return array{data: AnonymousResourceCollection}
      */
-    public function index(Request $request): array
+    public function index(Request $request): AnonymousResourceCollection
     {
         $this->gate->authorize('viewAny', McpToken::class);
 
         if (! class_exists(Passport::class)) {
-            return ['data' => McpConnectionResource::collection([])];
+            return McpConnectionResource::collection([]);
         }
 
         $user = $this->user($request);
@@ -71,17 +69,15 @@ final class ApiConnectionsController
             $connection->setAttribute('last_used_at', is_string($last) ? Date::parse($last) : null);
         }
 
-        return ['data' => McpConnectionResource::collection($connections)];
+        return McpConnectionResource::collection($connections);
     }
 
     /**
      * Revoked with its refresh token, or the client would mint a new access
      * token at once. Found for anyone and then authorised, so someone
      * else's connection is a 403.
-     *
-     * @return array{data: McpConnectionResource}
      */
-    public function destroy(string $connection): array
+    public function destroy(string $connection): McpConnectionResource
     {
         if (! class_exists(Passport::class)) {
             throw new NotFoundHttpException;
@@ -94,6 +90,6 @@ final class ApiConnectionsController
         $token->revoke();
         Passport::refreshToken()->newQuery()->where('access_token_id', $token->getKey())->update(['revoked' => true]);
 
-        return ['data' => new McpConnectionResource($token)];
+        return new McpConnectionResource($token);
     }
 }
