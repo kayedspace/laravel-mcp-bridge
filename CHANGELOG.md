@@ -4,6 +4,12 @@ Every release of `kayedspace/laravel-mcp-bridge`, newest first, in the shape of 
 
 Each entry says what it means for an application that upgrades and does nothing: a new setting keeps today's behaviour unless the entry says it fixes a bug or a security weakness.
 
+## [0.2.54] - 2026-12-21
+
+### Fixed
+
+- The token API's answers are typed the standard way, which Scramble 0.13.50 reads: the lists return `XResource::collection(...)->additional(['meta' => ...])` and a revoke returns the resource, with return types, and each resource has a `@mixin` of its model and reads its fields from `$this`. Before, the lists returned a plain array holding a collection, which that Scramble described as a string. The JSON is the same under Laravel's default resource wrapping. **Upgrade:** regenerate your OpenAPI document. An app that calls `JsonResource::withoutWrapping()` now gets the connections list and both revokes without the `data` key, like its other resources; the tokens list keeps `data` because it carries `meta`.
+
 ## [0.2.53] - 2026-12-21
 
 ### Fixed

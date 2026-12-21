@@ -39,20 +39,17 @@ final class ApiTokensController
      * The scopes travel with the list because the issue call accepts no
      * other, and a front end has nowhere else to learn them; `issue` says
      * whether it may offer the issue call at all.
-     *
-     * @return array{data: AnonymousResourceCollection, meta: array{scopes: list<string>, issue: bool}}
      */
-    public function index(Request $request): array
+    public function index(Request $request): AnonymousResourceCollection
     {
         $this->gate->authorize('viewAny', McpToken::class);
 
-        return [
-            'data' => McpTokenResource::collection($this->tokensOf($this->user($request))->latest()->get()),
+        return McpTokenResource::collection($this->tokensOf($this->user($request))->latest()->get())->additional([
             'meta' => [
                 'scopes' => $this->manifest->scopes(),
                 'issue' => $this->gate->allows('create', McpToken::class),
             ],
-        ];
+        ]);
     }
 
     /**
@@ -71,8 +68,7 @@ final class ApiTokensController
         ], 201);
     }
 
-    /** @return array{data: McpTokenResource} */
-    public function destroy(string $token): array
+    public function destroy(string $token): McpTokenResource
     {
         // Found for anyone and then authorised, so someone else's token is a
         // 403 rather than the panel's 404. By key rather than route binding,
@@ -83,6 +79,6 @@ final class ApiTokensController
 
         $record->revoke();
 
-        return ['data' => new McpTokenResource($record)];
+        return new McpTokenResource($record);
     }
 }

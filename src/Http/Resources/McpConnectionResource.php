@@ -15,25 +15,24 @@ use Laravel\Passport\Token;
  * shown as the server, and `last_used_at` is the last call the audit trail
  * records for it, which the list sets on the token before it is shown.
  *
- * @property Token $resource
+ * @mixin Token
  */
 final class McpConnectionResource extends JsonResource
 {
     /** @return array<string, mixed> */
     public function toArray(Request $request): array
     {
-        $token = $this->resource;
-        $scopes = array_values(array_filter((array) $token->getAttribute('scopes'), is_string(...)));
+        $scopes = array_values(array_filter((array) $this->getAttribute('scopes'), is_string(...)));
         $server = array_values(array_filter($scopes, fn (string $scope): bool => str_starts_with($scope, OAuthServers::SCOPE)));
 
         return [
-            'id' => $token->id,
-            'client' => $token->client?->getAttribute('name'),
+            'id' => $this->id,
+            'client' => $this->client?->getAttribute('name'),
             'scopes' => array_values(array_diff($scopes, $server)),
             'server' => $server === [] ? null : substr($server[0], strlen(OAuthServers::SCOPE)),
-            'last_used_at' => $token->getAttribute('last_used_at'),
-            'expires_at' => $token->expires_at, // @phpstan-ignore property.notFound
-            'created_at' => $token->created_at, // @phpstan-ignore property.notFound
+            'last_used_at' => $this->getAttribute('last_used_at'),
+            'expires_at' => $this->expires_at, // @phpstan-ignore property.notFound
+            'created_at' => $this->created_at, // @phpstan-ignore property.notFound
         ];
     }
 }

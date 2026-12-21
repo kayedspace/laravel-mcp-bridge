@@ -15,26 +15,24 @@ use KayedSpace\McpBridge\Models\McpToken;
  * this answer. A token id is given only for a package token, the one kind
  * the caller's token list can name.
  *
- * @property McpAuditEntry $resource
+ * @mixin McpAuditEntry
  */
 final class McpActivityResource extends JsonResource
 {
     /** @return array<string, mixed> */
     public function toArray(Request $request): array
     {
-        $call = $this->resource;
-
         return [
-            'id' => $call->id,
-            'tool' => $call->tool,
-            'outcome' => $call->outcome,
-            'error_code' => $call->error_code,
-            'credential' => $call->credential,
-            'token_id' => $call->token_type === (new McpToken)->getMorphClass() ? $call->token_id : null,
-            'client' => $call->client,
-            'duration_ms' => $call->duration_ms,
-            'arguments' => $call->arguments,
-            'created_at' => $call->created_at,
+            'id' => $this->id,
+            'tool' => $this->tool,
+            'outcome' => $this->outcome,
+            'error_code' => $this->error_code,
+            'credential' => $this->credential,
+            'token_id' => $this->token_type === (new McpToken)->getMorphClass() ? $this->token_id : null,
+            'client' => $this->client,
+            'duration_ms' => $this->duration_ms,
+            'arguments' => $this->arguments,
+            'created_at' => $this->created_at,
         ];
     }
 }
