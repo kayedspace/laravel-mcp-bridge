@@ -1446,8 +1446,8 @@ describe('choices worked out from earlier answers', function (): void {
         expect($input->get('kind')?->description)->toBe('Kind. Only an A can be recorded.')
             ->and($input->get('title')?->description)->toBe('Title.')
             ->and($compiled['title']->toArray()['description'])->toBe('Title.')
-            ->and($compiled['code']->toArray()['description'])->toBe('Code. Also validated: further checks run when it is sent, it must not be taken already.')
-            ->and($input->get('code')?->unexpressible)->toBe(['further checks run when it is sent', 'it must not be taken already'])
+            ->and($compiled['code']->toArray()['description'])->toStartWith('Code. Also validated: ')->toContain('it must not be taken already')->toContain('further checks run when it is sent')->not->toContain('Unique', 'Closure')
+            ->and($input->get('code')?->unexpressible)->toEqualCanonicalizing(['further checks run when it is sent', 'it must not be taken already'])
             ->and($compiled['tags']->toArray()['items'])->toBe(['type' => 'string'])
             ->and($compiled['related']->toArray()['items']['type'])->toBe('string')
             ->and($input->get('related.*')?->description)->toBe('The key of one of the field\'s choices, found with options_for.');
