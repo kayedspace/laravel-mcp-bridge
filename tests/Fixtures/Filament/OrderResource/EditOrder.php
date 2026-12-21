@@ -13,15 +13,18 @@ use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
+use Filament\Forms\Components\TagsInput;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\TimePicker;
 use Filament\Forms\Components\Toggle;
 use Filament\Resources\Pages\EditRecord;
+use Filament\Schemas\Components\Fieldset;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Components\Wizard\Step;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Order;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource;
 use RuntimeException;
@@ -204,6 +207,25 @@ class EditOrder extends EditRecord
                 ])
                 ->action(function (array $data): void {
                     static::$log[] = ['book', $data];
+                }),
+
+            // Helper text, a labelled group, rule objects and closures, and choices found only by searching.
+            Action::make('classify')
+                ->schema([
+                    Select::make('kind')->label('Kind')->options(['a' => 'A', 'b' => 'B'])->helperText('Only an A can be recorded.'),
+                    Fieldset::make('Title')->schema([TextInput::make('title.ar')->label('Arabic'), TextInput::make('title.en')->label('English')]),
+                    TextInput::make('code')->label('Code')->rules([fn () => Rule::unique('orders', 'title'), fn () => fn () => null]),
+                    Select::make('related')->label('Related')->multiple()->searchable()
+                        ->getSearchResultsUsing(fn (string $search): array => collect(['1' => 'Alpha', '2' => 'Alphabet', '3' => 'Beta'])->filter(fn (string $label): bool => str_contains(strtolower($label), strtolower($search)))->all())
+                        ->getOptionLabelsUsing(fn (array $values): array => $values)
+                        ->optionsLimit(1),
+                    Select::make('parent_id')->label('Under')->searchable()
+                        ->getSearchResultsUsing(fn (string $search): array => ['9' => "Match {$search}"])
+                        ->getOptionLabelUsing(fn ($value): string => (string) $value),
+                    TagsInput::make('tags')->label('Tags'),
+                ])
+                ->action(function (array $data): void {
+                    static::$log[] = ['classify', $data];
                 }),
 
             // No form: the modal's words are all the person reads before agreeing.

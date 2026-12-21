@@ -38,6 +38,7 @@ use KayedSpace\McpBridge\Support\Duration;
  * @property CarbonInterface|null $last_used_at
  * @property CarbonInterface|null $expires_at
  * @property CarbonInterface|null $revoked_at
+ * @property CarbonInterface|null $created_at
  */
 #[UsePolicy(McpTokenPolicy::class)]
 class McpToken extends Model

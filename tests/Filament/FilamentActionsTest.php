@@ -11,6 +11,7 @@ use Filament\PanelRegistry;
 use Filament\Support\Facades\FilamentTimezone;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -28,6 +29,7 @@ use KayedSpace\McpBridge\Execution\FilamentExecutor;
 use KayedSpace\McpBridge\Lint\Linter;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
+use KayedSpace\McpBridge\Schema\JsonSchemaCompiler;
 use KayedSpace\McpBridge\Sources\SourceRegistry;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\AccountResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\LedgerResource;
@@ -1434,6 +1436,36 @@ describe('choices worked out from earlier answers', function (): void {
         }
 
         expect(EditOrder::$log)->toBe([]);
+    });
+
+    it('describes a field fully: helper text, a group\'s label, items, and no PHP class names', function (): void {
+        configureOrderActions(['edit:classify' => ORDER_AUTHORITY]);
+        $input = $this->mcpTool('filament_classify_order')->input;
+        $compiled = app(JsonSchemaCompiler::class)->compile($input, new JsonSchemaTypeFactory);
+
+        expect($input->get('kind')?->description)->toBe('Kind. Only an A can be recorded.')
+            ->and($input->get('title')?->description)->toBe('Title.')
+            ->and($compiled['title']->toArray()['description'])->toBe('Title.')
+            ->and($compiled['code']->toArray()['description'])->toBe('Code. Also validated: further checks run when it is sent, it must not be taken already.')
+            ->and($input->get('code')?->unexpressible)->toBe(['further checks run when it is sent', 'it must not be taken already'])
+            ->and($compiled['tags']->toArray()['items'])->toBe(['type' => 'string'])
+            ->and($compiled['related']->toArray()['items']['type'])->toBe('string')
+            ->and($input->get('related.*')?->description)->toBe('The key of one of the field\'s choices, found with options_for.');
+    });
+
+    it('answers a search-only select\'s choices for a search, as many as its limit, and offers search only then', function (): void {
+        configureOrderActions(['edit:classify' => ORDER_AUTHORITY, 'edit:publish' => ORDER_AUTHORITY]);
+        $input = $this->mcpTool('filament_classify_order')->input;
+        $ask = fn (string $field, string $search): array => answered($this->callMcpTool('filament_classify_order', ['id' => $this->order->id, 'options_for' => $field, 'search' => $search], $this->owner));
+
+        expect($input->get('options_for')?->enum)->toBe(['related', 'parent_id'])
+            ->and($input->get('search')?->description)->toContain('the text to search for')
+            ->and($input->get('parent_id')?->description)->toContain('found by searching')
+            // optionsLimit(1) cuts the two matches to the first.
+            ->and($ask('related', 'alpha'))->toBe(['options_for' => 'related', 'options' => [['value' => '1', 'label' => 'Alpha']]])
+            ->and($ask('parent_id', 'x')['options'] ?? null)->toBe([['value' => '9', 'label' => 'Match x']])
+            ->and($this->mcpTool('filament_publish_order')->input->get('search'))->toBeNull()
+            ->and(EditOrder::$log)->toBe([]);
     });
 
     it('answers the choices of a create page\'s form, and saves nothing', function (): void {

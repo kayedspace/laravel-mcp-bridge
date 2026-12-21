@@ -188,7 +188,7 @@ describe('custom rule mappers', function () {
         $field = app(RuleMapper::class)->map('postcode', ['required', new PostcodeRule], WireIn::Body);
 
         expect($field->pattern)->toBeNull()
-            ->and($field->unexpressible)->toContain(PostcodeRule::class);
+            ->and($field->unexpressible)->toContain('further checks run when it is sent');
     });
 
     it('ignores a configured name that is not a mapper', function () {

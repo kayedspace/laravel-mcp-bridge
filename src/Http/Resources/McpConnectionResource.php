@@ -27,13 +27,13 @@ final class McpConnectionResource extends JsonResource
         $server = array_values(array_filter($scopes, fn (string $scope): bool => str_starts_with($scope, OAuthServers::SCOPE)));
 
         return [
-            'id' => $token->getKey(),
+            'id' => $token->id,
             'client' => $token->client?->getAttribute('name'),
             'scopes' => array_values(array_diff($scopes, $server)),
             'server' => $server === [] ? null : substr($server[0], strlen(OAuthServers::SCOPE)),
             'last_used_at' => $token->getAttribute('last_used_at'),
-            'expires_at' => $token->getAttribute('expires_at'),
-            'created_at' => $token->getAttribute('created_at'),
+            'expires_at' => $token->expires_at, // @phpstan-ignore property.notFound
+            'created_at' => $token->created_at, // @phpstan-ignore property.notFound
         ];
     }
 }

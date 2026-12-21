@@ -9,7 +9,10 @@ use Illuminate\Config\Repository;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Enum as EnumRule;
+use Illuminate\Validation\Rules\Exists as ExistsRule;
 use Illuminate\Validation\Rules\In as InRule;
+use Illuminate\Validation\Rules\NotIn as NotInRule;
+use Illuminate\Validation\Rules\Unique as UniqueRule;
 use KayedSpace\McpBridge\Contracts\MapsRules;
 use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\Wire;
@@ -180,9 +183,17 @@ class RuleMapper
             return $this->withEnum($field, $this->enumValues($rule));
         }
 
-        // Closures and custom rule objects carry logic no schema can express.
+        // Closures and custom rule objects carry logic no schema can express,
+        // and a description never names the PHP class behind one.
         if (is_object($rule)) {
-            return $this->unexpressible($field, $rule::class);
+            $note = match (true) {
+                $rule instanceof UniqueRule => 'it must not be taken already',
+                $rule instanceof ExistsRule => 'it must be an existing one',
+                $rule instanceof NotInRule => 'it must not be one of '.implode(', ', array_map(fn (string $value): string => trim($value, '"'), $this->csv(Str::after($rule->__toString(), 'not_in:')))),
+                default => 'further checks run when it is sent',
+            };
+
+            return in_array($note, $field->unexpressible, true) ? $field : $this->unexpressible($field, $note);
         }
 
         if (! is_string($rule)) {

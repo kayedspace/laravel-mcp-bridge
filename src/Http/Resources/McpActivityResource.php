@@ -25,14 +25,14 @@ final class McpActivityResource extends JsonResource
         $call = $this->resource;
 
         return [
-            'id' => $call->getKey(),
+            'id' => $call->id,
             'tool' => $call->tool,
             'outcome' => $call->outcome,
-            'error_code' => $call->getAttribute('error_code'),
+            'error_code' => $call->error_code,
             'credential' => $call->credential,
             'token_id' => $call->token_type === (new McpToken)->getMorphClass() ? $call->token_id : null,
-            'client' => $call->getAttribute('client'),
-            'duration_ms' => $call->getAttribute('duration_ms'),
+            'client' => $call->client,
+            'duration_ms' => $call->duration_ms,
             'arguments' => $call->arguments,
             'created_at' => $call->created_at,
         ];
