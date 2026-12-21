@@ -16,12 +16,16 @@ use KayedSpace\McpBridge\Models\Concerns\OnBridgeConnection;
  * Append-only by intent: there is no update path, and `updated_at` does not
  * exist, because a record of what happened that can be edited is not a record.
  *
+ * @property int $id
  * @property string $tool
  * @property string $outcome
  * @property string|null $token_type
  * @property string|null $token_id
  * @property-read string $credential
  * @property array<string, mixed> $arguments
+ * @property string|null $client
+ * @property string|null $error_code
+ * @property int $duration_ms
  * @property CarbonInterface|null $created_at
  */
 class McpAuditEntry extends Model

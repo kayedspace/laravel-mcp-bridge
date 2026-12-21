@@ -203,11 +203,19 @@ class ToolNamer
         }
 
         $subject = array_pop($segments);
-        $subject = $plural ? Str::plural($subject) : Str::singular($subject);
+        $subject = $this->inflect($subject, $plural);
 
-        $parents = array_map(fn (string $segment): string => Str::singular($segment), $segments);
+        $parents = array_map(fn (string $segment): string => $this->inflect($segment, false), $segments);
 
         return implode('_', [...$parents, $subject]);
+    }
+
+    /** The head noun of "episodes-of-care" is inflected, the rest kept: episode-of-care, never episodes-of-cares. */
+    protected function inflect(string $segment, bool $plural): string
+    {
+        [$head, $rest] = preg_match('/^(.+?)([-_]of[-_].*)$/', $segment, $parts) === 1 ? [$parts[1], $parts[2]] : [$segment, ''];
+
+        return ($plural ? Str::plural($head) : Str::singular($head)).$rest;
     }
 
     protected function assemble(string $verb, string $resource): string

@@ -16,6 +16,8 @@ final readonly class ToolCall
     /** The input a tool offers when a field's choices depend on the answers before it. */
     public const OPTIONS_FOR = 'options_for';
 
+    public const SEARCH = 'search';
+
     /** @param array<string, mixed> $arguments */
     public function __construct(
         public ToolDefinition $definition,

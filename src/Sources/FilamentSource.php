@@ -433,13 +433,21 @@ class FilamentSource implements PreviewsCalls, Source
         // built per record under `data`.
         $asked = $operation === 'action' ? $this->strings($candidate->meta['options'] ?? null) : [];
 
+        $searching = false;
+
         foreach (is_array($fields) ? $fields : [] as $read) {
             /** @var FieldArray $read written by the action reader, and only ever read back here */
             $field = Field::fromArray($read);
 
+            $searched = in_array('filament:search', $field->origin, true);
+
             if (in_array($field->path, $asked, true)) {
-                $field = $field->with(description: trim(($field->description ?? '').' Its choices depend on the answers before it: ask for them with '.ToolCall::OPTIONS_FOR.'.'));
+                $field = $field->with(description: trim(($field->description ?? '').($searched
+                    ? ' Its choices are found by searching: ask for them with '.ToolCall::OPTIONS_FOR.' and '.ToolCall::SEARCH.'.'
+                    : ' Its choices depend on the answers before it: ask for them with '.ToolCall::OPTIONS_FOR.'.')));
             }
+
+            $searching = $searching || $searched;
 
             $schema = $schema->with($field);
         }
@@ -453,6 +461,15 @@ class FilamentSource implements PreviewsCalls, Source
                 description: 'Send this instead of running the action, to be answered with the choices this field offers for the answers sent with it, as the form in the panel would show them. Nothing runs and nothing is checked, so send only the answers you have.'
                     .(array_filter($asked, fn (string $path): bool => str_contains($path, '*')) === [] ? '' : ' A field of a list\'s items, named with *, is answered for each item sent.'),
                 enum: $asked,
+                origin: ['options'],
+            ));
+        }
+
+        if ($searching) {
+            $schema = $schema->with(new Field(
+                path: ToolCall::SEARCH,
+                type: FieldType::String,
+                description: 'With '.ToolCall::OPTIONS_FOR.' on a field found by searching: the text to search for, as typed in the panel\'s search box. The answer lists the choices it shows, as many as the field offers.',
                 origin: ['options'],
             ));
         }

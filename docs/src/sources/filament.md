@@ -312,6 +312,8 @@ The fields are read once, when the manifest compiles, from every field of the ac
 
 #### Choices worked out from earlier answers
 
+A field's description is its label, then its helper text when that is a plain string, then what the panel does with it, such as asking for it only under some conditions. A labelled layout around fields of one object, such as a `Fieldset` holding `title.ar` and `title.en`, gives that object its label as a description. A multiple select, `CheckboxList` or `TagsInput` always describes its items as strings, with their choices when they are written down. A rule that cannot be said in the schema is put in plain words, never as a PHP class name: `Rule::unique()` as "it must not be taken already", `Rule::exists()` as "it must be an existing one", and a closure or any other rule object as "further checks run when it is sent".
+
 A `Select`, `Radio`, `CheckboxList` or `ToggleButtons` whose `options()` is a closure, such as the times a booking form offers for the day picked before them, has no list of choices to write into the tool. Such a tool takes one more argument, `options_for`, an enum of those fields, and each such field's description says so. A call that sends it runs nothing: the form is filled with the other answers as a person fills it, and the answer is the field's choices for them:
 
 ```json
@@ -333,7 +335,9 @@ A call that sends no items gets an empty `items`. In a form built per record, th
 
 An `options_for` call is not confirmed and never spends or answers from an `idempotency_key`, since it changes nothing. The kill switch, the scopes and abilities, the rate limit (the tool's, which for an action is the write one) and the audit hold as for any call. When the answer to such a field is refused by Filament's validation, the error also lists the choices offered for the answers given, so the agent can pick one rather than guess again.
 
-A select whose options come from a `relationship()` or a `getSearchResultsUsing()` search is not offered `options_for`: its choices are rows of the database, which an agent finds through a read tool for that resource and sends by key.
+A select whose options come from a `relationship()` is not offered `options_for`: its choices are rows of the database, which an agent finds through a read tool for that resource and sends by key.
+
+A select whose choices come only from `getSearchResultsUsing()`, with no `options()` and no relationship, is asked for with `options_for` and one more argument, `search`: the text typed into the panel's search box. The answer is what the panel shows for it, from the field's own `getSearchResults()` and cut to its `optionsLimit()`, in the same `options` shape. `search` is offered only on a tool with such a field, and a form field named `search` is then refused as one named `options_for` is. A multiple select's items are described as the key of one of those choices.
 
 #### Secret fields
 
@@ -398,7 +402,7 @@ A form built per record or from its own state, `schema(fn (Order $record) => [..
 | A button that only shows something: no action closure, and its modal's submit turned off, such as a `ViewAction` | It changes nothing; `get` reads the record. |
 | A wizard, in a modal or on a create or edit page | Its steps validate one at a time in the browser. |
 | A form with a file upload | An agent has no file to send. |
-| A form field named like the record key, the related key, `confirm`, `idempotency_key` or `options_for` | The tool already takes an argument by that name. |
+| A form field named like the record key, the related key, `confirm`, `idempotency_key`, `options_for`, or `search` where the tool offers it | The tool already takes an argument by that name. |
 | A form field marked `password()`, or named by `security.redact` or `security.withhold`, that the entry's `accept_secrets` does not name | An agent's answers pass through the company that runs it. See [secret fields](#secret-fields). |
 | A form with no record whose required field `withhold_input` names | Nothing would ever fill the field, so the form could never be submitted. See [fields an agent never fills](#fields-an-agent-never-fills). |
 | A nested resource, or a panel with tenancy | The records belong to a parent or a tenant a tool call cannot name. |

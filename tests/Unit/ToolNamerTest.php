@@ -36,6 +36,9 @@ it('names a route from its name, singular parents and a plural subject', functio
     'nested collection' => ['api.v1.courses.lessons.index', 'list_course_lessons'],
     'custom action is the verb' => ['api.v1.courses.publish', 'publish_course'],
     'version segment stripped' => ['v2.reports.index', 'list_reports'],
+    'an of-noun list keeps its tail' => ['api.v1.episodes-of-care.index', 'list_episodes_of_care'],
+    'an of-noun member' => ['api.v1.episodes_of_care.show', 'get_episode_of_care'],
+    'an of-noun parent' => ['api.v1.episodes-of-care.conditions.index', 'list_episode_of_care_conditions'],
 ]);
 
 it('names a nameless route from its method and path', function (): void {

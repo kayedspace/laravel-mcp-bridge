@@ -60,3 +60,14 @@ it('types a wildcard member rather than the list, and the list from its rule', f
         ->and(mapper()->map('tags.*', 'string|max:20', WireIn::Body)->type)->toBe(FieldType::String)
         ->and(mapper()->map('meta', 'array', WireIn::Body)->type)->toBe(FieldType::Object);
 });
+
+it('says a rule object in plain words and never names its class', function (): void {
+    $field = mapper()->map('code', [Rule::unique('orders'), Rule::exists('orders'), Rule::notIn(['a', 'b']), fn () => null, fn () => null], WireIn::Body);
+
+    expect($field->unexpressible)->toBe([
+        'it must not be taken already',
+        'it must be an existing one',
+        'it must not be one of a, b',
+        'further checks run when it is sent',
+    ]);
+});

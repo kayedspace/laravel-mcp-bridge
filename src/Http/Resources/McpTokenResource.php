@@ -23,7 +23,7 @@ final class McpTokenResource extends JsonResource
         $token = $this->resource;
 
         return [
-            'id' => $token->getKey(),
+            'id' => $token->id,
             'name' => $token->name,
             'scopes' => $token->scopes,
             'client' => $token->client,
@@ -31,7 +31,7 @@ final class McpTokenResource extends JsonResource
             'last_used_at' => $token->last_used_at,
             'expires_at' => $token->expires_at,
             'revoked_at' => $token->revoked_at,
-            'created_at' => $token->getAttribute('created_at'),
+            'created_at' => $token->created_at,
         ];
     }
 }

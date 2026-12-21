@@ -43,7 +43,9 @@ use Filament\Resources\Pages\ViewRecord;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Component;
+use Filament\Schemas\Components\Fieldset;
 use Filament\Schemas\Components\Group;
+use Filament\Schemas\Components\Text;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Tables\Filters\QueryBuilder;
@@ -835,7 +837,11 @@ class FilamentActionReader
                 .($asked === [] ? '' : ' The choices of '.implode(', ', $asked).' are this record\'s, and can depend on the answers before them: ask for them with '.ToolCall::OPTIONS_FOR.', as data.'.$asked[0].'.')
                 .implode('', array_map(fn (Field $field): string => " {$field->path}: {$field->description}", $clocks)),
             wire: new Wire(in: WireIn::Body, name: 'data'),
-            origin: ['filament:data', ...(array_filter($clocks, fn (Field $field): bool => in_array('filament:zone', $field->origin, true)) === [] ? [] : ['filament:zone'])],
+            origin: [
+                'filament:data',
+                ...(array_filter($clocks, fn (Field $field): bool => in_array('filament:zone', $field->origin, true)) === [] ? [] : ['filament:zone']),
+                ...(array_filter($fields, fn (Field $field): bool => in_array('filament:search', $field->origin, true)) === [] ? [] : ['filament:search']),
+            ],
         );
     }
 
@@ -864,11 +870,12 @@ class FilamentActionReader
     {
         $key = FilamentExecutor::keyName($resource);
         $problems = [];
+        $searching = array_filter($fields, fn (Field $field): bool => in_array('filament:search', $field->origin, true)) !== [];
 
         foreach ($fields as $field) {
             $top = explode('.', $field->path, 2)[0];
 
-            if (in_array($top, [$key, 'confirm', IdempotencyKeys::INPUT, ToolCall::OPTIONS_FOR], true)) {
+            if (in_array($top, [$key, 'confirm', IdempotencyKeys::INPUT, ToolCall::OPTIONS_FOR, ...($searching ? [ToolCall::SEARCH] : [])], true)) {
                 $problems[] = "its form has a field named [{$top}], which is the name this tool already gives ".($top === $key ? 'the record key' : 'one of its own inputs');
             }
         }
@@ -980,6 +987,7 @@ class FilamentActionReader
         }
 
         $fields = [];
+        $groups = [];
 
         foreach ($components as $path => $component) {
             if ($this->upload($component)) {
@@ -995,9 +1003,49 @@ class FilamentActionReader
             }
 
             $fields = [...$fields, ...$this->field($path, $component, $rules[$path] ?? [], $perRecord)];
+
+            if (($group = $this->group($component)) !== null) {
+                $id = spl_object_id($group);
+                $groups[$id] ??= ['label' => $this->text(fn (): mixed => $group->getLabel()), 'paths' => []];
+                $groups[$id]['paths'][] = $path;
+            }
+        }
+
+        // A labelled layout holding fields of one object, as a Fieldset does
+        // for `title.ar` and `title.en`, names that object.
+        foreach ($groups as $group) {
+            $parents = array_unique(array_map(fn (string $path): string => str_contains($path, '.') ? Str::beforeLast($path, '.') : '', $group['paths']));
+
+            if ($group['label'] !== null && count($parents) === 1 && $parents[0] !== '' && ! isset($components[$parents[0]])) {
+                $fields[] = new Field(path: $parents[0], type: FieldType::Object, description: rtrim($group['label'], '.').'.', wire: new Wire(in: WireIn::Body, name: $parents[0]), origin: ['filament:form']);
+            }
         }
 
         return $fields;
+    }
+
+    /** The nearest labelled Fieldset around a field. */
+    protected function group(Component $component): ?Fieldset
+    {
+        try {
+            $node = $component->getContainer()->getParentComponent();
+        } catch (Throwable) {
+            return null;
+        }
+
+        while ($node instanceof Component) {
+            if ($node instanceof Fieldset && $this->text(fn (): mixed => $node->getLabel()) !== null) {
+                return $node;
+            }
+
+            try {
+                $node = $node->getContainer()->getParentComponent();
+            } catch (Throwable) {
+                return null;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -1009,17 +1057,28 @@ class FilamentActionReader
         $conditional = $this->conditional($component);
         $field = $this->rules->map($path, array_values($rules), WireIn::Body);
         $label = $this->text(fn (): mixed => $component->getLabel());
+        // Helper text is a Text in the field's below-content schema; one a
+        // closure cannot answer here reads as none.
+        $help = $this->text(function () use ($component): mixed {
+            $below = $component->getChildSchema(FormField::BELOW_CONTENT_SCHEMA_KEY)?->getComponents(withHidden: true)[0] ?? null;
+
+            return $below instanceof Text ? $below->getContent() : null;
+        });
         // Read as set, never worked out: a picker shows a time unless told not to.
         $time = $component instanceof DateTimePicker && ! $component instanceof DatePicker && $this->setting($component, 'hasTime') !== false;
         $clock = $component instanceof DateTimePicker ? $this->clock($component, $time) : null;
+        $searches = $this->runner->searchesOptions($component);
+        $asks = $searches || $this->runner->worksOutOptions($component, $perRecord);
 
         $field = $field->with(
             required: $field->required && ! $conditional,
-            description: trim(($label === null ? '' : rtrim($label, '.').'.').($conditional ? ' Asked for only under some conditions.' : '').($clock === null ? '' : " {$clock}")) ?: null,
+            description: trim(($label === null ? '' : rtrim($label, '.').'.').($help === null ? '' : ' '.(preg_match('/[.!?]$/u', $help) ? $help : "{$help}.")).($conditional ? ' Asked for only under some conditions.' : '').($clock === null ? '' : " {$clock}")) ?: null,
             // Choices worked out when asked can be asked for with options_for.
             origin: [
                 'filament:form',
-                ...($this->runner->worksOutOptions($component, $perRecord) ? ['filament:options'] : []),
+                ...($asks ? ['filament:options'] : []),
+                // Found by sending a search for options_for to answer.
+                ...($searches ? ['filament:search'] : []),
                 ...($clock === null ? [] : ['filament:clock']),
                 // A time is read in a zone the call names.
                 ...($time ? ['filament:zone'] : []),
@@ -1041,8 +1100,16 @@ class FilamentActionReader
 
         $members = [];
 
-        if ($multiple && $options !== []) {
-            $members[] = new Field(path: "{$path}.*", type: FieldType::String, enum: $options, wire: new Wire(in: WireIn::Body, name: "{$path}.*"), origin: ['filament:form']);
+        // Every item has a type, with its choices when they are written down.
+        if ($multiple) {
+            $members[] = new Field(
+                path: "{$path}.*",
+                type: FieldType::String,
+                description: $asks ? 'The key of one of the field\'s choices, found with options_for.' : null,
+                enum: $options,
+                wire: new Wire(in: WireIn::Body, name: "{$path}.*"),
+                origin: ['filament:form'],
+            );
         }
 
         if ($component instanceof Repeater) {

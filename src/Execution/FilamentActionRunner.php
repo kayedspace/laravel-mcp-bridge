@@ -37,6 +37,8 @@ use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Resources\RelationManagers\RelationManagerConfiguration;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Component;
+use Filament\Schemas\Components\Fieldset;
+use Filament\Schemas\Components\Text;
 use Filament\Schemas\Concerns\InteractsWithSchemas;
 use Filament\Schemas\Schema;
 use Filament\Support\Exceptions\Cancel;
@@ -123,8 +125,11 @@ class FilamentActionRunner
         InteractsWithHeaderActions::class => ['getCachedHeaderActions'],
         ActionGroup::class => ['getFlatActions'],
         Action::class => ['mount', 'isDisabled', 'isAuthorized', 'getStatus', 'callBeforeFormFilled', 'callAfterFormFilled', 'isWizard', 'getLabel', 'hasCustomModalHeading', 'getModalHeading', 'getModalDescription', '$url', '$extraModalFooterActions', '$schema', '$isConfirmationRequired', '$color', '$defaultColor', '$hasModal', '$isLivewireClickHandlerEnabled', '$modalSubmitAction', 'getActionFunction', 'getModel'],
-        Component::class => ['getStatePath', 'getContainer', '$isHidden', '$isVisible'],
-        Select::class => ['$isMultiple', '$relationship', '$options', '$getSearchResultsUsing', 'getEnabledOptions'],
+        // The label of a layout around fields and a field's helper text, for descriptions.
+        Component::class => ['getStatePath', 'getContainer', 'getChildSchema', '$isHidden', '$isVisible'],
+        Fieldset::class => ['getLabel'],
+        Text::class => ['getContent'],
+        Select::class => ['$isMultiple', '$relationship', '$options', '$getSearchResultsUsing', 'getEnabledOptions', 'getSearchResults', 'getOptionsLimit'],
         // What marks a field as a password, so the reader refuses it as an input.
         TextInput::class => ['$isPassword'],
         Schema::class => ['fill', 'getRawState', 'getComponents', 'getValidationRules', 'getFlatFields', 'getStatePath'],
@@ -204,22 +209,70 @@ class FilamentActionRunner
     }
 
     /**
+     * Whether a select's choices come only from its search, with no list
+     * written down and no relationship: the panel shows them as someone types.
+     *
+     * @phpstan-assert-if-true Select $component
+     */
+    public function searchesOptions(Component $component): bool
+    {
+        if (! $component instanceof Select) {
+            return false;
+        }
+
+        $setting = fn (string $name): mixed => property_exists($component, $name) ? (new ReflectionProperty($component, $name))->getValue($component) : null;
+
+        return $setting('getSearchResultsUsing') instanceof Closure
+            && $setting('relationship') === null
+            && blank($setting('options'));
+    }
+
+    /**
      * The choices a field of the filled form offers now, as value and label,
      * or null when the form has no such field.
      *
      * @return list<array{value: string, label: string}>|null
      */
-    protected function choices(Schema $schema, string $prefix, string $name, bool $perRecord = false): ?array
+    protected function choices(Schema $schema, string $prefix, string $name, bool $perRecord = false, string $search = ''): ?array
     {
         foreach ($schema->getFlatFields(withHidden: true) as $component) {
             $path = (string) $component->getStatePath();
 
-            if ((str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path) === $name && $this->worksOutOptions($component, $perRecord)) {
+            if ((str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path) !== $name) {
+                continue;
+            }
+
+            if ($this->searchesOptions($component)) {
+                return $this->found($component, $search);
+            }
+
+            if ($this->worksOutOptions($component, $perRecord)) {
                 return $this->offered($component);
             }
         }
 
         return null;
+    }
+
+    /**
+     * What the panel's search box shows for this text, as value and label,
+     * as many as the field's options limit allows.
+     *
+     * @return list<array{value: string, label: string}>
+     */
+    protected function found(Select $component, string $search): array
+    {
+        if ($component->isHidden()) {
+            return [];
+        }
+
+        $choices = [];
+
+        foreach (array_slice($component->getSearchResults($search), 0, $component->getOptionsLimit(), true) as $value => $label) {
+            $choices[] = ['value' => (string) $value, 'label' => trim(strip_tags($label))];
+        }
+
+        return $choices;
     }
 
     /**
@@ -302,7 +355,8 @@ class FilamentActionRunner
             return SourceResult::ok(['data' => ['options_for' => $name, 'items' => $this->itemChoices($schema, $prefix, $field, $perRecord, $perRecord ? 'data.' : '')]]);
         }
 
-        $choices = $schema === null ? null : $this->choices($schema, $prefix, $field, $perRecord);
+        $search = $call->argument(ToolCall::SEARCH);
+        $choices = $schema === null ? null : $this->choices($schema, $prefix, $field, $perRecord, is_string($search) ? $search : '');
 
         if ($choices === null) {
             return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => [

@@ -4,6 +4,21 @@ Every release of `kayedspace/laravel-mcp-bridge`, newest first, in the shape of 
 
 Each entry says what it means for an application that upgrades and does nothing: a new setting keeps today's behaviour unless the entry says it fixes a bug or a security weakness.
 
+## [0.2.53] - 2026-12-21
+
+### Fixed
+
+- A Filament field's description says what the form says. Its helper text, when it is a plain string, follows its label ("Kind. Only a diagnosis can be recorded."), and a labelled layout around the fields of one object, such as a `Fieldset` holding `title.ar` and `title.en`, gives that object its label as a description. **Upgrade:** descriptions are longer; the manifest recompiles on the next `mcp-bridge:compile`.
+- A multiple `Select`, `CheckboxList` or `TagsInput` always has an item type, `items: {type: string}`, with the choices as `enum` when they are written down, also when a closure or a search works them out; before, such a field was a bare array an agent could not fill. **Upgrade:** a client that sent such a field is unaffected; one that read its schema sees `items`.
+- A description never names a PHP class. "Also validated: Closure, Illuminate\Validation\Rules\Unique." reads "Also validated: further checks run when it is sent, it must not be taken already." `Unique`, `Exists` and `NotIn` rules and every closure or custom rule object are put in plain words, once each. **Upgrade:** a client that matched a class name in a description sees the words; a field's `unexpressible` list in an exported manifest holds the words instead of class names.
+- The API endpoints' answers are typed for OpenAPI generators such as Scramble: `McpTokenResource`, `McpConnectionResource` and `McpActivityResource` read typed model properties, so `id`, `client`, `error_code`, `duration_ms` and the dates are described as what they are. The JSON is unchanged. **Upgrade:** nothing to do; regenerate your OpenAPI document.
+
+- A route tool named after an "X of Y" resource inflects its head noun: `episodes-of-care` gives `list_episodes_of_care`, `get_episode_of_care` and `list_episode_of_care_conditions`, where it gave `list_episodes_of_cares`, `get_episodes_of_care` and `list_episodes_of_care_conditions`. **Upgrade:** route tools named after such a resource get new names; update a client allow-list that names the old ones.
+
+### Added
+
+- `options_for` accepts a `Select` whose choices come only from `getSearchResultsUsing()`, with a new optional `search` input, offered only on a tool with such a field: the text typed into the panel's search box. The answer is what the panel shows for it, through the field's own `getSearchResults()` and cut to its `optionsLimit()`. A form field named `search` on such a tool is refused, as one named `options_for` is. **Upgrade:** nothing to do; a tool with a search-only select gains `search` and the field joins the `options_for` enum.
+
 ## [0.2.52] - 2026-12-21
 
 ### Fixed
