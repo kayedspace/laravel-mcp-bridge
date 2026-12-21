@@ -13,7 +13,7 @@ namespace KayedSpace\McpBridge\Data;
  * table rather than a page of its own. On a page that manages a record's
  * related records, the relation `table` names that page's table.
  *
- * @phpstan-type FilamentActionTargetArray array{type: 'filament_action', resource: class-string, panel: string, page: string, action: string, preview?: list<string>, relation?: string}
+ * @phpstan-type FilamentActionTargetArray array{type: 'filament_action', resource: class-string, panel: string, page: string, action: string, preview?: list<string>, relation?: string, withhold?: list<string>, withhold_input?: list<string>}
  */
 final readonly class FilamentActionTarget implements Target
 {
@@ -21,6 +21,8 @@ final readonly class FilamentActionTarget implements Target
      * @param  class-string  $resource
      * @param  list<string>  $preview  the fields a confirmation names beside the record's title, from the record or the arguments
      * @param  string|null  $relation  the relationship whose relation manager, on the page, offers the action, or `table` for the table of a page that manages related records
+     * @param  list<string>  $withhold  the fields the resource's attributes withhold, compiled in because a call reads no attributes
+     * @param  list<string>  $withholdInput  the fields the attributes keep an agent from filling, for the same reason
      */
     public function __construct(
         public string $resource,
@@ -29,6 +31,8 @@ final readonly class FilamentActionTarget implements Target
         public string $action,
         public array $preview = [],
         public ?string $relation = null,
+        public array $withhold = [],
+        public array $withholdInput = [],
     ) {}
 
     public function type(): string
@@ -56,12 +60,14 @@ final readonly class FilamentActionTarget implements Target
             'panel' => $this->panel,
             'page' => $this->page,
             'action' => $this->action,
-        ] + ($this->preview === [] ? [] : ['preview' => $this->preview]) + ($this->relation === null ? [] : ['relation' => $this->relation]);
+        ] + ($this->preview === [] ? [] : ['preview' => $this->preview]) + ($this->relation === null ? [] : ['relation' => $this->relation])
+            + ($this->withhold === [] ? [] : ['withhold' => $this->withhold])
+            + ($this->withholdInput === [] ? [] : ['withhold_input' => $this->withholdInput]);
     }
 
     /** @param FilamentActionTargetArray $data */
     public static function fromArray(array $data): self
     {
-        return new self(resource: $data['resource'], panel: $data['panel'], page: $data['page'], action: $data['action'], preview: $data['preview'] ?? [], relation: $data['relation'] ?? null);
+        return new self(resource: $data['resource'], panel: $data['panel'], page: $data['page'], action: $data['action'], preview: $data['preview'] ?? [], relation: $data['relation'] ?? null, withhold: $data['withhold'] ?? [], withholdInput: $data['withhold_input'] ?? []);
     }
 }

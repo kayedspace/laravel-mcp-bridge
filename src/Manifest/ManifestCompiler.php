@@ -452,10 +452,10 @@ class ManifestCompiler
             return ['value' => $override, 'setting' => "routes.{$candidate->target->routeName}.rate_limit"];
         }
 
-        // A Filament entry is the one place a Filament tool declares
-        // anything, since its action is usually a closure.
+        // A Filament tool's limit is its entry's or its resource's
+        // attribute's, folded into one by the source.
         if ($declared->rateLimit !== null) {
-            return ['value' => $declared->rateLimit, 'setting' => $source->key() === 'filament' ? 'the sources.filament entry' : '#[McpRateLimit]'];
+            return ['value' => $declared->rateLimit, 'setting' => $source->key() === 'filament' ? 'the sources.filament entry or the resource\'s attribute' : '#[McpRateLimit]'];
         }
 
         $configured = $this->config->get("mcp-bridge.sources.{$source->key()}.rate_limit");

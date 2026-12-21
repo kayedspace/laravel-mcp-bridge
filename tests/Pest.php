@@ -232,6 +232,24 @@ function toolNamed(string $name, ?CompileResult $result = null): ToolDefinition
     throw new RuntimeException("No tool named [{$name}] was compiled. Got: ".implode(', ', $result->names()));
 }
 
+/**
+ * A Filament tool as it would read had it come from another resource class
+ * on the same model: what its attributes compile into the target, which the
+ * same entry in configuration leaves to be read when called, set aside.
+ *
+ * @param  class-string  $resource
+ * @return array<string, mixed>
+ */
+function asServedBy(ToolDefinition $tool, string $resource): array
+{
+    $definition = $tool->toArray();
+
+    unset($definition['candidate_id'], $definition['target']['withhold'], $definition['target']['withhold_input']);
+    $definition['target']['resource'] = $resource;
+
+    return $definition;
+}
+
 /** @param array<string, mixed> $arguments */
 function callTool(
     ToolDefinition $definition,

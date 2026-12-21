@@ -1,0 +1,41 @@
+<?php
+
+declare(strict_types=1);
+
+namespace KayedSpace\McpBridge\Attributes;
+
+use Attribute;
+
+/**
+ * One action of a Filament resource, written on the resource class: the
+ * attribute form of a `sources.filament.actions.<Resource>.<entry>` entry,
+ * keyed as that entry is, with the same settings.
+ *
+ * Its own attribute because an action is usually a closure, with no class
+ * or method of its own to carry #[McpIgnore], #[McpScope] or #[McpConfirm].
+ * Read by `FilamentSource`.
+ */
+#[Attribute(Attribute::TARGET_CLASS | Attribute::IS_REPEATABLE)]
+final readonly class McpAction
+{
+    /**
+     * @param  string|list<string>  $entry  `<page>:<action>` or `<page>:<relationship>:<action>`, or several that share these settings
+     * @param  bool  $exclude  the entry's `exclude`: never served
+     * @param  list<string>  $scopes
+     * @param  list<string>  $abilities
+     * @param  bool|null  $confirm  true or false over the inferred safety; null infers
+     * @param  list<string>  $withholdInput  the entry's `withhold_input`
+     * @param  string|null  $rateLimit  the entry's `rate_limit`, such as '10/minute'
+     * @param  list<string>  $preview  the entry's `preview`
+     */
+    public function __construct(
+        public string|array $entry,
+        public bool $exclude = false,
+        public array $scopes = [],
+        public array $abilities = [],
+        public ?bool $confirm = null,
+        public array $withholdInput = [],
+        public ?string $rateLimit = null,
+        public array $preview = [],
+    ) {}
+}

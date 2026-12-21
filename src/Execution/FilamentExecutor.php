@@ -463,7 +463,7 @@ class FilamentExecutor implements ExecutesTools
         // Keyed by the attribute it comes from, so a withheld or redacted
         // title leaves the preview the way the field itself would. Without
         // one, Filament's title is the model's label, which names no record.
-        if ($record !== null && $titleAttribute !== null && ! in_array($titleAttribute, $this->withheld($resource), true)) {
+        if ($record !== null && $titleAttribute !== null && ! in_array($titleAttribute, $this->withheld($resource, $target), true)) {
             $title = $resource::getRecordTitle($record);
             $subject[$titleAttribute] = trim(strip_tags($title instanceof Htmlable ? $title->toHtml() : (string) $title));
         }
@@ -492,15 +492,16 @@ class FilamentExecutor implements ExecutesTools
     }
 
     /**
-     * The resource's own `withhold`, read when called, as `security.withhold` is.
+     * The resource's own `withhold`, read when called, as `security.withhold`
+     * is, and what its attributes withhold, as compiled into the target.
      *
      * @return array<array-key, mixed>
      */
-    protected function withheld(string $resource): array
+    protected function withheld(string $resource, FilamentTarget|FilamentActionTarget $target): array
     {
         $entry = $this->config->array('mcp-bridge.sources.filament.resources', [])[$resource] ?? null;
 
-        return is_array($entry) && is_array($entry['withhold'] ?? null) ? $entry['withhold'] : [];
+        return [...(is_array($entry) && is_array($entry['withhold'] ?? null) ? $entry['withhold'] : []), ...$target->withhold];
     }
 
     /** @return list<string> */

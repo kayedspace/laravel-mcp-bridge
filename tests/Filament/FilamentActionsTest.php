@@ -20,6 +20,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
 use KayedSpace\McpBridge\Audit\Redactor;
 use KayedSpace\McpBridge\Contracts\AuthorizesTools;
+use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\FilamentActionTarget;
 use KayedSpace\McpBridge\Data\ToolDefinition;
 use KayedSpace\McpBridge\Data\ToolResult;
@@ -32,6 +33,7 @@ use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Schema\JsonSchemaCompiler;
 use KayedSpace\McpBridge\Sources\SourceRegistry;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\AccountResource;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\DeclaredOrderResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\LedgerResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Order;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderNote;
@@ -1519,6 +1521,31 @@ describe('choices worked out from earlier answers', function (): void {
             ->and(EditOrder::$log[1][1]['starts_at'] ?? null)->toBe('2027-01-04 07:00:00');
     });
 
+    it('says in words that a field compares with another, naming the other by its label and never by its state path', function (): void {
+        configureOrderActions(['edit:meet' => ORDER_AUTHORITY]);
+        $input = $this->mcpTool('filament_meet_order')->input;
+
+        expect($input->get('until')?->unexpressible)->toBe(['it must be on or after Meeting day'])
+            ->and(app(JsonSchemaCompiler::class)->compile($input, new JsonSchemaTypeFactory)['until']->toArray()['description'])
+            ->toContain('Also validated: it must be on or after Meeting day.')
+            ->not->toContain('mountedActions')
+            ->not->toContain('after_or_equal');
+    });
+
+    it('never puts a Livewire state path in a description of any tool the panel offers', function (): void {
+        config()->set('mcp-bridge.sources.filament.expose', 'all');
+        config()->set('mcp-bridge.sources.filament.scopes', ['read' => 'panel:read', 'write' => 'panel:write']);
+
+        $said = collect($this->mcpTools()->definitions)->flatMap(fn (ToolDefinition $tool): array => [
+            $tool->description,
+            ...array_map(fn (Field $field): string => implode(' ', [$field->description ?? '', ...$field->unexpressible]), array_values($tool->input->fields)),
+        ])->implode(' ');
+
+        expect($said)->toContain('it must be on or after Meeting day')
+            ->not->toContain('mountedActions')
+            ->not->toContain('tableFilters');
+    });
+
     it('names the zones a time is read in for this person and record in the confirmation, before anything runs', function (): void {
         configureOrderActions(['edit:meet' => [...ORDER_AUTHORITY, 'confirm' => true], 'edit:reschedule' => [...ORDER_AUTHORITY, 'confirm' => true]]);
         FilamentTimezone::set('America/New_York');
@@ -1828,5 +1855,94 @@ describe('a record key the model refuses', function (): void {
         expect($stamp('not-a-uuid')->errorCode)->toBe('MCP_BRIDGE_NOT_FOUND')
             ->and($stamp($child->id)->isError)->toBeFalse()
             ->and($child->fresh()?->code)->toBe('stamped');
+    });
+});
+
+describe('declared on the resource', function (): void {
+    /** The desk panel with the order resource that declares its actions beside it. */
+    function registerDeskPanelWithDeclared(): void
+    {
+        app(PanelRegistry::class)->register(
+            Panel::make()->id('desk')->path('desk')->resources([OrderResource::class, LedgerResource::class, DeclaredOrderResource::class]),
+        );
+    }
+
+    beforeEach(function (): void {
+        registerDeskPanelWithDeclared();
+        config()->set('mcp-bridge.sources.filament.actions', []);
+        Auth::shouldUse('mcp-bridge');
+    });
+
+    it('compiles each #[McpAction] as the same entry under actions would, with a resource\'s #[McpParam] reaching every action', function (): void {
+        $names = ['filament_publish_order', 'filament_rename_order', 'filament_archive_order', 'filament_flag_order', 'filament_create_order'];
+        $declared = array_map(fn (string $name): array => asServedBy($this->mcpTool($name), OrderResource::class), $names);
+        $served = array_values(array_filter($this->mcpTools()->names(), fn (string $name): bool => str_starts_with($name, 'filament_')));
+
+        config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => ['withhold_input' => ['headline']]]);
+        configureOrderActions([
+            'edit:publish' => ORDER_AUTHORITY,
+            'table:rename' => ORDER_AUTHORITY,
+            'edit:archive' => [...ORDER_AUTHORITY, 'confirm' => false, 'rate_limit' => '5/minute'],
+            'view:flag' => [...ORDER_AUTHORITY, 'confirm' => true, 'preview' => ['status']],
+            'create:create' => [...ORDER_AUTHORITY, 'withhold_input' => ['status']],
+            'edit:delete' => ['exclude' => true],
+            'table:delete' => ['exclude' => true],
+            'edit:save' => ['confirm' => true],
+        ]);
+        $this->refreshMcpTools();
+
+        expect($served)->toEqualCanonicalizing($names)
+            ->and($this->mcpTool('filament_publish_order')->input->get('headline')?->hidden)->toBeTrue()
+            ->and($this->mcpTool('filament_archive_order')->authority->confirm)->toBeFalse()
+            ->and($declared)->toBe(array_map(fn (string $name): array => asServedBy($this->mcpTool($name), OrderResource::class), $names));
+    });
+
+    it('refuses an action declared without a scope and an ability, as a listed one is', function (): void {
+        expect(refusalsOf(DeclaredOrderResource::class, 'edit:save'))->toContain('needs both #[McpScope] and #[McpAbility]');
+    });
+
+    it('refuses by name a field the attributes withhold when an agent sends it, the call reading the compiled target', function (): void {
+        $owner = orderAgent();
+        $order = order($owner, ['status' => 'live']);
+
+        $create = $this->callMcpTool('filament_create_order', ['title' => 'Sent anyway', 'status' => 'live'], $owner);
+        $publish = $this->callMcpTool('filament_publish_order', ['id' => $order->id, 'headline' => 'Mine', 'status' => 'live'], $owner);
+
+        expect($this->mcpTool('filament_create_order')->target->toArray()['withhold_input'] ?? null)->toBe(['status', 'headline'])
+            ->and($create->structured['errors'] ?? [])->toBe(['status' => ['[status] is never taken from an agent here; leave it out.']])
+            ->and(Order::query()->where('title', 'Sent anyway')->exists())->toBeFalse()
+            ->and(array_keys($publish->structured['errors'] ?? []))->toBe(['headline'])
+            ->and(EditOrder::$log)->toBe([]);
+    });
+
+    it('adds an entry to the attributes: abilities add up, its rate limit wins, it never takes a confirmation or an exclusion away', function (): void {
+        Gate::define('audit-orders', fn (Authenticatable $user): bool => true);
+        config()->set('mcp-bridge.sources.filament.actions', [DeclaredOrderResource::class => [
+            'edit:archive' => ['abilities' => ['audit-orders'], 'rate_limit' => '9/minute', 'confirm' => true],
+            'view:flag' => ['confirm' => false],
+            'edit:delete' => ORDER_AUTHORITY,
+        ]]);
+
+        $archive = $this->mcpTool('filament_archive_order');
+
+        expect($archive->authority->abilities)->toBe(['change-orders', 'audit-orders'])
+            ->and($archive->authority->confirm)->toBeTrue()
+            ->and($archive->limits->rateLimit)->toBe('9/minute')
+            ->and($this->mcpTool('filament_flag_order')->authority->confirm)->toBeTrue();
+
+        $this->assertToolMissing('filament_delete_order');
+    });
+
+    it('switches an action off under expose = all, and takes each declared authority over the defaults', function (): void {
+        config()->set('mcp-bridge.sources.filament.expose', 'all');
+        config()->set('mcp-bridge.sources.filament.scopes', ['read' => 'panel:read', 'write' => 'panel:write']);
+
+        $names = $this->mcpTools()->names();
+
+        expect($names)->toContain('filament_archive_declared_order', 'filament_save_declared_order', 'filament_delete_order')
+            ->and($names)->not->toContain('filament_delete_declared_order')
+            ->and($this->mcpTool('filament_publish_declared_order')->authority->scopes)->toBe(['orders:write'])
+            ->and($this->mcpTool('filament_save_declared_order')->authority->scopes)->toBe(['panel:write'])
+            ->and($this->mcpTool('filament_save_declared_order')->authority->confirm)->toBeTrue();
     });
 });

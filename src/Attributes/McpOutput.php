@@ -13,6 +13,9 @@ use Attribute;
  * `withhold` is the attribute form of `routes.<name>.withhold`: keys removed
  * from the answer wherever they appear, matched as `security.withhold`
  * matches. Read for route tools.
+ *
+ * On a Filament resource, `withhold` is its entry's `withhold`: fields, by
+ * dotted path, that its list and get never read. Nothing else is read there.
  */
 #[Attribute(Attribute::TARGET_CLASS | Attribute::TARGET_METHOD)]
 final readonly class McpOutput

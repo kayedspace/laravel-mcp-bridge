@@ -115,7 +115,9 @@ class EditOrder extends EditRecord
                     // Worked out for the record, as a person's or a schedule's zone is.
                     DateTimePicker::make('ends_at')->timezone(fn (?Order $record): string => $record?->exists ? 'Asia/Tokyo' : 'UTC'),
                     TimePicker::make('at')->seconds(false),
-                    DatePicker::make('on')->native(false),
+                    DatePicker::make('on')->label('Meeting day')->native(false),
+                    // Compared with another field, which its rule names by state path.
+                    DatePicker::make('until')->afterOrEqual('on'),
                 ])
                 ->action(function (array $data): void {
                     static::$log[] = ['meet', $data];

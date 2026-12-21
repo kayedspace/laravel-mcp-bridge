@@ -140,6 +140,12 @@ return [
                 //     'preview' => ['status'], // named in a confirmation beside the record's title
                 // ],
                 // App\Filament\Resources\AuditResource::class => ['exclude' => true], // under `all`
+                // A resource can say the same with attributes on its class, so a module keeps its own:
+                // #[McpTool] lists it (a resource of `panel`), #[McpIgnore] is `exclude`, #[McpScope] and
+                // #[McpAbility] are `scopes` and `abilities`, #[McpOutput(withhold: [...])] is `withhold`,
+                // #[McpParam('x', withhold: true)] is `withhold_input`, #[McpConfirm] is `confirm => true`
+                // and #[McpRateLimit] is `rate_limit`. An entry here adds to them: either excludes or asks
+                // for a confirmation, the lists add up, and its rate limit wins.
             ],
             // Actions as change tools, each `<page>:<action>`: a header action of the index,
             // edit or view page, `table:<action>` for a record action of the index table,
@@ -153,6 +159,11 @@ return [
                 //     'edit:save' => ['scopes' => ['orders:write'], 'abilities' => ['edit-orders'], 'withhold_input' => ['status']],
                 //     'edit:delete' => ['exclude' => true], // under `all`
                 // ],
+                // Or on the resource class, one entry or several per attribute, combined with
+                // these as a resource's attributes are:
+                // #[McpAction('edit:refund', scopes: ['orders:write'], abilities: ['refund-orders'])]
+                // #[McpAction(['edit:delete', 'table:delete'], exclude: true)]
+                // #[McpAction('edit:save', withholdInput: ['status'], confirm: true, rateLimit: '10/minute', preview: ['status'])]
             ],
             'rate_limit' => null, // for every Filament tool whose entry sets none; or ['read' => '60/minute', 'write' => '10/minute']
             // A confirmation also states the action's own modalHeading() and

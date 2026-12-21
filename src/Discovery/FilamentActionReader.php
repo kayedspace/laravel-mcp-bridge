@@ -988,6 +988,11 @@ class FilamentActionReader
 
         $fields = [];
         $groups = [];
+        // A rule comparing two fields names the other by its label.
+        $mapper = $this->rules->withLabels(array_filter(array_map(
+            fn (FormField $component): ?string => $this->text(fn (): mixed => $component->getLabel()),
+            $components,
+        )), $prefix);
 
         foreach ($components as $path => $component) {
             if ($this->upload($component)) {
@@ -1002,7 +1007,7 @@ class FilamentActionReader
                 continue;
             }
 
-            $fields = [...$fields, ...$this->field($path, $component, $rules[$path] ?? [], $perRecord)];
+            $fields = [...$fields, ...$this->field($path, $component, $rules[$path] ?? [], $perRecord, $mapper)];
 
             if (($group = $this->group($component)) !== null) {
                 $id = spl_object_id($group);
@@ -1052,10 +1057,10 @@ class FilamentActionReader
      * @param  array<mixed>  $rules
      * @return list<Field>
      */
-    protected function field(string $path, FormField $component, array $rules, bool $perRecord = false): array
+    protected function field(string $path, FormField $component, array $rules, bool $perRecord = false, ?RuleMapper $mapper = null): array
     {
         $conditional = $this->conditional($component);
-        $field = $this->rules->map($path, array_values($rules), WireIn::Body);
+        $field = ($mapper ?? $this->rules)->map($path, array_values($rules), WireIn::Body);
         $label = $this->text(fn (): mixed => $component->getLabel());
         // Helper text is a Text in the field's below-content schema; one a
         // closure cannot answer here reads as none.

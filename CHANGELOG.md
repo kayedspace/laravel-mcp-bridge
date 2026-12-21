@@ -4,6 +4,19 @@ Every release of `kayedspace/laravel-mcp-bridge`, newest first, in the shape of 
 
 Each entry says what it means for an application that upgrades and does nothing: a new setting keeps today's behaviour unless the entry says it fixes a bug or a security weakness.
 
+## [0.2.55] - 2026-12-21
+
+### Added
+
+- A Filament resource can declare its MCP settings on its own class, so an application whose resources live in modules no longer lists every one in its core config file. Each attribute is the form of one setting of a `sources.filament.resources` entry: `#[McpTool]` opts the resource in (a resource of `sources.filament.panel`), `#[McpIgnore]` is `'exclude' => true`, `#[McpScope]` and `#[McpAbility]` are `scopes` and `abilities`, `#[McpOutput(withhold: [...])]` is `withhold`, `#[McpParam('field', withhold: true)]` is `withhold_input`, `#[McpConfirm]` is `'confirm' => true`, `#[McpRateLimit]` is `rate_limit`, and `#[McpGroup]` groups the resource's tools. **Upgrade:** nothing to do; the config lists keep working unchanged, and a resource with none of these attributes behaves as before.
+- `#[McpAction]`, repeatable, on a Filament resource class: one entry of `sources.filament.actions`, keyed as the entry is (`'view:approve'`, `'notes:table:create'`), with `exclude`, `scopes`, `abilities`, `confirm`, `withholdInput`, `rateLimit` and `preview`. One attribute may name several entries that share its settings. It is a new attribute because an action is usually a closure with no class or method to carry `#[McpScope]` or `#[McpIgnore]`. **Upgrade:** nothing to do.
+- An entry in configuration adds to what the resource declares, as a route's entry adds to its attributes: either one excludes or asks for a confirmation, `scopes`, `abilities`, `withhold`, `withhold_input` and `preview` add up, and the entry's `rate_limit` wins. An entry's `'confirm' => false` turns off an inferred confirmation, never a declared one. `mcp-bridge:lint` reports an attribute on a resource that nothing reads as `MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE`, and a resource or action declared by attribute and refused as an error, as a listed one is. **Upgrade:** nothing to do.
+
+### Fixed
+
+- `mcp-bridge:lint` prints one block per finding instead of a table: the level, the subject and the code on one line, the explanation indented beneath it and the fix on its own line starting `Fix:`, errors first, then warnings, then notes. A finding's sentence is longer than a terminal is wide, and the table's borders wrapped into screens of dashes. `MCP_BRIDGE_LINT_FIELDS_OMITTED` says each reason once with the fields it covers: "Left out of what the agent is given, because their visibility is decided per request: internal_code, internal_note." **Upgrade:** nothing to do; `--json` is unchanged, so CI that reads it is unaffected. A script that parsed the human table needs `--json`.
+- A validation rule that names another field is said in words, never as the rule. A Filament action's date field read "Also validated: after_or_equal:mountedActions.0.data.effective_from." and now reads "Also validated: it must be on or after Effective from.": the other field is named by its label on a Filament form, and by the name an agent sends it as on a route, an action or a model, and a Livewire state path never reaches a description. This covers `after`, `after_or_equal`, `before`, `before_or_equal`, `date_equals`, `same`, `different`, `gt`, `gte`, `lt`, `lte`, `in_array`, the `required_if`, `required_unless`, `required_with*` and `required_without*` family, `required_if_accepted`, `required_if_declined`, `accepted_if`, `declined_if`, `prohibited_if`, `prohibited_unless`, `prohibits`, the `missing_*` rules, `confirmed` and `date_format`; "required_if:status,published" reads "it is required when status is published". A rule whose other field cannot be read says "further checks run when it is sent". A route's `confirmed` rule adds no words, because its `_confirmation` twin is already filled for the agent. **Upgrade:** descriptions change wording; the manifest recompiles on the next `mcp-bridge:compile`. A field's `unexpressible` list in an exported manifest holds the words instead of the rules.
+
 ## [0.2.54] - 2026-12-21
 
 ### Fixed
@@ -232,6 +245,10 @@ Filament resources and actions as tools, multi-tenant token binding, person-leve
 
 The first release: routes, Artisan commands, jobs, actions, models, resources, remote MCP servers and OpenAPI documents as MCP tools on top of `laravel/mcp`, with scopes and abilities checked at listing and at call, confirmation for destructive work, rate limits, an audit trail, package tokens, a token panel at `/mcp-bridge`, and the `mcp-bridge:*` commands.
 
+[0.2.55]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.54...v0.2.55
+[0.2.54]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.53...v0.2.54
+[0.2.53]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.52...v0.2.53
+[0.2.52]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.51...v0.2.52
 [0.2.51]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.5...v0.2.51
 [0.2.5]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.4...v0.2.5
 [0.2.4]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.3...v0.2.4
