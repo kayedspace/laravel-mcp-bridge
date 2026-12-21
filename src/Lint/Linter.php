@@ -376,13 +376,17 @@ class Linter
         $sentences = [];
 
         foreach ($byReason as $reason => $names) {
-            $because = count($names) === 1 ? $reason : (string) preg_replace(
-                ['/\bits\b/', '/\bit is\b/', '/\bit (\w+)s\b/'],
-                ['their', 'they are', 'they $1'],
-                $reason,
+            // Only the leading pronoun follows the count: "its own query"
+            // further on still means the panel's.
+            $reason = count($names) === 1 ? (string) $reason : (string) preg_replace(
+                ['/^(whether )?its /', '/^it is /', '/^it (\w+)s /'],
+                ['$1their ', 'they are ', 'they $1 '],
+                (string) $reason,
             );
+            // A clause gives the reason; a noun phrase says what the field is.
+            $joint = preg_match('/^(it|its|they|their|whether|the)\b/', $reason) === 1 ? 'because' : 'as';
 
-            $sentences[] = ($sentences === [] ? 'Left out of what the agent is given, because ' : 'Left out because ').$because.': '.implode(', ', $names).'.';
+            $sentences[] = ($sentences === [] ? "Left out of what the agent is given, {$joint} " : "Left out {$joint} ").$reason.': '.implode(', ', $names).'.';
         }
 
         return [Finding::note(

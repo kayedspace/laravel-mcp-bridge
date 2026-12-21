@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use Dedoc\Scramble\Attributes\Parameter as ScrambleParameter;
 use Illuminate\Support\Facades\Route;
+use KayedSpace\McpBridge\Data\ClassTarget;
+use KayedSpace\McpBridge\Data\ToolCandidate;
 use KayedSpace\McpBridge\Lint\Finding;
 use KayedSpace\McpBridge\Lint\Linter;
 use KayedSpace\McpBridge\Tests\Fixtures\BookingRequest;
@@ -275,4 +277,22 @@ describe('rules that cannot be read', function (): void {
 
         expect(findingsOf(lint(), 'MCP_BRIDGE_LINT_RULES_UNREADABLE'))->toBe([]);
     });
+});
+
+it('says each reason a field was left out once, with every field it covers, in the number of the fields', function (): void {
+    $candidate = new ToolCandidate(source: 'filament', id: 'filament:Tickets:list', target: new ClassTarget('Tickets'), meta: ['omitted' => [
+        'replies_count' => 'its value is an aggregate the panel adds to its own query',
+        'notes_count' => 'its value is an aggregate the panel adds to its own query',
+        'photo' => 'it shows an image, which never reaches an agent',
+        'sort.secret' => 'a sort on a withheld or redacted field',
+        'sort.code' => 'a sort on a withheld or redacted field',
+    ]]);
+
+    $said = (fn (): array => $this->omittedFields($candidate))->call(app(Linter::class))[0]->message;
+
+    expect($said)->toBe(
+        'Left out of what the agent is given, because their value is an aggregate the panel adds to its own query: replies_count, notes_count.'
+        .' Left out because it shows an image, which never reaches an agent: photo.'
+        .' Left out as a sort on a withheld or redacted field: sort.secret, sort.code.',
+    );
 });
