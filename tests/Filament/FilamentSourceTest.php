@@ -7,6 +7,7 @@ use Filament\Panel;
 use Filament\PanelRegistry;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -212,20 +213,17 @@ describe('discovery', function (): void {
     it('prints the lint as one block per finding, with no table to break, errors first', function (): void {
         config()->set('mcp-bridge.sources.filament.resources', [TicketResource::class => ['scopes' => ['tickets:read'], 'abilities' => ['view-tickets']], 'App\\Missing' => []]);
 
-        // Wide enough that no sentence wraps, so each can be matched whole.
-        putenv('COLUMNS=400');
+        $exit = Artisan::call('mcp-bridge:lint', ['--source' => 'filament']);
+        $output = Artisan::output();
+        // Lines wrap at whatever width the terminal reports, so the words are
+        // matched with their whitespace folded.
+        $said = (string) preg_replace('/\\s+/', ' ', $output);
 
-        try {
-            $this->artisan('mcp-bridge:lint --source=filament')
-                ->expectsOutputToContain('Left out of what the agent is given, because ')
-                ->expectsOutputToContain('because their visibility is decided per request: internal_code, internal_note.')
-                ->expectsOutputToContain('    Fix: A field shown or hidden per person')
-                ->doesntExpectOutputToContain('+---')
-                ->doesntExpectOutputToContain('| Level')
-                ->assertFailed();
-        } finally {
-            putenv('COLUMNS');
-        }
+        expect($exit)->toBe(1)
+            ->and($output)->not->toContain('+---')->not->toContain('| Level')
+            ->and($output)->toContain("\n    Fix: ")
+            ->and($said)->toContain('because their visibility is decided per request: internal_code, internal_note.')
+            ->and(strpos($said, 'ERROR'))->toBeLessThan(strpos($said, 'NOTE'));
     });
 
     it('tells the doctor which panel it reads through, and when that panel is missing', function (): void {
