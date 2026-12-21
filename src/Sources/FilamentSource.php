@@ -656,7 +656,7 @@ class FilamentSource implements PreviewsCalls, Source
         }
 
         $label = $model === null ? 'record' : Str::lower(Str::headline(class_basename($model)));
-        $where = $panel === null ? 'its panel' : "the [{$panel->getId()}] panel";
+        $where = $this->panelWords($panel);
         $shown = $read['label'] ?? Str::headline($action);
         $relationship = $managed ?? $relation;
         $related = $relationship === null ? null : Str::lower(Str::headline($relationship));
@@ -1164,9 +1164,15 @@ class FilamentSource implements PreviewsCalls, Source
         return property_exists($component, $name) ? (new ReflectionProperty($component, $name))->getValue($component) : null;
     }
 
+    /** The words a description uses for the panel: `sources.filament.panel_names`, else "the <id> panel". */
+    protected function panelWords(?Panel $panel): string
+    {
+        return $panel === null ? 'its panel' : $this->config->string("mcp-bridge.sources.filament.panel_names.{$panel->getId()}", "the {$panel->getId()} panel");
+    }
+
     protected function describe(string $label, string $operation, ?Panel $panel, ?string $key): string
     {
-        $where = $panel === null ? 'its panel' : "the [{$panel->getId()}] panel";
+        $where = $this->panelWords($panel);
 
         return $operation === 'list'
             ? 'List '.Str::plural($label)." as {$where} shows them in its table, a page at a time."

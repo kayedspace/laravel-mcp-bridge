@@ -151,6 +151,14 @@ beforeEach(function (): void {
 });
 
 describe('discovery', function (): void {
+    it('names the panel in an action description by the words panel_names gives it', function (): void {
+        config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => ['scopes' => ['orders:read'], 'abilities' => ['view-orders']]]);
+        config()->set('mcp-bridge.sources.filament.panel_names', ['desk' => 'the service desk']);
+        $this->refreshMcpTools();
+
+        expect($this->mcpTool('filament_publish_order')->description)->toContain('as the edit page in the service desk offers it.');
+    });
+
     it('compiles each listed action as a change tool with its own authority, and nothing it does not list', function (): void {
         config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => ['scopes' => ['orders:read'], 'abilities' => ['view-orders']]]);
 
@@ -168,7 +176,7 @@ describe('discovery', function (): void {
                 'page' => 'edit',
                 'action' => 'publish',
             ])
-            ->and($publish->description)->toContain('Run the "Publish" action on one order, as the edit page in the [desk] panel offers it.')
+            ->and($publish->description)->toContain('Run the "Publish" action on one order, as the edit page in the desk panel offers it.')
             ->and($this->mcpTool('filament_rename_order')->target->toArray()['page'])->toBe('table')
             ->and($this->mcpTool('filament_flag_order')->target->toArray()['page'])->toBe('view');
 

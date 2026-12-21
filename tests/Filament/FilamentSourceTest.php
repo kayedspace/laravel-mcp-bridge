@@ -121,6 +121,17 @@ describe('discovery', function (): void {
             ]);
     });
 
+    it('names the panel without brackets, or by the words panel_names gives it', function (): void {
+        expect($this->mcpTool('filament_list_tickets')->description)->toContain('as the ops panel shows them in its table')
+            ->and($this->mcpTool('filament_get_ticket')->description)->toContain('with what the ops panel shows on its page.');
+
+        config()->set('mcp-bridge.sources.filament.panel_names', ['ops' => 'the back office']);
+        $this->refreshMcpTools();
+
+        expect($this->mcpTool('filament_list_tickets')->description)->toContain('as the back office shows them in its table')
+            ->and($this->mcpTool('filament_get_ticket')->description)->toContain('with what the back office shows on its page.');
+    });
+
     it('reads the list from the table, leaving out what only a request can decide', function (): void {
         $candidate = collect(app(ManifestCompiler::class)->compile()->definitions)
             ->firstWhere('name', 'filament_list_tickets');

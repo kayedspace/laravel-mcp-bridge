@@ -111,6 +111,10 @@ return [
         'filament' => [
             'enabled' => false,
             'panel' => null, // the panel resources are read through; null is Filament's default panel
+            // The words a tool description uses for a panel, by panel id; a panel not listed is "the <id> panel".
+            'panel_names' => [
+                // 'admin' => 'the back office',
+            ],
             // `listed` serves only what is listed below. `all` serves every resource on the panel
             // and every action it offers, each behind the scope below for its kind and the
             // ability `authority` names; an entry overrides either, and `'exclude' => true`
