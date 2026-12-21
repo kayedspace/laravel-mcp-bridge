@@ -6,6 +6,10 @@ Each entry says what it means for an application that upgrades and does nothing:
 
 ## [0.2.52] - 2026-12-21
 
+### Fixed
+
+- A tool call no longer clears the user its request authenticated as from the default guard. `actingAs()` put back the previous actor, which is nothing at the top level, so it forgot the guard's user, and each following tool in a `tools/list` resolved the bearer token again: the user, the token, and the roles and permissions of a fresh model (739 queries for 147 Filament tools, 732 of them repeats). It now restores the user the guard held before the call, and forgets the user only where the guard held nobody. **Upgrade:** nothing to do.
+
 ### Added
 
 - `sources.filament.panel_names`: a map from panel id to the words a Filament tool description uses for that panel, such as `['admin' => 'the back office']`. A panel not listed keeps the default. **Upgrade:** nothing to do; default `[]`.

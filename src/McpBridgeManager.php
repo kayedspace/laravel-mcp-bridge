@@ -84,20 +84,24 @@ class McpBridgeManager
     {
         $previous = $this->actor;
         $this->actor = $actor;
+        $guard = $this->auth->guard();
+        $previousUser = $guard->hasUser() ? $guard->user() : null;
 
         try {
-            $this->auth->guard()->setUser($actor);
+            $guard->setUser($actor);
 
             return $callback();
         } finally {
             $this->actor = $previous;
-            $this->restore($previous);
+            $this->restore($previousUser);
         }
     }
 
     /**
-     * Put the guard back as it was. Leaving the agent's user set on it would
-     * outlive the call, so a guard that cannot be reset is still cleared.
+     * Put the guard back as it was: the user it held before the call, which
+     * the request authenticated with and need not be resolved again, or
+     * nobody. Leaving the agent's user set on it would outlive the call, so a
+     * guard that cannot be reset is still cleared.
      */
     protected function restore(?Authenticatable $previous): void
     {

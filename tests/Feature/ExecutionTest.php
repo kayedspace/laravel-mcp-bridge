@@ -20,6 +20,7 @@ use KayedSpace\McpBridge\Exceptions\InvalidQueryInput;
 use KayedSpace\McpBridge\Execution\IdempotencyKeys;
 use KayedSpace\McpBridge\Execution\ToolRunner;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
+use KayedSpace\McpBridge\McpBridgeManager;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Output\ErrorMapper;
 use KayedSpace\McpBridge\Output\OutputShaper;
@@ -177,6 +178,21 @@ it('restores the outer request and user after a call', function () {
 
     expect(app('request'))->toBe($outer)
         ->and(auth()->guard()->user()->getAuthIdentifier())->toBe(99);
+});
+
+it('puts back the user the guard held after acting as another, and leaves nobody where nobody was', function () {
+    $held = new TestUser(99);
+    auth()->guard()->setUser($held);
+
+    app(McpBridgeManager::class)->actingAs(new TestUser(7), fn () => expect(auth()->id())->toBe(7));
+
+    expect(auth()->guard()->user())->toBe($held);
+
+    auth()->guard()->forgetUser();
+
+    app(McpBridgeManager::class)->actingAs(new TestUser(7), fn () => null);
+
+    expect(auth()->guard()->hasUser())->toBeFalse();
 });
 
 describe('middleware and context', function () {
