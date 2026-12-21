@@ -26,6 +26,9 @@ use Attribute;
  *
  * `auditMask` is the attribute form of `routes.<name>.audit_mask`: the
  * argument's value is masked in the audit trail, and only there.
+ *
+ * On a Filament resource only `withhold` is read: the resource entry's
+ * `withhold_input`, a field none of its actions takes from an agent.
  */
 #[Attribute(Attribute::TARGET_CLASS | Attribute::TARGET_METHOD | Attribute::IS_REPEATABLE)]
 final readonly class McpParam

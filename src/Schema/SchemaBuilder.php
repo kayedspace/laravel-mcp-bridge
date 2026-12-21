@@ -58,11 +58,16 @@ class SchemaBuilder
         $rules = $this->rulesFor($route, $declarations);
 
         foreach ($rules as $path => $rule) {
-            $schema = $schema->with($this->rules->map($path, $rule, $in));
-
             if ($this->isConfirmed($rule)) {
-                $schema = $schema->with($this->confirmationTwin($path, $in));
+                // The twin is filled for the agent, so the rule asks nothing
+                // of it and its words would send it after a hidden field.
+                $schema = $schema->with($this->rules->map($path, $this->withoutConfirmed($rule), $in))
+                    ->with($this->confirmationTwin($path, $in));
+
+                continue;
             }
+
+            $schema = $schema->with($this->rules->map($path, $rule, $in));
         }
 
         // No rules, whether the route has none or they could not be read,
@@ -99,15 +104,19 @@ class SchemaBuilder
      */
     protected function isConfirmed(string|array $rules): bool
     {
-        $list = is_string($rules) ? explode('|', $rules) : $rules;
+        return count($this->withoutConfirmed($rules)) !== count(is_string($rules) ? explode('|', $rules) : $rules);
+    }
 
-        foreach ($list as $rule) {
-            if (is_string($rule) && ($rule === 'confirmed' || str_starts_with($rule, 'confirmed:'))) {
-                return true;
-            }
-        }
-
-        return false;
+    /**
+     * @param  string|array<array-key, mixed>  $rules
+     * @return list<mixed>
+     */
+    protected function withoutConfirmed(string|array $rules): array
+    {
+        return array_values(array_filter(
+            is_string($rules) ? explode('|', $rules) : $rules,
+            fn (mixed $rule): bool => ! is_string($rule) || ($rule !== 'confirmed' && ! str_starts_with($rule, 'confirmed:')),
+        ));
     }
 
     protected function confirmationTwin(string $path, WireIn $in): Field

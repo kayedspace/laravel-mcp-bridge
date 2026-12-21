@@ -17,13 +17,13 @@ Both are read-only. Nothing creates, edits or deletes a record through them; wha
 
 A record the query does not return is not found, with the same answer as a record that does not exist: an agent cannot tell an archived or out-of-scope record from a missing one. A key the model's route binding refuses, such as a malformed UUID on a model with `HasUuids`, gets that answer too.
 
-Each description names the panel as "the <id> panel", such as "the operations panel". To use other words, map the panel's id to them in `sources.filament.panel_names`: `['operations' => 'the back office']` makes it "with what the back office shows on its page". A panel not in the map keeps the default.
+Each description names the panel as "the `<id>` panel", such as "the operations panel". To use other words, map the panel's id to them in `sources.filament.panel_names`: `['operations' => 'the back office']` makes it "with what the back office shows on its page". A panel not in the map keeps the default.
 
 ## What it needs to be opted in
 
 The source is off by default, and needs `filament/filament` `^5.0`. Without Filament it is not registered and compiles to no tools; `mcp-bridge:doctor` says so when the source is on.
 
-A resource carries no attribute of this package's, so, as for an [OpenAPI document](/sources/openapi), opting in and authority are configuration. Each resource is listed under `sources.filament.resources` with the `scopes` and `abilities` a caller needs, and a resource listed without both is refused like any other non-HTTP candidate, with "needs both #[McpScope] and #[McpAbility]". The gate checks both when listing tools and again on every call, as for every source; the [security page](/guide/security) has the full rule. To serve the whole panel instead, see [serving the whole panel](#serving-the-whole-panel).
+Each resource is listed under `sources.filament.resources` with the `scopes` and `abilities` a caller needs, or says the same with attributes on its own class, described under [declaring on the resource](#declaring-on-the-resource). A resource listed without both is refused like any other non-HTTP candidate, with "needs both #[McpScope] and #[McpAbility]". The gate checks both when listing tools and again on every call, as for every source; the [security page](/guide/security) has the full rule. To serve the whole panel instead, see [serving the whole panel](#serving-the-whole-panel).
 
 A resource is also refused when:
 
@@ -37,6 +37,56 @@ A resource is also refused when:
 | No list page, for `list`, or for `get` on a resource with no view or edit page | The list page's table decides which records the panel shows, so without it there is nothing to answer through. |
 
 `mcp-bridge:tools --refused` lists these with their reasons.
+
+### Declaring on the resource
+
+Every setting of a `resources` or `actions` entry can be written on the resource class instead, so an application whose resources live in modules keeps each one's settings beside it, and the config file names none of them:
+
+```php
+use KayedSpace\McpBridge\Attributes\McpAbility;
+use KayedSpace\McpBridge\Attributes\McpAction;
+use KayedSpace\McpBridge\Attributes\McpOutput;
+use KayedSpace\McpBridge\Attributes\McpParam;
+use KayedSpace\McpBridge\Attributes\McpScope;
+use KayedSpace\McpBridge\Attributes\McpTool;
+
+#[McpTool]
+#[McpScope('orders:read')]
+#[McpAbility('view-orders')]
+#[McpOutput(withhold: ['customer.address', 'image_urls.thumb'])]
+#[McpParam('meeting_url', withhold: true)]
+#[McpAction('edit:refund', scopes: ['orders:write'], abilities: ['refund-orders'], confirm: true)]
+#[McpAction(['view:approve', 'view:reject', 'notes:table:detach'], exclude: true)]
+class OrderResource extends Resource
+{
+    // ...
+}
+```
+
+| Entry | On the resource class |
+| --- | --- |
+| Listed under `resources` | `#[McpTool]`, on a resource of `sources.filament.panel`. Its arguments are not read: each tool names and describes itself. |
+| `'exclude' => true` | `#[McpIgnore]` |
+| `scopes`, `abilities` | `#[McpScope('...')]`, `#[McpAbility('...')]`, one each |
+| `withhold` | `#[McpOutput(withhold: [...])]`, dotted paths as the entry takes them |
+| `withhold_input` | `#[McpParam('field', withhold: true)]`, one per field, reaching every action of the resource |
+| `confirm => true` | `#[McpConfirm]` |
+| `rate_limit` | `#[McpRateLimit(30)]`, or `#[McpRateLimit(10, perMinutes: 5)]` |
+| An `actions` entry | `#[McpAction('<entry>', exclude:, scopes:, abilities:, confirm:, withholdInput:, rateLimit:, preview:)]`, keyed as the entry is, `confirm` taking `true` or `false`. It repeats, and one attribute may name several entries that share its settings. |
+
+`#[McpGroup('orders')]` on the resource puts each of its tools in that group, as it does on a controller. `#[McpAction]` has its own attribute because an action is usually a closure, or a factory method that returns one, with no class or method of its own to carry `#[McpScope]` or `#[McpIgnore]`. It sits on the resource, not on a page or relation manager class, because its key names the page and relationship as the resource registers them, and one relation manager class may serve several resources.
+
+An entry in configuration adds to what the resource declares, as a [route's entry](/sources/route) adds to its attributes, and never takes any of it away:
+
+- `#[McpIgnore]`, `exclude: true` or an entry's `exclude` switches the resource or the action off, whatever lists it.
+- A confirmation is asked for when either place asks for one, so an entry's `'confirm' => false` turns off only a confirmation the source infers, never `#[McpConfirm]` or `confirm: true`.
+- `scopes`, `abilities`, `withhold`, `withhold_input` and `preview` add up.
+- `rate_limit` is the entry's when it sets one.
+- Under `expose = all`, the scope and ability for a tool's kind apply only when neither place names one.
+
+Some settings stay in configuration. `panel` stays because the panel is where the resource is found. `accept_secrets` stays because, like `allow_denied`, it lifts a refusal, and nothing lifts a refusal from the code it keeps out. A resource's `preview` stays too: it matters only for a `get` that asks for a confirmation. Resources declare themselves on `sources.filament.panel` only. A resource read through another panel keeps its entry naming `panel`, and its attributes apply beside it.
+
+What the attributes withhold is compiled into each tool, because a call reads no attributes. Configuration is still read again on every call. `mcp-bridge:lint` reports an attribute on a resource that nothing reads, such as `#[McpTimeout]` or `#[McpTool(description: ...)]`, as `MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE`. A resource or action declared by attribute and then refused is an error, as a listed one is.
 
 ### Serving the whole panel
 
@@ -161,7 +211,7 @@ The fields are read once, when the manifest compiles, and stored as names: no Fi
 `->hidden(auth()->user()?->is_intern ?? false)` passes Filament a plain boolean, worked out when `table()` runs. The source reads the table when the manifest compiles, with nobody signed in, so it sees whatever that expression gave for nobody and keeps it for every caller. It cannot tell such a boolean from a fixed one. Write a visibility that depends on the person as a closure, `->hidden(fn (): bool => auth()->user()?->is_intern ?? false)`, and the field is left out of the tool instead.
 :::
 
-The record's key is always the first field, so every row of a list carries what `get` takes. `mcp-bridge:lint` names every field it left out, and why, as `MCP_BRIDGE_LINT_FIELDS_OMITTED`. To expose a field that was left out, give it a fixed visibility and a plain attribute.
+The record's key is always the first field, so every row of a list carries what `get` takes. `mcp-bridge:lint` names every field it left out, and why, as `MCP_BRIDGE_LINT_FIELDS_OMITTED`, saying each reason once with the fields it covers. To expose a field that was left out, give it a fixed visibility and a plain attribute.
 
 A field is the raw value of the attribute or relation it names, not what the column renders: `formatStateUsing()`, `money()`, `date()` and the like are presentation, and the agent gets the value underneath. A model's `$hidden` and `$visible` are respected at every step of a dotted name, so `secret` in `$hidden` is never sent however the table lists it. Hiding a value by formatting it is not a way to keep it from an agent; `$hidden` and the policy are.
 
@@ -206,9 +256,9 @@ Each part of the table is read on its own: tabs whose badges, or a filter whose 
 | --- | --- | --- |
 | `sources.filament.enabled` | `false` | Switch the source on. |
 | `sources.filament.panel` | `null` | The panel every resource is read through unless its own entry names one. `null` is Filament's default panel. |
-| `sources.filament.panel_names` | `[]` | The words a tool description uses for a panel, by panel id, such as `['admin' => 'the back office']`. A panel not listed is "the <id> panel". |
-| `sources.filament.resources` | `[]` | Resource classes, each with its `scopes`, `abilities` and optional `panel`. |
-| `sources.filament.actions` | `[]` | Resource classes, each with the `'<page>:<action>'` entries to serve and their `scopes` and `abilities`. See [actions](#actions). |
+| `sources.filament.panel_names` | `[]` | The words a tool description uses for a panel, by panel id, such as `['admin' => 'the back office']`. A panel not listed is "the `<id>` panel". |
+| `sources.filament.resources` | `[]` | Resource classes, each with its `scopes`, `abilities` and optional `panel`. The same can be written on the resource class: see [declaring on the resource](#declaring-on-the-resource). |
+| `sources.filament.actions` | `[]` | Resource classes, each with the `'<page>:<action>'` entries to serve and their `scopes` and `abilities`, or `#[McpAction]` on the resource class. See [actions](#actions). |
 | `sources.filament.authority` | `'policy'` | Under `expose = all`, what the default ability asks: the model policy, or with `resource` the resource itself. See [authority from the resource](#authority-from-the-resource). |
 | `sources.filament.rate_limit` | `null` | A rate limit for every Filament tool whose entry sets none, such as `30/minute`, or one for reads and one for changes: `['read' => '60/minute', 'write' => '10/minute']`. |
 | `sources.filament.modal_in_confirmation` | `false` | A confirmation also states the action's own modal heading and description. See [destructive actions](#destructive-actions). |
@@ -219,7 +269,7 @@ The shipped `ops` server lists `filament` among its sources, so these tools land
 
 A Filament action is what a person clicks to make or change a record: a button in the header of a resource's list, edit or view page, a record action in its table, a relation manager's button, a button on a page that manages related records, or the Create and Save buttons of its create and edit pages. The source can serve one as a tool that runs it the way its modal or page would, with the form filled from the agent's arguments, its `before()` and `after()` hooks, its validation, its `authorize()` and `visible()` checks, and its notifications.
 
-Nothing is served unless you list it. Each action is opted in by resource, page and name under `sources.filament.actions`, with its own `scopes` and `abilities`:
+Nothing is served unless you list it. Each action is opted in by resource, page and name under `sources.filament.actions`, or by an `#[McpAction]` on the resource class (see [declaring on the resource](#declaring-on-the-resource)), with its own `scopes` and `abilities`:
 
 ```php
 // config/mcp-bridge.php
@@ -312,7 +362,7 @@ The fields are read once, when the manifest compiles, from every field of the ac
 
 #### Choices worked out from earlier answers
 
-A field's description is its label, then its helper text when that is a plain string, then what the panel does with it, such as asking for it only under some conditions. A labelled layout around fields of one object, such as a `Fieldset` holding `title.ar` and `title.en`, gives that object its label as a description. A multiple select, `CheckboxList` or `TagsInput` always describes its items as strings, with their choices when they are written down. A rule that cannot be said in the schema is put in plain words, never as a PHP class name: `Rule::unique()` as "it must not be taken already", `Rule::exists()` as "it must be an existing one", and a closure or any other rule object as "further checks run when it is sent".
+A field's description is its label, then its helper text when that is a plain string, then what the panel does with it, such as asking for it only under some conditions. A labelled layout around fields of one object, such as a `Fieldset` holding `title.ar` and `title.en`, gives that object its label as a description. A multiple select, `CheckboxList` or `TagsInput` always describes its items as strings, with their choices when they are written down. A rule that cannot be said in the schema is put in plain words, never as a PHP class name: `Rule::unique()` as "it must not be taken already", `Rule::exists()` as "it must be an existing one", and a closure or any other rule object as "further checks run when it is sent". A rule that compares the field with another names the other by its label, never by the form's state path: `afterOrEqual('effective_from')` reads "it must be on or after Effective from", and `requiredIf('kind', 'paid')` reads "it is required when Kind is paid". A rule whose other field cannot be read is put as "further checks run when it is sent".
 
 A `Select`, `Radio`, `CheckboxList` or `ToggleButtons` whose `options()` is a closure, such as the times a booking form offers for the day picked before them, has no list of choices to write into the tool. Such a tool takes one more argument, `options_for`, an enum of those fields, and each such field's description says so. A call that sends it runs nothing: the form is filled with the other answers as a person fills it, and the answer is the field's choices for them:
 

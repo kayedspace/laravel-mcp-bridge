@@ -9,7 +9,7 @@ A [source](/concepts/how-it-works#glossary) finds things your application alread
 | [`job`](/sources/job) | Queueable job classes | No | `#[McpTool]`, every mode | `#[McpScope]` and `#[McpAbility]` | `ops` |
 | [`action`](/sources/action) | Action classes | No | `#[McpTool]`, every mode | `#[McpScope]` and `#[McpAbility]` | `ops` |
 | [`model`](/sources/model) | Eloquent models, per operation | No | `#[McpTool]`, every mode, plus a policy | `#[McpScope]` and `#[McpAbility]` | `ops` |
-| [`filament`](/sources/filament) | Filament resources, as a list and a get tool each, and the actions you list, as a change tool each | No | Configuration, per resource and per action | `scopes` and `abilities` in config, then the resource's own query and policy, and an action's own `authorize()` | `ops` |
+| [`filament`](/sources/filament) | Filament resources, as a list and a get tool each, and the actions you list, as a change tool each | No | Configuration or attributes on the resource class, per resource and per action | `scopes` and `abilities` in config or as attributes, then the resource's own query and policy, and an action's own `authorize()` | `ops` |
 | [`resource`](/sources/resource) | Read-only facts about the application | Yes | `sources.resource.expose` | `sources.resource.scopes`, behind the server's middleware | Servers listing `resource` (`default`); the `records` template on servers with a model `get` tool (`ops`) |
 | [`remote`](/sources/remote) | Tools from another MCP server | No | Configuration | `scopes` and `abilities` in config | `ops` |
 | [`openapi`](/sources/openapi) | Operations of an OpenAPI document, for an API this application calls | No | Configuration | `scopes` and `abilities` in config | `ops` |
@@ -36,17 +36,20 @@ A few tools come from no source. The server adds them itself when they are neede
 
 Most [attributes](/reference/attributes) work on every source, because authority, safety, limits, output shaping and deprecation are read from the declaration by the compiler. A few are source-specific.
 
-| Attribute | Routes | Commands | Jobs | Actions | Models |
-| --- | --- | --- | --- | --- | --- |
-| `#[McpTool]` name, title, description | Yes | Yes | Yes | Yes | Opt-in only; the name and description are generated |
-| `#[McpScope]`, `#[McpAbility]` | Optional | Required | Required | Required | Required |
-| `#[McpConfirm]`, `#[McpRateLimit]`, `#[McpTimeout]`, `#[McpDeprecated]`, `#[McpExample]`, `#[McpOutput]`, `#[McpGroup]`, `#[McpIgnore]` | Yes | Yes | Yes | Yes | Yes |
-| `#[McpParam]` | Yes, and it can add a field | Yes | Yes | Yes | Yes |
-| `#[McpInput]` | Yes | No | No | Yes | Yes, for create and update |
-| `#[McpQueue]` | No | No | Yes | No | No |
-| Query attributes (`#[QueryModel]`, `#[AllowFilter]`, ...) and `#[Paginate]` | Yes | No | No | No | No |
+| Attribute | Routes | Commands | Jobs | Actions | Models | Filament resources |
+| --- | --- | --- | --- | --- | --- | --- |
+| `#[McpTool]` name, title, description | Yes | Yes | Yes | Yes | Opt-in only; the name and description are generated | Opt-in only, on a resource of `sources.filament.panel` |
+| `#[McpScope]`, `#[McpAbility]` | Optional | Required | Required | Required | Required | Required, unless `expose = all` supplies them |
+| `#[McpConfirm]`, `#[McpRateLimit]`, `#[McpGroup]`, `#[McpIgnore]` | Yes | Yes | Yes | Yes | Yes | Yes |
+| `#[McpTimeout]`, `#[McpDeprecated]`, `#[McpExample]` | Yes | Yes | Yes | Yes | Yes | No |
+| `#[McpOutput]` | Yes | Yes | Yes | Yes | Yes | `withhold` only |
+| `#[McpParam]` | Yes, and it can add a field | Yes | Yes | Yes | Yes | `withhold` only, for every action of the resource |
+| `#[McpAction]` | No | No | No | No | No | Yes: one action entry each |
+| `#[McpInput]` | Yes | No | No | Yes | Yes, for create and update | No |
+| `#[McpQueue]` | No | No | Yes | No | No | No |
+| Query attributes (`#[QueryModel]`, `#[AllowFilter]`, ...) and `#[Paginate]` | Yes | No | No | No | No | No |
 
-Remote, OpenAPI and Filament tools carry no attributes: everything they declare is in their configuration block. An attribute that nothing reads on a given source is ignored silently, so check this table when an attribute seems to do nothing.
+Remote and OpenAPI tools carry no attributes: everything they declare is in their configuration block. A Filament resource's attributes are the forms of its configuration entries, listed under [declaring on the resource](/sources/filament#declaring-on-the-resource). `mcp-bridge:lint` reports an attribute that nothing reads on a given source as `MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE`, so check this table when an attribute seems to do nothing.
 
 ## Adding your own
 

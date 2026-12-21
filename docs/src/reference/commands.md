@@ -75,6 +75,8 @@ php artisan mcp-bridge:lint [--source=] [--all] [--json]
 
 Checks what the application would expose, before an agent does. Reads the sources rather than the manifest, applying the same checks the compiler does. Findings have a level (`error`, `warning`, `note`), a code, a subject and a hint. `--source` limits the check to one source, `--all` includes deliberate choices (not opted in, ignored), and `--json` prints machine-readable output for CI.
 
+Without `--json` it prints one block per finding, errors first, then warnings, then notes: the level, the subject and the code on one line, the explanation beneath it, and the fix on its own line starting `Fix:`. Long lines wrap at the terminal's width, and nothing is drawn around them, so the output reads the same in a narrow terminal or a file. `--json` prints the same findings unchanged for CI.
+
 Exits non-zero when any finding is an `error`. Codes and meanings are in the [error codes reference](/reference/error-codes#lint-findings).
 
 ## mcp-bridge:call

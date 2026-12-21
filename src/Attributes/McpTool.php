@@ -18,6 +18,10 @@ use Attribute;
  * can only narrow, never widen, because widening a write from code would
  * lift an exposure default the configuration set, and that is the one
  * change in this package that cannot be quiet. Read by `ModelSource`.
+ *
+ * On a Filament resource of the source's panel it opts the resource in, as
+ * listing it under `sources.filament.resources` does; its arguments are not
+ * read there, since each of its tools names and describes itself.
  */
 #[Attribute(Attribute::TARGET_CLASS | Attribute::TARGET_METHOD)]
 final readonly class McpTool

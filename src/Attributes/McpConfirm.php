@@ -11,6 +11,9 @@ use Attribute;
  *
  * The protocol is stateless, so confirmation is a handle the agent passes
  * back on a second call rather than a question the server asks mid-call.
+ *
+ * On a Filament resource it is the entry's `confirm => true`, for its list
+ * and get; an action asks with #[McpAction(confirm: true)].
  */
 #[Attribute(Attribute::TARGET_CLASS | Attribute::TARGET_METHOD)]
 final readonly class McpConfirm

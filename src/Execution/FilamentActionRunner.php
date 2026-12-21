@@ -423,14 +423,15 @@ class FilamentActionRunner
     /**
      * The fields an agent never fills, by path without list stars:
      * `withhold_input`, the resource's and the entry's, read when called as
-     * `accept_secrets` is.
+     * `accept_secrets` is, and what the attributes withhold, as compiled
+     * into the target.
      *
      * @return list<string>
      */
     public function withheldInput(FilamentActionTarget $target): array
     {
         $resources = $this->container->make('config')->get('mcp-bridge.sources.filament.resources');
-        $withheld = $this->names($this->settings($target)['withhold_input'] ?? null);
+        $withheld = [...$this->names($this->settings($target)['withhold_input'] ?? null), ...$target->withholdInput];
 
         // The resource's own, and on a relationship's form the related resource's.
         foreach (array_filter([$target->resource, self::relatedResource($target->resource, $target->page, $target->relation, Filament::getPanels()[$target->panel] ?? null)]) as $resource) {

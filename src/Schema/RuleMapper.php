@@ -45,6 +45,12 @@ class RuleMapper
     /** @var list<MapsRules>|null */
     protected ?array $mappers = null;
 
+    /** @var array<string, string> the labels of the form's fields, by path */
+    protected array $labels = [];
+
+    /** The state path the form's rules name its fields under, such as Livewire's `data.` */
+    protected string $prefix = '';
+
     public function __construct(
         protected Repository $config,
         protected Container $container,
@@ -79,6 +85,22 @@ class RuleMapper
         }
 
         return $this->mappers = $mappers;
+    }
+
+    /**
+     * This mapper for the fields of one form, so a rule that compares a field
+     * with another names the other by its label, and never by the state path
+     * its rules are written against.
+     *
+     * @param  array<string, string>  $labels  by path, without the prefix
+     */
+    public function withLabels(array $labels, string $prefix = ''): static
+    {
+        $mapper = clone $this;
+        $mapper->labels = $labels;
+        $mapper->prefix = $prefix;
+
+        return $mapper;
     }
 
     /**
@@ -213,13 +235,90 @@ class RuleMapper
             'regex' => $this->withPattern($field, $argument),
             'exists' => $this->exists($field, $argument),
             'file', 'image', 'mimes', 'mimetypes', 'dimensions' => $this->upload($field, $rule),
-            'confirmed' => $this->note($field, $rule),
-            'required_if', 'required_unless', 'required_with', 'required_with_all',
-            'required_without', 'required_without_all', 'prohibited_if', 'same',
-            'different', 'gt', 'gte', 'lt', 'lte', 'after', 'before',
-            'after_or_equal', 'before_or_equal', 'date_format' => $this->unexpressible($field, $rule),
+            // Never the rule itself: its argument may be a Livewire state path.
+            'confirmed', 'required_if', 'required_unless', 'required_with', 'required_with_all',
+            'required_without', 'required_without_all', 'required_if_accepted', 'required_if_declined',
+            'prohibited_if', 'prohibited_unless', 'prohibits', 'missing_if', 'missing_unless',
+            'missing_with', 'missing_with_all', 'accepted_if', 'declined_if', 'same', 'different',
+            'gt', 'gte', 'lt', 'lte', 'after', 'before', 'after_or_equal', 'before_or_equal',
+            'date_equals', 'in_array', 'date_format' => $this->unexpressible($field, $this->words($field, $name, $argument) ?? 'further checks run when it is sent'),
             default => $field,
         };
+    }
+
+    /**
+     * A rule that compares the field with another, or with a value, in plain
+     * words, naming the other field as the form labels it. Null when its
+     * argument does not read, so the caller falls back to the general words.
+     */
+    protected function words(Field $field, string $name, ?string $argument): ?string
+    {
+        $parts = array_map(fn (string $part): string => trim($part, '"'), $this->csv($argument));
+        $first = $parts[0] ?? null;
+
+        if ($name === 'confirmed') {
+            return 'it must match '.$this->named($first ?? $field->path.'_confirmation');
+        }
+
+        if ($first === null) {
+            return null;
+        }
+
+        // A date, a number or a value reads as itself: only a field has a label.
+        $other = $this->named($first);
+        $values = implode(' or ', array_slice($parts, 1));
+        $is = $values === '' ? null : "{$other} is {$values}";
+        $all = fn (string $joint): string => implode($joint, array_map($this->named(...), $parts));
+
+        return match ($name) {
+            'after' => "it must be after {$other}",
+            'after_or_equal' => "it must be on or after {$other}",
+            'before' => "it must be before {$other}",
+            'before_or_equal' => "it must be on or before {$other}",
+            'date_equals' => "it must be the same date as {$other}",
+            'same' => "it must match {$other}",
+            'different' => "it must differ from {$other}",
+            'gt' => "it must be greater than {$other}",
+            'gte' => "it must be at least {$other}",
+            'lt' => "it must be less than {$other}",
+            'lte' => "it must be at most {$other}",
+            'in_array' => 'it must be one of the values of '.$this->named(Str::beforeLast($first, '.*')),
+            'required_if' => $is === null ? null : "it is required when {$is}",
+            'required_unless' => $is === null ? null : "it is required unless {$is}",
+            'required_if_accepted' => "it is required when {$other} is accepted",
+            'required_if_declined' => "it is required when {$other} is declined",
+            'accepted_if' => $is === null ? null : "it must be accepted when {$is}",
+            'declined_if' => $is === null ? null : "it must be declined when {$is}",
+            'prohibited_if', 'missing_if' => $is === null ? null : "it must be left out when {$is}",
+            'prohibited_unless', 'missing_unless' => $is === null ? null : "it must be left out unless {$is}",
+            'prohibits' => 'when it is sent, '.$all(' and ').' must be left out',
+            'required_with' => 'it is required when '.$all(' or ').' is sent',
+            'required_with_all' => 'it is required when '.$all(' and ').' are all sent',
+            'required_without' => 'it is required when '.$all(' or ').' is left out',
+            'required_without_all' => 'it is required when '.$all(' and ').' are all left out',
+            'missing_with' => 'it must be left out when '.$all(' or ').' is sent',
+            'missing_with_all' => 'it must be left out when '.$all(' and ').' are all sent',
+            'date_format' => 'it must be written in the format '.$argument,
+            default => null,
+        };
+    }
+
+    /**
+     * Another field, by its label when the form gives one, else by the name
+     * an agent sends it as: a Livewire state path never reaches a description.
+     * A date such as `today` or a number has no label and reads as itself.
+     */
+    protected function named(string $reference): string
+    {
+        $path = (string) preg_replace('/^mountedActions\.\d+\.data\./', '', $reference);
+
+        if ($this->prefix !== '' && str_starts_with($path, $this->prefix)) {
+            $path = substr($path, strlen($this->prefix));
+        }
+
+        $label = $this->labels[$path] ?? null;
+
+        return $label === null ? $path : rtrim($label, '.');
     }
 
     /** @param list<string> $values */
@@ -301,14 +400,9 @@ class RuleMapper
         );
     }
 
-    protected function note(Field $field, string $rule): Field
-    {
-        return $this->unexpressible($field, $rule);
-    }
-
     protected function unexpressible(Field $field, string $rule): Field
     {
-        return $field->with(unexpressible: [...$field->unexpressible, $rule]);
+        return in_array($rule, $field->unexpressible, true) ? $field : $field->with(unexpressible: [...$field->unexpressible, $rule]);
     }
 
     /** @return list<string> */

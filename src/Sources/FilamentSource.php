@@ -21,6 +21,8 @@ use Filament\Tables\Table;
 use Illuminate\Config\Repository;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
+use KayedSpace\McpBridge\Attributes\McpAction;
+use KayedSpace\McpBridge\Attributes\McpParam;
 use KayedSpace\McpBridge\Attributes\Paginate;
 use KayedSpace\McpBridge\Audit\Redactor;
 use KayedSpace\McpBridge\Contracts\PreviewsCalls;
@@ -36,6 +38,8 @@ use KayedSpace\McpBridge\Data\SourceResult;
 use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\Data\ToolCandidate;
 use KayedSpace\McpBridge\Data\Wire;
+use KayedSpace\McpBridge\Discovery\AttributeReader;
+use KayedSpace\McpBridge\Discovery\Declarations;
 use KayedSpace\McpBridge\Discovery\FilamentActionReader;
 use KayedSpace\McpBridge\Discovery\ToolNamer;
 use KayedSpace\McpBridge\Enums\FieldType;
@@ -46,6 +50,8 @@ use KayedSpace\McpBridge\Query\QueryDefinition;
 use KayedSpace\McpBridge\Query\QuerySchema;
 use KayedSpace\McpBridge\Schema\FormRequestReader;
 use KayedSpace\McpBridge\Security\PolicyRequirement;
+use KayedSpace\McpBridge\Support\ReadsAttributes;
+use ReflectionClass;
 use ReflectionMethod;
 use ReflectionProperty;
 use Throwable;
@@ -56,10 +62,12 @@ use Throwable;
  * same person in the panel. Beside them, the resource's actions as change
  * tools, one per action listed, run through the page that offers it.
  *
- * A resource carries no declaration of this package's, so like an OpenAPI
- * document its exposure and authority are written in configuration, one
- * resource at a time. What it does carry is its own query and its own
- * policy checks, and the tools go through both on every call.
+ * A resource's exposure and authority are written one resource at a time,
+ * in configuration or as attributes on the resource class, which is where
+ * a modular application keeps them: each attribute is the form of one
+ * setting, and the two combine as a route's attributes and its entry do.
+ * What a resource also carries is its own query and its own policy checks,
+ * and the tools go through both on every call.
  *
  * The fields are read here, once, from the table's columns and the
  * infolist's entries, and stored as names. Anything whose presence or value
@@ -70,6 +78,8 @@ use Throwable;
  */
 class FilamentSource implements PreviewsCalls, Source
 {
+    use ReadsAttributes;
+
     /** The aggregates a column asks Filament to add to the table's own query, which a tool call never runs. */
     protected const AGGREGATES = [
         'relationshipsToCount',
@@ -83,6 +93,9 @@ class FilamentSource implements PreviewsCalls, Source
     /** @var array<string, string> what each resource's tools are named for, set per discovery */
     protected array $nouns = [];
 
+    /** @var array<string, array{declarations: Declarations, settings: array<array-key, mixed>, actions: array<string, array<array-key, mixed>>}> each resource's attributes, read once */
+    protected array $resourceAttributes = [];
+
     public function __construct(
         protected ToolNamer $namer,
         protected QuerySchema $queries,
@@ -92,6 +105,7 @@ class FilamentSource implements PreviewsCalls, Source
         protected FormRequestReader $requests,
         protected Redactor $redactor,
         protected PolicyRequirement $policies,
+        protected AttributeReader $attributes,
     ) {}
 
     public function key(): string
@@ -128,12 +142,12 @@ class FilamentSource implements PreviewsCalls, Source
         $this->nouns = $this->nouns([...array_keys($resources), ...array_keys($this->configuredActions())]);
 
         foreach ($resources as $resource => $listed) {
-            if ($this->excluded($configured[$resource] ?? [])) {
+            if ($this->excluded($this->settings($resource))) {
                 continue;
             }
 
             foreach (['list', 'get'] as $operation) {
-                $candidate = $this->candidate($resource, $configured[$resource] ?? [], $operation, $listed);
+                $candidate = $this->candidate($resource, $this->settings($resource), $operation, $listed);
 
                 $candidates[$candidate->id] = $candidate;
             }
@@ -148,10 +162,10 @@ class FilamentSource implements PreviewsCalls, Source
         }
 
         if ($this->exposesAll()) {
-            $excluded = array_keys(array_filter($configured, $this->excluded(...)));
+            $excluded = array_values(array_filter(array_keys($resources), fn (string $resource): bool => $this->excluded($this->settings($resource))));
 
             foreach ($resources as $resource => $listed) {
-                if (! $this->excluded($configured[$resource] ?? []) && is_subclass_of($resource, Resource::class)) {
+                if (! in_array($resource, $excluded, true) && is_subclass_of($resource, Resource::class)) {
                     $offered = $this->actions->offered($resource, $excluded, $this->executor->panelFor($resource));
 
                     foreach ($offered['entries'] as $entry) {
@@ -546,13 +560,39 @@ class FilamentSource implements PreviewsCalls, Source
     }
 
     /**
-     * `resources` lists resource classes, each with its settings. A class
-     * listed with none is still a candidate, so the refusal for its missing
-     * authority says what to add rather than the resource vanishing.
+     * The resources somebody named, each with its settings: those `resources`
+     * lists, and those of the panel that opt themselves in with #[McpTool],
+     * as a route does. A class listed with none is still a candidate, so the
+     * refusal for its missing authority says what to add rather than the
+     * resource vanishing.
      *
      * @return array<string, array<array-key, mixed>>
      */
     protected function configured(): array
+    {
+        $resources = array_keys($this->resourceEntries());
+
+        foreach ($this->executor->panelFor()?->getResources() ?? [] as $resource) {
+            if ($this->declaredOn($resource)['declarations']->optedIn()) {
+                $resources[] = $resource;
+            }
+        }
+
+        $configured = [];
+
+        foreach (array_unique($resources) as $resource) {
+            $configured[$resource] = $this->settings($resource);
+        }
+
+        return $configured;
+    }
+
+    /**
+     * `resources` as configured, each class with its entry.
+     *
+     * @return array<string, array<array-key, mixed>>
+     */
+    protected function resourceEntries(): array
     {
         $resources = [];
 
@@ -568,10 +608,22 @@ class FilamentSource implements PreviewsCalls, Source
     }
 
     /**
-     * `actions` lists, per resource class, the actions that are tools, each
-     * as `<page>:<action>` with its own authority. A resource's read
-     * authority is never an action's: a token that may read tickets has not
-     * been given leave to close them.
+     * One resource's settings: its attributes with its `resources` entry
+     * over them.
+     *
+     * @return array<array-key, mixed>
+     */
+    protected function settings(string $resource): array
+    {
+        return $this->merged($this->declaredOn($resource)['settings'], $this->resourceEntries()[$resource] ?? []);
+    }
+
+    /**
+     * The actions that are tools, per resource class, each as
+     * `<page>:<action>` with its own authority: those `actions` lists, and
+     * those a resource of the panel or of `resources` declares with
+     * #[McpAction]. A resource's read authority is never an action's: a
+     * token that may read tickets has not been given leave to close them.
      *
      * @return array<string, array<string, array<array-key, mixed>>>
      */
@@ -593,7 +645,97 @@ class FilamentSource implements PreviewsCalls, Source
             }
         }
 
+        $resources = [...($this->executor->panelFor()?->getResources() ?? []), ...array_keys($this->resourceEntries()), ...array_keys($actions)];
+
+        foreach (array_unique($resources) as $resource) {
+            foreach ($this->declaredOn($resource)['actions'] as $entry => $settings) {
+                $actions[$resource][$entry] = $this->merged($settings, $actions[$resource][$entry] ?? []);
+            }
+        }
+
         return $actions;
+    }
+
+    /**
+     * An entry over the attributes, as a route's entry goes over its
+     * attributes: it adds to what the code asks and never takes any of it
+     * away. Either one excludes, and either one asks for a confirmation; the
+     * lists add up; a single value is the entry's when it gives one.
+     *
+     * @param  array<array-key, mixed>  $declared
+     * @param  array<array-key, mixed>  $entry
+     * @return array<array-key, mixed>
+     */
+    protected function merged(array $declared, array $entry): array
+    {
+        $merged = [...$declared, ...$entry];
+
+        foreach (['scopes', 'abilities', 'withhold', 'withhold_input', 'preview'] as $list) {
+            $names = array_values(array_unique([...$this->strings($declared[$list] ?? null), ...$this->strings($entry[$list] ?? null)]));
+
+            if ($names !== []) {
+                $merged[$list] = $names;
+            }
+        }
+
+        foreach (['exclude', 'confirm'] as $flag) {
+            if (($declared[$flag] ?? null) === true) {
+                $merged[$flag] = true;
+            }
+        }
+
+        return $merged;
+    }
+
+    /**
+     * What a resource class declares, in the keys of its entries: on the
+     * class, what its `resources` entry says, and in #[McpAction], what an
+     * `actions` entry says. Read through the reader every source shares, so
+     * a parent or trait passes on only what it withholds.
+     *
+     * @return array{declarations: Declarations, settings: array<array-key, mixed>, actions: array<string, array<array-key, mixed>>}
+     */
+    protected function declaredOn(string $resource): array
+    {
+        if (isset($this->resourceAttributes[$resource])) {
+            return $this->resourceAttributes[$resource];
+        }
+
+        $declarations = class_exists($resource) ? $this->attributes->read($resource) : Declarations::none();
+
+        $settings = array_filter([
+            'exclude' => $declarations->ignored ?: null,
+            'scopes' => $declarations->scopes,
+            'abilities' => $declarations->abilities,
+            'withhold' => $declarations->outputWithhold,
+            'withhold_input' => array_values(array_unique(array_map(
+                fn (McpParam $param): string => $param->name,
+                array_filter($declarations->params, fn (McpParam $param): bool => $param->withhold),
+            ))),
+            'confirm' => $declarations->confirm === null ? null : true,
+            'rate_limit' => $declarations->rateLimit?->toLimit(),
+        ], fn (mixed $value): bool => $value !== null && $value !== []);
+
+        $actions = [];
+
+        // From the class alone: whether a tool exists is never inherited.
+        foreach (class_exists($resource) ? $this->many(new ReflectionClass($resource), McpAction::class) : [] as $action) {
+            $declared = array_filter([
+                'exclude' => $action->exclude ?: null,
+                'scopes' => $action->scopes,
+                'abilities' => $action->abilities,
+                'confirm' => $action->confirm,
+                'withhold_input' => $action->withholdInput,
+                'rate_limit' => $action->rateLimit,
+                'preview' => $action->preview,
+            ], fn (mixed $value): bool => $value !== null && $value !== []);
+
+            foreach ((array) $action->entry as $entry) {
+                $actions[$entry] = $this->merged($actions[$entry] ?? [], $declared);
+            }
+        }
+
+        return $this->resourceAttributes[$resource] = ['declarations' => $declarations, 'settings' => $settings, 'actions' => $actions];
     }
 
     /** @param array<array-key, mixed> $settings */
@@ -602,7 +744,7 @@ class FilamentSource implements PreviewsCalls, Source
         // The panel a resource is read through is the panel its actions run
         // in, so the two cannot drift apart.
         $panel = $this->executor->panelFor($resource);
-        $problems = $this->problems($resource, $panel, $this->configured()[$resource] ?? []);
+        $problems = $this->problems($resource, $panel, $this->settings($resource));
         $excluded = $this->excluded($settings);
         $segments = explode(':', $entry);
         [$page, $relation, $action] = count($segments) === 3 ? $segments : [$segments[0], null, $segments[1] ?? ''];
@@ -611,6 +753,9 @@ class FilamentSource implements PreviewsCalls, Source
         $key = null;
         $secrets = [];
         $unfillable = [];
+        // What the attributes alone withhold, which the call is given in
+        // its target, since it reads no attributes.
+        $declaredInput = $this->strings($this->declaredOn($resource)['actions'][$entry]['withhold_input'] ?? null);
         // The relationship of a page that manages related records.
         $managed = null;
 
@@ -635,7 +780,8 @@ class FilamentSource implements PreviewsCalls, Source
                 $withheld = $this->strings($settings['withhold_input'] ?? null);
 
                 foreach (array_filter([$resource, FilamentActionRunner::relatedResource($resource, $page, $relation, $panel)]) as $owner) {
-                    $withheld = [...$withheld, ...$this->strings(($this->configured()[$owner] ?? [])['withhold_input'] ?? null)];
+                    $withheld = [...$withheld, ...$this->strings($this->settings($owner)['withhold_input'] ?? null)];
+                    $declaredInput = [...$declaredInput, ...$this->strings($this->declaredOn($owner)['settings']['withhold_input'] ?? null)];
                 }
 
                 $read = $this->actions->read($resource, $page, $action, $relation, $withheld);
@@ -690,20 +836,30 @@ class FilamentSource implements PreviewsCalls, Source
         return new ToolCandidate(
             source: $this->key(),
             id: "filament:{$resource}:{$entry}",
-            target: new FilamentActionTarget($resource, $panel?->getId() ?? '', $page, $action, $this->strings($settings['preview'] ?? null), $relation),
+            target: new FilamentActionTarget(
+                $resource,
+                $panel?->getId() ?? '',
+                $page,
+                $action,
+                $this->strings($settings['preview'] ?? null),
+                $relation,
+                $this->strings($this->declaredOn($resource)['settings']['withhold'] ?? null),
+                array_values(array_unique($declaredInput)),
+            ),
             suggestedName: match (true) {
                 $model === null => null,
                 $relationship !== null => $this->namer->sanitised($this->namer->forAction($this->nouns[$resource] ?? $model::class, $action).'_'.Str::snake($relationship)),
                 default => $this->namer->forAction($this->nouns[$resource] ?? $model::class, $action),
             },
             description: $description,
+            groups: $this->declaredOn($resource)['declarations']->groups,
             // Destructive unless the action was read and shown not to be.
             safety: $read['destructive'] ? Safety::destructive() : new Safety(readOnly: false, destructive: false, idempotent: false, openWorld: false),
             meta: [
                 'opted_in' => true,
                 'ignored' => false,
-                // Named in configuration, so a refusal is one somebody did
-                // not mean; found by `expose = all`, the panel being a panel.
+                // Named in configuration or by an attribute, so a refusal is one somebody
+                // did not mean; found by `expose = all`, the panel being a panel.
                 'listed' => $listed,
                 'class' => $resource,
                 'operation' => 'action',
@@ -728,12 +884,13 @@ class FilamentSource implements PreviewsCalls, Source
     }
 
     /**
-     * What one entry says of its tool, beside the fields it shows.
+     * What one entry says of its tool, beside the fields it shows, and the
+     * message an #[McpConfirm] on its resource asks with.
      *
      * @param  array<array-key, mixed>  $settings
      * @param  list<string>  $outputFields
      */
-    protected function declared(array $settings, array $outputFields = []): Declared
+    protected function declared(array $settings, array $outputFields = [], ?string $confirmMessage = null): Declared
     {
         $rateLimit = $settings['rate_limit'] ?? null;
 
@@ -741,6 +898,7 @@ class FilamentSource implements PreviewsCalls, Source
             scopes: $this->strings($settings['scopes'] ?? null),
             abilities: $this->strings($settings['abilities'] ?? null),
             confirm: is_bool($settings['confirm'] ?? null) ? $settings['confirm'] : null,
+            confirmMessage: $confirmMessage,
             rateLimit: is_string($rateLimit) && $rateLimit !== '' ? $rateLimit : null,
             outputFields: $outputFields,
         );
@@ -756,7 +914,7 @@ class FilamentSource implements PreviewsCalls, Source
      */
     protected function unknownPreview(array $settings, array $shown, string $resource): ?string
     {
-        $withheld = $this->strings(($this->configured()[$resource] ?? [])['withhold'] ?? null);
+        $withheld = $this->strings($this->settings($resource)['withhold'] ?? null);
         $unknown = array_values(array_diff($this->strings($settings['preview'] ?? null), array_diff($shown, $withheld)));
 
         return $unknown === []
@@ -821,15 +979,24 @@ class FilamentSource implements PreviewsCalls, Source
         return new ToolCandidate(
             source: $this->key(),
             id: "filament:{$resource}:{$operation}",
-            target: new FilamentTarget($resource, $panel?->getId() ?? '', $operation, $operation === 'get' ? $this->strings($settings['preview'] ?? null) : []),
+            target: new FilamentTarget(
+                $resource,
+                $panel?->getId() ?? '',
+                $operation,
+                $operation === 'get' ? $this->strings($settings['preview'] ?? null) : [],
+                $this->strings($this->declaredOn($resource)['settings']['withhold'] ?? null),
+            ),
             suggestedName: $model === null ? null : $this->namer->forModel($this->nouns[$resource] ?? $model::class, $operation),
             description: $this->describe($label, $operation, $panel, $key),
+            groups: $this->declaredOn($resource)['declarations']->groups,
             safety: Safety::readOnly(),
+            // For the lint, which warns of an attribute this source does not read.
+            declarations: $this->declaredOn($resource)['declarations']->raw,
             meta: [
                 'opted_in' => true,
                 'ignored' => false,
-                // Named in configuration, so a refusal is one somebody did
-                // not mean; found by `expose = all`, the panel being a panel.
+                // Named in configuration or by an attribute, so a refusal is one somebody
+                // did not mean; found by `expose = all`, the panel being a panel.
                 'listed' => $listed,
                 'class' => $resource,
                 'operation' => $operation,
@@ -847,7 +1014,7 @@ class FilamentSource implements PreviewsCalls, Source
             declared: $this->declared($settings, $key === null ? [] : array_values(array_diff(
                 array_unique([$key, ...$read['fields']]),
                 array_diff($this->strings($settings['withhold'] ?? null), [$key]),
-            ))),
+            )), $this->declaredOn($resource)['declarations']->confirm?->message),
         );
     }
 
@@ -915,9 +1082,8 @@ class FilamentSource implements PreviewsCalls, Source
     protected function lists(string $model, string $resource): bool
     {
         $lister = $this->executor->panelFor($resource)?->getModelResource($model);
-        $settings = $lister === null ? null : $this->configured()[$lister] ?? null;
 
-        return $lister !== null && ! $this->excluded($settings ?? []) && ($settings !== null || $this->exposesAll());
+        return $lister !== null && ! $this->excluded($this->settings($lister)) && (isset($this->configured()[$lister]) || $this->exposesAll());
     }
 
     /**

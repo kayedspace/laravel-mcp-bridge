@@ -96,13 +96,20 @@ per-route entry under `routes` beats both, because it exists to change one
 tool without touching its code. A group a server claims places a tool before
 the source's server or the module's does.
 
+A Filament resource's entries are the one place an entry adds to its
+attributes rather than beating them, as a route's `abilities` and `confirm`
+do: the lists add up, either one excludes or asks for a confirmation, and the
+entry's rate limit wins. Its actions are declared with `#[McpAction]` on the
+resource class, keyed as their entry is, because an action is usually a
+closure with no class of its own to carry an attribute.
+
 Exempt, on purpose: remote and OpenAPI settings (no PHP code to carry an
-attribute), Filament settings (an action is usually a closure with no class
-to carry one, and its resource is configured the same way so the source has
-one place to read), `allow_denied`, `discovery.include`, `discovery.exclude` and
-`sources.command.deny` (allowlists and escape hatches are not liftable from
-the code they keep out), and `sources.model.operations`, which an attribute
-can narrow and never widen.
+attribute), a Filament resource's `panel` (the panel is where the resource
+is found) and `preview`, `allow_denied`, `accept_secrets`,
+`discovery.include`, `discovery.exclude` and `sources.command.deny`
+(allowlists and escape hatches are not liftable from the code they keep
+out), and `sources.model.operations`, which an attribute can narrow and
+never widen.
 
 ## Local skills
 

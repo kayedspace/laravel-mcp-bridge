@@ -47,7 +47,46 @@ it('keeps what a schema cannot say as prose rather than dropping or guessing it'
     $field = mapper()->map('ends_on', 'date|after:starts_on|required_if:recurring,true', WireIn::Body);
 
     expect($field->format)->toBe('date')
-        ->and($field->unexpressible)->toBe(['after:starts_on', 'required_if:recurring,true']);
+        ->and($field->unexpressible)->toBe(['it must be after starts_on', 'it is required when recurring is true']);
+});
+
+it('says a rule naming another field in words, by the name an agent sends it as', function (string $rule, string $words): void {
+    expect(mapper()->map('ends_on', $rule, WireIn::Body)->unexpressible)->toBe([$words]);
+})->with([
+    ['after_or_equal:starts_on', 'it must be on or after starts_on'],
+    ['before:today', 'it must be before today'],
+    ['before_or_equal:2027-01-01', 'it must be on or before 2027-01-01'],
+    ['date_equals:starts_on', 'it must be the same date as starts_on'],
+    ['same:email', 'it must match email'],
+    ['different:email', 'it must differ from email'],
+    ['gt:min_price', 'it must be greater than min_price'],
+    ['gte:10', 'it must be at least 10'],
+    ['lt:max_price', 'it must be less than max_price'],
+    ['lte:max_price', 'it must be at most max_price'],
+    ['required_unless:kind,draft,archived', 'it is required unless kind is draft or archived'],
+    ['required_with:phone,email', 'it is required when phone or email is sent'],
+    ['required_with_all:phone,email', 'it is required when phone and email are all sent'],
+    ['required_without:phone', 'it is required when phone is left out'],
+    ['required_without_all:phone,email', 'it is required when phone and email are all left out'],
+    ['required_if_accepted:terms', 'it is required when terms is accepted'],
+    ['prohibited_if:kind,free', 'it must be left out when kind is free'],
+    ['prohibited_unless:kind,paid', 'it must be left out unless kind is paid'],
+    ['prohibits:phone', 'when it is sent, phone must be left out'],
+    ['in_array:choices.*', 'it must be one of the values of choices'],
+    ['confirmed', 'it must match ends_on_confirmation'],
+    ['date_format:Y-m-d', 'it must be written in the format Y-m-d'],
+]);
+
+it('names the other field by its label and never by a Livewire state path', function (): void {
+    $form = mapper()->withLabels(['effective_from' => 'Effective from', 'kind' => 'Kind.'], 'data.');
+
+    expect($form->map('until', 'after_or_equal:mountedActions.0.data.effective_from', WireIn::Body)->unexpressible)->toBe(['it must be on or after Effective from'])
+        ->and($form->map('until', 'after:data.effective_from|required_if:data.kind,paid', WireIn::Body)->unexpressible)->toBe(['it must be after Effective from', 'it is required when Kind is paid'])
+        ->and($form->map('until', 'after_or_equal:mountedActions.2.data.ends_on', WireIn::Body)->unexpressible)->toBe(['it must be on or after ends_on']);
+});
+
+it('falls back to the general words when a rule naming another field names none', function (): void {
+    expect(mapper()->map('ends_on', 'after|required_if:recurring', WireIn::Body)->unexpressible)->toBe(['further checks run when it is sent']);
 });
 
 it('nests a query path in brackets on the wire and leaves a body path alone', function (): void {

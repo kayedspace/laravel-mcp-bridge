@@ -15,6 +15,7 @@ This package never redeclares another package's attribute: `dedoc/scramble` and 
 | Limits | [`McpRateLimit`](#mcpratelimit), [`McpTimeout`](#mcptimeout), [`McpQueue`](#mcpqueue) |
 | Schema | [`McpParam`](#mcpparam), [`McpInput`](#mcpinput) |
 | Output | [`McpOutput`](#mcpoutput), [`McpExample`](#mcpexample), [`McpDeprecated`](#mcpdeprecated) |
+| Filament | [`McpAction`](#mcpaction) |
 | List queries | [`QueryModel`](#querymodel), [`AllowFilter`](#allowfilter), [`AllowSort`](#allowsort), [`AllowInclude`](#allowinclude), [`AllowFields`](#allowfields), [`Paginate`](#paginate) |
 | From `laravel/mcp` | [`IsReadOnly`, `IsDestructive`, `IsIdempotent`, `IsOpenWorld`](#from-laravel-mcp-safety-annotations) |
 
@@ -35,9 +36,9 @@ Targets: class, method. Opts something in as a tool and overrides how the agent 
 | `description` | What the agent reads. Falls back to documentation, then to a generated sentence. A route's `routes.<name>.description` entry beats it. |
 | `operations` | On a model, which of `list`, `get`, `create`, `update`, `delete` this model offers. Narrows `sources.model.operations` and never widens it: an operation named here that the configuration does not enable is refused with the reason, visible in `mcp-bridge:tools --refused`. |
 
-On a controller class it applies to every action; on a method it overrides the class. On a command, job or action class it is what opts that item in, and the class is the only level there is. On a model it opts the model in and may narrow its operations; a model's tool names are generated and prefixed whatever `name` says, `title` is read, and `description` is not, because each operation describes itself (the lint says so).
+On a controller class it applies to every action; on a method it overrides the class. On a command, job or action class it is what opts that item in, and the class is the only level there is. On a model it opts the model in and may narrow its operations; a model's tool names are generated and prefixed whatever `name` says, `title` is read, and `description` is not, because each operation describes itself (the lint says so). On a Filament resource of `sources.filament.panel` it opts the resource in, as listing it under `sources.filament.resources` does, and its arguments are not read, because each of the resource's tools names and describes itself (the lint says so).
 
-Read by: `AttributeReader`, then every source's `validate()` (an opted-in item passes the opt-in check), `ToolNamer`, `ManifestCompiler` for the description and title, `ModelSource` for `operations`.
+Read by: `AttributeReader`, then every source's `validate()` (an opted-in item passes the opt-in check), `ToolNamer`, `ManifestCompiler` for the description and title, `ModelSource` for `operations`, `FilamentSource` for a resource's opt-in.
 
 ### McpIgnore
 
@@ -47,7 +48,7 @@ Read by: `AttributeReader`, then every source's `validate()` (an opted-in item p
 
 Targets: class, method. Excludes from discovery in any mode. Wins over every opt-in. The configured exclusions work the same way from the other side: a route `discovery.exclude` matches, or a command on `sources.command.deny`, is gone before `#[McpTool]` is read, because an allowlist is not liftable from the code it keeps out.
 
-Read by: each source's `validate()`, which refuses the candidate with `MCP_BRIDGE_IGNORED`. Also what to use on a command that prompts.
+Read by: each source's `validate()`, which refuses the candidate with `MCP_BRIDGE_IGNORED`. Also what to use on a command that prompts. On a Filament resource it is its entry's `'exclude' => true`, read by `FilamentSource`: the resource serves no tool, whatever lists it, also under `expose = all`.
 
 ### McpGroup
 
@@ -55,7 +56,7 @@ Read by: each source's `validate()`, which refuses the candidate with `MCP_BRIDG
 #[McpGroup(string $group)]
 ```
 
-Targets: class, method; repeatable. Assigns the tool to a group.
+Targets: class, method; repeatable. Assigns the tool to a group. On a Filament resource, every tool of the resource, its actions included.
 
 Read by: `ManifestCompiler`, which records it on the `ToolDefinition` and uses it to pick the server: a tool whose group is listed in a server's `groups` is served from that endpoint before `sources.<key>.server` and `modules.per_module_servers` are consulted, so one route or one command can move without moving every route or command. The code names a concept; `servers.<key>.groups` maps it to an endpoint. `*` in a server's `groups` claims nothing. See [where a tool lands](/guide/servers-and-modules#where-a-tool-lands) for the full order.
 
@@ -83,6 +84,8 @@ Targets: class, method; repeatable. Requires a Gate ability of the resolved acto
 
 Read by: `AuthorityRequirement` and `ScopeGate` (`Gate::forUser($actor)->allows($ability)`), on listing and on every call. For jobs, `ReauthorizesJob` asks the Gate again when the queued job runs. On a route, `routes.<name>.abilities` adds to the abilities declared here.
 
+On a Filament resource, `#[McpScope]` and `#[McpAbility]` are its entry's `scopes` and `abilities`, for its list and get tools only: an action takes its own from `#[McpAction]` or its entry. An entry adds to them.
+
 ### McpConfirm
 
 ```php
@@ -91,7 +94,7 @@ Read by: `AuthorityRequirement` and `ScopeGate` (`Gate::forUser($actor)->allows(
 
 Targets: class, method. Asks the user before this runs. The protocol is stateless, so confirmation is a handle the agent passes back on a second call, and the handle carries its own contents.
 
-Read by: `AuthorityRequirement::authority()`, which turns confirmation on regardless of `security.destructive`, and `ScopeGate`, which uses `message` as the preview text. The handle is minted by `ConfirmationHandles`. Destructive tools confirm without this attribute when `security.destructive` is `confirm`. On a route, `routes.<name>.confirm` asks too, and a message there beats this one.
+Read by: `AuthorityRequirement::authority()`, which turns confirmation on regardless of `security.destructive`, and `ScopeGate`, which uses `message` as the preview text. The handle is minted by `ConfirmationHandles`. Destructive tools confirm without this attribute when `security.destructive` is `confirm`. On a route, `routes.<name>.confirm` asks too, and a message there beats this one. On a Filament resource it is its entry's `'confirm' => true`, for its list and get tools, and an entry's `'confirm' => false` does not turn it off; an action asks with `#[McpAction(confirm: true)]`.
 
 ## Limits
 
@@ -103,7 +106,7 @@ Read by: `AuthorityRequirement::authority()`, which turns confirmation on regard
 
 Targets: class, method. A per-tool limit for agent traffic, separate from human API limits. `#[McpRateLimit(10)]` is `10/minute`; `#[McpRateLimit(100, 60)]` is `100/60minutes`; `#[McpRateLimit(5, perSeconds: 10)]` is `5/10seconds`.
 
-Read by: `ManifestCompiler` into the tool's `Limits`, and `ScopeGate`, which counts per tool per actor. Overrides `sources.<key>.rate_limit`; a `routes.<name>.rate_limit` entry overrides it.
+Read by: `ManifestCompiler` into the tool's `Limits`, and `ScopeGate`, which counts per tool per actor. Overrides `sources.<key>.rate_limit`; a `routes.<name>.rate_limit` entry overrides it. On a Filament resource it is its entry's `rate_limit`, for its list and get tools, and an entry's own beats it.
 
 ### McpTimeout
 
@@ -149,6 +152,8 @@ Targets: class, method; repeatable. Describes, retypes, constrains, hides or fil
 | `withhold` | Hide the field as `hidden` does. On a route tool, an agent that sends it anyway is refused by name, and a field of a list's items (`lines.*.price`) withholds the whole list: the attribute form of `routes.<name>.withhold_input`. See [withholding fields](/sources/route#withholding-fields). |
 | `auditMask` | Mask the argument's value in the audit trail, and nowhere else, by exact path: `answers`, or `answers.*.note` with `*` for any list index or map key. A path the tool's input does not describe is masked too, and adds no field. The attribute form of `routes.<name>.audit_mask`. See [masking one tool's arguments](/guide/audit-and-events#masking-one-tool-s-arguments). |
 
+On a Filament resource only `withhold` is read, by `FilamentSource`: it is the resource entry's `withhold_input`, a field none of the resource's actions takes from an agent, refused by name when one sends it.
+
 Read by: `SchemaBuilder::applyParams()` for route tools, where a param may add a field; `ManifestCompiler::applyParams()` for every source, shaping a field the source produced; and `Linter`, which compares it with documentation attributes for `MCP_BRIDGE_LINT_DIVERGENCE` and reports a param naming a field a non-route tool does not have as `MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE`.
 
 ### McpInput
@@ -173,6 +178,8 @@ Read by: `SchemaBuilder::rulesFor()` for routes, `ModelSource` and `ModelSchema`
 
 Targets: class, method. Shapes and trims what the agent receives. On both, the method's `fields` and `maxItems` win, and the keys each withholds add up. `fields` keeps only these keys of each record. `maxItems` caps a list, overriding `output.max_items` for this tool both on the way out and in the `per_page` the agent may ask for. `withhold` removes these keys at every depth, from `included` and `meta` too, matched as `security.withhold` matches; on a route it adds to `sources.route.withhold` and the route's `routes.<name>.withhold`. See [withholding fields](/sources/route#withholding-fields).
 
+On a Filament resource only `withhold` is read, by `FilamentSource`: it is the resource entry's `withhold`, fields by dotted path that its list and get tools never read and a confirmation never names. The lint reports `fields` or `maxItems` there as unread.
+
 Read by: `OutputShaper` (selection and trimming), `QuerySchema` and `ModelSchema` (the `per_page` cap), and `GeneratedTool::outputSchema()`, which advertises the declared keys, typed when `integrations.scramble.responses` inferred them. The [built-in tools](/sources/#built-in-tools) (`upload_file`, `job_status`, `search_tools`, `execute_tools`) shape their own outputs and read no attributes.
 
 ### McpExample
@@ -194,6 +201,29 @@ Read by: `ManifestCompiler::description()`, which appends `Example, <description
 Targets: class, method. Keeps a tool exposed but tells the agent to stop reaching for it, and what to use instead. `message` says what to use; `until` names the version or date the tool goes away, which the notice repeats so an agent can weigh the two.
 
 Read by: `ManifestCompiler`, which appends the deprecation notice to the description.
+
+## Filament
+
+### McpAction
+
+```php
+#[McpAction(string|array $entry, bool $exclude = false, array $scopes = [], array $abilities = [], ?bool $confirm = null, array $withholdInput = [], ?string $rateLimit = null, array $preview = [])]
+```
+
+Targets: class; repeatable. On a Filament resource class, one entry of `sources.filament.actions.<Resource>`, keyed as the entry is: `<page>:<action>` or `<page>:<relationship>:<action>`. A list in `entry` gives several entries the same settings. Its own attribute because an action is usually a closure, or a factory method that returns one, with no class or method of its own to carry `#[McpScope]` or `#[McpIgnore]`.
+
+| Parameter | Entry key |
+| --- | --- |
+| `exclude` | `exclude`: the action is never served, also under `expose = all` |
+| `scopes`, `abilities` | `scopes`, `abilities`: the action's own, never its resource's |
+| `confirm` | `confirm`: `true` or `false` over the inferred safety; `null` infers |
+| `withholdInput` | `withhold_input`: fields of its form an agent never fills |
+| `rateLimit` | `rate_limit`, such as `'10/minute'` |
+| `preview` | `preview`: fields a confirmation names beside the record's title |
+
+An entry in configuration for the same action adds to it: either one excludes, either one asks for a confirmation, the lists add up and the entry's rate limit wins. See [declaring on the resource](/sources/filament#declaring-on-the-resource).
+
+Read by: `FilamentSource`, from the resource class alone, never a parent or trait. On any other source it is not read, and `mcp-bridge:lint` reports it as `MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE`.
 
 ## List queries
 

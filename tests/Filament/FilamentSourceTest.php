@@ -7,6 +7,7 @@ use Filament\Panel;
 use Filament\PanelRegistry;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -20,9 +21,14 @@ use KayedSpace\McpBridge\Execution\ToolRunner;
 use KayedSpace\McpBridge\Lint\Linter;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Tests\Fixtures\AgentUser;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\DeclaredTicketResource;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\IgnoredTicketResource;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\LoudTicketResource;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\OptedInTicketResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\PanelUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\ReplyLogResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\TicketResource;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\WithheldTicketResource;
 use KayedSpace\McpBridge\Tests\Fixtures\RulesTenant;
 use KayedSpace\McpBridge\Tests\Fixtures\StandInTenant;
 
@@ -191,17 +197,33 @@ describe('discovery', function (): void {
             ->keyBy('subject');
 
         expect($notes['filament:'.TicketResource::class.':list']->message)
-            ->toContain('notes: it is hidden')
-            ->toContain('internal_code: its visibility is decided per request')
-            ->toContain('summary: its value is computed by a closure')
-            ->toContain('replies_count: its value is an aggregate')
-            ->toContain('internal_note: its visibility is decided per request')
-            ->toContain('photo: it shows an image')
+            ->toContain('because it is hidden: notes.')
+            ->toContain('because their visibility is decided per request: internal_code, internal_note.')
+            ->toContain('because its value is computed by a closure: summary.')
+            ->toContain('because its value is an aggregate')
+            ->toContain('because it shows an image, which never reaches an agent: photo.')
+            ->and(substr_count($notes['filament:'.TicketResource::class.':list']->message, 'visibility is decided per request'))->toBe(1)
             ->and($notes['filament:'.TicketResource::class.':get']->message)
-            ->toContain('photo: it shows an image')
-            ->toContain('internal_code: its visibility is decided per request')
-            ->toContain('reply_summary: its value is computed by a closure')
-            ->toContain('email: it sits in a layout component that reads another record');
+            ->toContain('because it shows an image, which never reaches an agent: photo.')
+            ->toContain('internal_code')
+            ->toContain('because its value is computed by a closure: reply_summary.')
+            ->toContain('because it sits in a layout component that reads another record: email.');
+    });
+
+    it('prints the lint as one block per finding, with no table to break, errors first', function (): void {
+        config()->set('mcp-bridge.sources.filament.resources', [TicketResource::class => ['scopes' => ['tickets:read'], 'abilities' => ['view-tickets']], 'App\\Missing' => []]);
+
+        $exit = Artisan::call('mcp-bridge:lint', ['--source' => 'filament']);
+        $output = Artisan::output();
+        // Lines wrap at whatever width the terminal reports, so the words are
+        // matched with their whitespace folded.
+        $said = (string) preg_replace('/\\s+/', ' ', $output);
+
+        expect($exit)->toBe(1)
+            ->and($output)->not->toContain('+---')->not->toContain('| Level')
+            ->and($output)->toContain("\n    Fix: ")
+            ->and($said)->toContain('because their visibility is decided per request: internal_code, internal_note.')
+            ->and(strpos($said, 'ERROR'))->toBeLessThan(strpos($said, 'NOTE'));
     });
 
     it('tells the doctor which panel it reads through, and when that panel is missing', function (): void {
@@ -408,6 +430,97 @@ describe('calling', function (): void {
                 ->and(Filament::getCurrentPanel())->toBe($panel)
                 ->and(app('request'))->toBe($request);
         }
+    });
+});
+
+describe('declared on the resource', function (): void {
+    /** @param list<class-string> $resources */
+    function registerOpsPanelWith(array $resources): void
+    {
+        app(PanelRegistry::class)->register(Panel::make()->id('ops')->path('ops')->resources($resources));
+    }
+
+    beforeEach(function (): void {
+        registerOpsPanelWith([TicketResource::class, DeclaredTicketResource::class, IgnoredTicketResource::class]);
+        config()->set('mcp-bridge.sources.filament.resources', []);
+    });
+
+    it('serves a resource that opts itself in, with its settings as attributes, as its entry under resources would', function (): void {
+        $declared = [asServedBy($this->mcpTool('filament_list_tickets'), TicketResource::class), asServedBy($this->mcpTool('filament_get_ticket'), TicketResource::class)];
+
+        registerOpsPanelWith([TicketResource::class]);
+        configureTickets(['scopes' => ['tickets:read'], 'abilities' => ['view-tickets'], 'withhold' => ['author.name', 'status'], 'confirm' => true, 'rate_limit' => '30/minute']);
+        $this->refreshMcpTools();
+        $configured = [asServedBy($this->mcpTool('filament_list_tickets'), TicketResource::class), asServedBy($this->mcpTool('filament_get_ticket'), TicketResource::class)];
+
+        expect($declared[0]['groups'])->toBe(['support'])
+            ->and($declared[0]['output']['fields'])->toBe(['id', 'title', 'secret', 'created_at'])
+            ->and($declared[0]['authority']['confirm'])->toBeTrue()
+            ->and([...$declared[0], 'groups' => []])->toBe($configured[0])
+            ->and([...$declared[1], 'groups' => []])->toBe($configured[1]);
+    });
+
+    it('lets #[McpIgnore] win over its own #[McpTool], an entry listing it, and expose = all', function (): void {
+        config()->set('mcp-bridge.sources.filament.resources', [IgnoredTicketResource::class => ['scopes' => ['tickets:read'], 'abilities' => ['view-tickets']]]);
+        $ids = fn (): array => [...collect($this->mcpTools()->definitions)->pluck('candidateId')->all(), ...array_keys($this->mcpTools()->refusals)];
+
+        expect(array_filter($ids(), fn (string $id): bool => str_contains($id, IgnoredTicketResource::class)))->toBe([]);
+
+        config()->set('mcp-bridge.sources.filament.expose', 'all');
+        config()->set('mcp-bridge.sources.filament.scopes', ['read' => 'panel:read', 'write' => 'panel:write']);
+        $this->refreshMcpTools();
+
+        expect(array_filter($ids(), fn (string $id): bool => str_contains($id, IgnoredTicketResource::class)))->toBe([]);
+    });
+
+    it('adds an entry to the attributes: the lists add up, its rate limit wins, and it never takes a confirmation away', function (): void {
+        configureTickets(['abilities' => ['audit-tickets'], 'withhold' => ['secret'], 'confirm' => false, 'rate_limit' => '5/minute']);
+        config()->set('mcp-bridge.sources.filament.resources', [DeclaredTicketResource::class => config('mcp-bridge.sources.filament.resources')[TicketResource::class]]);
+        Gate::define('audit-tickets', fn (Authenticatable $user): bool => true);
+
+        $list = $this->mcpTool('filament_list_tickets');
+
+        expect($list->authority->abilities)->toBe(['view-tickets', 'audit-tickets'])
+            ->and($list->authority->confirm)->toBeTrue()
+            ->and($list->limits->rateLimit)->toBe('5/minute')
+            ->and($list->output?->fields)->toBe(['id', 'title', 'created_at']);
+    });
+
+    it('refuses a resource that opts itself in without a scope and an ability, as a listed one is', function (): void {
+        registerOpsPanelWith([OptedInTicketResource::class]);
+
+        expect(app(ManifestCompiler::class)->compile()->refusals['filament:'.OptedInTicketResource::class.':list'][0]->message)
+            ->toContain('needs both #[McpScope] and #[McpAbility]');
+    });
+
+    it('withholds under expose = all what a resource that only withholds names, behind the default authority', function (): void {
+        registerOpsPanelWith([WithheldTicketResource::class]);
+        config()->set('mcp-bridge.sources.filament.expose', 'all');
+        config()->set('mcp-bridge.sources.filament.scopes', ['read' => 'panel:read', 'write' => 'panel:write']);
+
+        $list = $this->mcpTool('filament_list_tickets');
+
+        expect($list->output?->fields)->toContain('title')->not->toContain('secret')
+            ->and($list->authority->scopes)->toBe(['panel:read']);
+    });
+
+    it('compiles what its attributes withhold into the target, since a call reads no attributes', function (): void {
+        expect($this->mcpTool('filament_get_ticket')->target->toArray()['withhold'] ?? null)->toBe(['author.name', 'status']);
+    });
+
+    it('lints a refused resource that declares itself as an error, and an attribute it does not read as a warning', function (): void {
+        app(PanelRegistry::class)->register(
+            Panel::make()->id('ops')->path('ops')->tenant(PanelUser::class)->resources([DeclaredTicketResource::class]),
+        );
+
+        expect(collect(app(Linter::class)->lint(only: 'filament'))->firstWhere('subject', 'filament:'.DeclaredTicketResource::class.':list')?->level)->toBe('error');
+
+        registerOpsPanelWith([LoudTicketResource::class]);
+        $unread = collect(app(Linter::class)->lint(only: 'filament'))->where('code', 'MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE')->pluck('message')->all();
+
+        expect($unread)->toHaveCount(2)
+            ->and($unread)->toContain('#[McpTimeout] is not read on a Filament resource, so it changes nothing here.')
+            ->and(implode(' ', $unread))->toContain('#[McpTool] on a Filament resource only opts it in');
     });
 });
 

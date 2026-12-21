@@ -92,7 +92,7 @@ it('sends write inputs in the body and read inputs in the query', function () {
 it('records a rule the schema subset cannot express instead of dropping it', function () {
     $field = toolNamed('create_course')->input->get('starts_at');
 
-    expect($field->unexpressible)->toContain('required_if:status,published')
+    expect($field->unexpressible)->toContain('it is required when status is published')
         ->and($field->format)->toBe('date');
 });
 
@@ -158,7 +158,8 @@ it('puts an unexpressible constraint into the description', function () {
         new JsonSchemaTypeFactory,
     );
 
-    expect($compiled['starts_at']->toArray()['description'])->toContain('required_if:status,published');
+    expect($compiled['starts_at']->toArray()['description'])->toContain('Also validated: it is required when status is published.')
+        ->not->toContain('required_if');
 });
 
 it('hides the twin that a confirmed rule demands, and sends it anyway', function () {
@@ -169,7 +170,9 @@ it('hides the twin that a confirmed rule demands, and sends it anyway', function
         // Present so the executor knows its wire, invisible so the agent is
         // never asked to reproduce a form's own paperwork.
         ->and($input->get('access_code_confirmation')?->hidden)->toBeTrue()
-        ->and($input->get('access_code_confirmation')?->filledFrom)->toBe('confirmation');
+        ->and($input->get('access_code_confirmation')?->filledFrom)->toBe('confirmation')
+        // Filled for the agent, so nothing asks it to send the twin.
+        ->and($input->get('access_code')?->unexpressible)->toBe([]);
 });
 
 describe('custom rule mappers', function () {

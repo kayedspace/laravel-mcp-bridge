@@ -10,9 +10,17 @@ use KayedSpace\McpBridge\Attributes\AllowFields;
 use KayedSpace\McpBridge\Attributes\AllowFilter;
 use KayedSpace\McpBridge\Attributes\AllowInclude;
 use KayedSpace\McpBridge\Attributes\AllowSort;
+use KayedSpace\McpBridge\Attributes\McpAbility;
+use KayedSpace\McpBridge\Attributes\McpAction;
+use KayedSpace\McpBridge\Attributes\McpConfirm;
+use KayedSpace\McpBridge\Attributes\McpGroup;
+use KayedSpace\McpBridge\Attributes\McpIgnore;
 use KayedSpace\McpBridge\Attributes\McpInput;
+use KayedSpace\McpBridge\Attributes\McpOutput;
 use KayedSpace\McpBridge\Attributes\McpParam;
 use KayedSpace\McpBridge\Attributes\McpQueue;
+use KayedSpace\McpBridge\Attributes\McpRateLimit;
+use KayedSpace\McpBridge\Attributes\McpScope;
 use KayedSpace\McpBridge\Attributes\McpTimeout;
 use KayedSpace\McpBridge\Attributes\McpTool;
 use KayedSpace\McpBridge\Attributes\Paginate;
@@ -227,7 +235,7 @@ class Linter
                         $refusal->code,
                         $candidate->id,
                         $refusal->message,
-                        'It is listed under sources.filament, so something has to change: the configuration or the resource.',
+                        'It is listed under sources.filament or declared on the resource, so something has to change: the configuration, the declaration or the resource.',
                     );
                 } elseif ($resource) {
                     $findings[] = Finding::warning(
@@ -357,16 +365,34 @@ class Linter
             return [];
         }
 
-        $listed = [];
+        // Said once per reason, with every field it covers: a resource
+        // whose fields share one reason would otherwise repeat it per field.
+        $byReason = [];
 
         foreach ($omitted as $name => $reason) {
-            $listed[] = $name.': '.(is_string($reason) ? $reason : 'unreadable');
+            $byReason[is_string($reason) ? $reason : 'it cannot be read'][] = (string) $name;
+        }
+
+        $sentences = [];
+
+        foreach ($byReason as $reason => $names) {
+            // Only the leading pronoun follows the count: "its own query"
+            // further on still means the panel's.
+            $reason = count($names) === 1 ? (string) $reason : (string) preg_replace(
+                ['/^(whether )?its /', '/^it is /', '/^it (\w+)s /'],
+                ['$1their ', 'they are ', 'they $1 '],
+                (string) $reason,
+            );
+            // A clause gives the reason; a noun phrase says what the field is.
+            $joint = preg_match('/^(it|its|they|their|whether|the)\b/', $reason) === 1 ? 'because' : 'as';
+
+            $sentences[] = ($sentences === [] ? "Left out of what the agent is given, {$joint} " : "Left out {$joint} ").$reason.': '.implode(', ', $names).'.';
         }
 
         return [Finding::note(
             'MCP_BRIDGE_LINT_FIELDS_OMITTED',
             $candidate->id,
-            'Left out of what the agent is given: '.implode('; ', $listed).'.',
+            implode(' ', $sentences),
             'A field shown or hidden per person, or computed by a closure, is not decided once for everyone. Give it a fixed visibility and a plain attribute to expose it.',
         )];
     }
@@ -384,11 +410,33 @@ class Linter
         AllowInclude::class => ['route', 'model'],
         AllowFields::class => ['route', 'model'],
         Paginate::class => ['route', 'model'],
+        McpAction::class => ['filament'],
+    ];
+
+    /**
+     * What a Filament resource's attributes are read for: each is the form of
+     * one setting of its entries, and #[McpTool] only opts it in.
+     */
+    protected const READ_ON_RESOURCE = [
+        McpTool::class,
+        McpIgnore::class,
+        McpScope::class,
+        McpAbility::class,
+        McpOutput::class,
+        McpParam::class,
+        McpConfirm::class,
+        McpRateLimit::class,
+        McpGroup::class,
+        McpAction::class,
     ];
 
     /** @return list<Finding> */
     protected function unreadAttributes(Source $source, ToolCandidate $candidate): array
     {
+        if ($source->key() === 'filament') {
+            return $this->unreadOnResource($candidate);
+        }
+
         $findings = [];
 
         foreach (self::READ_BY as $attribute => $sources) {
@@ -445,6 +493,43 @@ class Linter
                         'Check the path, or remove it.',
                     );
                 }
+            }
+        }
+
+        return $findings;
+    }
+
+    /**
+     * A resource's attributes that no setting of its entries reads, said once,
+     * on its list. A resource makes a tool per operation and per action, each
+     * naming and describing itself, so #[McpTool] takes no arguments there.
+     *
+     * @return list<Finding>
+     */
+    protected function unreadOnResource(ToolCandidate $candidate): array
+    {
+        if (($candidate->meta['operation'] ?? null) !== 'list') {
+            return [];
+        }
+
+        $findings = [];
+
+        foreach ($candidate->declarations as $attribute => $arguments) {
+            $ours = str_starts_with($attribute, 'KayedSpace\\McpBridge\\Attributes\\') || str_starts_with($attribute, 'Laravel\\Mcp\\Server\\Tools\\Annotations\\');
+            $unread = match (true) {
+                $ours && ! in_array($attribute, self::READ_ON_RESOURCE, true) => sprintf('#[%s] is not read on a Filament resource, so it changes nothing here.', class_basename($attribute)),
+                $attribute === McpTool::class && $arguments !== [] => '#[McpTool] on a Filament resource only opts it in: each of its tools names and describes itself, and its operations are always list and get.',
+                $attribute === McpOutput::class && array_diff(array_keys($arguments), ['withhold', 2]) !== [] => '#[McpOutput] on a Filament resource reads only withhold: its fields are what the table and the infolist show.',
+                default => null,
+            };
+
+            if ($unread !== null) {
+                $findings[] = Finding::warning(
+                    'MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE',
+                    $candidate->id,
+                    $unread,
+                    'Remove it, or say it with a setting the resource reads.',
+                );
             }
         }
 

@@ -7,6 +7,8 @@ namespace KayedSpace\McpBridge\Console;
 use Illuminate\Console\Command;
 use KayedSpace\McpBridge\Lint\Finding;
 use KayedSpace\McpBridge\Lint\Linter;
+use Symfony\Component\Console\Formatter\OutputFormatter;
+use Symfony\Component\Console\Terminal;
 
 class LintCommand extends Command
 {
@@ -28,7 +30,7 @@ class LintCommand extends Command
 
         return $this->option('json')
             ? $this->asJson($findings)
-            : $this->asTable($findings);
+            : $this->asList($findings);
     }
 
     /** @param list<Finding> $findings */
@@ -42,8 +44,14 @@ class LintCommand extends Command
         return $this->exitCode($findings);
     }
 
-    /** @param list<Finding> $findings */
-    protected function asTable(array $findings): int
+    /**
+     * One block per finding, errors first, as `about` reads: a finding's
+     * sentence and its fix are longer than a terminal is wide, and a table
+     * that wraps them breaks its own borders into screens of dashes.
+     *
+     * @param  list<Finding>  $findings
+     */
+    protected function asList(array $findings): int
     {
         if ($findings === []) {
             $this->components->info('Nothing to report.');
@@ -51,18 +59,32 @@ class LintCommand extends Command
             return self::SUCCESS;
         }
 
-        $this->table(
-            ['Level', 'Subject', 'What'],
-            array_map(fn (Finding $finding): array => [
-                $this->level($finding),
-                $finding->subject,
-                $finding->hint === null
-                    ? $finding->message
-                    : $finding->message."\n".$finding->hint,
-            ], $findings),
-        );
+        $width = max(40, (new Terminal)->getWidth() - 6);
+
+        foreach ([Finding::ERROR, Finding::WARNING, Finding::NOTE] as $level) {
+            foreach ($findings as $finding) {
+                if ($finding->level !== $level) {
+                    continue;
+                }
+
+                $this->newLine();
+                $this->line('  '.$this->level($finding).'  <options=bold>'.$finding->subject.'</> <fg=gray>'.$finding->code.'</>');
+                $this->line($this->indented($finding->message, $width));
+
+                if ($finding->hint !== null) {
+                    $this->line($this->indented('Fix: '.$finding->hint, $width));
+                }
+            }
+        }
+
+        $this->newLine();
 
         return $this->summarise($findings);
+    }
+
+    protected function indented(string $text, int $width): string
+    {
+        return '    '.str_replace("\n", "\n    ", wordwrap(OutputFormatter::escape($text), $width));
     }
 
     /** @param list<Finding> $findings */
@@ -97,9 +119,9 @@ class LintCommand extends Command
     protected function level(Finding $finding): string
     {
         return match ($finding->level) {
-            Finding::ERROR => '<fg=red>error</>',
-            Finding::WARNING => '<fg=yellow>warning</>',
-            default => '<fg=gray>note</>',
+            Finding::ERROR => '<fg=red;options=bold>ERROR</>  ',
+            Finding::WARNING => '<fg=yellow;options=bold>WARNING</>',
+            default => '<fg=blue;options=bold>NOTE</>   ',
         };
     }
 }
