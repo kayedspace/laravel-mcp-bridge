@@ -17,6 +17,8 @@ Both are read-only. Nothing creates, edits or deletes a record through them; wha
 
 A record the query does not return is not found, with the same answer as a record that does not exist: an agent cannot tell an archived or out-of-scope record from a missing one. A key the model's route binding refuses, such as a malformed UUID on a model with `HasUuids`, gets that answer too.
 
+Each description names the panel as "the <id> panel", such as "the operations panel". To use other words, map the panel's id to them in `sources.filament.panel_names`: `['operations' => 'the back office']` makes it "with what the back office shows on its page". A panel not in the map keeps the default.
+
 ## What it needs to be opted in
 
 The source is off by default, and needs `filament/filament` `^5.0`. Without Filament it is not registered and compiles to no tools; `mcp-bridge:doctor` says so when the source is on.
@@ -204,6 +206,7 @@ Each part of the table is read on its own: tabs whose badges, or a filter whose 
 | --- | --- | --- |
 | `sources.filament.enabled` | `false` | Switch the source on. |
 | `sources.filament.panel` | `null` | The panel every resource is read through unless its own entry names one. `null` is Filament's default panel. |
+| `sources.filament.panel_names` | `[]` | The words a tool description uses for a panel, by panel id, such as `['admin' => 'the back office']`. A panel not listed is "the <id> panel". |
 | `sources.filament.resources` | `[]` | Resource classes, each with its `scopes`, `abilities` and optional `panel`. |
 | `sources.filament.actions` | `[]` | Resource classes, each with the `'<page>:<action>'` entries to serve and their `scopes` and `abilities`. See [actions](#actions). |
 | `sources.filament.authority` | `'policy'` | Under `expose = all`, what the default ability asks: the model policy, or with `resource` the resource itself. See [authority from the resource](#authority-from-the-resource). |
