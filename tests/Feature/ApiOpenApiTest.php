@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Composer\InstalledVersions;
 use Dedoc\Scramble\Generator;
 use Dedoc\Scramble\Scramble;
 use Illuminate\Database\Schema\Blueprint;
@@ -39,10 +40,14 @@ it('describes its answers to an OpenAPI generator: lists of typed objects, strin
         ->and($list('probe/api/connections')['type'])->toBe('array')
         ->and($list('probe/api/activity')['type'])->toBe('array')
         ->and($schemas['McpTokenResource']['properties']['id'])->toHaveKey('type')
-        ->and($schemas['McpTokenResource']['properties']['created_at']['format'])->toBe('date-time')
         ->and($schemas['McpActivityResource']['properties']['id'])->toHaveKey('type')
         ->and($schemas['McpActivityResource']['properties']['duration_ms'])->toHaveKey('type')
         ->and($schemas['McpActivityResource']['properties']['error_code'])->toHaveKey('type')
-        ->and($schemas['McpConnectionResource']['properties']['id'])->toBe(['type' => 'string'])
-        ->and($schemas['McpConnectionResource']['properties']['expires_at'])->toBe(['type' => ['string', 'null'], 'format' => 'date-time']);
+        ->and($schemas['McpConnectionResource']['properties']['id'])->toBe(['type' => 'string']);
+
+    // What an older Scramble reads of a typed property differs.
+    if (version_compare((string) InstalledVersions::getPrettyVersion('dedoc/scramble'), '0.13.52', '>=')) {
+        expect($schemas['McpTokenResource']['properties']['created_at']['format'])->toBe('date-time')
+            ->and($schemas['McpConnectionResource']['properties']['expires_at'])->toBe(['type' => ['string', 'null'], 'format' => 'date-time']);
+    }
 })->skip(! class_exists(Generator::class), 'dedoc/scramble is not installed');
