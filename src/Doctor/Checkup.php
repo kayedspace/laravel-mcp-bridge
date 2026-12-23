@@ -16,6 +16,7 @@ use Illuminate\Routing\Route;
 use Illuminate\Routing\Router;
 use KayedSpace\McpBridge\Contracts\AddsAuditContext;
 use KayedSpace\McpBridge\Contracts\ResolvesTenant;
+use KayedSpace\McpBridge\Execution\FilamentExecutor;
 use KayedSpace\McpBridge\Http\Middleware\EnsureMcpAccess;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
@@ -237,13 +238,20 @@ class Checkup
             return new Check('Filament source', false, 'install filament/filament, or turn sources.filament off');
         }
 
-        $panel = $this->config->get('mcp-bridge.sources.filament.panel');
+        // Asked of the executor, so the doctor and a call read the setting alike.
+        $ids = $this->app->make(FilamentExecutor::class)->panelIds();
+        $words = fn (string ...$ids): string => 'the '.implode(', ', array_map(fn (string $id): string => "[{$id}]", $ids)).(count($ids) === 1 ? ' panel' : ' panels');
 
-        if (is_string($panel) && $panel !== '' && ! array_key_exists($panel, Filament::getPanels())) {
-            return new Check('Filament source', false, "register the [{$panel}] panel that sources.filament.panel names");
+        if (($missing = array_values(array_diff($ids, array_keys(Filament::getPanels())))) !== []) {
+            return new Check('Filament source', false, "register {$words(...$missing)} that sources.filament.panel names");
         }
 
-        return new Check('Filament source', true, is_string($panel) && $panel !== '' ? "the [{$panel}] panel" : 'the default panel');
+        // An empty list is no panel, never the default one.
+        if ($ids === [] && is_array($this->config->get('mcp-bridge.sources.filament.panel'))) {
+            return new Check('Filament source', false, 'name a panel in sources.filament.panel, or set it to null for the default panel');
+        }
+
+        return new Check('Filament source', true, $ids === [] ? 'the default panel' : $words(...$ids));
     }
 
     /**

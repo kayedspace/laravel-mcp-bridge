@@ -69,24 +69,72 @@ class FilamentExecutor implements ExecutesTools
     ) {}
 
     /**
+     * The panel ids `sources.filament.panel` names: one, or a list of them.
+     * None for null, which means Filament's default panel, and for an empty
+     * list, which means no panel at all.
+     *
+     * @return list<string>
+     */
+    public function panelIds(): array
+    {
+        $named = $this->config->get('mcp-bridge.sources.filament.panel');
+
+        return array_values(array_unique(array_filter(
+            is_array($named) ? $named : [$named],
+            fn (mixed $id): bool => is_string($id) && $id !== '',
+        )));
+    }
+
+    /**
+     * The panels resources are found on, in the order configuration names
+     * them. Only a panel somebody named, or Filament's default when nothing
+     * is named: a panel is never served for merely being registered. An id
+     * nobody registered is left out, and the doctor names it.
+     *
+     * @return list<Panel>
+     */
+    public function panels(): array
+    {
+        $ids = $this->panelIds();
+
+        try {
+            if ($ids === [] && ! is_array($this->config->get('mcp-bridge.sources.filament.panel'))) {
+                return [Filament::getDefaultPanel()];
+            }
+
+            return array_values(array_filter(array_map(fn (string $id): ?Panel => Filament::getPanels()[$id] ?? null, $ids)));
+        } catch (Throwable) {
+            // No panel is the default; the source's refusal says so.
+            return [];
+        }
+    }
+
+    /**
      * The panel a resource is read through: its entry's own `panel`, then
-     * `sources.filament.panel`, then Filament's default panel.
+     * the first panel of `sources.filament.panel` that registers it, then
+     * the first of them, whose refusal says the resource is not there.
      */
     public function panelFor(?string $resource = null): ?Panel
     {
         $entry = $resource === null ? null : ($this->config->array('mcp-bridge.sources.filament.resources', [])[$resource] ?? null);
-        $id = is_array($entry) && is_string($entry['panel'] ?? null) && $entry['panel'] !== ''
-            ? $entry['panel']
-            : $this->config->get('mcp-bridge.sources.filament.panel');
 
-        try {
-            return is_string($id) && $id !== ''
-                ? (Filament::getPanels()[$id] ?? null)
-                : Filament::getDefaultPanel();
-        } catch (Throwable) {
-            // No panel is the default; the source's refusal says so.
-            return null;
+        if (is_array($entry) && is_string($entry['panel'] ?? null) && $entry['panel'] !== '') {
+            try {
+                return Filament::getPanels()[$entry['panel']] ?? null;
+            } catch (Throwable) {
+                return null;
+            }
         }
+
+        $panels = $this->panels();
+
+        foreach ($panels as $panel) {
+            if (in_array($resource, $panel->getResources(), true)) {
+                return $panel;
+            }
+        }
+
+        return $panels[0] ?? null;
     }
 
     /**

@@ -717,6 +717,20 @@ describe('expose = all', function (): void {
             ->and(collect(app(Linter::class)->lint())->where('level', 'error')->all())->toBe([]);
     });
 
+    it('honours what a resource of a later named panel declares, and names its tools for that panel', function (): void {
+        app(PanelRegistry::class)->register(Panel::make()->id('back')->path('back')->resources([DeclaredOrderResource::class]));
+        config()->set('mcp-bridge.sources.filament.panel', ['desk', 'back']);
+
+        $names = $this->mcpTools()->names();
+
+        // The first panel's tools keep their names, its delete among them.
+        expect($names)->toContain('filament_list_orders', 'filament_delete_order', 'filament_list_back_orders', 'filament_archive_back_order')
+            // #[McpAction(exclude: true)] on the later panel's resource is read, not passed over.
+            ->and($names)->not->toContain('filament_delete_back_order')
+            ->and($this->mcpTool('filament_publish_back_order')->target->toArray())->toMatchArray(['resource' => DeclaredOrderResource::class, 'panel' => 'back'])
+            ->and($this->mcpTool('filament_publish_back_order')->authority->scopes)->toBe(['orders:write']);
+    });
+
     it('lets an entry switch one off, and an excluded action takes its name with it', function (): void {
         config()->set('mcp-bridge.sources.filament.resources', [LedgerResource::class => ['exclude' => true]]);
         config()->set('mcp-bridge.sources.filament.actions', [OrderResource::class => ['edit:delete' => ['exclude' => true], 'edit:publish' => ['exclude' => true, ...ORDER_AUTHORITY]]]);
