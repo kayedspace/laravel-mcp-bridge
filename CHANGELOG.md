@@ -4,6 +4,12 @@ Every release of `kayedspace/laravel-mcp-bridge`, newest first, in the shape of 
 
 Each entry says what it means for an application that upgrades and does nothing: a new setting keeps today's behaviour unless the entry says it fixes a bug or a security weakness.
 
+## [Unreleased]
+
+### Fixed
+
+- The token API describes itself in full to an OpenAPI generator that reads the package from `vendor`, where a class is read by what it declares and never by its method bodies. With `dedoc/scramble` `0.13.50` the tokens list and the connections list were exported as `data: array<string>` and the tokens list lost its `meta`, and a connection's `client` and `last_used_at`, and the items of `scopes` on a connection and on a token, had no type. Both lists now declare their resource, the tokens list its `meta` (`scopes` as an array of strings, `issue` as a boolean), and those fields their types. The JSON the endpoints answer with is unchanged. **Upgrade:** nothing to do; regenerate the OpenAPI document to pick the types up.
+
 ## [0.2.56] - 2026-12-23
 
 ### Added

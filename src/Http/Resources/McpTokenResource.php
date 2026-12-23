@@ -11,7 +11,9 @@ use KayedSpace\McpBridge\Models\McpToken;
 /**
  * A package token as the token API shows it, field by field, so a column the
  * table gains, the hash among them, is never published by accident, and an
- * OpenAPI generator reading the API can describe it.
+ * OpenAPI generator reading the API can describe it. `scopes` says its type
+ * in a bare `@var`, because the column's cast says only array, and a word
+ * after the type would be published as the field's description.
  *
  * @mixin McpToken
  */
@@ -23,6 +25,7 @@ final class McpTokenResource extends JsonResource
         return [
             'id' => $this->id,
             'name' => $this->name,
+            /** @var list<string> */
             'scopes' => $this->scopes,
             'client' => $this->client,
             'usable' => $this->isUsable(),
