@@ -6,6 +6,12 @@ The plugin also adds three pages to your panel: one where a person issues and re
 
 It is part of [Laravel MCP Bridge](https://laravel-mcp-bridge.kayed.dev), built on the official [`laravel/mcp`](https://github.com/laravel/mcp) package. This page covers everything a Filament application needs. [The rest of the package](#the-rest-of-the-package) lists what else it can serve.
 
+## Documentation
+
+The full documentation is available at [laravel-mcp-bridge.kayed.dev](https://laravel-mcp-bridge.kayed.dev).
+
+## Version compatibility
+
 | MCP Bridge | Filament | Laravel | PHP |
 | --- | --- | --- | --- |
 | 0.2.x | 5.x, tested from 5.12.1 | 12.41.1 or later, 13.x | 8.3 or later |
