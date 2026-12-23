@@ -121,6 +121,21 @@ it('neither lists nor runs anything for a person the resource keeps out', functi
         ->and($order->fresh()?->status)->toBe('draft');
 });
 
+it('asks the resource inside its own panel when that panel is a later one of a list', function (): void {
+    config()->set('mcp-bridge.sources.filament.panel', ['admin', 'staff']);
+
+    $staff = staffMember();
+    Order::query()->create(['user_id' => $staff->id, 'title' => 'Printer']);
+    $gate = app(AuthorizesTools::class);
+    $list = $this->mcpTool('filament_list_staff_staff_orders');
+
+    expect($list->target->toArray()['panel'])->toBe('staff')
+        ->and($list->authority->abilities)->toBe([FilamentExecutor::ACCESS.','.StaffOrderResource::class])
+        ->and($gate->visible($list, $staff))->toBeTrue()
+        ->and($gate->visible($list, staffMember(staff: false)))->toBeFalse()
+        ->and($this->callMcpTool('filament_list_staff_staff_orders', [], $staff)->structured['data'][0]['title'] ?? null)->toBe('Printer');
+});
+
 it('hides everything from a person the panel itself keeps out', function (): void {
     $outsider = staffMember(panelAccess: false);
 

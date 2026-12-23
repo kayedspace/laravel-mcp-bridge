@@ -375,6 +375,7 @@ class McpBridgeServiceProvider extends ServiceProvider
 
         Gate::define(FilamentExecutor::ACCESS, [FilamentExecutor::class, 'allowsAccess']);
         Gate::define(FilamentExecutor::CREATE, [FilamentExecutor::class, 'allowsCreate']);
+        Gate::define(FilamentExecutor::ENTER, [FilamentExecutor::class, 'allowsEntry']);
     }
 
     /**

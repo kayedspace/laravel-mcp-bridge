@@ -35,6 +35,7 @@ use KayedSpace\McpBridge\Data\SourceResult;
 use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\McpBridgeManager;
 use Throwable;
+use WeakMap;
 
 /**
  * Reads a Filament resource, or runs one of its actions, the way its panel
@@ -58,6 +59,25 @@ class FilamentExecutor implements ExecutesTools
     public const ACCESS = 'mcp-bridge.canAccess';
 
     public const CREATE = 'mcp-bridge.canCreate';
+
+    /**
+     * The Gate ability every Filament tool is listed behind, with its
+     * resource and its panel: may the caller enter the panel at all. A call
+     * meets the same door inside entered(), so this only keeps the list
+     * from offering what every call would refuse.
+     */
+    public const ENTER = 'mcp-bridge.enterPanel';
+
+    /**
+     * What each panel answered each person while tools are listed, so a
+     * list of a hundred tools asks canAccessPanel() once per panel. Keyed by
+     * the person's own object, so nothing outlives the request that asked,
+     * and never read by a call. Static, because the Gate builds an executor
+     * for each question it asks.
+     *
+     * @var WeakMap<Authenticatable, array<string, bool>>|null
+     */
+    protected static ?WeakMap $doors = null;
 
     public function __construct(
         protected Application $app,
@@ -145,6 +165,25 @@ class FilamentExecutor implements ExecutesTools
     public function allowsAccess(Authenticatable $user, string $resource): bool
     {
         return $this->asks($user, $resource, fn (string $resource): bool => $resource::canAccess());
+    }
+
+    /**
+     * The Gate ability behind ENTER. Nobody, a panel nobody registered and
+     * a class that is not a resource are all kept out.
+     */
+    public function allowsEntry(Authenticatable $user, string $resource, string $panel): bool
+    {
+        try {
+            $entered = Filament::getPanels()[$panel] ?? null;
+
+            return $entered !== null
+                && is_subclass_of($resource, Resource::class)
+                && $this->mayEnter($user, $entered, $this->auth->guard($entered->getAuthGuard()), $resource, remembered: true);
+        } catch (Throwable $exception) {
+            $this->exceptions->report($exception);
+
+            return false;
+        }
     }
 
     /** The Gate ability behind CREATE: ACCESS, and the resource's own canCreate(). */
@@ -351,7 +390,7 @@ class FilamentExecutor implements ExecutesTools
      *
      * @param  class-string<resource>  $resource
      */
-    protected function mayEnter(Authenticatable $actor, Panel $panel, Guard $guard, string $resource): bool
+    protected function mayEnter(Authenticatable $actor, Panel $panel, Guard $guard, string $resource, bool $remembered = false): bool
     {
         $provider = method_exists($guard, 'getProvider') ? $guard->getProvider() : null;
 
@@ -363,9 +402,20 @@ class FilamentExecutor implements ExecutesTools
             return false;
         }
 
-        return $actor instanceof FilamentUser
-            ? $actor->canAccessPanel($panel)
-            : $this->app->environment('local');
+        if (! $actor instanceof FilamentUser) {
+            return $this->app->environment('local');
+        }
+
+        if (! $remembered) {
+            return $actor->canAccessPanel($panel);
+        }
+
+        self::$doors ??= new WeakMap;
+        $doors = self::$doors[$actor] ?? [];
+        $doors[$panel->getId()] ??= $actor->canAccessPanel($panel);
+        self::$doors[$actor] = $doors;
+
+        return $doors[$panel->getId()];
     }
 
     /** @param class-string<resource> $resource */

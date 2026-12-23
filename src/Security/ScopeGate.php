@@ -8,9 +8,12 @@ use Illuminate\Cache\RateLimiter;
 use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Contracts\Auth\Authenticatable;
 use KayedSpace\McpBridge\Contracts\AuthorizesTools;
+use KayedSpace\McpBridge\Data\FilamentActionTarget;
+use KayedSpace\McpBridge\Data\FilamentTarget;
 use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\Data\ToolDefinition;
 use KayedSpace\McpBridge\Data\ToolResult;
+use KayedSpace\McpBridge\Execution\FilamentExecutor;
 
 /**
  * Everything that must hold before a tool runs: token scopes, Gate abilities,
@@ -42,7 +45,8 @@ class ScopeGate implements AuthorizesTools
         return ! $this->kill->isKilled($definition)
             && ! $this->deniedAccess($definition, $actor)
             && $this->missingScope($definition, $actor) === null
-            && $this->deniedAbility($definition, $actor) === null;
+            && $this->deniedAbility($definition, $actor) === null
+            && ! $this->barredFromPanel($definition, $actor);
     }
 
     public function check(ToolCall $call): ?ToolResult
@@ -164,6 +168,22 @@ class ScopeGate implements AuthorizesTools
     {
         return $this->gate->has(self::ACCESS)
             && $this->gate->forUser($actor)->denies(self::ACCESS, [$definition->server]);
+    }
+
+    /**
+     * A Filament tool is listed only for someone its panel lets in. Asked
+     * of the Gate like an ability, but of every Filament tool and never
+     * written in its authority, because the panel's door is the panel's and
+     * no entry can open it. Only when listing: a call meets the same door
+     * where the tool runs. Without the ability, Filament is not installed
+     * and the tool could not run for anyone.
+     */
+    protected function barredFromPanel(ToolDefinition $definition, ?Authenticatable $actor): bool
+    {
+        $target = $definition->target;
+
+        return ($target instanceof FilamentTarget || $target instanceof FilamentActionTarget)
+            && ! $this->gate->forUser($actor)->allows(FilamentExecutor::ENTER, [$target->resource, $target->panel]);
     }
 
     protected function missingScope(ToolDefinition $definition, ?Authenticatable $actor): ?string
