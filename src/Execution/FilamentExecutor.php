@@ -25,6 +25,7 @@ use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use JsonSerializable;
 use KayedSpace\McpBridge\Contracts\ExecutesTools;
@@ -89,20 +90,45 @@ class FilamentExecutor implements ExecutesTools
     ) {}
 
     /**
-     * The panel ids `sources.filament.panel` names: one, or a list of them.
-     * None for null, which means Filament's default panel, and for an empty
-     * list, which means no panel at all.
+     * `sources.filament.panel` as written: each panel id, with the settings
+     * its entry carries when it is written `'id' => [...]`, as an entry of
+     * `resources` is. None for null, which means Filament's default panel,
+     * and for an empty list, which means no panel at all.
      *
-     * @return list<string>
+     * @return array<string, array<array-key, mixed>>
      */
-    public function panelIds(): array
+    public function panelEntries(): array
     {
         $named = $this->config->get('mcp-bridge.sources.filament.panel');
+        $entries = [];
 
-        return array_values(array_unique(array_filter(
-            is_array($named) ? $named : [$named],
-            fn (mixed $id): bool => is_string($id) && $id !== '',
-        )));
+        foreach (is_array($named) ? $named : [$named] as $key => $value) {
+            [$id, $settings] = is_int($key) ? [$value, []] : [$key, $value];
+
+            if (is_string($id) && $id !== '') {
+                $entries[$id] ??= is_array($settings) ? $settings : [];
+            }
+        }
+
+        return $entries;
+    }
+
+    /** @return list<string> the panel ids `sources.filament.panel` names, in its order */
+    public function panelIds(): array
+    {
+        return array_map(strval(...), array_keys($this->panelEntries()));
+    }
+
+    /**
+     * One setting as a panel has it: its own entry's, else the source's, so
+     * a panel that says nothing is served as the source says. Dotted, as
+     * `scopes.read` is.
+     */
+    public function setting(?Panel $panel, string $key): mixed
+    {
+        $own = $panel === null ? [] : ($this->panelEntries()[$panel->getId()] ?? []);
+
+        return Arr::has($own, $key) ? Arr::get($own, $key) : $this->config->get("mcp-bridge.sources.filament.{$key}");
     }
 
     /**
@@ -130,31 +156,51 @@ class FilamentExecutor implements ExecutesTools
     }
 
     /**
-     * The panel a resource is read through: its entry's own `panel`, then
-     * the first panel of `sources.filament.panel` that registers it, then
-     * the first of them, whose refusal says the resource is not there.
+     * Every panel a resource is served through, by id and in order: the
+     * panel or panels its entry names, else each panel of
+     * `sources.filament.panel` that registers it, else the first of them,
+     * whose refusal says the resource is not there. Null for a panel an
+     * entry names and nobody registered.
+     *
+     * @return array<string, Panel|null>
      */
+    public function panelsFor(string $resource): array
+    {
+        $entry = $this->config->array('mcp-bridge.sources.filament.resources', [])[$resource] ?? null;
+        $own = is_array($entry) ? ($entry['panel'] ?? null) : null;
+        $panels = [];
+
+        foreach (is_array($own) ? $own : [$own] as $id) {
+            if (is_string($id) && $id !== '') {
+                try {
+                    $panels[$id] = Filament::getPanels()[$id] ?? null;
+                } catch (Throwable) {
+                    $panels[$id] = null;
+                }
+            }
+        }
+
+        if ($panels !== []) {
+            return $panels;
+        }
+
+        $named = $this->panels();
+
+        foreach ($named as $panel) {
+            if (in_array($resource, $panel->getResources(), true)) {
+                $panels[$panel->getId()] = $panel;
+            }
+        }
+
+        return $panels === [] && isset($named[0]) ? [$named[0]->getId() => $named[0]] : $panels;
+    }
+
+    /** The first panel a resource is served through, or the first panel named when no resource is given. */
     public function panelFor(?string $resource = null): ?Panel
     {
-        $entry = $resource === null ? null : ($this->config->array('mcp-bridge.sources.filament.resources', [])[$resource] ?? null);
-
-        if (is_array($entry) && is_string($entry['panel'] ?? null) && $entry['panel'] !== '') {
-            try {
-                return Filament::getPanels()[$entry['panel']] ?? null;
-            } catch (Throwable) {
-                return null;
-            }
-        }
-
-        $panels = $this->panels();
-
-        foreach ($panels as $panel) {
-            if (in_array($resource, $panel->getResources(), true)) {
-                return $panel;
-            }
-        }
-
-        return $panels[0] ?? null;
+        return $resource === null
+            ? ($this->panels()[0] ?? null)
+            : (array_values($this->panelsFor($resource))[0] ?? null);
     }
 
     /**
@@ -162,9 +208,9 @@ class FilamentExecutor implements ExecutesTools
      * in, asked of the resource itself inside its panel, as the panel asks
      * before it shows the resource in its navigation or opens any page of it.
      */
-    public function allowsAccess(Authenticatable $user, string $resource): bool
+    public function allowsAccess(Authenticatable $user, string $resource, ?string $panel = null): bool
     {
-        return $this->asks($user, $resource, fn (string $resource): bool => $resource::canAccess());
+        return $this->asks($user, $resource, fn (string $resource): bool => $resource::canAccess(), $panel);
     }
 
     /**
@@ -187,9 +233,9 @@ class FilamentExecutor implements ExecutesTools
     }
 
     /** The Gate ability behind CREATE: ACCESS, and the resource's own canCreate(). */
-    public function allowsCreate(Authenticatable $user, string $resource): bool
+    public function allowsCreate(Authenticatable $user, string $resource, ?string $panel = null): bool
     {
-        return $this->asks($user, $resource, fn (string $resource): bool => $resource::canAccess() && $resource::canCreate());
+        return $this->asks($user, $resource, fn (string $resource): bool => $resource::canAccess() && $resource::canCreate(), $panel);
     }
 
     /**
@@ -197,11 +243,15 @@ class FilamentExecutor implements ExecutesTools
      * whole list it was asked for, and is reported, because a silent no would
      * look like a permission nobody gave.
      *
+     * Asked inside the panel the tool is served through, which the gate
+     * names; a panel the resource is not served through is not taken on
+     * anyone's word, and the resource's first is asked instead.
+     *
      * @param  Closure(class-string<resource>): bool  $question
      */
-    protected function asks(Authenticatable $user, string $resource, Closure $question): bool
+    protected function asks(Authenticatable $user, string $resource, Closure $question, ?string $through = null): bool
     {
-        $panel = $this->panelFor($resource);
+        $panel = ($through === null ? null : ($this->panelsFor($resource)[$through] ?? null)) ?? $this->panelFor($resource);
 
         if ($panel === null || ! is_subclass_of($resource, Resource::class)) {
             return false;

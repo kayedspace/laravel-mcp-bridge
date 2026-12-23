@@ -33,11 +33,16 @@ class StaffOrderResource extends Resource
     /** Set by a test, for a resource that cannot answer. */
     public static bool $throws = false;
 
+    /** @var list<string|null> the panel each question was asked in */
+    public static array $askedIn = [];
+
     public static function getAuthorizationResponse(string|UnitEnum $action, ?Model $record = null): Response
     {
         if (static::$throws) {
             throw new RuntimeException('The permission store is down.');
         }
+
+        static::$askedIn[] = Filament::getCurrentPanel()?->getId();
 
         return Filament::auth()->user()?->getAttribute('is_admin') ? Response::allow() : Response::deny();
     }

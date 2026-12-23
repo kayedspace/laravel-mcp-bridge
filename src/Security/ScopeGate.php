@@ -193,8 +193,16 @@ class ScopeGate implements AuthorizesTools
 
     protected function deniedAbility(ToolDefinition $definition, ?Authenticatable $actor): ?string
     {
+        $target = $definition->target;
+        $panel = $target instanceof FilamentTarget || $target instanceof FilamentActionTarget ? [$target->panel] : [];
+
         foreach ($definition->authority->abilities as $ability) {
-            if (! self::allows($this->gate, $actor, $ability)) {
+            // A resource asked to answer for itself is asked inside the
+            // panel this tool is served through, which the ability as
+            // written cannot name: only class names follow its comma.
+            $asksResource = in_array(explode(',', $ability)[0], [FilamentExecutor::ACCESS, FilamentExecutor::CREATE], true);
+
+            if (! self::allows($this->gate, $actor, $ability, $asksResource ? $panel : [])) {
                 return "Not allowed: this tool requires the [{$ability}] ability. Do not retry.";
             }
         }
@@ -206,8 +214,10 @@ class ScopeGate implements AuthorizesTools
      * An ability as the `can:` middleware writes one: `viewAny,App\Models\Order`
      * asks the Order policy's viewAny. No route binds a model to a tool, so
      * only class names may follow the comma, and anything else denies.
+     *
+     * @param  list<string>  $context  what the gate itself adds after them, never read from the ability
      */
-    public static function allows(Gate $gate, ?Authenticatable $actor, string $ability): bool
+    public static function allows(Gate $gate, ?Authenticatable $actor, string $ability, array $context = []): bool
     {
         $arguments = array_map('trim', explode(',', $ability));
         $name = array_shift($arguments);
@@ -218,7 +228,7 @@ class ScopeGate implements AuthorizesTools
             }
         }
 
-        return $gate->forUser($actor)->allows($name, $arguments);
+        return $gate->forUser($actor)->allows($name, [...$arguments, ...$context]);
     }
 
     /** @return int|null seconds to wait, or null when the call may proceed */

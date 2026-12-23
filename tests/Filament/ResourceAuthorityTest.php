@@ -136,6 +136,26 @@ it('asks the resource inside its own panel when that panel is a later one of a l
         ->and($this->callMcpTool('filament_list_staff_staff_orders', [], $staff)->structured['data'][0]['title'] ?? null)->toBe('Printer');
 });
 
+it('asks a resource two panels serve inside the panel each tool is served through', function (): void {
+    app(PanelRegistry::class)->register(Panel::make()->id('night')->path('night')->resources([StaffOrderResource::class]));
+    config()->set('mcp-bridge.sources.filament.panel', ['staff', 'night']);
+
+    $staff = staffMember();
+    $gate = app(AuthorizesTools::class);
+    $night = $this->mcpTool('filament_list_night_orders');
+
+    expect($night->candidateId)->toBe('filament:'.StaffOrderResource::class.'@night:list')
+        ->and($night->authority->abilities)->toBe([FilamentExecutor::ACCESS.','.StaffOrderResource::class]);
+
+    StaffOrderResource::$askedIn = [];
+    expect($gate->visible($night, $staff))->toBeTrue()
+        ->and(array_unique(StaffOrderResource::$askedIn))->toBe(['night']);
+
+    StaffOrderResource::$askedIn = [];
+    expect($gate->visible($this->mcpTool('filament_list_staff_orders'), $staff))->toBeTrue()
+        ->and(array_unique(StaffOrderResource::$askedIn))->toBe(['staff']);
+});
+
 it('hides everything from a person the panel itself keeps out', function (): void {
     $outsider = staffMember(panelAccess: false);
 

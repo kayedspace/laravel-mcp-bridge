@@ -129,71 +129,66 @@ class FilamentSource implements PreviewsCalls, Source
     protected function candidates(): array
     {
         $candidates = [];
-        $configured = $this->configured();
-        // Each resource, and whether configuration names it.
-        $resources = array_fill_keys(array_keys($configured), true);
+        $servings = $this->servings();
+        $this->nouns = $this->nouns($servings);
+        // Switched off by class, wherever the class is served.
+        $excluded = array_values(array_unique(array_map(
+            fn (array $serving): string => $serving['resource'],
+            array_filter($servings, fn (array $serving): bool => $serving['reads'] && $this->excluded($this->settings($serving['resource']))),
+        )));
 
-        if ($this->exposesAll()) {
-            foreach ($this->panelResources() as $resource) {
-                $resources[$resource] ??= false;
-            }
-        }
-
-        $this->nouns = $this->nouns([...array_keys($resources), ...array_keys($this->configuredActions())]);
-
-        foreach ($resources as $resource => $listed) {
-            if ($this->excluded($this->settings($resource))) {
+        foreach ($servings as $key => $serving) {
+            if (! $serving['reads'] || in_array($serving['resource'], $excluded, true)) {
                 continue;
             }
 
             foreach (['list', 'get'] as $operation) {
-                $candidate = $this->candidate($resource, $this->settings($resource), $operation, $listed);
+                $candidate = $this->candidate($key, $serving['resource'], $serving['panel'], $this->settings($serving['resource']), $operation, $serving['listed']);
 
                 $candidates[$candidate->id] = $candidate;
             }
         }
 
         $entries = [];
+        $configured = $this->configuredActions();
 
-        foreach ($this->configuredActions() as $resource => $listed) {
-            foreach ($listed as $entry => $settings) {
-                $entries[$resource][$entry] = [$settings, true];
+        foreach ($servings as $key => $serving) {
+            $resource = $serving['resource'];
+
+            foreach ($configured[$resource] ?? [] as $entry => $settings) {
+                $entries[$key][$entry] = [$settings, true];
             }
-        }
 
-        if ($this->exposesAll()) {
-            $excluded = array_values(array_filter(array_keys($resources), fn (string $resource): bool => $this->excluded($this->settings($resource))));
+            if (! $serving['reads'] || ! $this->exposesAll($serving['panel']) || in_array($resource, $excluded, true) || ! is_subclass_of($resource, Resource::class)) {
+                continue;
+            }
 
-            foreach ($resources as $resource => $listed) {
-                if (! in_array($resource, $excluded, true) && is_subclass_of($resource, Resource::class)) {
-                    $offered = $this->actions->offered($resource, $excluded, $this->executor->panelFor($resource));
+            $offered = $this->actions->offered($resource, $excluded, $serving['panel']);
 
-                    foreach ($offered['entries'] as $entry) {
-                        $entries[$resource][$entry] ??= [[], false];
-                    }
+            foreach ($offered['entries'] as $entry) {
+                $entries[$key][$entry] ??= [[], false];
+            }
 
-                    // A page whose actions cannot be listed serves none of
-                    // them, and says so rather than going quiet.
-                    foreach ($offered['problems'] as $page => $message) {
-                        $candidates["filament:{$resource}:{$page}:*"] = new ToolCandidate(
-                            source: $this->key(),
-                            id: "filament:{$resource}:{$page}:*",
-                            target: new FilamentActionTarget($resource, $this->executor->panelFor($resource)?->getId() ?? '', $page, '*'),
-                            meta: ['opted_in' => true, 'ignored' => false, 'listed' => false, 'class' => $resource, 'operation' => 'page', 'page' => $page, 'problems' => [
-                                "has a [{$page}] page whose actions cannot be listed without a request, so none of them is served: {$message}",
-                            ]],
-                        );
-                    }
-                }
+            // A page whose actions cannot be listed serves none of
+            // them, and says so rather than going quiet.
+            foreach ($offered['problems'] as $page => $message) {
+                $candidates["filament:{$key}:{$page}:*"] = new ToolCandidate(
+                    source: $this->key(),
+                    id: "filament:{$key}:{$page}:*",
+                    target: new FilamentActionTarget($resource, $serving['panel']?->getId() ?? '', $page, '*'),
+                    meta: ['opted_in' => true, 'ignored' => false, 'listed' => false, 'class' => $resource, 'operation' => 'page', 'page' => $page, 'problems' => [
+                        "has a [{$page}] page whose actions cannot be listed without a request, so none of them is served: {$message}",
+                    ]],
+                );
             }
         }
 
         // Grouped by the name each would take, so one name is one tool.
         $named = [];
 
-        foreach ($entries as $resource => $list) {
+        foreach ($entries as $key => $list) {
             foreach ($list as $entry => [$settings, $listed]) {
-                $candidate = $this->actionCandidate($resource, $entry, $settings, $listed);
+                $candidate = $this->actionCandidate((string) $key, $servings[$key]['resource'], $servings[$key]['panel'], $entry, $settings, $listed);
 
                 $named[$candidate->suggestedName ?? $candidate->id][] = $candidate;
             }
@@ -208,6 +203,55 @@ class FilamentSource implements PreviewsCalls, Source
         ksort($candidates);
 
         return array_values($candidates);
+    }
+
+    /**
+     * Every resource served, once per panel it is served through, and
+     * whether somebody named it. The first panel a resource is served
+     * through keeps the key it always had, the class, so its tools keep
+     * their ids; each further panel adds its id after an `@`.
+     *
+     * `reads` is false for a class that only `actions` names, which gets no
+     * list and no get.
+     *
+     * @return array<string, array{resource: string, panel: Panel|null, listed: bool, reads: bool}>
+     */
+    protected function servings(): array
+    {
+        $servings = [];
+        $serve = function (string $resource, bool $listed, bool $reads, ?Panel $only = null) use (&$servings): void {
+            $panels = $this->executor->panelsFor($resource);
+            $first = array_key_first($panels);
+
+            // No panel at all is still one serving, which its refusal explains.
+            foreach ($panels === [] ? ['' => null] : $panels as $id => $panel) {
+                if ($only !== null && $panel !== $only) {
+                    continue;
+                }
+
+                $key = $id === $first || $panels === [] ? $resource : "{$resource}@{$id}";
+                $servings[$key] ??= ['resource' => $resource, 'panel' => $panel, 'listed' => $listed, 'reads' => $reads];
+                $servings[$key]['reads'] = $servings[$key]['reads'] || $reads;
+            }
+        };
+
+        foreach (array_keys($this->configured()) as $resource) {
+            $serve($resource, true, true);
+        }
+
+        foreach ($this->executor->panels() as $panel) {
+            if ($this->exposesAll($panel)) {
+                foreach ($panel->getResources() as $resource) {
+                    $serve($resource, false, true, $panel);
+                }
+            }
+        }
+
+        foreach (array_keys($this->configuredActions()) as $resource) {
+            $serve($resource, true, false);
+        }
+
+        return $servings;
     }
 
     /**
@@ -244,63 +288,114 @@ class FilamentSource implements PreviewsCalls, Source
     }
 
     /**
-     * What each resource's tools are named for: its model, unless, under
+     * What each serving's tools are named for: its model, unless, under
      * `expose = all`, another resource here shows the same model, when a
      * resource named for something else is named for itself, so both are
      * served. Listed resources keep the names they have always had. Two
-     * resources share a model only when their names carry the same panel.
+     * resources share a model only when their names carry the same word.
      *
-     * @param  list<string>  $resources
+     * @param  array<string, array{resource: string, panel: Panel|null, listed: bool, reads: bool}>  $servings
      * @return array<string, string>
      */
-    protected function nouns(array $resources): array
+    protected function nouns(array $servings): array
     {
         $models = [];
+        $words = [];
 
-        foreach (array_unique($resources) as $resource) {
-            if (is_subclass_of($resource, Resource::class)) {
+        foreach ($servings as $key => $serving) {
+            if (is_subclass_of($serving['resource'], Resource::class)) {
                 try {
-                    $models[$resource] = $resource::getModel();
+                    $models[$key] = $serving['resource']::getModel();
+                    $words[$key] = $this->word($serving['panel']);
                 } catch (Throwable) {
                     // Refused when its candidate is read.
                 }
             }
         }
 
-        $panels = $this->executor->panels();
-        $qualifiers = [];
-
-        // A resource of a listed panel after the first carries that panel's
-        // id in its names, always and not only on a clash, so two panels
-        // that each show orders both get their tools and adding a panel
-        // renames nothing. The first panel, and a panel only an entry names,
-        // keep the bare names they had before a list could be given.
-        foreach (array_keys($models) as $resource) {
-            $panel = $this->executor->panelFor($resource);
-
-            $qualifiers[$resource] = $panel !== null && (int) array_search($panel, $panels, true) > 0 ? Str::studly($panel->getId()) : '';
-        }
-
         $nouns = [];
 
-        foreach ($models as $resource => $model) {
-            $own = Str::beforeLast(class_basename($resource), 'Resource');
+        foreach ($models as $key => $model) {
+            $own = Str::beforeLast(class_basename($servings[$key]['resource']), 'Resource');
             $shared = count(array_filter(
                 array_keys($models, $model, true),
-                fn (string $other): bool => $qualifiers[$other] === $qualifiers[$resource],
+                fn (int|string $other): bool => $words[$other] === $words[$key],
             )) > 1;
-            $noun = $this->exposesAll() && $shared && $own !== '' && $own !== class_basename($model) ? $own : $model;
+            $noun = $this->exposesAll($servings[$key]['panel']) && $shared && $own !== '' && $own !== class_basename($model) ? $own : $model;
 
-            $nouns[$resource] = $qualifiers[$resource] === '' ? $noun : $qualifiers[$resource].class_basename($noun);
+            $nouns[$key] = $words[$key] === '' ? $noun : $words[$key].class_basename($noun);
         }
 
         return $nouns;
     }
 
-    protected function exposesAll(): bool
+    /**
+     * The word a panel's tool names carry before the model: its entry's
+     * `prefix` when it has one, else its id for a panel named after the
+     * first, always and not only on a clash, so two panels that each show
+     * orders both get their tools and adding a panel renames nothing. The
+     * first panel, and a panel only a resource's entry names, carry none,
+     * which keeps the names they had before a list could be given.
+     */
+    protected function word(?Panel $panel): string
     {
-        // Anything but `all` is the listed default, so a typo never widens.
-        return $this->config->get('mcp-bridge.sources.filament.expose') === 'all';
+        if ($panel === null) {
+            return '';
+        }
+
+        $own = $this->executor->panelEntries()[$panel->getId()] ?? [];
+
+        if (array_key_exists('prefix', $own)) {
+            return is_string($own['prefix']) ? Str::studly($own['prefix']) : '';
+        }
+
+        return (int) array_search($panel, $this->executor->panels(), true) > 0 ? Str::studly($panel->getId()) : '';
+    }
+
+    /**
+     * The groups a panel's entry puts each of its tools in, beside those the
+     * resource declares, so a server that claims the group takes the panel.
+     *
+     * @return list<string>
+     */
+    protected function panelGroups(?Panel $panel): array
+    {
+        $own = $panel === null ? [] : ($this->executor->panelEntries()[$panel->getId()] ?? []);
+
+        return $this->strings(is_string($own['group'] ?? null) ? [$own['group']] : ($own['group'] ?? null));
+    }
+
+    /**
+     * The rate limit a panel's own entry gives a tool of one kind, which an
+     * entry or an attribute of the tool still beats. Null when the panel
+     * sets none, and the source's limit applies as it always has; false
+     * when what it sets is neither a rate nor a rate for `read` and `write`.
+     */
+    protected function panelRateLimit(?Panel $panel, string $kind): string|false|null
+    {
+        $own = $panel === null ? [] : ($this->executor->panelEntries()[$panel->getId()] ?? []);
+        $limit = $own['rate_limit'] ?? null;
+
+        if (is_array($limit)) {
+            if (array_diff(array_keys($limit), ['read', 'write']) !== []) {
+                return false;
+            }
+
+            $limit = $limit[$kind] ?? null;
+        }
+
+        return match (true) {
+            $limit === null || $limit === '' => null,
+            is_string($limit) => $limit,
+            default => false,
+        };
+    }
+
+    protected function exposesAll(?Panel $panel): bool
+    {
+        // Anything but `all` is the listed default, so a typo never widens,
+        // in a panel's own entry as in the source's.
+        return $this->executor->setting($panel, 'expose') === 'all';
     }
 
     /** @param array<array-key, mixed> $settings */
@@ -320,16 +415,16 @@ class FilamentSource implements PreviewsCalls, Source
      * @param  array<array-key, mixed>  $settings
      * @return array{0: array<array-key, mixed>, 1: list<string>}
      */
-    protected function defaultAuthority(string $resource, array $settings, string $kind, string $ability, string $id): array
+    protected function defaultAuthority(string $resource, array $settings, string $kind, string $ability, string $id, ?Panel $panel): array
     {
-        if (! $this->exposesAll() || ! is_subclass_of($resource, Resource::class)) {
+        if (! $this->exposesAll($panel) || ! is_subclass_of($resource, Resource::class)) {
             return [$settings, []];
         }
 
         $problems = [];
 
         if ($this->strings($settings['scopes'] ?? null) === []) {
-            $scope = $this->config->get("mcp-bridge.sources.filament.scopes.{$kind}");
+            $scope = $this->executor->setting($panel, "scopes.{$kind}");
 
             if (is_string($scope) && $scope !== '') {
                 $settings['scopes'] = [$scope];
@@ -341,7 +436,7 @@ class FilamentSource implements PreviewsCalls, Source
         if ($this->strings($settings['abilities'] ?? null) === []) {
             $model = $resource::getModel();
 
-            if ($this->fromResource()) {
+            if ($this->fromResource($panel)) {
                 $unanswered = $this->unanswered($resource, $ability, $id);
 
                 if ($unanswered === null) {
@@ -359,11 +454,11 @@ class FilamentSource implements PreviewsCalls, Source
         return [$settings, $problems];
     }
 
-    protected function fromResource(): bool
+    protected function fromResource(?Panel $panel): bool
     {
         // Anything but `resource` is the policy default, so a typo never
         // changes who is asked.
-        return $this->config->get('mcp-bridge.sources.filament.authority') === 'resource';
+        return $this->executor->setting($panel, 'authority') === 'resource';
     }
 
     /**
@@ -775,12 +870,17 @@ class FilamentSource implements PreviewsCalls, Source
     }
 
     /** @param array<array-key, mixed> $settings */
-    protected function actionCandidate(string $resource, string $entry, array $settings, bool $listed = true): ToolCandidate
+    protected function actionCandidate(string $serving, string $resource, ?Panel $panel, string $entry, array $settings, bool $listed = true): ToolCandidate
     {
         // The panel a resource is read through is the panel its actions run
         // in, so the two cannot drift apart.
-        $panel = $this->executor->panelFor($resource);
         $problems = $this->problems($resource, $panel, $this->settings($resource));
+        $limit = $this->panelRateLimit($panel, 'write');
+
+        if ($limit === false) {
+            $problems[] = "is served through the [{$panel?->getId()}] panel, whose rate_limit is neither a rate nor a rate for read and for write";
+        }
+
         $excluded = $this->excluded($settings);
         $segments = explode(':', $entry);
         [$page, $relation, $action] = count($segments) === 3 ? $segments : [$segments[0], null, $segments[1] ?? ''];
@@ -802,7 +902,7 @@ class FilamentSource implements PreviewsCalls, Source
         if ($problems === [] && ! $excluded) {
             // A create asks the policy what the create page asks it.
             $ability = $page === 'create' || ($page === 'index' && $action === 'create') ? 'create' : 'viewAny';
-            [$settings, $problems] = $this->defaultAuthority($resource, $settings, 'write', $ability, "filament:{$resource}:{$entry}");
+            [$settings, $problems] = $this->defaultAuthority($resource, $settings, 'write', $ability, "filament:{$serving}:{$entry}", $panel);
         }
 
         if ($problems === [] && is_subclass_of($resource, Resource::class)) {
@@ -871,7 +971,7 @@ class FilamentSource implements PreviewsCalls, Source
         /** @var class-string $resource a missing class is refused by validate(), and the target is only ever read back */
         return new ToolCandidate(
             source: $this->key(),
-            id: "filament:{$resource}:{$entry}",
+            id: "filament:{$serving}:{$entry}",
             target: new FilamentActionTarget(
                 $resource,
                 $panel?->getId() ?? '',
@@ -884,11 +984,11 @@ class FilamentSource implements PreviewsCalls, Source
             ),
             suggestedName: match (true) {
                 $model === null => null,
-                $relationship !== null => $this->namer->sanitised($this->namer->forAction($this->nouns[$resource] ?? $model::class, $action).'_'.Str::snake($relationship)),
-                default => $this->namer->forAction($this->nouns[$resource] ?? $model::class, $action),
+                $relationship !== null => $this->namer->sanitised($this->namer->forAction($this->nouns[$serving] ?? $model::class, $action).'_'.Str::snake($relationship)),
+                default => $this->namer->forAction($this->nouns[$serving] ?? $model::class, $action),
             },
             description: $description,
-            groups: $this->declaredOn($resource)['declarations']->groups,
+            groups: array_values(array_unique([...$this->declaredOn($resource)['declarations']->groups, ...$this->panelGroups($panel)])),
             // Destructive unless the action was read and shown not to be.
             safety: $read['destructive'] ? Safety::destructive() : new Safety(readOnly: false, destructive: false, idempotent: false, openWorld: false),
             meta: [
@@ -915,7 +1015,7 @@ class FilamentSource implements PreviewsCalls, Source
                 'unfillable' => $unfillable,
                 'problems' => $problems,
             ],
-            declared: $this->declared($settings),
+            declared: $this->declared($settings, fallback: is_string($limit) ? $limit : null),
         );
     }
 
@@ -926,9 +1026,10 @@ class FilamentSource implements PreviewsCalls, Source
      * @param  array<array-key, mixed>  $settings
      * @param  list<string>  $outputFields
      */
-    protected function declared(array $settings, array $outputFields = [], ?string $confirmMessage = null): Declared
+    protected function declared(array $settings, array $outputFields = [], ?string $confirmMessage = null, ?string $fallback = null): Declared
     {
-        $rateLimit = $settings['rate_limit'] ?? null;
+        // The tool's own limit, else its panel's; the source's is the compiler's to apply.
+        $rateLimit = is_string($settings['rate_limit'] ?? null) && $settings['rate_limit'] !== '' ? $settings['rate_limit'] : $fallback;
 
         return new Declared(
             scopes: $this->strings($settings['scopes'] ?? null),
@@ -959,13 +1060,17 @@ class FilamentSource implements PreviewsCalls, Source
     }
 
     /** @param array<array-key, mixed> $settings */
-    protected function candidate(string $resource, array $settings, string $operation, bool $listed = true): ToolCandidate
+    protected function candidate(string $serving, string $resource, ?Panel $panel, array $settings, string $operation, bool $listed = true): ToolCandidate
     {
-        $panel = $this->executor->panelFor($resource);
         $problems = $this->problems($resource, $panel, $settings);
+        $limit = $this->panelRateLimit($panel, 'read');
+
+        if ($limit === false) {
+            $problems[] = "is served through the [{$panel?->getId()}] panel, whose rate_limit is neither a rate nor a rate for read and for write";
+        }
 
         if ($problems === []) {
-            [$settings, $problems] = $this->defaultAuthority($resource, $settings, 'read', 'viewAny', "filament:{$resource}:{$operation}");
+            [$settings, $problems] = $this->defaultAuthority($resource, $settings, 'read', 'viewAny', "filament:{$serving}:{$operation}", $panel);
         }
         $read = ['fields' => [], 'omitted' => []];
         $table = [];
@@ -981,7 +1086,7 @@ class FilamentSource implements PreviewsCalls, Source
                 $read = $this->read($resource, $operation);
 
                 if ($operation === 'list') {
-                    [$table, $omitted] = $this->tableInputs($resource, $settings);
+                    [$table, $omitted] = $this->tableInputs($resource, $settings, $panel);
                     $read['omitted'] = [...$read['omitted'], ...$omitted];
                 }
 
@@ -1014,7 +1119,7 @@ class FilamentSource implements PreviewsCalls, Source
         /** @var class-string $resource a missing class is refused by validate(), and the target is only ever read back */
         return new ToolCandidate(
             source: $this->key(),
-            id: "filament:{$resource}:{$operation}",
+            id: "filament:{$serving}:{$operation}",
             target: new FilamentTarget(
                 $resource,
                 $panel?->getId() ?? '',
@@ -1022,9 +1127,9 @@ class FilamentSource implements PreviewsCalls, Source
                 $operation === 'get' ? $this->strings($settings['preview'] ?? null) : [],
                 $this->strings($this->declaredOn($resource)['settings']['withhold'] ?? null),
             ),
-            suggestedName: $model === null ? null : $this->namer->forModel($this->nouns[$resource] ?? $model::class, $operation),
+            suggestedName: $model === null ? null : $this->namer->forModel($this->nouns[$serving] ?? $model::class, $operation),
             description: $this->describe($label, $operation, $panel, $key),
-            groups: $this->declaredOn($resource)['declarations']->groups,
+            groups: array_values(array_unique([...$this->declaredOn($resource)['declarations']->groups, ...$this->panelGroups($panel)])),
             safety: Safety::readOnly(),
             // For the lint, which warns of an attribute this source does not read.
             declarations: $this->declaredOn($resource)['declarations']->raw,
@@ -1050,7 +1155,7 @@ class FilamentSource implements PreviewsCalls, Source
             declared: $this->declared($settings, $key === null ? [] : array_values(array_diff(
                 array_unique([$key, ...$read['fields']]),
                 array_diff($this->strings($settings['withhold'] ?? null), [$key]),
-            )), $this->declaredOn($resource)['declarations']->confirm?->message),
+            )), $this->declaredOn($resource)['declarations']->confirm?->message, is_string($limit) ? $limit : null),
         );
     }
 
@@ -1063,7 +1168,7 @@ class FilamentSource implements PreviewsCalls, Source
      * @param  array<array-key, mixed>  $settings
      * @return array{0: array{search: bool, sorts: list<string>, tabs: list<string>, filters: list<FieldArray>}, 1: array<string, string>}
      */
-    protected function tableInputs(string $resource, array $settings): array
+    protected function tableInputs(string $resource, array $settings, ?Panel $panel): array
     {
         try {
             $read = $this->actions->table($resource);
@@ -1097,7 +1202,7 @@ class FilamentSource implements PreviewsCalls, Source
 
             if (array_filter([$name, ...($read['attributes'][$name] ?? [])], fn (string $column): bool => ! $kept($column)) === []) {
                 // A key no tool here lists is one the agent may never come across.
-                if (isset($read['models'][$name]) && ! $this->lists($read['models'][$name], $resource)) {
+                if (isset($read['models'][$name]) && ! $this->lists($read['models'][$name], $panel)) {
                     $field['description'] = trim(($field['description'] ?? '').' No tool lists the records it takes, so their keys come only from what other tools return.');
                 }
 
@@ -1111,15 +1216,15 @@ class FilamentSource implements PreviewsCalls, Source
     }
 
     /**
-     * Whether a resource of the panel the given one is read through serves list and get for a model.
+     * Whether a resource of the panel serves list and get for a model.
      *
      * @param  class-string<Model>  $model
      */
-    protected function lists(string $model, string $resource): bool
+    protected function lists(string $model, ?Panel $panel): bool
     {
-        $lister = $this->executor->panelFor($resource)?->getModelResource($model);
+        $lister = $panel?->getModelResource($model);
 
-        return $lister !== null && ! $this->excluded($this->settings($lister)) && (isset($this->configured()[$lister]) || $this->exposesAll());
+        return $lister !== null && ! $this->excluded($this->settings($lister)) && (isset($this->configured()[$lister]) || $this->exposesAll($panel));
     }
 
     /**
@@ -1138,11 +1243,17 @@ class FilamentSource implements PreviewsCalls, Source
 
         // An entry's own panel is the only one asked; otherwise every panel
         // `sources.filament.panel` names was.
-        $own = is_string($settings['panel'] ?? null) && $settings['panel'] !== '' ? [$settings['panel']] : null;
+        $own = array_values(array_filter(
+            $this->strings(is_string($settings['panel'] ?? null) ? [$settings['panel']] : ($settings['panel'] ?? null)),
+            fn (string $id): bool => $id !== '',
+        ));
         $bracketed = fn (string ...$ids): string => implode(', ', array_map(fn (string $id): string => "[{$id}]", $ids));
 
         if ($panel === null) {
-            $named = $own ?? $this->executor->panelIds();
+            // Of the panels an entry names, the ones nobody registered.
+            $named = $own === []
+                ? $this->executor->panelIds()
+                : array_map(strval(...), array_keys(array_filter($this->executor->panelsFor($resource), fn (?Panel $panel): bool => $panel === null)));
 
             return [match (count($named)) {
                 0 => 'has no panel to be read through: set sources.filament.panel, or make one panel the default',
@@ -1154,7 +1265,7 @@ class FilamentSource implements PreviewsCalls, Source
         if (! in_array($resource, $panel->getResources(), true)) {
             $asked = array_map(fn (Panel $panel): string => $panel->getId(), $this->executor->panels());
 
-            return [$own !== null || count($asked) < 2
+            return [$own !== [] || count($asked) < 2
                 ? "is not registered on the [{$panel->getId()}] panel"
                 : "is not registered on any of the {$bracketed(...$asked)} panels"];
         }
