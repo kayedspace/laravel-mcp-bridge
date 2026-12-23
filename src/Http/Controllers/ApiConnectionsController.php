@@ -35,7 +35,10 @@ final class ApiConnectionsController
 
     /**
      * The person's live connections, newest first. Empty without Passport,
-     * so a front end draws the same screen either way.
+     * so a front end draws the same screen either way. Declared for an
+     * OpenAPI generator, as the tokens list is.
+     *
+     * @response array{data: McpConnectionResource[]}
      */
     public function index(Request $request): AnonymousResourceCollection
     {

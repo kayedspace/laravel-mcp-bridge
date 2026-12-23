@@ -127,7 +127,7 @@ Set `api.issue` to `false` when people should not issue their own tokens, becaus
 
 Every response gives a token the same fields, the ones the page shows: `id`, `name`, `scopes`, `client`, `usable` (neither revoked nor expired), `last_used_at`, `expires_at`, `revoked_at` and `created_at`. Its hash and its owner are never in the JSON. An activity row has `id`, `tool`, `outcome`, `error_code`, `credential`, `token_id`, `client`, `duration_ms`, the redacted `arguments` and `created_at`. `token_id` is set for a call made with a package token, and is that token's `id` in the list; for any other credential it is `null`. What your application adds to the audit context stays in the trail.
 
-Each answer is built from an API resource, `McpTokenResource`, `McpConnectionResource` and `McpActivityResource` under `KayedSpace\McpBridge\Http\Resources`, so an OpenAPI generator such as [Scramble](https://scramble.dedoc.co) describes the fields when the API's prefix is one it documents.
+Each answer is built from an API resource, `McpTokenResource`, `McpConnectionResource` and `McpActivityResource` under `KayedSpace\McpBridge\Http\Resources`, so an OpenAPI generator such as [Scramble](https://scramble.dedoc.co) describes the fields when the API's prefix is one it documents. Both lists declare their resource, the tokens list its `meta` (`scopes` as an array of strings, `issue` as a boolean), and every field its type, in the classes' own PHPDoc. A generator reads a package under `vendor` by what it declares and never by its method bodies, so the description is the same there: Scramble `0.13.50` and newer export each list's `data` as an array of its resource.
 
 ### Issuing through the API
 

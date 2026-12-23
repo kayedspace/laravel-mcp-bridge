@@ -39,6 +39,12 @@ final class ApiTokensController
      * The scopes travel with the list because the issue call accepts no
      * other, and a front end has nowhere else to learn them; `issue` says
      * whether it may offer the issue call at all.
+     *
+     * The answer is declared for an OpenAPI generator, which reads a class
+     * under vendor by what it declares and never by its body, where the
+     * resource and the meta are.
+     *
+     * @response array{data: McpTokenResource[], meta: array{scopes: string[], issue: bool}}
      */
     public function index(Request $request): AnonymousResourceCollection
     {
