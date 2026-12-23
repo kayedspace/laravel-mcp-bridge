@@ -114,6 +114,11 @@
     },
     "config": {
         "sort-packages": true,
+        "audit": {
+            "ignore": {
+                "PKSA-fzw3-cjhk-3239": "openspout/openspout has no fixed 4.x release and filament/actions requires ^4.23. It reaches this package only through Filament's export and import actions, which nothing here calls. Remove once Filament allows a fixed openspout."
+            }
+        },
         "allow-plugins": {
             "pestphp/pest-plugin": true,
             "wikimedia/composer-merge-plugin": false
