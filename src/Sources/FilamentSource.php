@@ -26,6 +26,7 @@ use KayedSpace\McpBridge\Attributes\McpParam;
 use KayedSpace\McpBridge\Attributes\Paginate;
 use KayedSpace\McpBridge\Audit\Redactor;
 use KayedSpace\McpBridge\Contracts\PreviewsCalls;
+use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Contracts\Source;
 use KayedSpace\McpBridge\Data\Declared;
 use KayedSpace\McpBridge\Data\Field;
@@ -1272,9 +1273,19 @@ class FilamentSource implements PreviewsCalls, Source
 
         // Filament scopes a tenant's records with a global scope that only
         // filters once a request has named the tenant. A tool call names
-        // none, so served it would list every tenant's records.
+        // none, so served it would list every tenant's records, unless the
+        // panel's entry says the application's own resolver names the
+        // tenant, which the executor then sets for the call and refuses
+        // without.
         if ($panel->hasTenancy()) {
-            return ["belongs to the [{$panel->getId()}] panel, which scopes records to a tenant, and a tool call has no tenant to scope them to"];
+            return match (true) {
+                $this->executor->setting($panel, 'tenancy') !== true => ["belongs to the [{$panel->getId()}] panel, which scopes records to a tenant, and a tool call has no tenant to scope them to"],
+                ! $this->executor->resolvesTenant() => ["belongs to the [{$panel->getId()}] panel, whose tenancy is switched on, and nothing is bound to ".ResolvesTenant::class.' to say which tenant a call belongs to'],
+                // Its billing middleware is not run, and mirroring it here
+                // would be a second place to decide who has paid.
+                $panel->isTenantSubscriptionRequired() => ["belongs to the [{$panel->getId()}] panel, which requires a tenant subscription that a tool call cannot check"],
+                default => [],
+            };
         }
 
         return [];

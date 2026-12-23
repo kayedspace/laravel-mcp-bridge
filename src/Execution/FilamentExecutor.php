@@ -8,6 +8,7 @@ use BackedEnum;
 use Closure;
 use Filament\Facades\Filament;
 use Filament\Models\Contracts\FilamentUser;
+use Filament\Models\Contracts\HasTenants;
 use Filament\Panel;
 use Filament\Resources\Pages\ManageRelatedRecords;
 use Filament\Resources\Resource;
@@ -29,6 +30,7 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use JsonSerializable;
 use KayedSpace\McpBridge\Contracts\ExecutesTools;
+use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\FilamentActionTarget;
 use KayedSpace\McpBridge\Data\FilamentTarget;
@@ -244,14 +246,15 @@ class FilamentExecutor implements ExecutesTools
      * look like a permission nobody gave.
      *
      * Asked inside the panel the tool is served through, which the gate
-     * names; a panel the resource is not served through is not taken on
-     * anyone's word, and the resource's first is asked instead.
+     * names. A panel the resource is no longer served through answers no,
+     * never another panel in its place: a manifest compiled before the
+     * configuration changed must not be answered by a different door.
      *
      * @param  Closure(class-string<resource>): bool  $question
      */
     protected function asks(Authenticatable $user, string $resource, Closure $question, ?string $through = null): bool
     {
-        $panel = ($through === null ? null : ($this->panelsFor($resource)[$through] ?? null)) ?? $this->panelFor($resource);
+        $panel = $through === null ? $this->panelFor($resource) : ($this->panelsFor($resource)[$through] ?? null);
 
         if ($panel === null || ! is_subclass_of($resource, Resource::class)) {
             return false;
@@ -392,6 +395,7 @@ class FilamentExecutor implements ExecutesTools
     {
         $guard = $this->auth->guard($panel->getAuthGuard());
         $previousPanel = Filament::getCurrentPanel();
+        $previousTenant = Filament::getTenant();
         $previousUser = $guard->hasUser() ? $guard->user() : null;
 
         try {
@@ -399,8 +403,23 @@ class FilamentExecutor implements ExecutesTools
                 return null;
             }
 
+            $tenant = $this->tenant($actor, $panel);
+
+            if ($tenant === false) {
+                return null;
+            }
+
             Filament::setCurrentPanel($panel);
             $guard->setUser($actor);
+
+            if ($tenant !== null) {
+                // Filament registers the scope that keeps a tenant's records
+                // apart, and the observer that gives a new record its
+                // tenant, when a request boots the panel. A tool call boots
+                // none, and without them setting the tenant scopes nothing.
+                $panel->bootTenancy();
+                Filament::setTenant($tenant);
+            }
 
             return $this->bridge->actingAs($actor, function () use ($panel, $work): mixed {
                 // The panel guard as the default too, for the call: an
@@ -422,8 +441,51 @@ class FilamentExecutor implements ExecutesTools
             // guard may be that same guard, and what it held before this
             // call is what it must hold after.
             $this->restore($guard, $previousUser);
+            Filament::setTenant($previousTenant, isQuiet: true);
             Filament::setCurrentPanel($previousPanel);
         }
+    }
+
+    /** Whether the application says which tenant a request belongs to. */
+    public function resolvesTenant(): bool
+    {
+        return $this->app->bound(ResolvesTenant::class);
+    }
+
+    /**
+     * The tenant a call into the panel runs in: null for a panel with no
+     * tenancy, and false when the panel has one and the call has no tenant
+     * it may run in, which keeps the caller out. Filament's scope filters
+     * nothing while no tenant is set, so every way of not knowing refuses.
+     *
+     * The tenant is never the agent's to name. It is the one the
+     * application's `ResolvesTenant` says the request belongs to, which the
+     * token guard has already matched to the token's binding, and only for
+     * a panel whose entry says `tenancy`, because that the resolver's key
+     * is the key of this panel's tenant is the application's to assert.
+     * Found by that key, never by the slug a URL would carry, and only for
+     * someone the tenant lets in, as the panel's own middleware asks.
+     */
+    public function tenant(Authenticatable $actor, Panel $panel): Model|false|null
+    {
+        if (! $panel->hasTenancy()) {
+            return null;
+        }
+
+        if ($this->setting($panel, 'tenancy') !== true || ! $this->resolvesTenant() || ! $actor instanceof HasTenants) {
+            return false;
+        }
+
+        $key = $this->app->make(ResolvesTenant::class)->current();
+        $model = $panel->getTenantModel();
+
+        if ($key === null || $key === '' || $model === null) {
+            return false;
+        }
+
+        $tenant = (new $model)->newQuery()->find($key);
+
+        return $tenant instanceof Model && $actor->canAccessTenant($tenant) ? $tenant : false;
     }
 
     /**
@@ -462,10 +524,14 @@ class FilamentExecutor implements ExecutesTools
 
         self::$doors ??= new WeakMap;
         $doors = self::$doors[$actor] ?? [];
-        $doors[$panel->getId()] ??= $actor->canAccessPanel($panel);
+        // With the tenant too, which a list asks of every tool as a call
+        // does of its own. Remembered under the tenant the request
+        // belongs to, so an answer never outlives it.
+        $door = $panel->getId().($panel->hasTenancy() && $this->resolvesTenant() ? '@'.$this->app->make(ResolvesTenant::class)->current() : '');
+        $doors[$door] ??= $actor->canAccessPanel($panel) && $this->tenant($actor, $panel) !== false;
         self::$doors[$actor] = $doors;
 
-        return $doors[$panel->getId()];
+        return $doors[$door];
     }
 
     /** @param class-string<resource> $resource */

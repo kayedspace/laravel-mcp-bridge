@@ -200,7 +200,10 @@ class ScopeGate implements AuthorizesTools
             // A resource asked to answer for itself is asked inside the
             // panel this tool is served through, which the ability as
             // written cannot name: only class names follow its comma.
-            $asksResource = in_array(explode(',', $ability)[0], [FilamentExecutor::ACCESS, FilamentExecutor::CREATE], true);
+            // An ability somebody wrote about another resource is asked
+            // where that resource is, as it always was.
+            [$name, $about] = [...explode(',', $ability, 2), null];
+            $asksResource = in_array($name, [FilamentExecutor::ACCESS, FilamentExecutor::CREATE], true) && $about === ($target->resource ?? null);
 
             if (! self::allows($this->gate, $actor, $ability, $asksResource ? $panel : [])) {
                 return "Not allowed: this tool requires the [{$ability}] ability. Do not retry.";

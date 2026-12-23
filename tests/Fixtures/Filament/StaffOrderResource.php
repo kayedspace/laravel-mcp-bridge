@@ -6,6 +6,7 @@ namespace KayedSpace\McpBridge\Tests\Fixtures\Filament;
 
 use Filament\Actions\Action;
 use Filament\Facades\Filament;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
@@ -61,6 +62,14 @@ class StaffOrderResource extends Resource
             ->columns([TextColumn::make('title'), TextColumn::make('status')])
             ->recordActions([
                 Action::make('touch')->action(fn (Order $record) => $record->update(['status' => 'touched'])),
+                // A search over the model itself, which a tenant's scope must reach as well.
+                Action::make('link')
+                    ->schema([
+                        Select::make('other')->searchable()
+                            ->getSearchResultsUsing(fn (string $search): array => Order::query()->where('title', 'like', "%{$search}%")->pluck('title', 'id')->all())
+                            ->getOptionLabelUsing(fn (mixed $value): ?string => Order::query()->find($value)?->title),
+                    ])
+                    ->action(fn () => null),
             ]);
     }
 

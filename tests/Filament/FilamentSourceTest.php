@@ -630,6 +630,14 @@ describe('several panels', function (): void {
             ->and($list->server)->toBe('helpdesk');
     });
 
+    it('lints a scope a panel that exposes everything leaves unset, naming the panel\'s own entry', function (): void {
+        registerFrontPanelWith([WithheldTicketResource::class]);
+        config()->set('mcp-bridge.sources.filament.panel', ['ops', 'front' => ['expose' => 'all', 'scopes' => ['read' => 'front:read', 'write' => null]]]);
+
+        expect(collect(app(Linter::class)->lint())->where('code', 'MCP_BRIDGE_LINT_FILAMENT_SCOPE')->pluck('subject')->all())
+            ->toBe(['sources.filament.panel.front.scopes.write']);
+    });
+
     it('never widens on a panel entry it cannot read, and names a later panel\'s tools bare when its prefix is empty', function (): void {
         registerFrontPanelWith([WithheldTicketResource::class]);
         exposeEveryTicketResource();

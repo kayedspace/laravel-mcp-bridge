@@ -6,6 +6,7 @@ namespace KayedSpace\McpBridge\Lint;
 
 use Illuminate\Config\Repository;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Arr;
 use KayedSpace\McpBridge\Attributes\AllowFields;
 use KayedSpace\McpBridge\Attributes\AllowFilter;
 use KayedSpace\McpBridge\Attributes\AllowInclude;
@@ -148,28 +149,41 @@ class Linter
     /**
      * Under `expose = all`, a scope left unset refuses every tool of its
      * kind, each only a note or a warning, since nobody listed it. Said
-     * once, as the one setting it is.
+     * once, as the one setting it is: for the source, when a panel is served
+     * as the source says, and for each panel whose own entry says otherwise.
      *
      * @return list<Finding>
      */
     protected function filamentScopes(): array
     {
-        if ($this->config->get('mcp-bridge.sources.filament.expose') !== 'all') {
-            return [];
+        $named = $this->config->get('mcp-bridge.sources.filament.panel');
+        // Keyed by where each is set; a panel with no entry of its own is the source's.
+        $places = [];
+
+        foreach (is_array($named) ? $named : [$named] as $key => $value) {
+            $places[is_int($key) || ! is_array($value) ? 'sources.filament' : "sources.filament.panel.{$key}"] ??= is_int($key) || ! is_array($value) ? [] : $value;
         }
 
         $findings = [];
 
-        foreach (['read' => 'list and get', 'write' => 'action'] as $kind => $tools) {
-            $scope = $this->config->get("mcp-bridge.sources.filament.scopes.{$kind}");
+        foreach ($places as $place => $own) {
+            $setting = fn (string $key): mixed => Arr::has($own, $key) ? Arr::get($own, $key) : $this->config->get("mcp-bridge.sources.filament.{$key}");
 
-            if (! is_string($scope) || $scope === '') {
-                $findings[] = Finding::error(
-                    'MCP_BRIDGE_LINT_FILAMENT_SCOPE',
-                    "sources.filament.scopes.{$kind}",
-                    "sources.filament.expose is all and sources.filament.scopes.{$kind} is not set, so no Filament {$tools} tool is served unless its entry names its own scopes.",
-                    "Set it to the scope a token needs for them, such as 'panel:{$kind}'.",
-                );
+            if ($setting('expose') !== 'all') {
+                continue;
+            }
+
+            foreach (['read' => 'list and get', 'write' => 'action'] as $kind => $tools) {
+                $scope = $setting("scopes.{$kind}");
+
+                if (! is_string($scope) || $scope === '') {
+                    $findings[] = Finding::error(
+                        'MCP_BRIDGE_LINT_FILAMENT_SCOPE',
+                        "{$place}.scopes.{$kind}",
+                        "{$place}.expose is all and {$place}.scopes.{$kind} is not set, so no Filament {$tools} tool is served there unless its entry names its own scopes.",
+                        "Set it to the scope a token needs for them, such as 'panel:{$kind}'.",
+                    );
+                }
             }
         }
 
