@@ -4,13 +4,17 @@ Every release of `kayedspace/laravel-mcp-bridge`, newest first, in the shape of 
 
 Each entry says what it means for an application that upgrades and does nothing: a new setting keeps today's behaviour unless the entry says it fixes a bug or a security weakness.
 
-## [Unreleased]
-
-### Fixed
-
-- The token API describes itself in full to an OpenAPI generator that reads the package from `vendor`, where a class is read by what it declares and never by its method bodies. With `dedoc/scramble` `0.13.50` the tokens list and the connections list were exported as `data: array<string>` and the tokens list lost its `meta`, and a connection's `client` and `last_used_at`, and the items of `scopes` on a connection and on a token, had no type. Both lists now declare their resource, the tokens list its `meta` (`scopes` as an array of strings, `issue` as a boolean), and those fields their types. The JSON the endpoints answer with is unchanged. **Upgrade:** nothing to do; regenerate the OpenAPI document to pick the types up.
-
 ## [0.2.56] - 2026-12-23
+
+Serve several Filament panels with settings of their own, opt a panel into tenant-scoped calls, and generate complete token API schemas from an installed package.
+
+### Upgrading
+
+- Rebuild the manifest with `php artisan mcp-bridge:cache`. Its format is unchanged, no migrations are added, and no configuration key is removed or renamed.
+- A Filament tool is hidden from a person its panel refuses, even when its declared scopes and abilities pass. Check the panel's guard, `canAccessPanel()` and email verification rule if tools disappear after upgrading.
+- Existing single-panel settings keep their tool names. When moving to a list, keep the panel whose names clients use first, or keep the resource's explicit `panel` entry. Each later panel adds its id to tool names unless its entry sets `prefix`.
+- A panel with tenancy stays refused until its own entry sets `'tenancy' => true` and the application binds `ResolvesTenant`. Binding that contract also enables package token binding across the application: replace tokens issued before binding and issue new tokens inside their tenant. A tenant must be known before listing tools; the caller must implement Filament's `HasTenants` and pass `canAccessTenant()`. A panel requiring a tenant subscription stays refused.
+- Regenerate the OpenAPI document to pick up the token API's declared response types. Its JSON is unchanged.
 
 ### Added
 
@@ -23,6 +27,10 @@ Each entry says what it means for an application that upgrades and does nothing:
 
 - A Filament tool is listed only for someone its panel lets in. The door (`canAccessPanel()`, the panel's guard and its email verification rule) was already asked on every call; it is asked when tools are listed too, once per panel.
 - `MCP_BRIDGE_LINT_FILAMENT_SCOPE` is also reported for a panel whose own entry sets `expose = all` and leaves a scope unset.
+
+### Fixed
+
+- The token API describes itself in full to an OpenAPI generator that reads the package from `vendor`, where a class is read by what it declares and never by its method bodies. With `dedoc/scramble` `0.13.50` the tokens list and the connections list were exported as `data: array<string>` and the tokens list lost its `meta`, and a connection's `client` and `last_used_at`, and the items of `scopes` on a connection and on a token, had no type. Both lists now declare their resource, the tokens list its `meta` (`scopes` as an array of strings, `issue` as a boolean), and those fields their types. The JSON the endpoints answer with is unchanged. **Upgrade:** nothing to do; regenerate the OpenAPI document to pick the types up.
 
 ## [0.2.55] - 2026-12-21
 

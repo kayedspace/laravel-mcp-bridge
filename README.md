@@ -70,6 +70,8 @@ Nine sources can produce tools. Each one is switched on in `config/mcp-bridge.ph
 | `remote` | Tools re-exported from another MCP server | Per server | `/mcp/ops` |
 | `openapi` | Operations of an API the application calls | Per document | `/mcp/ops` |
 
+The Filament source can serve [several panels](https://laravel-mcp-bridge.kayed.dev/sources/filament#several-panels), each with its own scopes, authority, rate limit, tool prefix and server group. A tool is listed and called only for someone its panel lets in. A [panel with tenancy](https://laravel-mcp-bridge.kayed.dev/sources/filament#a-panel-with-tenancy) also needs an explicit setting and a tenant resolver; each call runs inside that tenant and checks the person's access to it.
+
 ## Two servers
 
 The package serves two MCP endpoints, so the tools a product agent needs and the tools an operator needs never share one catalog or one token.

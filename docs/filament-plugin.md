@@ -121,7 +121,7 @@ Each tool then asks the model's policy (`viewAny`, or `create` for a create). A 
 
 ### Several panels
 
-From 0.2.56, `panel` takes one panel id or a list of them, so one application serves its admin panel and its support panel together:
+`panel` takes one panel id or a list of them, so one application serves its admin panel and its support panel together:
 
 ```php
 'filament' => [

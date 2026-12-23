@@ -31,12 +31,16 @@ Typical `MCP_BRIDGE_SOURCE_REFUSED` messages:
 - "The model [x] has no registered policy": register one with `Gate::policy()` or the policy auto-discovery convention.
 - "needs [CoursePolicy::delete()]; a policy that does not answer for an operation did not mean to allow it": add the method, or drop `delete` from `sources.model.operations`.
 - "cannot be built from an agent's arguments: rows: it has no type": type the constructor or method parameter, or use `#[McpIgnore]`.
+- A Filament resource names a panel that is not registered: register that panel or correct `sources.filament.panel` or the resource's `panel` entry. `mcp-bridge:doctor` names missing panels. An empty panel list serves none; `null` selects Filament's default panel.
+- A Filament panel scopes records to a tenant: follow [a panel with tenancy](/sources/filament#a-panel-with-tenancy). Its own panel entry must set `tenancy` to `true`, `ResolvesTenant` must be bound, and a panel that requires a tenant subscription is refused.
 
 **3. It was never found.** Check, for a route: it is a controller action (not a closure); its method is in `discovery.methods`; its URI starts with an entry of `discovery.prefixes`; it matches `discovery.include` if set; it does not match `discovery.exclude` (note the shipped excludes). For a command, job, action or model: `sources.<key>.enabled` is `true`, and the class is under `paths`. For a command, it must extend `Illuminate\Console\Command`.
 
 **4. The tool is on another server.** With the shipped configuration only route tools are on `/mcp`; command, job, action, model, remote and OpenAPI tools are on `/mcp/ops`, behind `auth:mcp-bridge`. A group or a per-module server can move a tool too. The `Server` column of `mcp-bridge:tools` says where each one is, and [where a tool lands](/guide/servers-and-modules#where-a-tool-lands) says why.
 
 **5. It is hidden from this actor.** A tool is not listed to an actor who lacks a [scope](/concepts/how-it-works#glossary) or ability it declares, and a call to it is answered "No tool named [...] is available to you", exactly as for a name that does not exist. Try `mcp-bridge:tools` for what exists, then check the token's scopes with `mcp-bridge:tokens`, and call it with those scopes: `mcp-bridge:call <tool> --as=<user> --scopes=courses:read`.
+
+A Filament tool also needs the actor to pass the panel's guard, `canAccessPanel()` and email verification checks. A panel with tenancy needs the resolver to name a tenant the actor may enter before tools are listed. See [how it runs](/sources/filament#how-it-runs) and [a panel with tenancy](/sources/filament#a-panel-with-tenancy), including the requirements for calls outside HTTP.
 
 **6. It is switched off.** `mcp-bridge:kill --list`.
 
