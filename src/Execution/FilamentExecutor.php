@@ -446,6 +446,16 @@ class FilamentExecutor implements ExecutesTools
         }
     }
 
+    /**
+     * Whether the panel's own entry switches its tenancy on. Never read
+     * from the source's settings, which would switch on every panel at
+     * once, and nothing but `true` does, so a typo serves no tenant.
+     */
+    public function servesTenancy(Panel $panel): bool
+    {
+        return ($this->panelEntries()[$panel->getId()]['tenancy'] ?? null) === true;
+    }
+
     /** Whether the application says which tenant a request belongs to. */
     public function resolvesTenant(): bool
     {
@@ -472,7 +482,7 @@ class FilamentExecutor implements ExecutesTools
             return null;
         }
 
-        if ($this->setting($panel, 'tenancy') !== true || ! $this->resolvesTenant() || ! $actor instanceof HasTenants) {
+        if (! $this->servesTenancy($panel) || ! $this->resolvesTenant() || ! $actor instanceof HasTenants) {
             return false;
         }
 

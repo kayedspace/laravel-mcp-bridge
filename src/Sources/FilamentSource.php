@@ -1279,7 +1279,7 @@ class FilamentSource implements PreviewsCalls, Source
         // without.
         if ($panel->hasTenancy()) {
             return match (true) {
-                $this->executor->setting($panel, 'tenancy') !== true => ["belongs to the [{$panel->getId()}] panel, which scopes records to a tenant, and a tool call has no tenant to scope them to"],
+                ! $this->executor->servesTenancy($panel) => ["belongs to the [{$panel->getId()}] panel, which scopes records to a tenant, and a tool call has no tenant to scope them to"],
                 ! $this->executor->resolvesTenant() => ["belongs to the [{$panel->getId()}] panel, whose tenancy is switched on, and nothing is bound to ".ResolvesTenant::class.' to say which tenant a call belongs to'],
                 // Its billing middleware is not run, and mirroring it here
                 // would be a second place to decide who has paid.

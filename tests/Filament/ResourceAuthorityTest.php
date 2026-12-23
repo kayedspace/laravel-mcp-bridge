@@ -252,7 +252,9 @@ describe('a panel that scopes records to a tenant', function (): void {
             return $this->mcpTools()->refusals['filament:'.StaffOrderResource::class.':list'][0]->message;
         };
 
+        // Neither a typo nor the source's own settings switch it on.
         config()->set('mcp-bridge.sources.filament.panel', ['teams' => ['tenancy' => 'yes']]);
+        config()->set('mcp-bridge.sources.filament.tenancy', true);
         expect($refusal())->toContain('a tool call has no tenant to scope them to');
 
         config()->set('mcp-bridge.sources.filament.panel', ['teams' => ['tenancy' => true]]);

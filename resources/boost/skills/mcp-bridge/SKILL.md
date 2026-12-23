@@ -90,7 +90,13 @@ resource and action on the panel, or on each of a list of them in
 takes `sources.filament.scopes.read` and `.write` and the model policy's
 `viewAny` (`create` for a create), and `'exclude' => true` per entry. With
 `sources.filament.authority = 'resource'` the default ability asks the
-resource's own `canAccess()` (and `canCreate()`) instead of the policy. They read
+resource's own `canAccess()` (and `canCreate()`) instead of the policy. A panel
+in that list written `'support' => [...]` takes its own `expose`, `authority`,
+`scopes`, `rate_limit`, `prefix` (the word its tool names carry) and `group`,
+and a resource two panels register is served through both. A panel with
+tenancy is refused unless its entry says `'tenancy' => true` and
+`ResolvesTenant` is bound; the tenant is the one the request belongs to, never
+an input. They read
 through the resource's own query and policies. A form field marked `password()`,
 or named by `security.redact` or `security.withhold`, refuses the action unless
 the entry lists it in `accept_secrets`. A field named in `withhold_input`, on

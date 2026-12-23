@@ -81,6 +81,13 @@ exposure is opt-in and authority is explicit:
   `security.redact` or `security.withhold`) is never an input unless its entry
   names it in `accept_secrets`, because whatever an agent types passes through
   the company that runs it. It is refused at compile and again on every call.
+- A Filament tool is listed only for someone its panel lets in, and a panel
+  with tenancy is refused unless its own entry under `sources.filament.panel`
+  says `tenancy`. A call then runs inside the tenant `ResolvesTenant` names,
+  found by its key, for a person the tenant lets in. The tenant is never an
+  input, and a call with no tenant it may run in is refused when listing and
+  again when calling, because Filament's scope filters nothing while no
+  tenant is set.
 
 If a change makes any of those weaker, it needs a reason in the commit
 message. Weakening an exposure default is the one change in this package that
@@ -104,8 +111,11 @@ resource class, keyed as their entry is, because an action is usually a
 closure with no class of its own to carry an attribute.
 
 Exempt, on purpose: remote and OpenAPI settings (no PHP code to carry an
-attribute), a Filament resource's `panel` (the panel is where the resource
-is found) and `preview`, `allow_denied`, `accept_secrets`,
+attribute), a Filament panel's own entry under `sources.filament.panel`
+(`expose`, `authority`, `scopes`, `rate_limit`, `prefix`, `group` and
+`tenancy` are the source's defaults said for one panel, and a tool's
+attribute or entry still beats them), a Filament resource's `panel` (the
+panel is where the resource is found) and `preview`, `allow_denied`, `accept_secrets`,
 `discovery.include`, `discovery.exclude` and `sources.command.deny`
 (allowlists and escape hatches are not liftable from the code they keep
 out), and `sources.model.operations`, which an attribute can narrow and

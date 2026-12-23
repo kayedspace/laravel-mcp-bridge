@@ -132,7 +132,27 @@ From 0.2.56, `panel` takes one panel id or a list of them, so one application se
 ],
 ```
 
-Only a panel you name is served. A resource is read through the first panel of the list that registers it, and each call runs inside that panel, with its guard and its `canAccessPanel()`. Tools of the first panel keep their names. Tools of a later panel carry its id, such as `filament_list_support_orders`, so two panels that each show orders both get their tools.
+Only a panel you name is served. A resource is served through each panel of the list that registers it, and each call runs inside its own panel, with its guard and its `canAccessPanel()`, so a person sees only the tools of the panels that let them in. Tools of the first panel keep their names. Tools of a later panel carry its id, such as `filament_list_support_orders`, so two panels that each show orders both get their tools.
+
+A panel can have settings of its own, written as its id keyed to an array:
+
+```php
+'panel' => [
+    'admin',
+    'support' => [
+        'expose' => 'all',
+        'authority' => 'resource',
+        'scopes' => ['read' => 'support:read', 'write' => 'support:write'],
+        'prefix' => 'desk',
+    ],
+],
+```
+
+Here the support panel serves everything it shows behind its own scopes, asks its resources who may come in, and names its tools `filament_list_desk_orders`, while the admin panel serves only what you list. A panel's entry also takes `rate_limit`, and a `group` that places its tools on a server of their own.
+
+### A panel with tenancy
+
+A panel with tenancy is served when its entry says `'tenancy' => true` and your application binds the package's `ResolvesTenant` contract, which answers with the key of the tenant the request belongs to. Each call then runs inside that tenant, for a person whose `canAccessTenant()` lets them in, with Filament's own scope filtering every record. An agent never names the tenant, and a call with no tenant is refused. [Serving a panel with tenancy](https://laravel-mcp-bridge.kayed.dev/sources/filament#a-panel-with-tenancy) has the rules.
 
 ## Serving actions
 
@@ -235,7 +255,7 @@ php artisan vendor:publish --tag=mcp-bridge-translations
 
 ## Good to know
 
-- A panel with tenancy is not served, because a tool call cannot name the tenant.
+- A panel with tenancy is not served until its entry switches it on, and a panel that requires a tenant subscription is not served at all.
 - Actions of a nested resource are not served, because a tool call cannot name the parent record.
 - The panel's `authMiddleware()` and multi-factor authentication are not asked on a tool call: a token is its own credential.
 - The package runs Filament actions through members of Filament and Livewire that its tests pin by name. If an upgrade removes one, actions are refused with a message naming it instead of running half way.
