@@ -54,6 +54,10 @@ Inside an MCP request, the tenant the server's middleware identified stays set f
 
 Outside HTTP there is no middleware to identify one: `mcp-bridge:call`, a stdio server, and a direct `ToolRunner` call such as the testing helpers make. For those, initialise the tenant in [`execution.middleware`](/reference/php-api#middleware-around-a-call), from the actor or from the call. A queued job tool runs in a worker that knows no tenant either; use your tenancy package's queue support, which records the tenant on a job dispatched inside one.
 
+## A Filament panel with tenancy
+
+Filament's own tenancy, the `->tenant()` of a panel, is a second thing to name: its scope filters a resource's records only once the panel's tenant is set, which a request to the panel does from its URL and a tool call cannot. The Filament source refuses such a panel unless its entry in `sources.filament.panel` says `'tenancy' => true`, which states that the key `ResolvesTenant::current()` answers with is the key of the panel's tenant model. Each call then runs inside that tenant, for a person its `canAccessTenant()` lets in, and is refused when the request belongs to none. Binding `ResolvesTenant` for this also turns the token binding below on. [A panel with tenancy](/sources/filament#a-panel-with-tenancy) has the rules.
+
 ## The console knows no tenant
 
 `mcp-bridge:token` and `mcp-bridge:call --as` look a user up through the default guard's provider, outside any tenant. By email that is ambiguous where two tenants have a user with the same address, and with a database per tenant it asks the central database. Pass the user's id, or run the command inside the tenant's context, the way your tenancy package runs a command for a tenant.

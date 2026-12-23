@@ -12,11 +12,13 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
+use KayedSpace\McpBridge\Contracts\AuthorizesTools;
 use KayedSpace\McpBridge\Data\Authority;
 use KayedSpace\McpBridge\Data\RouteTarget;
 use KayedSpace\McpBridge\Data\ToolDefinition;
 use KayedSpace\McpBridge\Data\ToolResult;
 use KayedSpace\McpBridge\Doctor\Checkup;
+use KayedSpace\McpBridge\Execution\FilamentExecutor;
 use KayedSpace\McpBridge\Execution\ToolRunner;
 use KayedSpace\McpBridge\Lint\Linter;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
@@ -24,6 +26,7 @@ use KayedSpace\McpBridge\Tests\Fixtures\AgentUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\DeclaredTicketResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\IgnoredTicketResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\LoudTicketResource;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\OpsOnlyUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OptedInTicketResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\PanelUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\ReplyLogResource;
@@ -568,21 +571,90 @@ describe('several panels', function (): void {
             ->and($this->mcpTools()->names())->not->toContain('filament_list_tickets');
     });
 
-    it('reads a resource two panels register through the first that names it, unless its entry names another', function (): void {
+    it('serves a resource two panels register through each, the first under the id and names it always had', function (): void {
+        registerFrontPanelWith([TicketResource::class]);
+        $alone = $this->mcpTool('filament_list_tickets')->toArray();
+
+        config()->set('mcp-bridge.sources.filament.panel', ['ops', 'front']);
+        $this->refreshMcpTools();
+        $front = $this->mcpTool('filament_list_front_tickets');
+
+        expect($this->mcpTool('filament_list_tickets')->toArray())->toBe($alone)
+            ->and($front->candidateId)->toBe('filament:'.TicketResource::class.'@front:list')
+            ->and($front->target->toArray())->toMatchArray(['resource' => TicketResource::class, 'panel' => 'front'])
+            // One entry is the class's, so both servings answer to it.
+            ->and($front->authority->scopes)->toBe(['tickets:read'])
+            ->and($front->authority->abilities)->toBe(['view-tickets']);
+    });
+
+    it('serves a resource only through the panels its entry names, in the entry\'s order', function (): void {
         registerFrontPanelWith([TicketResource::class]);
         config()->set('mcp-bridge.sources.filament.panel', ['ops', 'front']);
+        $entry = ['scopes' => ['tickets:read'], 'abilities' => ['view-tickets']];
 
-        expect($this->mcpTool('filament_list_tickets')->target->toArray()['panel'])->toBe('ops');
+        config()->set('mcp-bridge.sources.filament.resources', [TicketResource::class => [...$entry, 'panel' => 'front']]);
 
-        config()->set('mcp-bridge.sources.filament.panel', ['front', 'ops']);
+        expect($this->mcpTools()->names())->toContain('filament_list_front_tickets')->not->toContain('filament_list_tickets')
+            ->and($this->mcpTool('filament_list_front_tickets')->candidateId)->toBe('filament:'.TicketResource::class.':list');
+
+        config()->set('mcp-bridge.sources.filament.resources', [TicketResource::class => [...$entry, 'panel' => ['front', 'ops']]]);
+        $this->refreshMcpTools();
+
+        expect($this->mcpTool('filament_list_front_tickets')->candidateId)->toBe('filament:'.TicketResource::class.':list')
+            ->and($this->mcpTool('filament_list_tickets')->candidateId)->toBe('filament:'.TicketResource::class.'@ops:list');
+    });
+
+    it('lets a panel\'s own entry say how that panel is served, over what the source says', function (): void {
+        registerFrontPanelWith([WithheldTicketResource::class]);
+        config()->set('mcp-bridge.sources.filament.resources', []);
+        config()->set('mcp-bridge.sources.filament.scopes', ['read' => 'panel:read', 'write' => 'panel:write']);
+        config()->set('mcp-bridge.servers.helpdesk', ['groups' => ['helpdesk']]);
+        config()->set('mcp-bridge.sources.filament.panel', ['ops', 'front' => [
+            'expose' => 'all',
+            'authority' => 'resource',
+            'scopes' => ['read' => 'front:read'],
+            'rate_limit' => ['read' => '7/minute'],
+            'prefix' => 'desk',
+            'group' => 'helpdesk',
+        ]]);
+
+        $list = $this->mcpTool('filament_list_desk_tickets');
+
+        // The source says `listed`, so the first panel serves nothing nobody listed.
+        expect($this->mcpTools()->names())->not->toContain('filament_list_tickets', 'filament_list_front_tickets')
+            ->and($list->target->toArray()['panel'])->toBe('front')
+            ->and($list->authority->scopes)->toBe(['front:read'])
+            ->and($list->authority->abilities)->toBe([FilamentExecutor::ACCESS.','.WithheldTicketResource::class])
+            ->and($list->limits->rateLimit)->toBe('7/minute')
+            ->and($list->groups)->toContain('helpdesk')
+            ->and($list->server)->toBe('helpdesk');
+    });
+
+    it('lints a scope a panel that exposes everything leaves unset, naming the panel\'s own entry', function (): void {
+        registerFrontPanelWith([WithheldTicketResource::class]);
+        config()->set('mcp-bridge.sources.filament.panel', ['ops', 'front' => ['expose' => 'all', 'scopes' => ['read' => 'front:read', 'write' => null]]]);
+
+        expect(collect(app(Linter::class)->lint())->where('code', 'MCP_BRIDGE_LINT_FILAMENT_SCOPE')->pluck('subject')->all())
+            ->toBe(['sources.filament.panel.front.scopes.write']);
+    });
+
+    it('never widens on a panel entry it cannot read, and names a later panel\'s tools bare when its prefix is empty', function (): void {
+        registerFrontPanelWith([WithheldTicketResource::class]);
+        exposeEveryTicketResource();
+        config()->set('mcp-bridge.sources.filament.panel', ['admin', 'front' => ['expose' => 'ALL', 'prefix' => '']]);
+
+        expect($this->mcpTools()->names())->not->toContain('filament_list_tickets', 'filament_list_front_tickets');
+
+        config()->set('mcp-bridge.sources.filament.panel', ['admin', 'front' => ['prefix' => '', 'rate_limit' => ['hourly' => '9/minute']]]);
+        $this->refreshMcpTools();
+
+        expect($this->mcpTools()->names())->not->toContain('filament_list_tickets')
+            ->and($this->mcpTools()->refusals['filament:'.WithheldTicketResource::class.':list'][0]->message)->toContain('whose rate_limit is neither a rate nor a rate for read and for write');
+
+        config()->set('mcp-bridge.sources.filament.panel', ['admin', 'front' => ['prefix' => '']]);
         $this->refreshMcpTools();
 
         expect($this->mcpTool('filament_list_tickets')->target->toArray()['panel'])->toBe('front');
-
-        config()->set('mcp-bridge.sources.filament.resources', [TicketResource::class => ['scopes' => ['tickets:read'], 'abilities' => ['view-tickets'], 'panel' => 'ops']]);
-        $this->refreshMcpTools();
-
-        expect($this->mcpTool('filament_list_ops_tickets')->target->toArray()['panel'])->toBe('ops');
     });
 
     it('refuses a resource none of its panels registers, naming them all, and reads an empty list as no panel', function (): void {
@@ -617,6 +689,28 @@ describe('several panels', function (): void {
         expect(array_column(listed($this->callMcpTool('filament_list_front_tickets', [], $author)), 'title'))->toBe(['Printer jam'])
             ->and($asked)->toContain('front')->not->toContain('ops')
             ->and($this->callMcpTool('filament_list_front_tickets', [], ticketAgent(panelAccess: false, scopes: ['panel:read']))->text)->toContain('may not use this panel');
+    });
+
+    it('lists a panel\'s tools only for someone that panel lets in, asking each panel once', function (): void {
+        registerFrontPanelWith([WithheldTicketResource::class]);
+        exposeEveryTicketResource();
+        config()->set('mcp-bridge.sources.filament.panel', ['ops', 'front']);
+
+        $user = OpsOnlyUser::query()->create(['name' => 'Ops', 'email' => 'ops@example.com', 'password' => 'x', 'is_admin' => true]);
+        $user = $user->withMcpToken($user->createMcpToken('agent', ['panel:read'])->accessToken);
+        $gate = app(AuthorizesTools::class);
+        OpsOnlyUser::$asked = 0;
+
+        $listed = array_map(
+            fn (ToolDefinition $definition): string => $definition->name,
+            array_filter($this->mcpTools()->definitions, fn (ToolDefinition $definition): bool => $gate->visible($definition, $user)),
+        );
+
+        expect($listed)->toContain('filament_list_tickets', 'filament_get_ticket')
+            ->not->toContain('filament_list_front_tickets', 'filament_get_front_ticket')
+            ->and(OpsOnlyUser::$asked)->toBe(2)
+            // The call still meets the door itself: a list is not what keeps anyone out.
+            ->and($this->callMcpTool('filament_list_front_tickets', [], $user)->text)->toContain('may not use this panel');
     });
 
     it('tells the doctor every panel it reads through, each one it cannot find, and a list that names none', function (): void {

@@ -8,6 +8,7 @@ use BackedEnum;
 use Closure;
 use Filament\Facades\Filament;
 use Filament\Models\Contracts\FilamentUser;
+use Filament\Models\Contracts\HasTenants;
 use Filament\Panel;
 use Filament\Resources\Pages\ManageRelatedRecords;
 use Filament\Resources\Resource;
@@ -23,11 +24,15 @@ use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
 use JsonSerializable;
 use KayedSpace\McpBridge\Contracts\ExecutesTools;
+use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\FilamentActionTarget;
 use KayedSpace\McpBridge\Data\FilamentTarget;
@@ -35,6 +40,7 @@ use KayedSpace\McpBridge\Data\SourceResult;
 use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\McpBridgeManager;
 use Throwable;
+use WeakMap;
 
 /**
  * Reads a Filament resource, or runs one of its actions, the way its panel
@@ -59,6 +65,25 @@ class FilamentExecutor implements ExecutesTools
 
     public const CREATE = 'mcp-bridge.canCreate';
 
+    /**
+     * The Gate ability every Filament tool is listed behind, with its
+     * resource and its panel: may the caller enter the panel at all. A call
+     * meets the same door inside entered(), so this only keeps the list
+     * from offering what every call would refuse.
+     */
+    public const ENTER = 'mcp-bridge.enterPanel';
+
+    /**
+     * What each panel answered each person while tools are listed, so a
+     * list of a hundred tools asks canAccessPanel() once per panel. Keyed by
+     * the person's own object, so nothing outlives the request that asked,
+     * and never read by a call. Static, because the Gate builds an executor
+     * for each question it asks.
+     *
+     * @var WeakMap<Authenticatable, array<string, bool>>|null
+     */
+    protected static ?WeakMap $doors = null;
+
     public function __construct(
         protected Application $app,
         protected AuthFactory $auth,
@@ -69,20 +94,45 @@ class FilamentExecutor implements ExecutesTools
     ) {}
 
     /**
-     * The panel ids `sources.filament.panel` names: one, or a list of them.
-     * None for null, which means Filament's default panel, and for an empty
-     * list, which means no panel at all.
+     * `sources.filament.panel` as written: each panel id, with the settings
+     * its entry carries when it is written `'id' => [...]`, as an entry of
+     * `resources` is. None for null, which means Filament's default panel,
+     * and for an empty list, which means no panel at all.
      *
-     * @return list<string>
+     * @return array<string, array<array-key, mixed>>
      */
-    public function panelIds(): array
+    public function panelEntries(): array
     {
         $named = $this->config->get('mcp-bridge.sources.filament.panel');
+        $entries = [];
 
-        return array_values(array_unique(array_filter(
-            is_array($named) ? $named : [$named],
-            fn (mixed $id): bool => is_string($id) && $id !== '',
-        )));
+        foreach (is_array($named) ? $named : [$named] as $key => $value) {
+            [$id, $settings] = is_int($key) ? [$value, []] : [$key, $value];
+
+            if (is_string($id) && $id !== '') {
+                $entries[$id] ??= is_array($settings) ? $settings : [];
+            }
+        }
+
+        return $entries;
+    }
+
+    /** @return list<string> the panel ids `sources.filament.panel` names, in its order */
+    public function panelIds(): array
+    {
+        return array_map(strval(...), array_keys($this->panelEntries()));
+    }
+
+    /**
+     * One setting as a panel has it: its own entry's, else the source's, so
+     * a panel that says nothing is served as the source says. Dotted, as
+     * `scopes.read` is.
+     */
+    public function setting(?Panel $panel, string $key): mixed
+    {
+        $own = $panel === null ? [] : ($this->panelEntries()[$panel->getId()] ?? []);
+
+        return Arr::has($own, $key) ? Arr::get($own, $key) : $this->config->get("mcp-bridge.sources.filament.{$key}");
     }
 
     /**
@@ -110,31 +160,51 @@ class FilamentExecutor implements ExecutesTools
     }
 
     /**
-     * The panel a resource is read through: its entry's own `panel`, then
-     * the first panel of `sources.filament.panel` that registers it, then
-     * the first of them, whose refusal says the resource is not there.
+     * Every panel a resource is served through, by id and in order: the
+     * panel or panels its entry names, else each panel of
+     * `sources.filament.panel` that registers it, else the first of them,
+     * whose refusal says the resource is not there. Null for a panel an
+     * entry names and nobody registered.
+     *
+     * @return array<string, Panel|null>
      */
+    public function panelsFor(string $resource): array
+    {
+        $entry = $this->config->array('mcp-bridge.sources.filament.resources', [])[$resource] ?? null;
+        $own = is_array($entry) ? ($entry['panel'] ?? null) : null;
+        $panels = [];
+
+        foreach (is_array($own) ? $own : [$own] as $id) {
+            if (is_string($id) && $id !== '') {
+                try {
+                    $panels[$id] = Filament::getPanels()[$id] ?? null;
+                } catch (Throwable) {
+                    $panels[$id] = null;
+                }
+            }
+        }
+
+        if ($panels !== []) {
+            return $panels;
+        }
+
+        $named = $this->panels();
+
+        foreach ($named as $panel) {
+            if (in_array($resource, $panel->getResources(), true)) {
+                $panels[$panel->getId()] = $panel;
+            }
+        }
+
+        return $panels === [] && isset($named[0]) ? [$named[0]->getId() => $named[0]] : $panels;
+    }
+
+    /** The first panel a resource is served through, or the first panel named when no resource is given. */
     public function panelFor(?string $resource = null): ?Panel
     {
-        $entry = $resource === null ? null : ($this->config->array('mcp-bridge.sources.filament.resources', [])[$resource] ?? null);
-
-        if (is_array($entry) && is_string($entry['panel'] ?? null) && $entry['panel'] !== '') {
-            try {
-                return Filament::getPanels()[$entry['panel']] ?? null;
-            } catch (Throwable) {
-                return null;
-            }
-        }
-
-        $panels = $this->panels();
-
-        foreach ($panels as $panel) {
-            if (in_array($resource, $panel->getResources(), true)) {
-                return $panel;
-            }
-        }
-
-        return $panels[0] ?? null;
+        return $resource === null
+            ? ($this->panels()[0] ?? null)
+            : (array_values($this->panelsFor($resource))[0] ?? null);
     }
 
     /**
@@ -142,15 +212,34 @@ class FilamentExecutor implements ExecutesTools
      * in, asked of the resource itself inside its panel, as the panel asks
      * before it shows the resource in its navigation or opens any page of it.
      */
-    public function allowsAccess(Authenticatable $user, string $resource): bool
+    public function allowsAccess(Authenticatable $user, string $resource, ?string $panel = null): bool
     {
-        return $this->asks($user, $resource, fn (string $resource): bool => $resource::canAccess());
+        return $this->asks($user, $resource, fn (string $resource): bool => $resource::canAccess(), $panel);
+    }
+
+    /**
+     * The Gate ability behind ENTER. Nobody, a panel nobody registered and
+     * a class that is not a resource are all kept out.
+     */
+    public function allowsEntry(Authenticatable $user, string $resource, string $panel): bool
+    {
+        try {
+            $entered = Filament::getPanels()[$panel] ?? null;
+
+            return $entered !== null
+                && is_subclass_of($resource, Resource::class)
+                && $this->mayEnter($user, $entered, $this->auth->guard($entered->getAuthGuard()), $resource, remembered: true);
+        } catch (Throwable $exception) {
+            $this->exceptions->report($exception);
+
+            return false;
+        }
     }
 
     /** The Gate ability behind CREATE: ACCESS, and the resource's own canCreate(). */
-    public function allowsCreate(Authenticatable $user, string $resource): bool
+    public function allowsCreate(Authenticatable $user, string $resource, ?string $panel = null): bool
     {
-        return $this->asks($user, $resource, fn (string $resource): bool => $resource::canAccess() && $resource::canCreate());
+        return $this->asks($user, $resource, fn (string $resource): bool => $resource::canAccess() && $resource::canCreate(), $panel);
     }
 
     /**
@@ -158,11 +247,16 @@ class FilamentExecutor implements ExecutesTools
      * whole list it was asked for, and is reported, because a silent no would
      * look like a permission nobody gave.
      *
+     * Asked inside the panel the tool is served through, which the gate
+     * names. A panel the resource is no longer served through answers no,
+     * never another panel in its place: a manifest compiled before the
+     * configuration changed must not be answered by a different door.
+     *
      * @param  Closure(class-string<resource>): bool  $question
      */
-    protected function asks(Authenticatable $user, string $resource, Closure $question): bool
+    protected function asks(Authenticatable $user, string $resource, Closure $question, ?string $through = null): bool
     {
-        $panel = $this->panelFor($resource);
+        $panel = $through === null ? $this->panelFor($resource) : ($this->panelsFor($resource)[$through] ?? null);
 
         if ($panel === null || ! is_subclass_of($resource, Resource::class)) {
             return false;
@@ -303,6 +397,7 @@ class FilamentExecutor implements ExecutesTools
     {
         $guard = $this->auth->guard($panel->getAuthGuard());
         $previousPanel = Filament::getCurrentPanel();
+        $previousTenant = Filament::getTenant();
         $previousUser = $guard->hasUser() ? $guard->user() : null;
 
         try {
@@ -310,8 +405,23 @@ class FilamentExecutor implements ExecutesTools
                 return null;
             }
 
+            $tenant = $this->tenant($actor, $panel);
+
+            if ($tenant === false) {
+                return null;
+            }
+
             Filament::setCurrentPanel($panel);
             $guard->setUser($actor);
+
+            if ($tenant !== null) {
+                // Filament registers the scope that keeps a tenant's records
+                // apart, and the observer that gives a new record its
+                // tenant, when a request boots the panel. A tool call boots
+                // none, and without them setting the tenant scopes nothing.
+                $panel->bootTenancy();
+                Filament::setTenant($tenant);
+            }
 
             return $this->bridge->actingAs($actor, function () use ($panel, $work): mixed {
                 // The panel guard as the default too, for the call: an
@@ -333,8 +443,79 @@ class FilamentExecutor implements ExecutesTools
             // guard may be that same guard, and what it held before this
             // call is what it must hold after.
             $this->restore($guard, $previousUser);
+            Filament::setTenant($previousTenant, isQuiet: true);
             Filament::setCurrentPanel($previousPanel);
         }
+    }
+
+    /**
+     * Whether the panel's own entry switches its tenancy on. Never read
+     * from the source's settings, which would switch on every panel at
+     * once, and nothing but `true` does, so a typo serves no tenant.
+     */
+    public function servesTenancy(Panel $panel): bool
+    {
+        return ($this->panelEntries()[$panel->getId()]['tenancy'] ?? null) === true;
+    }
+
+    /** Whether the application says which tenant a request belongs to. */
+    public function resolvesTenant(): bool
+    {
+        return $this->app->bound(ResolvesTenant::class);
+    }
+
+    /**
+     * The tenant a call into the panel runs in: null for a panel with no
+     * tenancy, and false when the panel has one and the call has no tenant
+     * it may run in, which keeps the caller out. Filament's scope filters
+     * nothing while no tenant is set, so every way of not knowing refuses.
+     *
+     * The tenant is never the agent's to name. It is the one the
+     * application's `ResolvesTenant` says the request belongs to, and only
+     * for a panel whose entry says `tenancy`, because that the resolver's
+     * key is the key of this panel's tenant is the application's to assert.
+     * Found by that key, never by the slug a URL would carry, and only for
+     * someone the tenant lets in, as the panel's own middleware asks. That
+     * last check is the one every credential meets: the token guard has
+     * matched a package token to its binding, and an OAuth or Sanctum
+     * token is bound to nothing.
+     */
+    public function tenant(Authenticatable $actor, Panel $panel): Model|false|null
+    {
+        if (! $panel->hasTenancy()) {
+            return null;
+        }
+
+        if (! $this->servesTenancy($panel) || ! $this->resolvesTenant() || ! $actor instanceof HasTenants) {
+            return false;
+        }
+
+        $key = $this->app->make(ResolvesTenant::class)->current();
+        $model = $panel->getTenantModel();
+
+        if ($key === null || $key === '' || $model === null) {
+            return false;
+        }
+
+        $instance = new $model;
+
+        // A key that could not be this model's names no tenant, and is
+        // never sent to the database: PostgreSQL answers text for an
+        // integer key with an error, which also ends the transaction the
+        // call is in, where another database finds nothing.
+        $couldBeKey = match (true) {
+            in_array(HasUuids::class, class_uses_recursive($instance), true) => Str::isUuid($key),
+            $instance->getKeyType() === 'int' => is_int($key) || ctype_digit($key),
+            default => true,
+        };
+
+        if (! $couldBeKey) {
+            return false;
+        }
+
+        $tenant = $instance->newQuery()->find($key);
+
+        return $tenant instanceof Model && $actor->canAccessTenant($tenant) ? $tenant : false;
     }
 
     /**
@@ -351,7 +532,7 @@ class FilamentExecutor implements ExecutesTools
      *
      * @param  class-string<resource>  $resource
      */
-    protected function mayEnter(Authenticatable $actor, Panel $panel, Guard $guard, string $resource): bool
+    protected function mayEnter(Authenticatable $actor, Panel $panel, Guard $guard, string $resource, bool $remembered = false): bool
     {
         $provider = method_exists($guard, 'getProvider') ? $guard->getProvider() : null;
 
@@ -363,9 +544,24 @@ class FilamentExecutor implements ExecutesTools
             return false;
         }
 
-        return $actor instanceof FilamentUser
-            ? $actor->canAccessPanel($panel)
-            : $this->app->environment('local');
+        if (! $actor instanceof FilamentUser) {
+            return $this->app->environment('local');
+        }
+
+        if (! $remembered) {
+            return $actor->canAccessPanel($panel);
+        }
+
+        self::$doors ??= new WeakMap;
+        $doors = self::$doors[$actor] ?? [];
+        // With the tenant too, which a list asks of every tool as a call
+        // does of its own. Remembered under the tenant the request
+        // belongs to, so an answer never outlives it.
+        $door = $panel->getId().($panel->hasTenancy() && $this->resolvesTenant() ? '@'.$this->app->make(ResolvesTenant::class)->current() : '');
+        $doors[$door] ??= $actor->canAccessPanel($panel) && $this->tenant($actor, $panel) !== false;
+        self::$doors[$actor] = $doors;
+
+        return $doors[$door];
     }
 
     /** @param class-string<resource> $resource */

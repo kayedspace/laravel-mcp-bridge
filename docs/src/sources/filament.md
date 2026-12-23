@@ -32,7 +32,7 @@ A resource is also refused when:
 | The class is not a Filament resource | There is nothing to read. |
 | The panel is not registered, or no panel is the default | The panel decides the guard and the current panel the resource's code reads. |
 | The resource is not registered on that panel, or on any of [several](#several-panels) | A resource the panel does not serve is not the panel's to show. |
-| The panel has tenancy | Filament scopes a tenant's records with a global scope that only filters once a request has named the tenant. A tool call names none, so served it would list every tenant's records. |
+| The panel has tenancy and its entry does not switch it on | Filament scopes a tenant's records with a global scope that only filters once a request has named the tenant. A tool call names none, so served it would list every tenant's records. [A panel with tenancy](#a-panel-with-tenancy) says how one is served. |
 | No field can be read without a request | A tool with no fields would answer nothing. The refusal lists what was left out and why. |
 | No list page, for `list`, or for `get` on a resource with no view or edit page | The list page's table decides which records the panel shows, so without it there is nothing to answer through. |
 
@@ -164,17 +164,82 @@ A tool is refused, with what it lacks, when the scope for its kind is unset or t
 ],
 ```
 
-Every panel in the list is one the application named: a panel is never served for being registered. `expose = all` serves each one's resources and actions, and a resource of any of them may [declare itself](#declaring-on-the-resource). A panel with tenancy is refused, resource by resource, wherever it sits in the list.
+Every panel in the list is one the application named: a panel is never served for being registered. `expose = all` serves each one's resources and actions, and a resource of any of them may [declare itself](#declaring-on-the-resource).
 
 | Question | Answer |
 | --- | --- |
-| Which panel is a resource read through? | The `panel` its entry names, else the first panel of the list that registers it. Two panels that register one resource class serve it once, through the first. |
-| What are its tools named? | A resource of the first panel is named as with one panel: `filament_list_orders`. A resource of a panel after the first carries that panel's id: `filament_list_support_orders`, `filament_refund_support_order`. So two panels that each have an order resource both get their tools, and adding a panel renames nothing. Moving a panel to the front of the list renames its tools, so put the panel whose names clients already use first. Two names can still meet, as when the first panel shows a `SupportOrder` model beside a `support` panel's orders: the second is refused and `mcp-bridge:lint` reports the [collision](/concepts/naming#collisions). |
-| Whose guard and whose door? | The tool's own panel's, on every call: its guard, its `canAccessPanel()` and its email verification rule, as [how it runs](#how-it-runs) describes. |
-| Which scope? | Under `expose = all`, `scopes.read` and `scopes.write` are the default for every panel in the list, so a token holding `panel:read` reads every panel its owner may enter. To hold one panel's resource to a scope of its own, give its entry or its class `scopes`. |
+| Which panel is a resource read through? | Each panel of the list that registers it. A resource class two panels register gets its tools once per panel, each run inside its own. An entry's `panel` names one panel, or a list of them, and serves the resource through those only. |
+| What are its tools named? | A resource of the first panel is named as with one panel: `filament_list_orders`. A resource of a panel after the first carries that panel's id: `filament_list_support_orders`, `filament_refund_support_order`. So two panels that each have an order resource both get their tools, and adding a panel renames nothing. Moving a panel to the front of the list renames its tools, so put the panel whose names clients already use first. Two names can still meet, as when the first panel shows a `SupportOrder` model beside a `support` panel's orders: the second is refused as a [collision](/concepts/naming#collisions), and a [`prefix`](#a-panel-s-own-settings) in the panel's entry gives it another word. |
+| What is a tool's id? | `filament:<Resource>:<operation>` through the first panel a resource is served through, and `filament:<Resource>@<panel>:<operation>` through each further one. |
+| Whose guard and whose door? | The tool's own panel's: its guard, its `canAccessPanel()` and its email verification rule, as [how it runs](#how-it-runs) describes. The door is asked when tools are listed and again on every call, so a person sees only the tools of the panels that let them in. |
+| Which scope? | Under `expose = all`, `scopes.read` and `scopes.write` are the default for every panel in the list, so a token holding `panel:read` reads every panel its owner may enter. A panel's [own entry](#a-panel-s-own-settings) gives that panel scopes of its own, and a resource's entry or class gives one resource its own. |
 | What is an empty list? | No panel, so every resource is refused. Only `null` means Filament's default panel. |
 
 `mcp-bridge:doctor` names each panel in the list that is not registered. An entry's `panel` may still name a panel outside the list, whose tools keep the bare names.
+
+### A panel's own settings
+
+A panel in the list is written as its id, or as its id keyed to the settings that differ for it:
+
+```php
+// config/mcp-bridge.php
+'filament' => [
+    'enabled' => true,
+    'expose' => 'listed',
+    'panel' => [
+        'admin',
+        'support' => [
+            'expose' => 'all',
+            'authority' => 'resource',
+            'scopes' => ['read' => 'support:read', 'write' => 'support:write'],
+            'rate_limit' => ['read' => '60/minute', 'write' => '10/minute'],
+            'prefix' => 'desk',
+            'group' => 'support',
+        ],
+    ],
+],
+```
+
+What a panel's entry leaves out is what `sources.filament` says, so a panel written as its id alone is served as the source is.
+
+| Key | Effect |
+| --- | --- |
+| `expose` | [`sources.filament.expose`](#serving-the-whole-panel) for this panel. Any value but `all` is `listed`, so a typo never serves more. |
+| `authority` | [`sources.filament.authority`](#authority-from-the-resource) for this panel. Any value but `resource` is `policy`. |
+| `scopes` | `read` and `write` for this panel's tools under `expose = all`. A kind left out is the source's. |
+| `rate_limit` | A limit for this panel's tools, or one for `read` and one for `write`. A tool's own entry or `#[McpRateLimit]` beats it, and it beats `sources.filament.rate_limit`. Anything that is neither refuses the panel's tools. |
+| `prefix` | The word this panel's tool names carry: `desk` names `filament_list_desk_orders`. An empty string names them bare, as the first panel's are. Unset, it is the panel's id for a panel after the first and nothing for the first. |
+| `group` | A group, or a list of groups, every tool of this panel is in, beside what its resource declares with `#[McpGroup]`. A server whose `groups` names it serves the panel: see [where a tool lands](/guide/servers-and-modules#where-a-tool-lands). |
+| `tenancy` | `true` serves [a panel with tenancy](#a-panel-with-tenancy). Read from the panel's own entry only. |
+
+`mcp-bridge:lint` reports a panel whose entry sets `expose = all` and leaves a scope unset as `MCP_BRIDGE_LINT_FILAMENT_SCOPE`, naming the entry.
+
+### A panel with tenancy
+
+A panel with tenancy is refused unless its entry says `tenancy` and the application binds [`ResolvesTenant`](/guide/multi-tenancy#binding-tokens-to-a-tenant):
+
+```php
+// config/mcp-bridge.php
+'panel' => ['app' => ['tenancy' => true]],
+```
+
+Binding `ResolvesTenant` is not only this panel's switch: it also turns [token binding](/guide/multi-tenancy#binding-tokens-to-a-tenant) on for the whole application, so a package token issued without a tenant is refused from then on. [Tokens issued before binding](/guide/multi-tenancy#tokens-issued-before-binding) says what to do with them.
+
+The setting is the application's statement that the key `ResolvesTenant::current()` answers with is the key of this panel's tenant model. Every call then runs inside that tenant, as a request to the panel under that tenant would: Filament's own scope filters the panel's resources to it, and a record a call creates is given it.
+
+| Rule | Why |
+| --- | --- |
+| The tenant is never an input | An agent that could name a tenant could read another one's records. The tenant is the one the request belongs to. A package token on the `mcp-bridge` guard is bound to it, so the guard has already refused one presented anywhere else. An OAuth or Sanctum token is bound to nothing, and for those it is the next rule but one that keeps a person out of a tenant that is not theirs. |
+| The tenant is found by its key | `current()` answers with a key. The slug a panel URL carries is the route's, and is never read. |
+| The person must belong to the tenant | The user model implements Filament's `HasTenants`, and its `canAccessTenant()` is asked when tools are listed and on every call, as the panel's own middleware asks it. |
+| Every way of not knowing refuses | A request that belongs to no tenant, a key no tenant has, a user who is not `HasTenants`: the panel's tools are not listed and a call answers that the user may not use the panel. Filament's scope filters nothing while no tenant is set, so nothing runs without one. |
+| A panel that requires a tenant subscription is refused | Its billing middleware does not run for a tool call, so nothing would check the subscription. |
+
+A resource that opts out of tenant scoping, with `$isScopedToTenant = false`, is read across tenants, as the panel reads it. The panel's `tenantMiddleware()` does not run for a tool call: what it starts for a request belongs in the tenancy middleware of the MCP server's route.
+
+::: warning
+When the tenant must be known depends on who answers for the tool. With `authority = resource` the resource is asked at the gate, inside the panel and its tenant, before [`execution.middleware`](/reference/php-api#middleware-around-a-call) runs. A call made outside HTTP, such as `mcp-bridge:call`, then needs the tenant set before the call starts, as when the command runs inside the tenant's context. With a model policy, or an entry's own abilities, the ability is asked at the gate outside the panel, where `Filament::getTenant()` is `null`, and the panel's door and the tenant are asked where the tool runs, after that middleware. A list asks the door of every tool, so a list made where no tenant is known shows none of the panel's tools.
+:::
 
 ### Compiling with nobody signed in
 
@@ -209,7 +274,7 @@ Gate::define('view-tickets', fn (User $user): bool => $user->is_staff);
 | --- | --- |
 | `scopes`, `abilities` | The authority a caller of this application needs. Required, unless `expose` is `all`, which supplies [defaults](#serving-the-whole-panel). |
 | `exclude` | `true` keeps the resource from being served, and under `expose = all` every action found on it. |
-| `panel` | The panel this resource is read through. Defaults to `sources.filament.panel`, or the first panel of that list to register the resource, and to Filament's default panel when that is `null`. |
+| `panel` | The panel this resource is served through, or a list of them. Defaults to every panel of `sources.filament.panel` that registers the resource, and to Filament's default panel when that is `null`. |
 | `confirm` | `true` or `false`: ask for [confirmation](/guide/security#destructive-calls-and-confirmation) whatever the tool's safety says. Unset, a tool asks when it is destructive and `security.destructive` is `confirm`. |
 | `rate_limit` | A limit for this resource's tools, such as `30/minute`, over `sources.filament.rate_limit`. |
 | `preview` | Fields of the record a confirmation names beside its title. Only a field `get` shows and the resource does not withhold; anything else refuses the tool. |
@@ -245,7 +310,7 @@ The relations the fields walk through are eager loaded with the page, so a list 
 
 ## How it runs
 
-A call runs as the token's owner, with the panel made current (`Filament::setCurrentPanel()`), the actor set on the panel's own guard as well as the token guard, and the panel's guard made the default guard for the length of the call. Filament asks its questions of the panel's guard, and inside an MCP request the default guard is the package's token guard, so without this every check would see nobody and deny; a resource's code that asks `auth()` or `Gate` sees the actor too. Both guards, the default guard and the current panel are put back when the call ends, whatever it answered.
+A call runs as the token's owner, with the panel made current (`Filament::setCurrentPanel()`), the actor set on the panel's own guard as well as the token guard, and the panel's guard made the default guard for the length of the call. Filament asks its questions of the panel's guard, and inside an MCP request the default guard is the package's token guard, so without this every check would see nobody and deny; a resource's code that asks `auth()` or `Gate` sees the actor too. On [a panel with tenancy](#a-panel-with-tenancy) the tenant is set too, with Filament's tenancy scope registered as a request to the panel registers it. Both guards, the default guard, the current panel and the tenant are put back when the call ends, whatever it answered.
 
 Before anything is read, the actor must be let into the panel, as Filament's own `Authenticate` middleware asks, which a tool call never passes through. The panel's other middleware does not run either: anything added with `authMiddleware()` is not asked, so a person a panel would stop there still gets an answer here if the checks below pass. Multi-factor authentication is not asked: a token is its own credential.
 
@@ -281,7 +346,7 @@ Each part of the table is read on its own: tabs whose badges, or a filter whose 
 | Key | Default | Effect |
 | --- | --- | --- |
 | `sources.filament.enabled` | `false` | Switch the source on. |
-| `sources.filament.panel` | `null` | The panel every resource is read through unless its own entry names one. `null` is Filament's default panel. A list of ids serves [several panels](#several-panels). |
+| `sources.filament.panel` | `null` | The panel every resource is read through unless its own entry names one. `null` is Filament's default panel. A list of ids serves [several panels](#several-panels), and an id keyed to an array gives that panel [its own settings](#a-panel-s-own-settings). |
 | `sources.filament.panel_names` | `[]` | The words a tool description uses for a panel, by panel id, such as `['admin' => 'the back office']`. A panel not listed is "the `<id>` panel". |
 | `sources.filament.resources` | `[]` | Resource classes, each with its `scopes`, `abilities` and optional `panel`. The same can be written on the resource class: see [declaring on the resource](#declaring-on-the-resource). |
 | `sources.filament.actions` | `[]` | Resource classes, each with the `'<page>:<action>'` entries to serve and their `scopes` and `abilities`, or `#[McpAction]` on the resource class. See [actions](#actions). |
@@ -481,7 +546,7 @@ A form built per record or from its own state, `schema(fn (Order $record) => [..
 | A form field named like the record key, the related key, `confirm`, `idempotency_key`, `options_for`, or `search` where the tool offers it | The tool already takes an argument by that name. |
 | A form field marked `password()`, or named by `security.redact` or `security.withhold`, that the entry's `accept_secrets` does not name | An agent's answers pass through the company that runs it. See [secret fields](#secret-fields). |
 | A form with no record whose required field `withhold_input` names | Nothing would ever fill the field, so the form could never be submitted. See [fields an agent never fills](#fields-an-agent-never-fills). |
-| A nested resource, or a panel with tenancy | The records belong to a parent or a tenant a tool call cannot name. |
+| A nested resource, or a panel with tenancy whose entry does not switch it on | The records belong to a parent a tool call cannot name, or to a tenant nothing names. See [a panel with tenancy](#a-panel-with-tenancy). |
 | A Filament or Livewire that lacks a member running an action relies on | Running it half way is worse than not running it. The refusal names the member and the installed versions. |
 
 `mcp-bridge:lint` reports each of these as an error, because listing the action is what asked for it.

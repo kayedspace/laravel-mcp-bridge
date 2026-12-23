@@ -8,9 +8,12 @@ use Illuminate\Cache\RateLimiter;
 use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Contracts\Auth\Authenticatable;
 use KayedSpace\McpBridge\Contracts\AuthorizesTools;
+use KayedSpace\McpBridge\Data\FilamentActionTarget;
+use KayedSpace\McpBridge\Data\FilamentTarget;
 use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\Data\ToolDefinition;
 use KayedSpace\McpBridge\Data\ToolResult;
+use KayedSpace\McpBridge\Execution\FilamentExecutor;
 
 /**
  * Everything that must hold before a tool runs: token scopes, Gate abilities,
@@ -42,7 +45,8 @@ class ScopeGate implements AuthorizesTools
         return ! $this->kill->isKilled($definition)
             && ! $this->deniedAccess($definition, $actor)
             && $this->missingScope($definition, $actor) === null
-            && $this->deniedAbility($definition, $actor) === null;
+            && $this->deniedAbility($definition, $actor) === null
+            && ! $this->barredFromPanel($definition, $actor);
     }
 
     public function check(ToolCall $call): ?ToolResult
@@ -166,6 +170,22 @@ class ScopeGate implements AuthorizesTools
             && $this->gate->forUser($actor)->denies(self::ACCESS, [$definition->server]);
     }
 
+    /**
+     * A Filament tool is listed only for someone its panel lets in. Asked
+     * of the Gate like an ability, but of every Filament tool and never
+     * written in its authority, because the panel's door is the panel's and
+     * no entry can open it. Only when listing: a call meets the same door
+     * where the tool runs. Without the ability, Filament is not installed
+     * and the tool could not run for anyone.
+     */
+    protected function barredFromPanel(ToolDefinition $definition, ?Authenticatable $actor): bool
+    {
+        $target = $definition->target;
+
+        return ($target instanceof FilamentTarget || $target instanceof FilamentActionTarget)
+            && ! $this->gate->forUser($actor)->allows(FilamentExecutor::ENTER, [$target->resource, $target->panel]);
+    }
+
     protected function missingScope(ToolDefinition $definition, ?Authenticatable $actor): ?string
     {
         return $this->scopes->refusalFor($definition->authority->scopes, $actor, 'tool', $definition->server);
@@ -173,8 +193,19 @@ class ScopeGate implements AuthorizesTools
 
     protected function deniedAbility(ToolDefinition $definition, ?Authenticatable $actor): ?string
     {
+        $target = $definition->target;
+        $panel = $target instanceof FilamentTarget || $target instanceof FilamentActionTarget ? [$target->panel] : [];
+
         foreach ($definition->authority->abilities as $ability) {
-            if (! self::allows($this->gate, $actor, $ability)) {
+            // A resource asked to answer for itself is asked inside the
+            // panel this tool is served through, which the ability as
+            // written cannot name: only class names follow its comma.
+            // An ability somebody wrote about another resource is asked
+            // where that resource is, as it always was.
+            [$name, $about] = [...explode(',', $ability, 2), null];
+            $asksResource = in_array($name, [FilamentExecutor::ACCESS, FilamentExecutor::CREATE], true) && $about === ($target->resource ?? null);
+
+            if (! self::allows($this->gate, $actor, $ability, $asksResource ? $panel : [])) {
                 return "Not allowed: this tool requires the [{$ability}] ability. Do not retry.";
             }
         }
@@ -186,8 +217,10 @@ class ScopeGate implements AuthorizesTools
      * An ability as the `can:` middleware writes one: `viewAny,App\Models\Order`
      * asks the Order policy's viewAny. No route binds a model to a tool, so
      * only class names may follow the comma, and anything else denies.
+     *
+     * @param  list<string>  $context  what the gate itself adds after them, never read from the ability
      */
-    public static function allows(Gate $gate, ?Authenticatable $actor, string $ability): bool
+    public static function allows(Gate $gate, ?Authenticatable $actor, string $ability, array $context = []): bool
     {
         $arguments = array_map('trim', explode(',', $ability));
         $name = array_shift($arguments);
@@ -198,7 +231,7 @@ class ScopeGate implements AuthorizesTools
             }
         }
 
-        return $gate->forUser($actor)->allows($name, $arguments);
+        return $gate->forUser($actor)->allows($name, [...$arguments, ...$context]);
     }
 
     /** @return int|null seconds to wait, or null when the call may proceed */

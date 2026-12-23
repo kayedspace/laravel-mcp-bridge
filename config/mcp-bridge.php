@@ -111,8 +111,17 @@ return [
         'filament' => [
             'enabled' => false,
             // The panel resources are read through; null is Filament's default panel. A list, such as
-            // ['admin', 'support'], serves several: a resource is read through the first that registers
+            // ['admin', 'support'], serves several: a resource is served through each that registers
             // it, and a tool of a panel after the first carries that panel's id in its name.
+            // A panel may be keyed to settings of its own, and what it leaves out is what this block says:
+            // ['admin', 'support' => [
+            //     'expose' => 'all', 'authority' => 'resource',
+            //     'scopes' => ['read' => 'support:read', 'write' => 'support:write'],
+            //     'rate_limit' => '30/minute',
+            //     'prefix' => 'desk',    // the word its tool names carry: filament_list_desk_orders
+            //     'group' => 'support',  // a group a server's `groups` can claim
+            //     'tenancy' => true,     // serve a panel with tenancy, inside the tenant ResolvesTenant names
+            // ]]
             'panel' => null,
             // The words a tool description uses for a panel, by panel id; a panel not listed is "the <id> panel".
             'panel_names' => [
@@ -135,7 +144,7 @@ return [
                 // App\Filament\Resources\OrderResource::class => [
                 //     'scopes' => ['orders:read'],
                 //     'abilities' => ['view-orders'],
-                //     'panel' => 'admin', // overrides sources.filament.panel for this resource
+                //     'panel' => 'admin', // overrides sources.filament.panel for this resource; a list serves it through each
                 //     'withhold' => ['customer.address'], // fields list and get never read
                 //     'withhold_input' => ['customer_id'], // fields no action of it takes from an agent
                 //     'confirm' => false, // true or false over the inferred safety; unset infers

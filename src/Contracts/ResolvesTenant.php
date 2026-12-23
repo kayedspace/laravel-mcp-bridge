@@ -14,6 +14,10 @@ namespace KayedSpace\McpBridge\Contracts;
  * the answer differs, so isolation no longer rests only on the tenancy
  * middleware running before authentication and on every host naming a
  * tenant.
+ *
+ * The Filament source reads it too: a panel with tenancy whose entry says
+ * `tenancy` is entered as the tenant this names, so the key it answers
+ * with must then be the key of that panel's tenant model.
  */
 interface ResolvesTenant
 {
