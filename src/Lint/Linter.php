@@ -242,7 +242,7 @@ class Linter
                         $refusal->code,
                         $candidate->id,
                         $refusal->message,
-                        'sources.filament.expose is all, so every resource on the panel is served. Give it what the message says it lacks: a policy method, schema.context to start what its table needs, or an entry with its own settings; or switch it off with an entry carrying exclude.',
+                        'sources.filament.expose is all, so every resource on a panel sources.filament.panel names is served. Give it what the message says it lacks: a policy method, schema.context to start what its table needs, or an entry with its own settings; or switch it off with an entry carrying exclude.',
                     );
                 } elseif (($candidate->meta['secrets'] ?? []) !== []) {
                     // Not the panel being a panel: an action that works, kept

@@ -134,7 +134,7 @@ class FilamentSource implements PreviewsCalls, Source
         $resources = array_fill_keys(array_keys($configured), true);
 
         if ($this->exposesAll()) {
-            foreach ($this->executor->panelFor()?->getResources() ?? [] as $resource) {
+            foreach ($this->panelResources() as $resource) {
                 $resources[$resource] ??= false;
             }
         }
@@ -247,7 +247,8 @@ class FilamentSource implements PreviewsCalls, Source
      * What each resource's tools are named for: its model, unless, under
      * `expose = all`, another resource here shows the same model, when a
      * resource named for something else is named for itself, so both are
-     * served. Listed resources keep the names they have always had.
+     * served. Listed resources keep the names they have always had. Two
+     * resources share a model only when their names carry the same panel.
      *
      * @param  list<string>  $resources
      * @return array<string, string>
@@ -266,13 +267,31 @@ class FilamentSource implements PreviewsCalls, Source
             }
         }
 
+        $panels = $this->executor->panels();
+        $qualifiers = [];
+
+        // A resource of a listed panel after the first carries that panel's
+        // id in its names, always and not only on a clash, so two panels
+        // that each show orders both get their tools and adding a panel
+        // renames nothing. The first panel, and a panel only an entry names,
+        // keep the bare names they had before a list could be given.
+        foreach (array_keys($models) as $resource) {
+            $panel = $this->executor->panelFor($resource);
+
+            $qualifiers[$resource] = $panel !== null && (int) array_search($panel, $panels, true) > 0 ? Str::studly($panel->getId()) : '';
+        }
+
         $nouns = [];
 
         foreach ($models as $resource => $model) {
             $own = Str::beforeLast(class_basename($resource), 'Resource');
-            $shared = count(array_keys($models, $model, true)) > 1;
+            $shared = count(array_filter(
+                array_keys($models, $model, true),
+                fn (string $other): bool => $qualifiers[$other] === $qualifiers[$resource],
+            )) > 1;
+            $noun = $this->exposesAll() && $shared && $own !== '' && $own !== class_basename($model) ? $own : $model;
 
-            $nouns[$resource] = $this->exposesAll() && $shared && $own !== '' && $own !== class_basename($model) ? $own : $model;
+            $nouns[$resource] = $qualifiers[$resource] === '' ? $noun : $qualifiers[$resource].class_basename($noun);
         }
 
         return $nouns;
@@ -572,7 +591,7 @@ class FilamentSource implements PreviewsCalls, Source
     {
         $resources = array_keys($this->resourceEntries());
 
-        foreach ($this->executor->panelFor()?->getResources() ?? [] as $resource) {
+        foreach ($this->panelResources() as $resource) {
             if ($this->declaredOn($resource)['declarations']->optedIn()) {
                 $resources[] = $resource;
             }
@@ -585,6 +604,23 @@ class FilamentSource implements PreviewsCalls, Source
         }
 
         return $configured;
+    }
+
+    /**
+     * Every resource of the panels `sources.filament.panel` names: what
+     * `expose = all` serves, and where a resource may declare itself.
+     *
+     * @return list<string>
+     */
+    protected function panelResources(): array
+    {
+        $resources = [];
+
+        foreach ($this->executor->panels() as $panel) {
+            $resources = [...$resources, ...array_values($panel->getResources())];
+        }
+
+        return array_values(array_unique($resources));
     }
 
     /**
@@ -645,7 +681,7 @@ class FilamentSource implements PreviewsCalls, Source
             }
         }
 
-        $resources = [...($this->executor->panelFor()?->getResources() ?? []), ...array_keys($this->resourceEntries()), ...array_keys($actions)];
+        $resources = [...$this->panelResources(), ...array_keys($this->resourceEntries()), ...array_keys($actions)];
 
         foreach (array_unique($resources) as $resource) {
             foreach ($this->declaredOn($resource)['actions'] as $entry => $settings) {
@@ -1100,16 +1136,27 @@ class FilamentSource implements PreviewsCalls, Source
             return ['is not a Filament resource class'];
         }
 
-        if ($panel === null) {
-            $named = $settings['panel'] ?? $this->config->get('mcp-bridge.sources.filament.panel');
+        // An entry's own panel is the only one asked; otherwise every panel
+        // `sources.filament.panel` names was.
+        $own = is_string($settings['panel'] ?? null) && $settings['panel'] !== '' ? [$settings['panel']] : null;
+        $bracketed = fn (string ...$ids): string => implode(', ', array_map(fn (string $id): string => "[{$id}]", $ids));
 
-            return [is_string($named) && $named !== ''
-                ? "names the panel [{$named}], which is not registered"
-                : 'has no panel to be read through: set sources.filament.panel, or make one panel the default'];
+        if ($panel === null) {
+            $named = $own ?? $this->executor->panelIds();
+
+            return [match (count($named)) {
+                0 => 'has no panel to be read through: set sources.filament.panel, or make one panel the default',
+                1 => "names the panel [{$named[0]}], which is not registered",
+                default => "is read through the panels {$bracketed(...$named)}, none of which is registered",
+            }];
         }
 
         if (! in_array($resource, $panel->getResources(), true)) {
-            return ["is not registered on the [{$panel->getId()}] panel"];
+            $asked = array_map(fn (Panel $panel): string => $panel->getId(), $this->executor->panels());
+
+            return [$own !== null || count($asked) < 2
+                ? "is not registered on the [{$panel->getId()}] panel"
+                : "is not registered on any of the {$bracketed(...$asked)} panels"];
         }
 
         // Filament scopes a tenant's records with a global scope that only

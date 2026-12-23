@@ -110,13 +110,16 @@ return [
         // the authority a caller needs, as for an OpenAPI document.
         'filament' => [
             'enabled' => false,
-            'panel' => null, // the panel resources are read through; null is Filament's default panel
+            // The panel resources are read through; null is Filament's default panel. A list, such as
+            // ['admin', 'support'], serves several: a resource is read through the first that registers
+            // it, and a tool of a panel after the first carries that panel's id in its name.
+            'panel' => null,
             // The words a tool description uses for a panel, by panel id; a panel not listed is "the <id> panel".
             'panel_names' => [
                 // 'admin' => 'the back office',
             ],
-            // `listed` serves only what is listed below. `all` serves every resource on the panel
-            // and every action it offers, each behind the scope below for its kind and the
+            // `listed` serves only what is listed below. `all` serves every resource on each panel
+            // named above and every action it offers, each behind the scope below for its kind and the
             // ability `authority` names; an entry overrides either, and `'exclude' => true`
             // switches one off.
             'expose' => 'listed',
@@ -141,7 +144,7 @@ return [
                 // ],
                 // App\Filament\Resources\AuditResource::class => ['exclude' => true], // under `all`
                 // A resource can say the same with attributes on its class, so a module keeps its own:
-                // #[McpTool] lists it (a resource of `panel`), #[McpIgnore] is `exclude`, #[McpScope] and
+                // #[McpTool] lists it (a resource of a panel `panel` names), #[McpIgnore] is `exclude`, #[McpScope] and
                 // #[McpAbility] are `scopes` and `abilities`, #[McpOutput(withhold: [...])] is `withhold`,
                 // #[McpParam('x', withhold: true)] is `withhold_input`, #[McpConfirm] is `confirm => true`
                 // and #[McpRateLimit] is `rate_limit`. An entry here adds to them: either excludes or asks

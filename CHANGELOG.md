@@ -4,6 +4,12 @@ Every release of `kayedspace/laravel-mcp-bridge`, newest first, in the shape of 
 
 Each entry says what it means for an application that upgrades and does nothing: a new setting keeps today's behaviour unless the entry says it fixes a bug or a security weakness.
 
+## [0.2.56] - 2026-12-23
+
+### Added
+
+- `sources.filament.panel` also takes a list of panel ids, such as `['admin', 'support']`, so one application serves several Filament panels. Under `expose = all` every resource and action of each named panel is served, and a resource of any of them may opt itself in with `#[McpTool]`. A resource is read through the `panel` its entry names, else the first panel of the list that registers it, and each call runs inside that panel: its guard, its `canAccessPanel()` and its email verification rule. A tool of the first panel keeps the name it has with one panel; a tool of a panel after the first carries that panel's id (`filament_list_support_orders`), so two panels that each show orders both get their tools. Only a named panel is served, an empty list is no panel, and a panel with tenancy is still refused. `mcp-bridge:doctor` names each listed panel that is not registered. **Upgrade:** nothing to do; a string or `null` behaves as before, tool for tool and name for name. Moving resources that carry their own `'panel'` entry onto a list renames their tools when their panel is not the first, so keep the entry, or put that panel first, where clients already use the names.
+
 ## [0.2.55] - 2026-12-21
 
 ### Added
@@ -245,6 +251,7 @@ Filament resources and actions as tools, multi-tenant token binding, person-leve
 
 The first release: routes, Artisan commands, jobs, actions, models, resources, remote MCP servers and OpenAPI documents as MCP tools on top of `laravel/mcp`, with scopes and abilities checked at listing and at call, confirmation for destructive work, rate limits, an audit trail, package tokens, a token panel at `/mcp-bridge`, and the `mcp-bridge:*` commands.
 
+[0.2.56]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.55...v0.2.56
 [0.2.55]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.54...v0.2.55
 [0.2.54]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.53...v0.2.54
 [0.2.53]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.52...v0.2.53

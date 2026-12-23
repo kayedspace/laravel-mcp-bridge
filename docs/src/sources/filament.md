@@ -31,7 +31,7 @@ A resource is also refused when:
 | --- | --- |
 | The class is not a Filament resource | There is nothing to read. |
 | The panel is not registered, or no panel is the default | The panel decides the guard and the current panel the resource's code reads. |
-| The resource is not registered on that panel | A resource the panel does not serve is not the panel's to show. |
+| The resource is not registered on that panel, or on any of [several](#several-panels) | A resource the panel does not serve is not the panel's to show. |
 | The panel has tenancy | Filament scopes a tenant's records with a global scope that only filters once a request has named the tenant. A tool call names none, so served it would list every tenant's records. |
 | No field can be read without a request | A tool with no fields would answer nothing. The refusal lists what was left out and why. |
 | No list page, for `list`, or for `get` on a resource with no view or edit page | The list page's table decides which records the panel shows, so without it there is nothing to answer through. |
@@ -65,7 +65,7 @@ class OrderResource extends Resource
 
 | Entry | On the resource class |
 | --- | --- |
-| Listed under `resources` | `#[McpTool]`, on a resource of `sources.filament.panel`. Its arguments are not read: each tool names and describes itself. |
+| Listed under `resources` | `#[McpTool]`, on a resource of a panel `sources.filament.panel` names. Its arguments are not read: each tool names and describes itself. |
 | `'exclude' => true` | `#[McpIgnore]` |
 | `scopes`, `abilities` | `#[McpScope('...')]`, `#[McpAbility('...')]`, one each |
 | `withhold` | `#[McpOutput(withhold: [...])]`, dotted paths as the entry takes them |
@@ -84,13 +84,13 @@ An entry in configuration adds to what the resource declares, as a [route's entr
 - `rate_limit` is the entry's when it sets one.
 - Under `expose = all`, the scope and ability for a tool's kind apply only when neither place names one.
 
-Some settings stay in configuration. `panel` stays because the panel is where the resource is found. `accept_secrets` stays because, like `allow_denied`, it lifts a refusal, and nothing lifts a refusal from the code it keeps out. A resource's `preview` stays too: it matters only for a `get` that asks for a confirmation. Resources declare themselves on `sources.filament.panel` only. A resource read through another panel keeps its entry naming `panel`, and its attributes apply beside it.
+Some settings stay in configuration. `panel` stays because the panel is where the resource is found. `accept_secrets` stays because, like `allow_denied`, it lifts a refusal, and nothing lifts a refusal from the code it keeps out. A resource's `preview` stays too: it matters only for a `get` that asks for a confirmation. Resources declare themselves only on a panel `sources.filament.panel` names. A resource read through any other panel keeps its entry naming `panel`, and its attributes apply beside it.
 
 What the attributes withhold is compiled into each tool, because a call reads no attributes. Configuration is still read again on every call. `mcp-bridge:lint` reports an attribute on a resource that nothing reads, such as `#[McpTimeout]` or `#[McpTool(description: ...)]`, as `MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE`. A resource or action declared by attribute and then refused is an error, as a listed one is.
 
 ### Serving the whole panel
 
-With `sources.filament.expose` set to `all`, every resource on the panel is served, and every action its pages offer, as a person would find them there. Each takes the authority its entry does not name:
+With `sources.filament.expose` set to `all`, every resource on each panel `sources.filament.panel` names is served, and every action its pages offer, as a person would find them there. Each takes the authority its entry does not name:
 
 ```php
 // config/mcp-bridge.php
@@ -150,6 +150,32 @@ What `all` finds, and how it is told apart:
 
 A tool is refused, with what it lacks, when the scope for its kind is unset or the model's policy has no method for its ability: write the method, or give the entry its own abilities. `mcp-bridge:lint` reports an unset scope once, as `MCP_BRIDGE_LINT_FILAMENT_SCOPE`. Since nobody listed what `all` found, a resource that cannot be served is a warning, and so is a page whose actions cannot be listed without a request, and an action refused only because its form asks for a [secret](#secret-fields); any other action that cannot run is a note, shown by `mcp-bridge:lint --all`. Any other value of `expose` is `listed`.
 
+### Several panels
+
+`sources.filament.panel` takes one panel id or a list of them:
+
+```php
+// config/mcp-bridge.php
+'filament' => [
+    'enabled' => true,
+    'panel' => ['admin', 'support'],
+    'expose' => 'all',
+    'scopes' => ['read' => 'panel:read', 'write' => 'panel:write'],
+],
+```
+
+Every panel in the list is one the application named: a panel is never served for being registered. `expose = all` serves each one's resources and actions, and a resource of any of them may [declare itself](#declaring-on-the-resource). A panel with tenancy is refused, resource by resource, wherever it sits in the list.
+
+| Question | Answer |
+| --- | --- |
+| Which panel is a resource read through? | The `panel` its entry names, else the first panel of the list that registers it. Two panels that register one resource class serve it once, through the first. |
+| What are its tools named? | A resource of the first panel is named as with one panel: `filament_list_orders`. A resource of a panel after the first carries that panel's id: `filament_list_support_orders`, `filament_refund_support_order`. So two panels that each have an order resource both get their tools, and adding a panel renames nothing. Moving a panel to the front of the list renames its tools, so put the panel whose names clients already use first. Two names can still meet, as when the first panel shows a `SupportOrder` model beside a `support` panel's orders: the second is refused and `mcp-bridge:lint` reports the [collision](/concepts/naming#collisions). |
+| Whose guard and whose door? | The tool's own panel's, on every call: its guard, its `canAccessPanel()` and its email verification rule, as [how it runs](#how-it-runs) describes. |
+| Which scope? | Under `expose = all`, `scopes.read` and `scopes.write` are the default for every panel in the list, so a token holding `panel:read` reads every panel its owner may enter. To hold one panel's resource to a scope of its own, give its entry or its class `scopes`. |
+| What is an empty list? | No panel, so every resource is refused. Only `null` means Filament's default panel. |
+
+`mcp-bridge:doctor` names each panel in the list that is not registered. An entry's `panel` may still name a panel outside the list, whose tools keep the bare names.
+
 ### Compiling with nobody signed in
 
 The manifest compiles at `optimize` and `mcp-bridge:cache`, with nobody signed in and no tenant. A resource whose `table()`, `infolist()`, tabs or forms read settings or the database finds nothing there. The source reads every resource inside [`schema.context`](/concepts/schema#rules-that-need-request-state), the class where the application starts what its rules need, such as a stand-in tenant, so the same class serves both.
@@ -183,7 +209,7 @@ Gate::define('view-tickets', fn (User $user): bool => $user->is_staff);
 | --- | --- |
 | `scopes`, `abilities` | The authority a caller of this application needs. Required, unless `expose` is `all`, which supplies [defaults](#serving-the-whole-panel). |
 | `exclude` | `true` keeps the resource from being served, and under `expose = all` every action found on it. |
-| `panel` | The panel this resource is read through. Defaults to `sources.filament.panel`, and to Filament's default panel when that is `null`. |
+| `panel` | The panel this resource is read through. Defaults to `sources.filament.panel`, or the first panel of that list to register the resource, and to Filament's default panel when that is `null`. |
 | `confirm` | `true` or `false`: ask for [confirmation](/guide/security#destructive-calls-and-confirmation) whatever the tool's safety says. Unset, a tool asks when it is destructive and `security.destructive` is `confirm`. |
 | `rate_limit` | A limit for this resource's tools, such as `30/minute`, over `sources.filament.rate_limit`. |
 | `preview` | Fields of the record a confirmation names beside its title. Only a field `get` shows and the resource does not withhold; anything else refuses the tool. |
@@ -255,7 +281,7 @@ Each part of the table is read on its own: tabs whose badges, or a filter whose 
 | Key | Default | Effect |
 | --- | --- | --- |
 | `sources.filament.enabled` | `false` | Switch the source on. |
-| `sources.filament.panel` | `null` | The panel every resource is read through unless its own entry names one. `null` is Filament's default panel. |
+| `sources.filament.panel` | `null` | The panel every resource is read through unless its own entry names one. `null` is Filament's default panel. A list of ids serves [several panels](#several-panels). |
 | `sources.filament.panel_names` | `[]` | The words a tool description uses for a panel, by panel id, such as `['admin' => 'the back office']`. A panel not listed is "the `<id>` panel". |
 | `sources.filament.resources` | `[]` | Resource classes, each with its `scopes`, `abilities` and optional `panel`. The same can be written on the resource class: see [declaring on the resource](#declaring-on-the-resource). |
 | `sources.filament.actions` | `[]` | Resource classes, each with the `'<page>:<action>'` entries to serve and their `scopes` and `abilities`, or `#[McpAction]` on the resource class. See [actions](#actions). |
