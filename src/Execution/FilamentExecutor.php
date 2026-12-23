@@ -24,10 +24,12 @@ use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
 use JsonSerializable;
 use KayedSpace\McpBridge\Contracts\ExecutesTools;
 use KayedSpace\McpBridge\Contracts\ResolvesTenant;
@@ -495,7 +497,23 @@ class FilamentExecutor implements ExecutesTools
             return false;
         }
 
-        $tenant = (new $model)->newQuery()->find($key);
+        $instance = new $model;
+
+        // A key that could not be this model's names no tenant, and is
+        // never sent to the database: PostgreSQL answers text for an
+        // integer key with an error, which also ends the transaction the
+        // call is in, where another database finds nothing.
+        $couldBeKey = match (true) {
+            in_array(HasUuids::class, class_uses_recursive($instance), true) => Str::isUuid($key),
+            $instance->getKeyType() === 'int' => is_int($key) || ctype_digit($key),
+            default => true,
+        };
+
+        if (! $couldBeKey) {
+            return false;
+        }
+
+        $tenant = $instance->newQuery()->find($key);
 
         return $tenant instanceof Model && $actor->canAccessTenant($tenant) ? $tenant : false;
     }

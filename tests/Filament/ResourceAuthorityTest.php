@@ -7,6 +7,7 @@ use Filament\Panel;
 use Filament\PanelRegistry;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
@@ -285,10 +286,13 @@ describe('a panel that scopes records to a tenant', function (): void {
     it('keeps out a call whose request belongs to another tenant, to none, or to one that does not exist', function (int|string|null $tenant): void {
         TenantResolver::$answer = $tenant === 'other' ? $this->other->id : $tenant;
         $list = $this->mcpTool('filament_list_orders');
+        // A key that is not one is refused before any query, which PostgreSQL would answer with an error.
+        DB::enableQueryLog();
 
         expect(app(AuthorizesTools::class)->visible($list, $this->member))->toBeFalse()
             ->and($this->callMcpTool('filament_list_orders', [], $this->member)->isError)->toBeTrue()
             ->and($this->callMcpTool('filament_touch_order', ['id' => $this->mine->id], $this->member)->isError)->toBeTrue()
+            ->and(collect(DB::getQueryLog())->pluck('bindings')->flatten()->contains('member@example.com'))->toBeFalse()
             ->and($this->mine->fresh()?->status)->toBe('draft');
     })->with(['other', null, 9999, 'member@example.com']);
 
