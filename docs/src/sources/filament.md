@@ -223,11 +223,13 @@ A panel with tenancy is refused unless its entry says `tenancy` and the applicat
 'panel' => ['app' => ['tenancy' => true]],
 ```
 
+Binding `ResolvesTenant` is not only this panel's switch: it also turns [token binding](/guide/multi-tenancy#binding-tokens-to-a-tenant) on for the whole application, so a package token issued without a tenant is refused from then on. [Tokens issued before binding](/guide/multi-tenancy#tokens-issued-before-binding) says what to do with them.
+
 The setting is the application's statement that the key `ResolvesTenant::current()` answers with is the key of this panel's tenant model. Every call then runs inside that tenant, as a request to the panel under that tenant would: Filament's own scope filters the panel's resources to it, and a record a call creates is given it.
 
 | Rule | Why |
 | --- | --- |
-| The tenant is never an input | An agent that could name a tenant could read another one's records. The tenant is the one the request belongs to, which [token binding](/guide/multi-tenancy#binding-tokens-to-a-tenant) has already matched to the token. |
+| The tenant is never an input | An agent that could name a tenant could read another one's records. The tenant is the one the request belongs to. A package token on the `mcp-bridge` guard is bound to it, so the guard has already refused one presented anywhere else. An OAuth or Sanctum token is bound to nothing, and for those it is the next rule but one that keeps a person out of a tenant that is not theirs. |
 | The tenant is found by its key | `current()` answers with a key. The slug a panel URL carries is the route's, and is never read. |
 | The person must belong to the tenant | The user model implements Filament's `HasTenants`, and its `canAccessTenant()` is asked when tools are listed and on every call, as the panel's own middleware asks it. |
 | Every way of not knowing refuses | A request that belongs to no tenant, a key no tenant has, a user who is not `HasTenants`: the panel's tools are not listed and a call answers that the user may not use the panel. Filament's scope filters nothing while no tenant is set, so nothing runs without one. |
@@ -236,7 +238,7 @@ The setting is the application's statement that the key `ResolvesTenant::current
 A resource that opts out of tenant scoping, with `$isScopedToTenant = false`, is read across tenants, as the panel reads it. The panel's `tenantMiddleware()` does not run for a tool call: what it starts for a request belongs in the tenancy middleware of the MCP server's route.
 
 ::: warning
-The panel's door is asked before [`execution.middleware`](/reference/php-api#middleware-around-a-call) runs. A call made outside HTTP, such as `mcp-bridge:call`, reaches a panel with tenancy only when the tenant is set before the call starts, as when the command runs inside the tenant's context.
+When the tenant must be known depends on who answers for the tool. With `authority = resource` the resource is asked at the gate, inside the panel and its tenant, before [`execution.middleware`](/reference/php-api#middleware-around-a-call) runs. A call made outside HTTP, such as `mcp-bridge:call`, then needs the tenant set before the call starts, as when the command runs inside the tenant's context. With a model policy, or an entry's own abilities, the ability is asked at the gate outside the panel, where `Filament::getTenant()` is `null`, and the panel's door and the tenant are asked where the tool runs, after that middleware. A list asks the door of every tool, so a list made where no tenant is known shows none of the panel's tools.
 :::
 
 ### Compiling with nobody signed in

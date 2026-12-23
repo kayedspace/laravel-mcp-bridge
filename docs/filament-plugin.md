@@ -152,7 +152,7 @@ Here the support panel serves everything it shows behind its own scopes, asks it
 
 ### A panel with tenancy
 
-A panel with tenancy is served when its entry says `'tenancy' => true` and your application binds the package's `ResolvesTenant` contract, which answers with the key of the tenant the request belongs to. Each call then runs inside that tenant, for a person whose `canAccessTenant()` lets them in, with Filament's own scope filtering every record. An agent never names the tenant, and a call with no tenant is refused. [Serving a panel with tenancy](https://laravel-mcp-bridge.kayed.dev/sources/filament#a-panel-with-tenancy) has the rules.
+A panel with tenancy is served when its entry says `'tenancy' => true` and your application binds the package's `ResolvesTenant` contract, which answers with the key of the tenant the request belongs to and also binds each package token to the tenant it was issued in. Each call then runs inside that tenant, for a person whose `canAccessTenant()` lets them in, with Filament's own scope filtering every record. An agent never names the tenant, and a call with no tenant is refused. [Serving a panel with tenancy](https://laravel-mcp-bridge.kayed.dev/sources/filament#a-panel-with-tenancy) has the rules.
 
 ## Serving actions
 

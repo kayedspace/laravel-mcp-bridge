@@ -469,12 +469,14 @@ class FilamentExecutor implements ExecutesTools
      * nothing while no tenant is set, so every way of not knowing refuses.
      *
      * The tenant is never the agent's to name. It is the one the
-     * application's `ResolvesTenant` says the request belongs to, which the
-     * token guard has already matched to the token's binding, and only for
-     * a panel whose entry says `tenancy`, because that the resolver's key
-     * is the key of this panel's tenant is the application's to assert.
+     * application's `ResolvesTenant` says the request belongs to, and only
+     * for a panel whose entry says `tenancy`, because that the resolver's
+     * key is the key of this panel's tenant is the application's to assert.
      * Found by that key, never by the slug a URL would carry, and only for
-     * someone the tenant lets in, as the panel's own middleware asks.
+     * someone the tenant lets in, as the panel's own middleware asks. That
+     * last check is the one every credential meets: the token guard has
+     * matched a package token to its binding, and an OAuth or Sanctum
+     * token is bound to nothing.
      */
     public function tenant(Authenticatable $actor, Panel $panel): Model|false|null
     {

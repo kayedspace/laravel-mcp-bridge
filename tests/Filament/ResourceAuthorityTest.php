@@ -292,6 +292,29 @@ describe('a panel that scopes records to a tenant', function (): void {
             ->and($this->mine->fresh()?->status)->toBe('draft');
     })->with(['other', null, 9999, 'member@example.com']);
 
+    it('lists and runs a tool with abilities of its own only inside a tenant the person belongs to', function (): void {
+        // No resource is asked here, so it is the panel's door alone that keeps the list.
+        Gate::define('see-orders', fn (): bool => true);
+        config()->set('mcp-bridge.sources.filament.panel', ['teams' => ['tenancy' => true, 'expose' => 'listed']]);
+        config()->set('mcp-bridge.sources.filament.resources', [StaffOrderResource::class => ['scopes' => ['panel:read'], 'abilities' => ['see-orders']]]);
+        $list = $this->mcpTool('filament_list_orders');
+        $gate = app(AuthorizesTools::class);
+        $titles = fn (): array => array_column($this->callMcpTool('filament_list_orders', [], $this->member)->structured['data'] ?? [], 'title');
+
+        expect($gate->visible($list, $this->member))->toBeTrue()->and($titles())->toBe(['Mine']);
+
+        foreach ([$this->other->id, 9999] as $tenant) {
+            TenantResolver::$answer = $tenant;
+
+            expect($gate->visible($list, $this->member))->toBeFalse()->and($titles())->toBe([]);
+        }
+
+        // Back in their own tenant, the answer for another one was not remembered over it.
+        TenantResolver::$answer = $this->member->id;
+
+        expect($gate->visible($list, $this->member))->toBeTrue()->and($titles())->toBe(['Mine']);
+    });
+
     it('keeps out someone who belongs to no tenant at all, and puts the tenant back when a call throws', function (): void {
         $outsider = staffMember();
         TenantResolver::$answer = $this->member->id;
