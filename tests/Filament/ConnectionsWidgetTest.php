@@ -24,12 +24,12 @@ function connectedPerson(int $id): AgentUser
 }
 
 /** An access token a client holds for a person, with the refresh token it came with. */
-function connection(AgentUser $person, string $client, ?Carbon $expires = null): Token
+function connection(AgentUser $person, string $client, ?Carbon $expires = null, ?Carbon $refreshExpires = null, bool $refreshRevoked = false): Token
 {
     $id = Str::random(40);
 
     DB::table('oauth_access_tokens')->insert(['id' => $id, 'user_id' => $person->id, 'client_id' => $client, 'revoked' => false, 'created_at' => now(), 'updated_at' => now(), 'expires_at' => $expires ?? now()->addDay()]);
-    DB::table('oauth_refresh_tokens')->insert(['id' => Str::random(40), 'access_token_id' => $id, 'revoked' => false, 'expires_at' => now()->addMonth()]);
+    DB::table('oauth_refresh_tokens')->insert(['id' => Str::random(40), 'access_token_id' => $id, 'revoked' => $refreshRevoked, 'expires_at' => $refreshExpires ?? now()->addMonth()]);
 
     return Passport::token()->newQuery()->findOrFail($id);
 }
@@ -89,7 +89,7 @@ afterEach(fn () => AgentUser::clearBootedModels());
 it('shows a person their own live connections under their tokens, and revokes access and refresh together', function (): void {
     $me = connectedPerson(2);
     $mine = connection($me, $this->client);
-    $expired = connection($me, $this->client, now()->subMinute());
+    $expired = connection($me, $this->client, now()->subMinute(), refreshExpires: now()->subMinute());
     $theirs = connection(connectedPerson(3), $this->client);
 
     Livewire::actingAs($me)->test(McpTokens::class)->assertSeeLivewire(McpConnections::class);
@@ -104,6 +104,22 @@ it('shows a person their own live connections under their tokens, and revokes ac
     expect($mine->fresh()?->revoked)->toBeTrue()
         ->and(DB::table('oauth_refresh_tokens')->where('access_token_id', $mine->id)->value('revoked'))->toBeTruthy()
         ->and($theirs->fresh()?->revoked)->toBeFalse();
+});
+
+it('keeps a connection listed and revocable past its access token while its refresh token can still renew it', function (): void {
+    $me = connectedPerson(2);
+    $renewable = connection($me, $this->client, now()->subDay());
+    $lapsed = connection($me, $this->client, now()->subDay(), refreshExpires: now()->subMinute());
+    $cut = connection($me, $this->client, now()->subDay(), refreshRevoked: true);
+
+    Livewire::actingAs($me)
+        ->test(McpConnections::class, ['page' => McpTokens::class])
+        ->assertCanSeeTableRecords([$renewable])
+        ->assertCanNotSeeTableRecords([$lapsed, $cut])
+        ->callTableAction('revoke', $renewable);
+
+    expect($renewable->fresh()?->revoked)->toBeTrue()
+        ->and(DB::table('oauth_refresh_tokens')->where('access_token_id', $renewable->id)->value('revoked'))->toBeTruthy();
 });
 
 it('shows an administrator everyone\'s connections their owner query returns, with the person and the last call', function (): void {

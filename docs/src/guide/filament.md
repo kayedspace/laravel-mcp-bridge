@@ -85,7 +85,7 @@ A level is made of scopes, so it can only hold back a tool that asks for one. A 
 
 ## OAuth connections
 
-With `laravel/passport` installed, both pages show a second table under the tokens: the OAuth connections, one per live access token a client holds, with the client's name, when it connected, its last call from the [audit trail](/guide/audit-and-events) and when it expires. The first page shows the signed-in person's own; the second shows everyone's whose person the owner model's own query returns, with who they are, as it reads tokens.
+With `laravel/passport` installed, both pages show a second table under the tokens: the OAuth connections, one per sign-in a client can still use, with the client's name, when it connected, its last call from the [audit trail](/guide/audit-and-events) and when its access token expires. A connection is listed while its access token is unrevoked and either unexpired or holding an unrevoked, unexpired refresh token, so a client that has been idle for longer than a short access token lives stays listed, and revocable, for as long as it can renew; the expiry shown for it is in the past. The first page shows the signed-in person's own; the second shows everyone's whose person the owner model's own query returns, with who they are, as it reads tokens.
 
 **Revoke** marks the access token revoked and every refresh token issued with it, so the client stops at its next request and cannot come back without the person approving it again. A queued job the connection started stops too, as for a package token.
 

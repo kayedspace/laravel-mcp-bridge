@@ -4,6 +4,22 @@ Every release of `kayedspace/laravel-mcp-bridge`, newest first, in the shape of 
 
 Each entry says what it means for an application that upgrades and does nothing: a new setting keeps today's behaviour unless the entry says it fixes a bug or a security weakness.
 
+## [0.2.57] - 2026-12-28
+
+An OAuth connection stays listed, and revocable, for as long as its client can renew it.
+
+### Upgrading
+
+- Nothing to do: no migration, no configuration key and no manifest change. The connections list of the token API and of the Filament pages may show rows it left out before, each with an `expires_at` in the past.
+
+### Changed
+
+- `composer.json` no longer tells `composer audit` to ignore `PKSA-fzw3-cjhk-3239` (`openspout/openspout`, which reaches the package's own development install through Filament): `4.33.1` fixes it within the `^4.23` Filament asks for. The entry was never read in an application that requires the package, where only the root `composer.json` configures the audit.
+
+### Fixed
+
+- An OAuth connection is listed while its Passport access token is unrevoked and either unexpired or holding an unrevoked, unexpired refresh token, on `GET /mcp-bridge/api/connections` and in the Filament pages' connections table. Before, it was listed only while the access token itself was unexpired, so with short access tokens (`Passport::tokensExpireIn()` of a day, beside refresh tokens of months) a client idle for longer than one left the list while it could still renew, and could not be revoked there, because revoking is offered on listed rows. These are the rows `passport:purge` keeps. `expires_at` is still the access token's, so it is in the past on such a row, and a refresh replaces the access token and revokes the one before it, so a connection still shows once. A connection whose refresh token is revoked or expired leaves the list with its access token, as before. **Upgrade:** nothing to do.
+
 ## [0.2.56] - 2026-12-23
 
 Serve several Filament panels with settings of their own, opt a panel into tenant-scoped calls, and generate complete token API schemas from an installed package.
@@ -273,6 +289,7 @@ Filament resources and actions as tools, multi-tenant token binding, person-leve
 
 The first release: routes, Artisan commands, jobs, actions, models, resources, remote MCP servers and OpenAPI documents as MCP tools on top of `laravel/mcp`, with scopes and abilities checked at listing and at call, confirmation for destructive work, rate limits, an audit trail, package tokens, a token panel at `/mcp-bridge`, and the `mcp-bridge:*` commands.
 
+[0.2.57]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.56...v0.2.57
 [0.2.56]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.55...v0.2.56
 [0.2.55]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.54...v0.2.55
 [0.2.54]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.53...v0.2.54
