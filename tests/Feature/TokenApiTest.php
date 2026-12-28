@@ -50,13 +50,13 @@ function enableTokenApi(array $config = []): void
  *
  * @param  list<string>  $scopes
  */
-function oauthConnection(int|string $user, string $client, array $scopes = ['mcp:use'], ?Carbon $expires = null, bool $revoked = false): string
+function oauthConnection(int|string $user, string $client, array $scopes = ['mcp:use'], ?Carbon $expires = null, bool $revoked = false, ?Carbon $refreshExpires = null, bool $refreshRevoked = false): string
 {
     // The length Passport writes, which fills the char(80) column PostgreSQL would otherwise pad.
     $id = bin2hex(random_bytes(40));
 
     DB::table('oauth_access_tokens')->insert(['id' => $id, 'user_id' => $user, 'client_id' => $client, 'scopes' => json_encode($scopes), 'revoked' => $revoked, 'created_at' => now(), 'updated_at' => now(), 'expires_at' => $expires ?? now()->addDay()]);
-    DB::table('oauth_refresh_tokens')->insert(['id' => bin2hex(random_bytes(40)), 'access_token_id' => $id, 'revoked' => false, 'expires_at' => now()->addMonth()]);
+    DB::table('oauth_refresh_tokens')->insert(['id' => bin2hex(random_bytes(40)), 'access_token_id' => $id, 'revoked' => $refreshRevoked, 'expires_at' => $refreshExpires ?? now()->addMonth()]);
 
     return $id;
 }
@@ -361,7 +361,7 @@ describe('with the gate open', function (): void {
             expect($this->person->getKey())->toBe($this->staff->getKey());
 
             $staffs = oauthConnection($this->staff->getKey(), $this->client, ['mcp:use', OAuthServers::SCOPE.'ops']);
-            oauthConnection($this->staff->getKey(), $this->client, ['mcp:use', OAuthServers::SCOPE.'ops'], expires: now()->subMinute());
+            oauthConnection($this->staff->getKey(), $this->client, ['mcp:use', OAuthServers::SCOPE.'ops'], expires: now()->subMinute(), refreshExpires: now()->subMinute());
             oauthConnection($this->staff->getKey(), $this->client, ['mcp:use', OAuthServers::SCOPE.'ops'], revoked: true);
             McpAuditEntry::query()->forceCreate(['tool' => 'list_orders', 'source' => 'route', 'server' => 'ops', 'outcome' => 'allowed', 'request_id' => 'r', 'arguments' => [], 'duration_ms' => 1, 'token_type' => Passport::token()->getMorphClass(), 'token_id' => $staffs, 'created_at' => '2026-12-15 10:00:00']);
 
@@ -375,6 +375,24 @@ describe('with the gate open', function (): void {
                 ->assertJsonPath('data.0.last_used_at', fn (string $used): bool => str_starts_with($used, '2026-12-15T10:00:00'));
 
             $this->actingAs($this->person, 'sanctum')->getJson('/mcp-bridge/api/connections')->assertOk()->assertJsonCount(0, 'data');
+        });
+
+        it('lists and revokes a connection past its access token while its refresh token can still renew it', function (): void {
+            $scopes = ['mcp:use', OAuthServers::SCOPE.'ops'];
+            $renewable = oauthConnection($this->staff->getKey(), $this->client, $scopes, expires: now()->subDay());
+            oauthConnection($this->staff->getKey(), $this->client, $scopes, expires: now()->subDay(), refreshExpires: now()->subMinute());
+            oauthConnection($this->staff->getKey(), $this->client, $scopes, expires: now()->subDay(), refreshRevoked: true);
+
+            $this->actingAs($this->staff, 'sanctum')->getJson('/mcp-bridge/api/connections')
+                ->assertOk()
+                ->assertJsonCount(1, 'data')
+                ->assertJsonPath('data.0.id', $renewable);
+
+            $this->deleteJson("/mcp-bridge/api/connections/{$renewable}")->assertOk();
+
+            expect(DB::table('oauth_access_tokens')->where('id', $renewable)->value('revoked'))->toBeTruthy()
+                ->and(DB::table('oauth_refresh_tokens')->where('access_token_id', $renewable)->value('revoked'))->toBeTruthy();
+            $this->getJson('/mcp-bridge/api/connections')->assertOk()->assertJsonCount(0, 'data');
         });
 
         it('lists a bound token for its server\'s people, whatever provider its client names', function (?string $provider): void {

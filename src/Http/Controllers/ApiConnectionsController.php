@@ -38,6 +38,11 @@ final class ApiConnectionsController
      * so a front end draws the same screen either way. Declared for an
      * OpenAPI generator, as the tokens list is.
      *
+     * Live is an unrevoked access token that is unexpired or holds a refresh
+     * token that can still renew it, the rows `passport:purge` keeps: with
+     * short access tokens a client idle past one would otherwise leave the
+     * list, and so the reach of revoking, while it can still come back.
+     *
      * @response array{data: McpConnectionResource[]}
      */
     public function index(Request $request): AnonymousResourceCollection
@@ -52,7 +57,12 @@ final class ApiConnectionsController
         $connections = $this->servers->connections($user)
             ->where('user_id', $user->getKey())
             ->where('revoked', false)
-            ->where(fn (Builder $query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', Date::now()))
+            ->where(fn (Builder $query) => $query
+                ->whereNull('expires_at')
+                ->orWhere('expires_at', '>', Date::now())
+                ->orWhereHas('refreshToken', fn (Builder $refresh) => $refresh
+                    ->where('revoked', false)
+                    ->where(fn (Builder $refresh) => $refresh->whereNull('expires_at')->orWhere('expires_at', '>', Date::now()))))
             ->with('client')
             ->latest()
             ->get();

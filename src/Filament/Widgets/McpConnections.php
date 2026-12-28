@@ -78,9 +78,14 @@ class McpConnections extends TableWidget
     }
 
     /**
-     * The live access tokens the page's own query allows, asked again on
+     * The live connections the page's own query allows, asked again on
      * every request. Revoke finds its record here, so a connection the page
      * does not show cannot be revoked from it.
+     *
+     * Live is an unrevoked access token that is unexpired or holds a refresh
+     * token that can still renew it, as the connections API reads it: a
+     * client idle past a short access token can still come back, so it
+     * stays where it can be revoked.
      *
      * @return Builder<Token>
      */
@@ -95,7 +100,12 @@ class McpConnections extends TableWidget
         return (new $page)->connectionsQuery()
             ->with('client')
             ->where('revoked', false)
-            ->where(fn (Builder $query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', Date::now()))
+            ->where(fn (Builder $query) => $query
+                ->whereNull('expires_at')
+                ->orWhere('expires_at', '>', Date::now())
+                ->orWhereHas('refreshToken', fn (Builder $refresh) => $refresh
+                    ->where('revoked', false)
+                    ->where(fn (Builder $refresh) => $refresh->whereNull('expires_at')->orWhere('expires_at', '>', Date::now()))))
             ->latest();
     }
 
