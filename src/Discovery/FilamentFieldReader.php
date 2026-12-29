@@ -71,7 +71,17 @@ class FilamentFieldReader
             return [...$this->entries($components), 'toggled' => []];
         }
 
-        $table = $this->table($resource, $page);
+        return $this->readTable($this->table($resource, $page));
+    }
+
+    /**
+     * What a table may show, read from its columns: a resource's, or that of
+     * a relation manager or a page that manages related records.
+     *
+     * @return array{fields: list<string>, asked: list<string>, omitted: array<string, string>, toggled: list<string>}
+     */
+    public function readTable(Table $table): array
+    {
         $read = ['fields' => [], 'asked' => [], 'omitted' => [], 'toggled' => []];
 
         // The table flattens a split or a stack into its columns and keeps

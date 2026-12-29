@@ -242,7 +242,7 @@ class Linter
             if ($refusal->code === 'MCP_BRIDGE_SOURCE_REFUSED' && $candidate->source === 'filament') {
                 $listed = ($candidate->meta['listed'] ?? true) !== false;
                 // A page whose actions could not be listed hides every one of them.
-                $resource = in_array($candidate->meta['operation'] ?? null, ['list', 'get', 'page'], true);
+                $resource = in_array($candidate->meta['operation'] ?? null, ['list', 'get', 'page', 'relation'], true);
 
                 if ($listed) {
                     $findings[] = Finding::error(
@@ -443,6 +443,23 @@ class Linter
         McpAction::class,
     ];
 
+    /**
+     * What the attributes of a relation manager, or of a page that manages
+     * related records, are read for: its list alone. That list takes no
+     * field an attribute shapes, and the actions beside it are declared on
+     * the resource.
+     */
+    protected const READ_ON_RELATED = [
+        McpTool::class,
+        McpIgnore::class,
+        McpScope::class,
+        McpAbility::class,
+        McpOutput::class,
+        McpConfirm::class,
+        McpRateLimit::class,
+        McpGroup::class,
+    ];
+
     /** @return list<Finding> */
     protected function unreadAttributes(Source $source, ToolCandidate $candidate): array
     {
@@ -516,12 +533,20 @@ class Linter
      * A resource's attributes that no setting of its entries reads, said once,
      * on its list. A resource makes a tool per operation and per action, each
      * naming and describing itself, so #[McpTool] takes no arguments there.
+     * A list of related records carries the attributes of the class that
+     * shows it, which are read the same way and for less.
      *
      * @return list<Finding>
      */
     protected function unreadOnResource(ToolCandidate $candidate): array
     {
-        if (($candidate->meta['operation'] ?? null) !== 'list') {
+        [$on, $read] = match ($candidate->meta['operation'] ?? null) {
+            'list' => ['a Filament resource', self::READ_ON_RESOURCE],
+            'relation' => ['what shows related records', self::READ_ON_RELATED],
+            default => [null, []],
+        };
+
+        if ($on === null) {
             return [];
         }
 
@@ -530,9 +555,11 @@ class Linter
         foreach ($candidate->declarations as $attribute => $arguments) {
             $ours = str_starts_with($attribute, 'KayedSpace\\McpBridge\\Attributes\\') || str_starts_with($attribute, 'Laravel\\Mcp\\Server\\Tools\\Annotations\\');
             $unread = match (true) {
-                $ours && ! in_array($attribute, self::READ_ON_RESOURCE, true) => sprintf('#[%s] is not read on a Filament resource, so it changes nothing here.', class_basename($attribute)),
-                $attribute === McpTool::class && $arguments !== [] => '#[McpTool] on a Filament resource only opts it in: each of its tools names and describes itself, and its operations are always list and get.',
-                $attribute === McpOutput::class && array_diff(array_keys($arguments), ['withhold', 2]) !== [] => '#[McpOutput] on a Filament resource reads only withhold: its fields are what the table and the infolist show.',
+                $ours && ! in_array($attribute, $read, true) => sprintf('#[%s] is not read on %s, so it changes nothing here.', class_basename($attribute), $on),
+                $attribute === McpTool::class && $arguments !== [] => $read === self::READ_ON_RESOURCE
+                    ? '#[McpTool] on a Filament resource only opts it in: each of its tools names and describes itself, and its operations are always list and get.'
+                    : '#[McpTool] on what shows related records only opts its list in, which names and describes itself.',
+                $attribute === McpOutput::class && array_diff(array_keys($arguments), ['withhold', 2]) !== [] => sprintf('#[McpOutput] on %s reads only withhold: its fields are what the panel shows.', $on),
                 default => null,
             };
 
@@ -541,7 +568,7 @@ class Linter
                     'MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE',
                     $candidate->id,
                     $unread,
-                    'Remove it, or say it with a setting the resource reads.',
+                    'Remove it, or say it with a setting that is read there.',
                 );
             }
         }

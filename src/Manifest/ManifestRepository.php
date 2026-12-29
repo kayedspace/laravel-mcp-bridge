@@ -27,11 +27,11 @@ class ManifestRepository
 {
     /**
      * Bumped whenever the stored shape changes, or what a stored value means,
-     * so a file another release wrote is ignored rather than misread. 4: a
-     * Filament tool's fields are those it may show, narrowed on every call,
-     * and a release that does not narrow them would send them all to anyone.
+     * so a file another release wrote is ignored rather than misread. 5: a
+     * target may be a Filament relationship's table, which an older release
+     * has no class for.
      */
-    public const VERSION = 4;
+    public const VERSION = 5;
 
     /** @var array<string, ToolDefinition>|null */
     protected ?array $definitions = null;

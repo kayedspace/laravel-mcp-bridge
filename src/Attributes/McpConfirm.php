@@ -13,7 +13,8 @@ use Attribute;
  * back on a second call rather than a question the server asks mid-call.
  *
  * On a Filament resource it is the entry's `confirm => true`, for its list
- * and get; an action asks with #[McpAction(confirm: true)].
+ * and get, and on a relation manager for the list of what it shows; an
+ * action asks with #[McpAction(confirm: true)].
  */
 #[Attribute(Attribute::TARGET_CLASS | Attribute::TARGET_METHOD)]
 final readonly class McpConfirm

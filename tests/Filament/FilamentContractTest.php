@@ -61,8 +61,8 @@ it('finds every member the runner lists', function (string $class, string $membe
     expect($found)->toBeTrue("{$class}::{$member} is gone. FilamentActionRunner::CONTRACT relies on it.");
 
     // Properties are read by reflection whatever their visibility; methods
-    // are called directly, so all but one must stay public.
-    if (! str_starts_with($member, '$') && $member !== 'getMountedActionSchema') {
+    // are called directly, so all but these must stay public.
+    if (! str_starts_with($member, '$') && ! in_array($member, ['getMountedActionSchema', 'hydratePivotRelationForTableRecords', 'applyPivotRecordKeyToTableQuery'], true)) {
         expect((new ReflectionMethod($class, $member))->isPublic())->toBeTrue("{$class}::{$member}() is no longer public, and the runner calls it from outside.");
     }
 })->with(contractMembers());
@@ -90,6 +90,9 @@ it('calls each member with the visibility and parameter names it was written aga
     [InteractsWithActions::class, 'bootedInteractsWithActions', 'public', []],
     [InteractsWithTable::class, 'bootedInteractsWithTable', 'public', []],
     [InteractsWithTable::class, 'getTableRecord', 'public', ['key']],
+    // Protected too: what a relationship's table does to its rows and its query.
+    [InteractsWithTable::class, 'hydratePivotRelationForTableRecords', 'protected', ['records']],
+    [InteractsWithTable::class, 'applyPivotRecordKeyToTableQuery', 'protected', ['query']],
     [InteractsWithSchemas::class, 'updatedInteractsWithSchemas', 'public', ['statePath']],
     [Action::class, 'mount', 'public', ['parameters']],
     [Schema::class, 'fill', 'public', ['state']],

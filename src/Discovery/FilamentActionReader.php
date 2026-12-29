@@ -8,6 +8,8 @@ use BackedEnum;
 use Closure;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
+use Filament\Actions\AssociateAction;
+use Filament\Actions\AttachAction;
 use Filament\Actions\CreateAction;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\DetachAction;
@@ -48,12 +50,14 @@ use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Text;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
+use Filament\Tables\Columns\Column;
 use Filament\Tables\Filters\QueryBuilder;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TernaryFilter;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Str;
 use KayedSpace\McpBridge\Data\Field;
@@ -111,9 +115,10 @@ class FilamentActionReader
      *                                            that would hand over a secret, with why, and `unfillable` each
      *                                            field `withhold_input` names that a form with no record requires.
      * @param  list<string>  $withheld  the fields `withhold_input` keeps out of the input, by path
+     * @param  (Closure(list<string>): bool)|null  $searchable  whether a related record may be searched for by these columns, and named by them
      * @return array{problems: list<string>, fields: list<FieldArray>, destructive: bool, label: string|null, description: string|null, record: bool, related: array{name: string, type: string}|null, perRecord: bool, secrets: array<string, string>, options: list<string>, unfillable: list<string>}
      */
-    public function read(string $resource, string $page, string $name, ?string $relation = null, array $withheld = []): array
+    public function read(string $resource, string $page, string $name, ?string $relation = null, array $withheld = [], ?Closure $searchable = null): array
     {
         $read = ['problems' => [], 'fields' => [], 'destructive' => true, 'label' => null, 'description' => null, 'record' => ! in_array($page, ['index', 'create'], true), 'related' => null, 'perRecord' => false, 'secrets' => [], 'options' => [], 'unfillable' => []];
         $missing = $this->runner->missing();
@@ -159,8 +164,8 @@ class FilamentActionReader
 
         try {
             return [...$read, ...match (true) {
-                $managed => $this->relatedPageAction($resource, $class, $name, $relation !== null, $withheld),
-                $relation !== null => $this->relationAction($resource, $class, $relation, $name, $withheld),
+                $managed => $this->relatedPageAction($resource, $class, $name, $relation !== null, $withheld, $searchable),
+                $relation !== null => $this->relationAction($resource, $class, $relation, $name, $withheld, $searchable),
                 $page === 'create', $page === 'edit' && $name === 'save' => $this->pageForm($resource, $class, $page, $withheld),
                 default => $this->action($resource, $class, $page, $name, $withheld),
             }];
@@ -256,21 +261,12 @@ class FilamentActionReader
                     continue;
                 }
 
-                foreach (FilamentActionRunner::relationManagers($resource) as $manager) {
-                    $relation = $manager::getRelationshipName();
-
+                foreach (FilamentActionRunner::relationManagers($resource) as $relation => $manager) {
                     if (in_array(FilamentActionRunner::relatedResource($resource, $page, $relation, $panel), $excluded, true)) {
                         continue;
                     }
 
-                    $table = $this->livewire->new($manager);
-
-                    if (! $table instanceof RelationManager) {
-                        continue;
-                    }
-
-                    $table->ownerRecord = new $model;
-                    $table->pageClass = $class;
+                    $table = $this->runner->relationComponent($manager, new $model, $class);
                     $table->bootedInteractsWithTable();
 
                     // A manager is read-only on a view page unless it says
@@ -359,26 +355,20 @@ class FilamentActionReader
      * @param  class-string<resource>  $resource
      * @param  class-string<Page>  $ownerPage
      * @param  list<string>  $withheld
+     * @param  (Closure(list<string>): bool)|null  $searchable
      * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, related?: array{name: string, type: string}|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
      */
-    protected function relationAction(string $resource, string $ownerPage, string $relation, string $name, array $withheld = []): array
+    protected function relationAction(string $resource, string $ownerPage, string $relation, string $name, array $withheld = [], ?Closure $searchable = null): array
     {
-        $manager = FilamentActionRunner::relationManager($resource, $relation);
+        $manager = FilamentActionRunner::relationManagers($resource)[$relation] ?? null;
 
         if ($manager === null) {
             return ['problems' => ["has no relation manager for [{$relation}]"]];
         }
 
         $model = $resource::getModel();
-        $livewire = $this->livewire->new($manager);
-
-        if (! $livewire instanceof RelationManager) {
-            return ['problems' => ["[{$manager}] is not a relation manager"]];
-        }
-
-        $livewire->ownerRecord = new $model;
-        $livewire->pageClass = $ownerPage;
-        $read = $this->mounted($livewire, $resource, $name, true, header: true, withheld: $withheld);
+        $livewire = $this->runner->relationComponent($manager, new $model, $ownerPage);
+        $read = $this->mounted($livewire, $resource, $name, true, header: true, withheld: $withheld, searchable: $searchable);
 
         if ($read['problems'] !== [] || ($read['header'] ?? false)) {
             unset($read['header']);
@@ -388,7 +378,7 @@ class FilamentActionReader
 
         unset($read['header']);
 
-        return $this->withRelated($read, $livewire->ownerRecord->{$livewire->getRelationshipName()}(), $relation);
+        return $this->withRelated($read, $livewire, $relation);
     }
 
     /**
@@ -400,9 +390,10 @@ class FilamentActionReader
      * @param  class-string<resource>  $resource
      * @param  class-string<ManageRelatedRecords>  $class
      * @param  list<string>  $withheld
+     * @param  (Closure(list<string>): bool)|null  $searchable
      * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, related?: array{name: string, type: string}|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
      */
-    protected function relatedPageAction(string $resource, string $class, string $name, bool $table, array $withheld = []): array
+    protected function relatedPageAction(string $resource, string $class, string $name, bool $table, array $withheld = [], ?Closure $searchable = null): array
     {
         $livewire = $this->livewire->new($class);
 
@@ -412,7 +403,7 @@ class FilamentActionReader
 
         $model = $resource::getModel();
         $livewire->record = new $model;
-        $read = $this->mounted($livewire, $resource, $name, $table, header: $table, withheld: $withheld);
+        $read = $this->mounted($livewire, $resource, $name, $table, header: $table, withheld: $withheld, searchable: $searchable);
 
         if ($read['problems'] !== [] || ! $table || ($read['header'] ?? false)) {
             unset($read['header']);
@@ -422,7 +413,7 @@ class FilamentActionReader
 
         unset($read['header']);
 
-        return $this->withRelated($read, $livewire->getRelationship(), $class::getRelationshipName());
+        return $this->withRelated($read, $livewire, $class::getRelationshipName());
     }
 
     /**
@@ -432,15 +423,18 @@ class FilamentActionReader
      * @param  array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}  $read
      * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, related?: array{name: string, type: string}|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
      */
-    protected function withRelated(array $read, mixed $relationship, string $relation): array
+    protected function withRelated(array $read, RelationManager|ManageRelatedRecords $livewire, string $relation): array
     {
+        $relationship = $livewire->getRelationship();
+
         if (! $relationship instanceof Relation) {
             return ['problems' => ["[{$relation}] is not a relationship of the resource's model"]];
         }
 
-        $related = $relationship->getRelated();
-        $key = Str::singular($relation).'_'.$related->getKeyName();
-        $read['related'] = ['name' => $key, 'type' => $related->getKeyType()];
+        $key = FilamentActionRunner::relatedKeyName($relation, $relationship->getRelated());
+        // The key of the link, on a table that lets a record be attached twice.
+        $keyed = $relationship instanceof BelongsToMany && $livewire->getTable()->hasPivotRecordKeys() ? $relationship->newPivot() : $relationship->getRelated();
+        $read['related'] = ['name' => $key, 'type' => $keyed->getKeyType()];
 
         foreach ($read['fields'] ?? [] as $field) {
             if (explode('.', $field['path'], 2)[0] === $key) {
@@ -480,12 +474,76 @@ class FilamentActionReader
         }
 
         $page->bootedInteractsWithTable();
+
+        return $this->readTable($page);
+    }
+
+    /**
+     * The table of a relationship as an owner's page shows it, built for an
+     * owner with nothing set, or why there is none to read.
+     *
+     * @param  class-string<resource>  $resource
+     * @param  string  $relation  the relationship, or `table` for a page that manages related records
+     */
+    public function relatedTable(string $resource, string $page, string $relation): RelationManager|ManageRelatedRecords|string
+    {
+        $missing = $this->runner->missing();
+
+        if ($missing !== null) {
+            return FilamentActionRunner::versions()." lacks [{$missing}], which reading related records relies on";
+        }
+
+        if ($resource::getParentResourceRegistration() !== null) {
+            return 'is nested under another resource, whose record a tool call cannot name';
+        }
+
+        $class = FilamentActionRunner::pageClass($resource, $page);
+        $model = $resource::getModel();
+
+        if ($class !== null && is_subclass_of($class, ManageRelatedRecords::class)) {
+            if ($relation !== 'table') {
+                return "names [{$page}:{$relation}], but a page that manages related records shows one relationship, named [{$page}:table]";
+            }
+
+            $livewire = $this->livewire->new($class);
+
+            if (! $livewire instanceof ManageRelatedRecords) {
+                return "[{$class}] is not a page that manages related records";
+            }
+
+            $livewire->record = new $model;
+        } elseif ($class !== null && (is_subclass_of($class, EditRecord::class) || is_subclass_of($class, ViewRecord::class))) {
+            $manager = FilamentActionRunner::relationManagers($resource)[$relation] ?? null;
+
+            if ($manager === null) {
+                return "has no relation manager for [{$relation}]";
+            }
+
+            $livewire = $this->runner->relationComponent($manager, new $model, $class);
+        } else {
+            return "has no [{$page}] edit or view page to show a relation manager (`view:<relationship>`), nor a page of that name that manages related records (`<page>:table`)";
+        }
+
+        $livewire->bootedInteractsWithTable();
+
+        return $livewire;
+    }
+
+    /**
+     * What a table lets a person narrow and order it by, whichever page
+     * shows it.
+     *
+     * @return array{search: list<string>, sorts: list<string>, tabs: list<string>, filters: list<FieldArray>, attributes: array<string, list<string>>, models: array<string, class-string<Model>>, omitted: array<string, string>}
+     */
+    public function readTable(ListRecords|RelationManager|ManageRelatedRecords $page): array
+    {
+        $read = ['search' => [], 'sorts' => [], 'tabs' => [], 'filters' => [], 'attributes' => [], 'models' => [], 'omitted' => []];
         $table = $page->getTable();
 
         try {
             foreach ($table->getColumns() as $name => $column) {
                 if ($column->isGloballySearchable()) {
-                    $read['search'][] = $name;
+                    array_push($read['search'], $name, ...$this->compared($column, $name, 'searchColumns'));
                 }
 
                 // Filament ignores a sort on a column the person has not
@@ -494,6 +552,7 @@ class FilamentActionReader
                     $read['omitted']["sort.{$name}"] = 'a sort on a column hidden until the person shows it, which Filament does not apply';
                 } elseif ($column->isSortable()) {
                     $read['sorts'][] = $name;
+                    $read['attributes']["sort.{$name}"] = $this->compared($column, $name, 'sortColumns');
                 }
             }
 
@@ -573,6 +632,27 @@ class FilamentActionReader
     }
 
     /**
+     * The columns a sort or a search on one column compares where it was told
+     * which, as `sortable(['last_name'])` does: each as it is written, and
+     * by the path of the column, since those of `author.name` are the
+     * author's.
+     *
+     * @return list<string>
+     */
+    protected function compared(Column $column, string $name, string $setting): array
+    {
+        $told = $this->setting($column, $setting);
+        $path = str_contains($name, '.') ? Str::beforeLast($name, '.').'.' : '';
+        $compared = [];
+
+        foreach (is_array($told) ? array_filter($told, is_string(...)) : [] as $other) {
+            array_push($compared, $other, $path.$other);
+        }
+
+        return $compared;
+    }
+
+    /**
      * One field of a filter's form as a list input under `filter`. A filter
      * with one field takes its value directly, `filter.status`, the way a
      * person thinks of it; one with several takes each by name. The wire
@@ -649,9 +729,10 @@ class FilamentActionReader
      *
      * @param  class-string<resource>  $resource
      * @param  list<string>  $withheld
+     * @param  (Closure(list<string>): bool)|null  $searchable
      * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, perRecord?: bool, header?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
      */
-    protected function mounted(Page|RelationManager $livewire, string $resource, string $name, bool $table, bool $header = false, array $withheld = []): array
+    protected function mounted(Page|RelationManager $livewire, string $resource, string $name, bool $table, bool $header = false, array $withheld = [], ?Closure $searchable = null): array
     {
         if ($livewire instanceof ListRecords || $livewire instanceof RelationManager || $livewire instanceof ManageRelatedRecords) {
             $livewire->bootedInteractsWithTable();
@@ -699,6 +780,11 @@ class FilamentActionReader
             $schema = (new ReflectionMethod($livewire, 'getMountedActionSchema'))->invokeArgs($livewire, ['mountedAction' => $action]);
             $fields = $schema instanceof Schema ? $this->fields($schema, $problems, perRecord: $perRecord) : [];
             $secrets = $schema instanceof Schema ? $this->asSecrets($this->runner->secrets($schema, self::PREFIX), $withheld) : [];
+
+            if ($schema instanceof Schema && $searchable !== null) {
+                $fields = $this->withRecordSearch($action, $schema, $fields, $perRecord, $searchable);
+            }
+
             // An action with no record, from the list page's header or a
             // relationship's table's, fills its form from defaults alone.
             [$fields, $unfillable] = $this->withholdInput($fields, $withheld, ($livewire instanceof ListRecords && ! $table) || $tableHeader);
@@ -723,6 +809,39 @@ class FilamentActionReader
             'options' => $options,
             'unfillable' => $unfillable,
         ];
+    }
+
+    /**
+     * The form with the field an attach or an associate finds its record by
+     * marked as one to search, as a person types a name into it. Not where
+     * its labels or its search would tell what a withheld field holds, nor
+     * where the form has a `search` field of its own, whose name the search
+     * would take.
+     *
+     * @param  list<Field>  $fields
+     * @param  Closure(list<string>): bool  $searchable
+     * @return list<Field>
+     */
+    protected function withRecordSearch(Action $action, Schema $schema, array $fields, bool $perRecord, Closure $searchable): array
+    {
+        if ((! $action instanceof AttachAction && ! $action instanceof AssociateAction)
+            || array_filter($schema->getFlatFields(withHidden: true), $this->runner->selectsRecord(...)) === []
+            || (! $perRecord && array_filter($fields, fn (Field $field): bool => explode('.', $field->path, 2)[0] === ToolCall::SEARCH) !== [])) {
+            return $fields;
+        }
+
+        // A title or a select a closure builds shows what only it knows,
+        // named `*` as a closure among a table's search columns is.
+        $title = $action->hasCustomRecordTitle() || (! $action->hasCustomRecordTitleAttribute() && $action->getTable()?->hasCustomRecordTitle() === true)
+            || $this->setting($action, 'modifyRecordSelectUsing') !== null ? '*' : $action->getRecordTitleAttribute();
+
+        if (! $searchable([...array_values($action->getRecordSelectSearchColumns() ?? []), ...($title === null ? [] : [$title])])) {
+            return $fields;
+        }
+
+        return array_map(fn (Field $field): Field => $field->path === 'recordId'
+            ? $field->with(origin: [...$field->origin, 'filament:options', 'filament:search'])
+            : $field, $fields);
     }
 
     /**

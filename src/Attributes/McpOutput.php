@@ -15,7 +15,8 @@ use Attribute;
  * matches. Read for route tools.
  *
  * On a Filament resource, `withhold` is its entry's `withhold`: fields, by
- * dotted path, that its list and get never read. Nothing else is read there.
+ * dotted path, that its list and get never read, and on a relation manager
+ * those the list of what it shows never reads. Nothing else is read there.
  */
 #[Attribute(Attribute::TARGET_CLASS | Attribute::TARGET_METHOD)]
 final readonly class McpOutput

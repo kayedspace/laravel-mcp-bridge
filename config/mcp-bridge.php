@@ -128,7 +128,7 @@ return [
                 // 'admin' => 'the back office',
             ],
             // `listed` serves only what is listed below. `all` serves every resource on each panel
-            // named above and every action it offers, each behind the scope below for its kind and the
+            // named above, every list of related records it shows and every action it offers, each behind the scope below for its kind and the
             // ability `authority` names; an entry overrides either, and `'exclude' => true`
             // switches one off.
             'expose' => 'listed',
@@ -137,7 +137,7 @@ return [
             // canAccess() (and canCreate()), as the panel asks before it shows the resource.
             'authority' => 'policy',
             'scopes' => [
-                'read' => null,  // for list and get under `all`, such as 'panel:read'
+                'read' => null,  // for a list, a get and a list of related records under `all`, such as 'panel:read'
                 'write' => null, // for actions under `all`, such as 'panel:write'
             ],
             'resources' => [
@@ -158,6 +158,17 @@ return [
                 // #[McpParam('x', withhold: true)] is `withhold_input`, #[McpConfirm] is `confirm => true`
                 // and #[McpRateLimit] is `rate_limit`. An entry here adds to them: either excludes or asks
                 // for a confirmation, the lists add up, and its rate limit wins.
+            ],
+            // Lists of one record's related records, each `view:<relationship>` or `edit:<relationship>` for
+            // the relation manager on that page, or `<page>:table` for a page that manages related records.
+            // Each needs its own scopes and abilities; a resource's read authority is not theirs.
+            'relations' => [
+                // App\Filament\Resources\OrderResource::class => [
+                //     'view:notes' => ['scopes' => ['orders:read'], 'abilities' => ['view-orders'], 'withhold' => ['internal']],
+                //     'payments:table' => ['exclude' => true], // under `all`
+                // ],
+                // Or on the relation manager or the page class: #[McpTool] lists it, and the attributes
+                // named above for a resource say the rest, but for #[McpParam].
             ],
             // Actions as change tools, each `<page>:<action>`: a header action of the index,
             // edit or view page, `table:<action>` for a record action of the index table,

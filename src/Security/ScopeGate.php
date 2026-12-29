@@ -9,6 +9,7 @@ use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Contracts\Auth\Authenticatable;
 use KayedSpace\McpBridge\Contracts\AuthorizesTools;
 use KayedSpace\McpBridge\Data\FilamentActionTarget;
+use KayedSpace\McpBridge\Data\FilamentRelationTarget;
 use KayedSpace\McpBridge\Data\FilamentTarget;
 use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\Data\ToolDefinition;
@@ -182,7 +183,7 @@ class ScopeGate implements AuthorizesTools
     {
         $target = $definition->target;
 
-        return ($target instanceof FilamentTarget || $target instanceof FilamentActionTarget)
+        return ($target instanceof FilamentTarget || $target instanceof FilamentActionTarget || $target instanceof FilamentRelationTarget)
             && ! $this->gate->forUser($actor)->allows(FilamentExecutor::ENTER, [$target->resource, $target->panel]);
     }
 
@@ -194,7 +195,7 @@ class ScopeGate implements AuthorizesTools
     protected function deniedAbility(ToolDefinition $definition, ?Authenticatable $actor): ?string
     {
         $target = $definition->target;
-        $panel = $target instanceof FilamentTarget || $target instanceof FilamentActionTarget ? [$target->panel] : [];
+        $panel = $target instanceof FilamentTarget || $target instanceof FilamentActionTarget || $target instanceof FilamentRelationTarget ? [$target->panel] : [];
 
         foreach ($definition->authority->abilities as $ability) {
             // A resource asked to answer for itself is asked inside the

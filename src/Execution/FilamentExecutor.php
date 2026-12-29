@@ -12,7 +12,9 @@ use Filament\Models\Contracts\HasTenants;
 use Filament\Panel;
 use Filament\Resources\Pages\ListRecords;
 use Filament\Resources\Pages\ManageRelatedRecords;
+use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Resources\Resource;
+use Filament\Tables\Table;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\EloquentUserProvider;
 use Illuminate\Config\Repository;
@@ -36,6 +38,7 @@ use KayedSpace\McpBridge\Contracts\ExecutesTools;
 use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\FilamentActionTarget;
+use KayedSpace\McpBridge\Data\FilamentRelationTarget;
 use KayedSpace\McpBridge\Data\FilamentTarget;
 use KayedSpace\McpBridge\Data\SourceResult;
 use KayedSpace\McpBridge\Data\ToolCall;
@@ -289,14 +292,11 @@ class FilamentExecutor implements ExecutesTools
 
     public function execute(ToolCall $call): SourceResult
     {
-        return $this->within($call, function (FilamentTarget|FilamentActionTarget $target, string $resource) use ($call): SourceResult {
-            if ($target instanceof FilamentActionTarget) {
-                return $this->actions->run($target, $resource, $call);
-            }
-
-            return $target->operation === 'get'
-                ? $this->get($resource, $call)
-                : $this->list($resource, $call);
+        return $this->within($call, fn (FilamentTarget|FilamentActionTarget|FilamentRelationTarget $target, string $resource): SourceResult => match (true) {
+            $target instanceof FilamentActionTarget => $this->actions->run($target, $resource, $call),
+            $target instanceof FilamentRelationTarget => $this->relatedList($target, $resource, $call),
+            $target->operation === 'get' => $this->get($resource, $call),
+            default => $this->list($resource, $call),
         });
     }
 
@@ -308,7 +308,13 @@ class FilamentExecutor implements ExecutesTools
      */
     public function preview(ToolCall $call): SourceResult
     {
-        return $this->within($call, function (FilamentTarget|FilamentActionTarget $target, string $resource) use ($call): SourceResult {
+        return $this->within($call, function (FilamentTarget|FilamentActionTarget|FilamentRelationTarget $target, string $resource) use ($call): SourceResult {
+            // A list of related records names no record but the owner, which
+            // is only asked for by key: what it answers is what it reads.
+            if ($target instanceof FilamentRelationTarget) {
+                return SourceResult::ok(['subject' => []]);
+            }
+
             $subject = $this->subject($target, $resource, $call);
 
             // The modal's words are the application's own sentences, which
@@ -340,13 +346,13 @@ class FilamentExecutor implements ExecutesTools
     }
 
     /**
-     * @param  Closure(FilamentTarget|FilamentActionTarget, class-string<resource>): SourceResult  $work
+     * @param  Closure(FilamentTarget|FilamentActionTarget|FilamentRelationTarget, class-string<resource>): SourceResult  $work
      */
     protected function within(ToolCall $call, Closure $work): SourceResult
     {
         $target = $call->definition->target;
 
-        if (! $target instanceof FilamentTarget && ! $target instanceof FilamentActionTarget) {
+        if (! $target instanceof FilamentTarget && ! $target instanceof FilamentActionTarget && ! $target instanceof FilamentRelationTarget) {
             return SourceResult::failed(500, ['message' => 'This tool is not backed by a Filament resource.']);
         }
 
@@ -578,16 +584,41 @@ class FilamentExecutor implements ExecutesTools
             return $list;
         }
 
-        ['query' => $query, 'table' => $table] = $list;
+        return $this->rows($list['query'], $list['table'], self::keyName($resource), $call);
+    }
 
+    /**
+     * One record's related records, a page at a time, as the relation
+     * manager on its page or the page that manages them shows them.
+     *
+     * @param  class-string<resource>  $resource
+     */
+    protected function relatedList(FilamentRelationTarget $target, string $resource, ToolCall $call): SourceResult
+    {
+        $list = $this->actions->relatedList($target, $resource, $call);
+
+        return $list instanceof SourceResult
+            ? $list
+            : $this->rows($list['query'], $list['table'], $list['query']->getModel()->getKeyName(), $call, $list['livewire']);
+    }
+
+    /**
+     * A page of a table's records: the columns asked for, those this person
+     * is shown on each record, and the key an agent finds one by.
+     *
+     * @param  Builder<Model>  $query
+     * @param  string  $found  the field each row carries whether or not the table shows it
+     * @param  RelationManager|ManageRelatedRecords|null  $related  the component whose relationship the table shows
+     */
+    protected function rows(Builder $query, Table $table, string $found, ToolCall $call, RelationManager|ManageRelatedRecords|null $related = null): SourceResult
+    {
         // The columns asked for, each already one this person's table shows,
         // or the ones it shows before anyone toggles one.
         $asked = $call->argument('fields');
         $columns = is_array($asked) && $asked !== []
             ? array_values(array_filter($asked, is_string(...)))
             : $this->fields->untoggledColumns($table);
-        $key = self::keyName($resource);
-        $fields = array_values(array_filter($this->fields($call), fn (string $field): bool => $field === $key || in_array($field, $columns, true)));
+        $fields = array_values(array_filter($this->fields($call), fn (string $field): bool => $field === $found || in_array($field, $columns, true)));
 
         $query->with($this->relations($query->getModel(), $fields));
 
@@ -604,6 +635,14 @@ class FilamentExecutor implements ExecutesTools
             $query->orderBy($query->getModel()->getQualifiedKeyName());
         }
 
+        // A record attached twice is two rows with one key, told apart by
+        // the key of the link.
+        $linked = $related !== null && $table->hasPivotRecordKeys();
+
+        if ($linked) {
+            $query->orderBy('filament_pivot_key');
+        }
+
         // Bounded by what the compiled schema offered, as a model list is:
         // the agent's context is the real limit, and the schema already
         // holds the number.
@@ -618,9 +657,14 @@ class FilamentExecutor implements ExecutesTools
             page: is_numeric($page) ? max((int) $page, 1) : 1,
         );
 
+        if ($related !== null) {
+            $this->actions->withPivots($related, $paginator);
+        }
+
         return SourceResult::ok([
             'data' => array_map(
-                fn (Model $record): array => $this->row($record, $fields, [$key => true] + array_fill_keys($this->fields->columnsOn($table, $record, $fields), true)),
+                fn (Model $record): array => ($linked ? [FilamentActionRunner::relatedKeyName($related::getRelationshipName(), $record) => $record->getAttribute('filament_pivot_key')] : [])
+                    + $this->row($record, $fields, [$found => true] + array_fill_keys($this->fields->columnsOn($table, $record, $fields), true)),
                 $paginator->items(),
             ),
             'meta' => [
