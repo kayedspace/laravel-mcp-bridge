@@ -4,7 +4,13 @@ Every release of `kayedspace/laravel-mcp-bridge`, newest first, in the shape of 
 
 Each entry says what it means for an application that upgrades and does nothing: a new setting keeps today's behaviour unless the entry says it fixes a bug or a security weakness.
 
-## [Unreleased]
+## [0.2.58] - 2026-12-29
+
+Keyed object inputs and `present` fields are described as an application validates them, a cut list says so, and revoking ends the whole connection.
+
+### Upgrading
+
+- Rebuild the manifest with `php artisan mcp-bridge:cache` (or `optimize`). No migration and no configuration key is added. Clients see object schemas where they saw arrays for keyed inputs, and required keys where the application already required them. Connection lists gain `connection_expires_at`.
 
 ### Fixed
 
@@ -299,6 +305,7 @@ Filament resources and actions as tools, multi-tenant token binding, person-leve
 
 The first release: routes, Artisan commands, jobs, actions, models, resources, remote MCP servers and OpenAPI documents as MCP tools on top of `laravel/mcp`, with scopes and abilities checked at listing and at call, confirmation for destructive work, rate limits, an audit trail, package tokens, a token panel at `/mcp-bridge`, and the `mcp-bridge:*` commands.
 
+[0.2.58]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.57...v0.2.58
 [0.2.57]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.56...v0.2.57
 [0.2.56]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.55...v0.2.56
 [0.2.55]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.54...v0.2.55
