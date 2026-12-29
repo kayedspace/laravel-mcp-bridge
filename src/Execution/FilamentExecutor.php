@@ -371,14 +371,19 @@ class FilamentExecutor implements ExecutesTools
         }
 
         try {
-            return $this->entered($call->actor, $panel, $resource, function () use ($target, $resource, $work): SourceResult {
+            return $this->entered($call->actor, $panel, $resource, function () use ($call, $target, $resource, $work): SourceResult {
                 // What every page of the resource asks on mount, before its
-                // own check. It is canViewAny() unless the resource says otherwise.
-                if (! $resource::canAccess()) {
-                    throw new AuthorizationException;
+                // own check, of each resource it is nested under as well. It
+                // is canViewAny() unless the resource says otherwise. Asked
+                // before any parent is looked for, so nobody it keeps out
+                // learns which of them exist.
+                foreach ([...array_column(FilamentActionRunner::parents($resource), 'resource'), $resource] as $asked) {
+                    if (! $asked::canAccess()) {
+                        throw new AuthorizationException;
+                    }
                 }
 
-                return $work($target, $resource);
+                return $this->actions->underParents($resource, $call, fn (): SourceResult => $work($target, $resource));
             }) ?? SourceResult::failed(403, ['message' => 'This user may not use this panel. Do not retry.']);
         } catch (AuthorizationException $exception) {
             return SourceResult::failed(403, [

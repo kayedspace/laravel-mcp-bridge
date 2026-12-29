@@ -436,24 +436,44 @@ class FilamentSource implements PreviewsCalls, Source
         }
 
         if ($this->strings($settings['abilities'] ?? null) === []) {
-            $model = $resource::getModel();
+            $asked = [[$resource, $ability]];
 
-            if ($this->fromResource($panel)) {
-                $unanswered = $this->unanswered($resource, $ability, $id);
+            // Who may see tasks has not been given leave to see whose they
+            // are, so each resource it is nested under answers as well.
+            foreach (FilamentActionRunner::parents($resource) as $parent) {
+                $asked[] = [$parent['resource'], 'viewAny'];
+            }
 
-                if ($unanswered === null) {
-                    $settings['abilities'] = [($ability === 'create' ? FilamentExecutor::CREATE : FilamentExecutor::ACCESS).",{$resource}"];
-                } else {
-                    $problems[] = $unanswered;
-                }
-            } elseif ($this->policies->silentOn($model, $ability, $id) === null) {
-                $settings['abilities'] = ["{$ability},{$model}"];
-            } else {
-                $problems[] = "takes its ability from the [{$ability}] method of [{$model}]'s policy, which has none: write the policy method, or give the entry its own abilities";
+            $answers = array_map(fn (array $asks): array => $this->answer($asks[0], $asks[1], $id, $panel), $asked);
+            $unanswered = array_values(array_filter(array_column($answers, 1)));
+            $problems = [...$problems, ...$unanswered];
+
+            if ($unanswered === []) {
+                $settings['abilities'] = array_column($answers, 0);
             }
         }
 
         return [$settings, $problems];
+    }
+
+    /**
+     * The ability that answers for an operation on a resource, or why
+     * nothing does.
+     *
+     * @param  class-string<resource>  $resource
+     * @return array{0: string, 1: string|null}
+     */
+    protected function answer(string $resource, string $ability, string $id, ?Panel $panel): array
+    {
+        if ($this->fromResource($panel)) {
+            return [($ability === 'create' ? FilamentExecutor::CREATE : FilamentExecutor::ACCESS).",{$resource}", $this->unanswered($resource, $ability, $id)];
+        }
+
+        $model = $resource::getModel();
+
+        return ["{$ability},{$model}", $this->policies->silentOn($model, $ability, $id) === null
+            ? null
+            : "takes its ability from the [{$ability}] method of [{$model}]'s policy, which has none: write the policy method, or give the entry its own abilities"];
     }
 
     protected function fromResource(?Panel $panel): bool
@@ -504,6 +524,14 @@ class FilamentSource implements PreviewsCalls, Source
     public function schema(ToolCandidate $candidate): InputSchema
     {
         $operation = $candidate->meta['operation'] ?? null;
+        $parents = array_map(fn (array $parent): Field => new Field(
+            path: $parent['name'],
+            type: $parent['type'] === 'int' ? FieldType::Integer : FieldType::String,
+            required: true,
+            description: "Which {$parent['parent']} the {$parent['child']} belongs to.",
+            wire: new Wire(in: WireIn::Body, name: $parent['name']),
+            origin: ['filament:parent'],
+        ), $this->parents($candidate));
 
         $relation = is_string($candidate->meta['relation'] ?? null) ? $candidate->meta['relation'] : null;
 
@@ -517,14 +545,14 @@ class FilamentSource implements PreviewsCalls, Source
                 $max,
             );
 
-            $schema = $schema->with(...$this->tableFields($candidate));
+            $schema = InputSchema::empty()->with(...$parents, ...array_values($schema->fields), ...$this->tableFields($candidate));
 
             if ($operation === 'list') {
                 return $schema;
             }
         }
 
-        $schema ??= InputSchema::empty();
+        $schema ??= InputSchema::empty()->with(...$parents);
         $key = $candidate->meta['key'] ?? null;
 
         if (! is_string($key) || $key === '') {
@@ -611,6 +639,36 @@ class FilamentSource implements PreviewsCalls, Source
         }
 
         return $schema;
+    }
+
+    /**
+     * The records a nested resource's are found under, as `schema()` asks
+     * for each: the input that names it, and what it is and holds in words.
+     *
+     * @return list<array{name: string, type: string, parent: string, child: string}>
+     */
+    protected function parents(ToolCandidate $candidate): array
+    {
+        $resource = $candidate->meta['class'] ?? null;
+
+        if (! is_string($resource) || ! is_subclass_of($resource, Resource::class)) {
+            return [];
+        }
+
+        $parents = [];
+
+        foreach (FilamentActionRunner::parents($resource) as ['input' => $input, 'resource' => $parent, 'child' => $child]) {
+            $model = new ($parent::getModel());
+
+            $parents[] = [
+                'name' => $input,
+                'type' => FilamentExecutor::keyName($parent) === $model->getKeyName() ? $model->getKeyType() : 'string',
+                'parent' => $this->noun($parent),
+                'child' => $this->noun($child),
+            ];
+        }
+
+        return $parents;
     }
 
     /**
@@ -1295,7 +1353,7 @@ class FilamentSource implements PreviewsCalls, Source
                 $this->strings($this->declaredOn($resource)['settings']['withhold'] ?? null),
             ),
             suggestedName: $model === null ? null : $this->namer->forModel($this->nouns[$serving] ?? $model::class, $operation),
-            description: $this->describe($label, $operation, $panel, $key),
+            description: $this->describe($resource, $label, $operation, $panel, $key),
             groups: array_values(array_unique([...$this->declaredOn($resource)['declarations']->groups, ...$this->panelGroups($panel)])),
             safety: Safety::readOnly(),
             // For the lint, which warns of an attribute this source does not read.
@@ -1726,12 +1784,24 @@ class FilamentSource implements PreviewsCalls, Source
         return $panel === null ? 'its panel' : $this->config->string("mcp-bridge.sources.filament.panel_names.{$panel->getId()}", "the {$panel->getId()} panel");
     }
 
-    protected function describe(string $label, string $operation, ?Panel $panel, ?string $key): string
+    /**
+     * What a resource's record is called in a sentence.
+     *
+     * @param  class-string<resource>  $resource
+     */
+    protected function noun(string $resource): string
+    {
+        return Str::lower(Str::headline(class_basename($resource::getModel())));
+    }
+
+    protected function describe(string $resource, string $label, string $operation, ?Panel $panel, ?string $key): string
     {
         $where = $this->panelWords($panel);
+        $parent = is_subclass_of($resource, Resource::class) ? Arr::last(FilamentActionRunner::parents($resource))['resource'] ?? null : null;
+        $whose = $parent === null ? '' : "one {$this->noun($parent)}'s ";
 
         return $operation === 'list'
-            ? 'List '.Str::plural($label)." as {$where} shows them in its table, a page at a time."
+            ? "List {$whose}".Str::plural($label)." as {$where} shows them in its table, a page at a time."
             : "Read one {$label} by its ".($key ?? 'key').", with what {$where} shows on its page.";
     }
 

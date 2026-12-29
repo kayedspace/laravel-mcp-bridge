@@ -21,6 +21,7 @@ use Filament\Tables\Table;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
+use KayedSpace\McpBridge\Execution\FilamentActionRunner;
 use ReflectionProperty;
 use Throwable;
 
@@ -369,9 +370,11 @@ class FilamentFieldReader
      */
     protected function page(string $resource): ListRecords
     {
-        $page = ($resource::getPages()['index'] ?? null)?->getPage();
+        $class = ($resource::getPages()['index'] ?? null)?->getPage();
+        $page = is_string($class) && is_subclass_of($class, ListRecords::class) ? new $class : new ListRecords;
+        $page->parentRecord = FilamentActionRunner::blankParent($resource);
 
-        return is_string($page) && is_subclass_of($page, ListRecords::class) ? new $page : new ListRecords;
+        return $page;
     }
 
     /**

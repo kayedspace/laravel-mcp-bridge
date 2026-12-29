@@ -16,7 +16,6 @@ use KayedSpace\McpBridge\Data\ToolResult;
 use KayedSpace\McpBridge\Lint\Linter;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\CaseResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\CaseResource\ViewCase;
-use KayedSpace\McpBridge\Tests\Fixtures\Filament\NestedCaseResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\PanelUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\StackedCaseResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Ticket;
@@ -83,7 +82,7 @@ beforeEach(function (): void {
 
     config()->set('auth.providers.users.model', PanelUser::class);
     Gate::define('view-cases', fn (Authenticatable $user): bool => true);
-    app(PanelRegistry::class)->register(Panel::make()->id('desk')->path('desk')->resources([CaseResource::class, StackedCaseResource::class, NestedCaseResource::class]));
+    app(PanelRegistry::class)->register(Panel::make()->id('desk')->path('desk')->resources([CaseResource::class, StackedCaseResource::class]));
     serveCases();
     Auth::shouldUse('mcp-bridge');
 
@@ -236,13 +235,6 @@ describe('the entries of a record', function (): void {
         expect($lead)->toBe(['id' => 1, 'title' => 'Printer jam', 'replies.id' => [1, 2, 3]]);
 
         Exceptions::assertReported(fn (RuntimeException $exception): bool => $exception->getMessage() === 'No session.');
-    });
-
-    it('asks a nested resource\'s page without mounting it, since no call carries the parent its URL would', function (): void {
-        serveCases(NestedCaseResource::class);
-
-        expect(caseData($this->callMcpTool('filament_get_ticket', ['id' => 1], $this->lead)))->toHaveKeys(['title', 'internal_code'])
-            ->and(caseData($this->callMcpTool('filament_get_ticket', ['id' => 2], $this->member)))->not->toHaveKeys(['notes', 'internal_code']);
     });
 
     it('previews for a confirmation only what this person is shown', function (): void {

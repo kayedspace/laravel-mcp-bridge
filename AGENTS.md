@@ -75,7 +75,11 @@ exposure is opt-in and authority is explicit:
   behind it (a model policy method, or with `authority = resource` the
   resource's own check), and is refused without either. A list of a record's
   related records needs that answer for both ends: who may read orders has
-  not been given leave to read what is written about them.
+  not been given leave to read what is written about them. So does any tool
+  of a nested resource, for every parent.
+- A tool of a nested Filament resource takes the key of each parent as a
+  required input, and a call without a parent this person may see is not
+  found. It never answers with the records of every parent.
 - Scopes and abilities are checked when listing **and** again when calling,
   because hiding a tool is not enforcement.
 - A guard that cannot report token abilities fails closed.

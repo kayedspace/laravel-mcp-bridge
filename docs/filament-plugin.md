@@ -285,7 +285,7 @@ php artisan vendor:publish --tag=mcp-bridge-translations
 ## Good to know
 
 - A panel with tenancy is not served until its entry switches it on, and a panel that requires a tenant subscription is not served at all.
-- Actions of a nested resource are not served, because a tool call cannot name the parent record.
+- The tools of a nested resource take the key of the parent record, such as `project_id`, as a required input.
 - The panel's `authMiddleware()` and multi-factor authentication are not asked on a tool call: a token is its own credential.
 - The package runs Filament actions through members of Filament and Livewire that its tests pin by name. If an upgrade removes one, actions are refused with a message naming it instead of running half way.
 

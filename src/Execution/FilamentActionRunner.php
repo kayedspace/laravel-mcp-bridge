@@ -61,7 +61,7 @@ use Filament\Tables\Filters\BaseFilter;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Auth\Access\AuthorizationException;
-use Illuminate\Contracts\Container\Container;
+use Illuminate\Container\Container;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Contracts\Support\Htmlable;
@@ -70,7 +70,9 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Routing\Route;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -144,6 +146,8 @@ class FilamentActionRunner
         HasRelationManagers::class => ['getRelationManagers'],
         RelationManagerConfiguration::class => ['$relationManager', 'getProperties'],
         RelationGroup::class => ['getManagers', 'ownerRecord', 'pageClass'],
+        // A nested resource's page, which finds its parent as it is mounted.
+        Page::class => ['$parentRecord', 'mountParentRecord', 'getParentRecord'],
         // Its table is narrowed and ordered as a list page's is.
         InteractsWithRelationshipTable::class => ['$tableFilters', '$tableSearch', '$tableSort', '$activeTab', 'getCachedTabs', 'getFilteredSortedTableQuery'],
         // A page that manages a record's related records, and its table.
@@ -185,7 +189,7 @@ class FilamentActionRunner
     ];
 
     /** The Livewire functions a run calls, beside the members above. */
-    public const FUNCTIONS = ['Livewire\trigger'];
+    public const FUNCTIONS = ['Livewire\trigger', 'Filament\Support\original_request'];
 
     public function __construct(
         protected LivewireManager $livewire,
@@ -1704,7 +1708,112 @@ class FilamentActionRunner
             };
         }
 
+        // A nested resource's page with no parent would show every parent's records.
+        if ($page::getResource()::getParentResourceRegistration() !== null && $page->getParentRecord() === null) {
+            return self::notFound();
+        }
+
         return $page;
+    }
+
+    /**
+     * Runs the work with the parents a call names where Filament looks for
+     * them: the pages of a nested resource, and the links they make, read
+     * their parents' keys from the route of the request. A route of its own,
+     * because the parameters of the one that brought the call are the
+     * application's, and may go by the same names.
+     *
+     * @template TReturn
+     *
+     * @param  class-string<resource>  $resource
+     * @param  Closure(): TReturn  $work
+     * @return TReturn
+     */
+    public function underParents(string $resource, ToolCall $call, Closure $work): mixed
+    {
+        $parents = self::parents($resource);
+
+        if ($parents === []) {
+            return $work();
+        }
+
+        $request = Request::createFrom($this->container->make('request'));
+        $route = (new Route('GET', '/', fn (): null => null))->bind($request);
+
+        foreach ($parents as $parent) {
+            $key = $call->argument($parent['input']);
+            $route->setParameter($parent['parameter'], is_int($key) || is_string($key) ? (string) $key : null);
+        }
+
+        $request->setRouteResolver(fn (): Route => $route);
+        $this->container->instance('originalRequest', $request);
+
+        try {
+            return $work();
+        } finally {
+            $this->container->forgetInstance('originalRequest');
+        }
+    }
+
+    /**
+     * The resources a nested resource is found under, outermost first, each
+     * with the parameter its pages have it by in their URL and the input a
+     * call names it by: `project` and `project_id`, for the project of a task.
+     *
+     * @param  class-string<resource>  $resource
+     * @return list<array{input: string, parameter: string, resource: class-string<resource>, child: class-string<resource>}>
+     */
+    public static function parents(string $resource): array
+    {
+        $registration = $resource::getParentResourceRegistration();
+        $parent = $registration?->getParentResource() ?? '';
+
+        if ($registration === null || ! is_subclass_of($parent, Resource::class)) {
+            return [];
+        }
+
+        $parameter = $registration->getParentRouteParameterName();
+
+        return [...self::parents($parent), [
+            'input' => $parameter.'_'.FilamentExecutor::keyName($parent),
+            'parameter' => $parameter,
+            'resource' => $parent,
+            'child' => $resource,
+        ]];
+    }
+
+    /**
+     * A record with nothing set of the resource a nested one is found under,
+     * for a page that is read and not mounted: what reads the parent as the
+     * page is built finds one, as an edit page finds a record. Null for a
+     * resource nested under none.
+     *
+     * @param  class-string<resource>  $resource
+     */
+    public static function blankParent(string $resource): ?Model
+    {
+        $parent = Arr::last(self::parents($resource))['resource'] ?? null;
+
+        return $parent === null ? null : new ($parent::getModel());
+    }
+
+    /**
+     * A page of the resource, or a relation manager on one, not mounted, to
+     * read what it is made of.
+     *
+     * @param  class-string  $class
+     */
+    public function unmounted(string $class): mixed
+    {
+        $livewire = $this->livewire->new($class);
+
+        $resource = $livewire instanceof Page ? $livewire::getResource() : '';
+
+        if ($livewire instanceof Page && is_subclass_of($resource, Resource::class)) {
+            $livewire->parentRecord = self::blankParent($resource);
+        }
+
+        return $livewire;
     }
 
     /**
@@ -1843,9 +1952,6 @@ class FilamentActionRunner
      * the list page, whose table shows the record as a row and opens its
      * infolist in a modal.
      *
-     * A nested resource's pages find their parent in the URL, which a tool
-     * call has none of, so its page is asked without being mounted.
-     *
      * @param  class-string<resource>  $resource
      */
     public function recordPage(string $resource, Model $record, bool $infolist): ListRecords|ViewRecord|SourceResult
@@ -1857,22 +1963,14 @@ class FilamentActionRunner
             return new ListRecords;
         }
 
-        if ($resource::getParentResourceRegistration() !== null) {
-            $page = $this->livewire->new($class);
+        $previousRedirector = $this->container->make('redirect');
 
-            if ($page instanceof ViewRecord) {
-                $page->record = $record;
-            }
-        } else {
-            $previousRedirector = $this->container->make('redirect');
-
-            try {
-                $page = $this->mount($class, is_subclass_of($class, ViewRecord::class) ? ['record' => $record->getAttribute(FilamentExecutor::keyName($resource))] : []);
-            } catch (AuthorizationException) {
-                return SourceResult::failed(403, ['message' => 'This user may not open this page of the resource. Do not retry.']);
-            } finally {
-                $this->container->instance('redirect', $previousRedirector);
-            }
+        try {
+            $page = $this->mount($class, is_subclass_of($class, ViewRecord::class) ? ['record' => $record->getAttribute(FilamentExecutor::keyName($resource))] : []);
+        } catch (AuthorizationException) {
+            return SourceResult::failed(403, ['message' => 'This user may not open this page of the resource. Do not retry.']);
+        } finally {
+            $this->container->instance('redirect', $previousRedirector);
         }
 
         return $page instanceof ListRecords || $page instanceof ViewRecord || $page instanceof SourceResult
@@ -2014,17 +2112,49 @@ class FilamentActionRunner
     /**
      * The record by its key, through the resource's own query, or null. A
      * key the model's binding refuses, such as a malformed UUID, is a record
-     * that does not exist too.
+     * that does not exist too, and so is one of a parent the call does not
+     * name.
      *
      * @param  class-string<resource>  $resource
+     * @param  (Closure(Builder<Model>): Builder<Model>)|null  $modifyQuery
      */
     public static function record(string $resource, mixed $key, ?Closure $modifyQuery = null): ?Model
     {
+        if (! is_int($key) && ! is_string($key)) {
+            return null;
+        }
+
         try {
-            return is_int($key) || is_string($key) ? $resource::resolveRecordRouteBinding($key, $modifyQuery) : null;
+            $parent = self::parentRecord($resource);
+
+            return $resource::resolveRecordRouteBinding($key, function (Builder $query) use ($resource, $parent, $modifyQuery): Builder {
+                $query = $parent === null ? $query : $resource::scopeEloquentQueryToParent($query, $parent);
+
+                return $modifyQuery === null ? $query : $modifyQuery($query);
+            });
         } catch (ModelNotFoundException) {
             return null;
         }
+    }
+
+    /**
+     * The record a nested resource's are found under in this call, as each of
+     * its pages finds it: through the parent's own resource, and under that
+     * one's parent in turn. Null for a resource nested under none.
+     *
+     * @param  class-string<resource>  $resource
+     */
+    protected static function parentRecord(string $resource): ?Model
+    {
+        if ($resource::getParentResourceRegistration() === null) {
+            return null;
+        }
+
+        $page = Arr::first(array_filter(array_map(fn (string $name): ?string => self::pageClass($resource, $name), array_keys($resource::getPages()))));
+        $page = $page === null ? null : new $page;
+        $page?->mountParentRecord();
+
+        return $page?->getParentRecord() ?? throw new ModelNotFoundException;
     }
 
     /** The answer a record the resource does not show gets, the same as one that does not exist. */

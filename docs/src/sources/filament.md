@@ -117,6 +117,7 @@ With `sources.filament.expose` set to `all`, every resource on each panel `sourc
 | A [list of related records](#related-records) | `scopes.read` | `viewAny,<Model>` and `viewAny,<Related>`, so both policies let the person in |
 | A create (`create:create`, a list page's `create`) | `scopes.write` | `create,<Model>` |
 | Any other action | `scopes.write` | `viewAny,<Model>` |
+| Any tool of a [nested resource](#nested-resources) | as for its kind above | the one above, and `viewAny,<Parent>` for each parent |
 
 The ability is written as Laravel's `can:` middleware writes one, so the person's own policy decides whether they see the tool at all, and every call then asks what the page and the action ask, as for a listed one. A token holding only the read scope sees no action.
 
@@ -318,7 +319,7 @@ When two entries share a name, such as the value for some people and a mask for 
 
 The values come from the record that page holds, so an entry for something the page works out as it finds the record, such as a count from `loadCount()` in `resolveRecord()`, is answered as the panel shows it. A confirmation's preview reads it there too. An attribute in the model's `$hidden` is never sent, even when the page calls `makeVisible()`.
 
-A closure that throws has not said the field may be shown, so the field is left out and the exception reported. When the view page itself does not open, because its `mount()` needs something only a browser's request carries, the exception is reported and `get` answers with the fields no closure decides. A nested resource's page finds its parent in the URL, which a tool call has none of, so its closures are asked of the page without mounting it.
+A closure that throws has not said the field may be shown, so the field is left out and the exception reported. When the view page itself does not open, because its `mount()` needs something only a browser's request carries, the exception is reported and `get` answers with the fields no closure decides.
 
 An absent field may also be an empty one, since [`output.drop_nulls`](/reference/configuration) removes `null` values by default. To keep a field from agents that a person sees in the panel, name it in the resource's `withhold`, which no closure overrides.
 
@@ -437,7 +438,21 @@ A field of the related records is withheld when any of these name it, and then n
 - the `withhold` of the related resource: the one the class names in `$relatedResource`, or else the panel's resource for the related model;
 - the `withhold` of the owner's resource, by its path through the relationship: `notes.body`. One that names the relationship, `notes`, refuses the list.
 
-A list is refused when the entry is not one of the two forms above, the page or relationship does not exist, the resource is nested under another, or no column can be read without a request.
+A list is refused when the entry is not one of the two forms above, the page or relationship does not exist, or no column can be read without a request.
+
+## Nested resources
+
+A resource [nested](https://filamentphp.com/docs/5.x/resources/nesting) under another has its parent's key in the URL of every page. Its tools take that key as a required input, before their own: with a `TaskResource` whose `$parentResource` is `ProjectResource`, `filament_list_tasks` takes `project_id`, `filament_get_task` takes `project_id` and `id`, and so do its creates, its edits, its other actions and its lists of related records.
+
+The input is the parent's name in the URL and the key its resource finds a record by, joined with an underscore: `project_id`, or `project_slug` when `ProjectResource` finds a project by its slug. A resource nested twice takes both keys, the outermost first.
+
+On every call:
+
+1. each parent resource's `canAccess()` lets the person in, before any record is looked for, and then the resource's own;
+2. each parent is found through its own resource, and under its own parent, as the page finds it. One the panel would not show, or a key left out, is answered with `MCP_BRIDGE_NOT_FOUND`;
+3. the page opens under that parent, so a list holds its records alone, a record of another parent is not found, and a create makes the record under it.
+
+Under `expose = all`, each parent has to answer for the person as well as the resource: `viewAny,<Parent>`, or with `authority = resource` the parent resource's own check. A tool is refused when a parent has no such answer, and the refusal names it. `'exclude' => true` on the parent switches off the parent's own tools, not those of the resources nested under it.
 
 ## Configuration
 
@@ -505,7 +520,7 @@ A call runs as a read does: as the token's owner, on the panel's guard, with tha
 
 In order, a call:
 
-1. lets the actor into the panel and asks `Resource::canAccess()`, as a read does;
+1. lets the actor into the panel and asks `Resource::canAccess()`, as a read does, and for a [nested resource](#nested-resources) that of each parent first;
 2. finds the record through `Resource::resolveRecordRouteBinding()`, so a record the resource's query hides is not found, with the same answer as one that does not exist, and so is a key the model's binding refuses, such as a malformed UUID on a model with `HasUuids`;
 3. opens the page as Filament does on mount: the list page asks `canViewAny()`, the create page `canCreate()`, the edit page `canEdit($record)`, the view page `canView($record)`, and a table action finds the record again through the table's own query;
 4. for a relation manager, asks that the page shows it and its `canViewForRecord()` lets the person in, as the page does before it shows one, and finds a related record through the relation manager's own table query, so a record of another owner is not found; a page that manages related records asks its own `canAccess()` for the owner, as Filament does on mount, and finds a related record through its table's query the same way;
@@ -660,10 +675,10 @@ A form built per record or from its own state, `schema(fn (Order $record) => [..
 | A button that only shows something: no action closure, and its modal's submit turned off, such as a `ViewAction` | It changes nothing; `get` reads the record. |
 | A wizard, in a modal or on a create or edit page | Its steps validate one at a time in the browser. |
 | A form with a file upload that `withhold_input` does not name | An agent has no file to send. Name the field and the form is served [without it](#fields-an-agent-never-fills), unless a form with no record requires the file. |
-| A form field named like the record key, the related key, `confirm`, `idempotency_key`, `options_for`, or `search` where the tool offers it | The tool already takes an argument by that name. |
+| A form field named like the record key, the related key, the key of a [parent](#nested-resources), `confirm`, `idempotency_key`, `options_for`, or `search` where the tool offers it | The tool already takes an argument by that name. |
 | A form field marked `password()`, or named by `security.redact` or `security.withhold`, that the entry's `accept_secrets` does not name | An agent's answers pass through the company that runs it. See [secret fields](#secret-fields). |
 | A form with no record whose required field `withhold_input` names, or one a closure requires of a blank record or fails to say | Nothing would ever fill the field, so the form could never be submitted. See [fields an agent never fills](#fields-an-agent-never-fills). |
-| A nested resource, or a panel with tenancy whose entry does not switch it on | The records belong to a parent a tool call cannot name, or to a tenant nothing names. See [a panel with tenancy](#a-panel-with-tenancy). |
+| A panel with tenancy whose entry does not switch it on | The records belong to a tenant nothing names. See [a panel with tenancy](#a-panel-with-tenancy). |
 | A Filament or Livewire that lacks a member running an action relies on | Running it half way is worse than not running it. The refusal names the member and the installed versions. |
 
 `mcp-bridge:lint` reports each of these as an error, because listing the action is what asked for it.

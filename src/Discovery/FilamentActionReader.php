@@ -71,7 +71,6 @@ use KayedSpace\McpBridge\Execution\FilamentActionRunner;
 use KayedSpace\McpBridge\Execution\FilamentExecutor;
 use KayedSpace\McpBridge\Execution\IdempotencyKeys;
 use KayedSpace\McpBridge\Schema\RuleMapper;
-use Livewire\LivewireManager;
 use ReflectionClass;
 use ReflectionFunction;
 use ReflectionMethod;
@@ -116,7 +115,6 @@ class FilamentActionReader
     protected const PREFIX = 'mountedActions.0.data.';
 
     public function __construct(
-        protected LivewireManager $livewire,
         protected RuleMapper $rules,
         protected FilamentActionRunner $runner,
     ) {}
@@ -139,12 +137,6 @@ class FilamentActionReader
 
         if ($missing !== null) {
             return [...$read, 'problems' => [FilamentActionRunner::versions()." lacks [{$missing}], which running an action relies on"]];
-        }
-
-        // A nested resource's pages find their record under a parent record
-        // the URL names, and a tool call names none.
-        if ($resource::getParentResourceRegistration() !== null) {
-            return [...$read, 'problems' => ['is nested under another resource, whose record a tool call cannot name']];
         }
 
         $class = FilamentActionRunner::pageClass($resource, $page);
@@ -224,7 +216,7 @@ class FilamentActionReader
             }
 
             try {
-                $livewire = $this->livewire->new($class);
+                $livewire = $this->runner->unmounted($class);
 
                 if ($livewire instanceof CreateRecord) {
                     $entries[] = 'create:create';
@@ -329,7 +321,7 @@ class FilamentActionReader
      */
     protected function pageForm(string $resource, string $class, string $page, array $withheld = []): array
     {
-        $livewire = $this->livewire->new($class);
+        $livewire = $this->runner->unmounted($class);
         $traits = is_object($livewire) ? class_uses_recursive($livewire) : [];
 
         if (in_array(CreateWizard::class, $traits, true) || in_array(EditWizard::class, $traits, true)) {
@@ -409,7 +401,7 @@ class FilamentActionReader
      */
     protected function relatedPageAction(string $resource, string $class, string $name, bool $table, array $withheld = [], ?Closure $searchable = null): array
     {
-        $livewire = $this->livewire->new($class);
+        $livewire = $this->runner->unmounted($class);
 
         if (! $livewire instanceof ManageRelatedRecords) {
             return ['problems' => ["[{$class}] is not a page that manages related records"]];
@@ -481,7 +473,7 @@ class FilamentActionReader
             return $read;
         }
 
-        $page = $this->livewire->new($class);
+        $page = $this->runner->unmounted($class);
 
         if (! $page instanceof ListRecords) {
             return $read;
@@ -507,10 +499,6 @@ class FilamentActionReader
             return FilamentActionRunner::versions()." lacks [{$missing}], which reading related records relies on";
         }
 
-        if ($resource::getParentResourceRegistration() !== null) {
-            return 'is nested under another resource, whose record a tool call cannot name';
-        }
-
         $class = FilamentActionRunner::pageClass($resource, $page);
         $model = $resource::getModel();
 
@@ -519,7 +507,7 @@ class FilamentActionReader
                 return "names [{$page}:{$relation}], but a page that manages related records shows one relationship, named [{$page}:table]";
             }
 
-            $livewire = $this->livewire->new($class);
+            $livewire = $this->runner->unmounted($class);
 
             if (! $livewire instanceof ManageRelatedRecords) {
                 return "[{$class}] is not a page that manages related records";
@@ -720,7 +708,7 @@ class FilamentActionReader
         // A page of its own per action: a page caches the form of the
         // action it resolved, and a second action read from the same page
         // would be handed the first one's.
-        $livewire = $this->livewire->new($class);
+        $livewire = $this->runner->unmounted($class);
 
         if (! $livewire instanceof Page) {
             return ['problems' => ["[{$class}] is not a resource page"]];
@@ -1002,14 +990,19 @@ class FilamentActionReader
     protected function reserved(array $fields, string $resource): array
     {
         $key = FilamentExecutor::keyName($resource);
+        $parents = array_column(FilamentActionRunner::parents($resource), 'input');
         $problems = [];
         $searching = array_filter($fields, fn (Field $field): bool => in_array('filament:search', $field->origin, true)) !== [];
 
         foreach ($fields as $field) {
             $top = explode('.', $field->path, 2)[0];
 
-            if (in_array($top, [$key, 'confirm', IdempotencyKeys::INPUT, ToolCall::OPTIONS_FOR, ...($searching ? [ToolCall::SEARCH] : [])], true)) {
-                $problems[] = "its form has a field named [{$top}], which is the name this tool already gives ".($top === $key ? 'the record key' : 'one of its own inputs');
+            if (in_array($top, [$key, ...$parents, 'confirm', IdempotencyKeys::INPUT, ToolCall::OPTIONS_FOR, ...($searching ? [ToolCall::SEARCH] : [])], true)) {
+                $problems[] = "its form has a field named [{$top}], which is the name this tool already gives ".match (true) {
+                    $top === $key => 'the record key',
+                    in_array($top, $parents, true) => 'the key of the record it is nested under',
+                    default => 'one of its own inputs',
+                };
             }
         }
 
