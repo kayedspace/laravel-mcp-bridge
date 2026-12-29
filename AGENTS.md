@@ -73,7 +73,9 @@ exposure is opt-in and authority is explicit:
   `expose = all`, which an application sets on purpose: every tool it serves
   still needs a configured scope for its kind and an ability with an answer
   behind it (a model policy method, or with `authority = resource` the
-  resource's own check), and is refused without either.
+  resource's own check), and is refused without either. A list of a record's
+  related records needs that answer for both ends: who may read orders has
+  not been given leave to read what is written about them.
 - Scopes and abilities are checked when listing **and** again when calling,
   because hiding a tool is not enforcement.
 - A guard that cannot report token abilities fails closed.
@@ -113,7 +115,9 @@ attributes rather than beating them, as a route's `abilities` and `confirm`
 do: the lists add up, either one excludes or asks for a confirmation, and the
 entry's rate limit wins. Its actions are declared with `#[McpAction]` on the
 resource class, keyed as their entry is, because an action is usually a
-closure with no class of its own to carry an attribute.
+closure with no class of its own to carry an attribute. A relation manager, or
+a page that manages related records, is a class, so the list of what it shows
+is declared on it, with the attributes a resource takes.
 
 Exempt, on purpose: remote and OpenAPI settings (no PHP code to carry an
 attribute), a Filament panel's own entry under `sources.filament.panel`

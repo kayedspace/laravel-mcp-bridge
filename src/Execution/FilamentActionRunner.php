@@ -26,7 +26,9 @@ use Filament\Infolists\Components\RepeatableEntry;
 use Filament\Notifications\NotificationMailbox;
 use Filament\Pages\Concerns\InteractsWithHeaderActions;
 use Filament\Panel;
+use Filament\Resources\Concerns\InteractsWithRelationshipTable;
 use Filament\Resources\Events\RecordSaved;
+use Filament\Resources\Pages\Concerns\HasRelationManagers;
 use Filament\Resources\Pages\CreateRecord;
 use Filament\Resources\Pages\EditRecord;
 use Filament\Resources\Pages\ListRecords;
@@ -46,6 +48,7 @@ use Filament\Support\Exceptions\Cancel;
 use Filament\Support\Exceptions\Halt;
 use Filament\Tables\Columns\Column;
 use Filament\Tables\Columns\Layout\Component as ColumnLayout;
+use Filament\Tables\Concerns\HasRecords;
 use Filament\Tables\Concerns\InteractsWithTable;
 use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Filters\BaseFilter;
@@ -59,12 +62,16 @@ use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use KayedSpace\McpBridge\Audit\Redactor;
 use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\FilamentActionTarget;
+use KayedSpace\McpBridge\Data\FilamentRelationTarget;
 use KayedSpace\McpBridge\Data\SourceResult;
 use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\Discovery\FilamentFieldReader;
@@ -73,6 +80,7 @@ use Livewire\Mechanisms\DataStore;
 
 use function Livewire\trigger;
 
+use LogicException;
 use ReflectionMethod;
 use ReflectionProperty;
 use Stringable;
@@ -108,10 +116,12 @@ class FilamentActionRunner
         DataStore::class => ['get'],
         InteractsWithActions::class => ['$mountedActions', 'bootedInteractsWithActions', 'getAction', 'getMountedAction', 'getMountedActionSchema', 'callMountedAction'],
         InteractsWithTable::class => ['bootedInteractsWithTable', 'getTableRecord', 'getTable'],
+        // What a relationship's table does to its rows before it shows them.
+        HasRecords::class => ['hydratePivotRelationForTableRecords', 'applyPivotRecordKeyToTableQuery'],
         // What a list or a get answers from: the query the list page's table
         // runs, its page's override and every modifyQueryUsing() included,
         // and the state a list's search, sort, tab and filters are set on.
-        Table::class => ['getQuery', 'getColumns', 'getFilters', 'getFilter', 'isSearchable', 'getExtraSearchableColumns', 'getSortableVisibleColumn', 'getHeaderActions', 'getRecordActions', 'hasColumnsLayout'],
+        Table::class => ['getQuery', 'getColumns', 'getFilters', 'getFilter', 'isSearchable', 'getExtraSearchableColumns', 'getSortableVisibleColumn', 'getHeaderActions', 'getRecordActions', 'hasColumnsLayout', 'getRelationship', 'hasPivotRecordKeys'],
         Column::class => ['isSortable', 'isGloballySearchable', 'isToggledHidden', 'isToggledHiddenByDefault', 'isHidden', 'record', '$isHidden', '$isVisible', '$isToggleable', '$isToggledHiddenByDefault'],
         // Who sees a column or an entry, asked of the page as the actor.
         ColumnLayout::class => ['$isHidden', '$isVisible'],
@@ -125,7 +135,11 @@ class FilamentActionRunner
         CreateRecord::class => ['create'],
         EditRecord::class => ['save'],
         RelationManager::class => ['$ownerRecord', '$pageClass', 'canViewForRecord', 'getRelationshipName', 'getRelatedResource'],
-        RelationGroup::class => ['getManagers'],
+        HasRelationManagers::class => ['getRelationManagers'],
+        RelationManagerConfiguration::class => ['$relationManager', 'getProperties'],
+        RelationGroup::class => ['getManagers', 'ownerRecord', 'pageClass'],
+        // Its table is narrowed and ordered as a list page's is.
+        InteractsWithRelationshipTable::class => ['$tableFilters', '$tableSearch', '$tableSort', '$activeTab', 'getCachedTabs', 'getFilteredSortedTableQuery'],
         // A page that manages a record's related records, and its table.
         ManageRelatedRecords::class => ['$record', 'canAccess', 'getRelationship', 'getRelationshipName', 'getRelatedResource'],
         RecordSaved::class => [],
@@ -221,7 +235,7 @@ class FilamentActionRunner
      * Whether a select's choices come only from its search, with no list
      * written down and no relationship: the panel shows them as someone types.
      *
-     * @phpstan-assert-if-true Select $component
+     * @phpstan-assert-if-true =Select $component
      */
     public function searchesOptions(Component $component): bool
     {
@@ -237,12 +251,32 @@ class FilamentActionRunner
     }
 
     /**
+     * Whether a select is the one an attach or an associate finds its record
+     * with. Filament gives it a search and, for one it preloads, a list too.
+     *
+     * @phpstan-assert-if-true =Select $component
+     */
+    public function selectsRecord(Component $component): bool
+    {
+        if (! $component instanceof Select || $component->getName() !== 'recordId') {
+            return false;
+        }
+
+        $setting = fn (string $name): mixed => (new ReflectionProperty($component, $name))->getValue($component);
+
+        return $setting('getSearchResultsUsing') instanceof Closure
+            && $setting('options') instanceof Closure
+            && $setting('relationship') === null;
+    }
+
+    /**
      * The choices a field of the filled form offers now, as value and label,
      * or null when the form has no such field.
      *
+     * @param  bool  $records  whether the tool offers a search of the records an attach or an associate takes
      * @return list<array{value: string, label: string}>|null
      */
-    protected function choices(Schema $schema, string $prefix, string $name, bool $perRecord = false, string $search = ''): ?array
+    protected function choices(Schema $schema, string $prefix, string $name, bool $perRecord = false, string $search = '', bool $records = false): ?array
     {
         foreach ($schema->getFlatFields(withHidden: true) as $component) {
             $path = (string) $component->getStatePath();
@@ -251,7 +285,7 @@ class FilamentActionRunner
                 continue;
             }
 
-            if ($this->searchesOptions($component)) {
+            if ($this->searchesOptions($component) || ($records && $this->selectsRecord($component))) {
                 return $this->found($component, $search);
             }
 
@@ -365,7 +399,7 @@ class FilamentActionRunner
         }
 
         $search = $call->argument(ToolCall::SEARCH);
-        $choices = $schema === null ? null : $this->choices($schema, $prefix, $field, $perRecord, is_string($search) ? $search : '');
+        $choices = $schema === null ? null : $this->choices($schema, $prefix, $field, $perRecord, is_string($search) ? $search : '', $this->offers($call, $name));
 
         if ($choices === null) {
             return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => [
@@ -374,6 +408,16 @@ class FilamentActionRunner
         }
 
         return SourceResult::ok(['data' => ['options_for' => $name, 'options' => $choices]]);
+    }
+
+    /**
+     * Whether the tool was compiled to answer a field's choices. The search
+     * an attach finds its record with is left out where its labels would
+     * show a withheld field, and an error must not list them either.
+     */
+    protected function offers(ToolCall $call, string $name): bool
+    {
+        return in_array($name, $call->definition->input->get(ToolCall::OPTIONS_FOR)->enum ?? [], true);
     }
 
     /**
@@ -609,10 +653,31 @@ class FilamentActionRunner
      */
     protected function onRelation(FilamentActionTarget $target, string $resource, string $ownerClass, int|string $key, ToolCall $call, bool $preview): SourceResult
     {
-        $manager = $target->relation === null ? null : self::relationManager($resource, $target->relation);
+        $livewire = $this->mountRelation($resource, $ownerClass, (string) $target->relation, $key);
 
-        if ($manager === null) {
-            return SourceResult::failed(500, ['message' => "The resource no longer has the [{$target->relation}] relation manager this action was on."]);
+        if ($livewire instanceof SourceResult) {
+            return $livewire;
+        }
+
+        $context = $this->relatedContext($livewire, $call);
+
+        return $context instanceof SourceResult
+            ? $context
+            : $this->runAction($livewire, $target->action, $context, $call, ! isset($context['recordKey']), $preview);
+    }
+
+    /**
+     * The relation manager as the owner's page opens it for this person: the
+     * page mounted, then the manager it shows them for the relationship,
+     * given the owner and whatever the page gives it.
+     *
+     * @param  class-string<resource>  $resource
+     * @param  class-string<Page>  $ownerClass
+     */
+    protected function mountRelation(string $resource, string $ownerClass, string $relation, int|string $key): RelationManager|SourceResult
+    {
+        if (self::relationManager($resource, $relation) === null) {
+            return SourceResult::failed(500, ['message' => "The resource no longer has the [{$relation}] relation manager this tool was on."]);
         }
 
         $owner = $this->mount($ownerClass, ['record' => $key]);
@@ -621,28 +686,57 @@ class FilamentActionRunner
             return $owner;
         }
 
-        $ownerRecord = $owner instanceof EditRecord || $owner instanceof ViewRecord ? $owner->getRecord() : null;
+        $ownerRecord = null;
+        $manager = null;
 
-        if (! $ownerRecord instanceof Model || ! $manager::canViewForRecord($ownerRecord, $ownerClass)) {
+        if ($owner instanceof EditRecord || $owner instanceof ViewRecord) {
+            $ownerRecord = $owner->getRecord();
+            // Asked of the page, which may show fewer managers than the
+            // resource registers, or give one of them something of its own.
+            $shown = array_map(
+                fn (mixed $entry): mixed => $entry instanceof RelationGroup ? $entry->ownerRecord($ownerRecord)->pageClass($ownerClass) : $entry,
+                $owner->getRelationManagers(),
+            );
+            $manager = self::byRelationship($shown)[$relation] ?? null;
+        }
+
+        if ($manager === null || ! self::managerClass($manager)::canViewForRecord($ownerRecord, $ownerClass)) {
             return SourceResult::failed(403, ['message' => 'This user may not see these related records. Do not retry.']);
         }
 
-        $livewire = $this->livewire->new($manager);
-
-        if (! $livewire instanceof RelationManager) {
-            return SourceResult::failed(500, ['message' => "[{$manager}] is not a relation manager."]);
-        }
-
-        // Locked properties the page passes it when it renders the manager.
-        $livewire->ownerRecord = $ownerRecord;
-        $livewire->pageClass = $ownerClass;
+        $livewire = $this->relationComponent($manager, $ownerRecord, $ownerClass);
         trigger('mount', $livewire, [], null, null, []);
 
-        $context = $this->relatedContext($livewire, $call);
+        return $livewire;
+    }
 
-        return $context instanceof SourceResult
-            ? $context
-            : $this->runAction($livewire, $target->action, $context, $call, ! isset($context['recordKey']), $preview);
+    /**
+     * A relation manager given what the page gives it when it renders one:
+     * the owner, the page, and the properties its make() was called with,
+     * any of which its table may narrow its records by.
+     *
+     * @param  class-string<RelationManager>|RelationManagerConfiguration  $manager
+     * @param  class-string<Page>  $page
+     */
+    public function relationComponent(string|RelationManagerConfiguration $manager, Model $owner, string $page): RelationManager
+    {
+        $livewire = $this->livewire->new(self::managerClass($manager));
+
+        if (! $livewire instanceof RelationManager) {
+            throw new LogicException('['.self::managerClass($manager).'] is not a relation manager.');
+        }
+
+        foreach ($manager instanceof RelationManagerConfiguration ? $manager->getProperties() : [] as $name => $value) {
+            // What is no property is the page's own business, such as `lazy`.
+            if (property_exists($livewire, $name) && (new ReflectionProperty($livewire, $name))->isPublic()) {
+                $livewire->{$name} = $value;
+            }
+        }
+
+        $livewire->ownerRecord = $owner;
+        $livewire->pageClass = $page;
+
+        return $livewire;
     }
 
     /**
@@ -692,9 +786,14 @@ class FilamentActionRunner
                     return self::notFound();
                 }
 
-                // A key the related model's binding refuses, such as a
-                // malformed UUID, finds nothing, before the database sees it.
-                $model = $livewire->getTable()->getModel();
+                // A table that lets a record be attached twice finds a row by
+                // the key of its link, which tells the two apart.
+                $table = $livewire->getTable();
+                $relationship = $table->getRelationship();
+                $model = $relationship instanceof BelongsToMany && $table->hasPivotRecordKeys() ? $relationship->getPivotClass() : $table->getModel();
+
+                // A key the model's binding refuses, such as a malformed
+                // UUID, finds nothing, before the database sees it.
 
                 try {
                     if ($model !== null && ($instance = $this->container->make($model)) instanceof Model) {
@@ -980,7 +1079,7 @@ class FilamentActionRunner
         } catch (Halt|Cancel) {
             return $this->stopped($notifications);
         } catch (ValidationException $exception) {
-            return $this->invalid($exception, 'data.', $schema);
+            return $this->invalid($exception, 'data.', $schema, $call);
         } finally {
             $this->forget($listener, RecordSaved::class);
 
@@ -1102,7 +1201,7 @@ class FilamentActionRunner
         } catch (Halt|Cancel) {
             return $this->stopped($notifications);
         } catch (ValidationException $exception) {
-            return $this->invalid($exception, $prefix, $schema, in_array('filament:data', $call->definition->input->get('data')->origin ?? [], true));
+            return $this->invalid($exception, $prefix, $schema, $call);
         } finally {
             $this->forget($listener, ActionCalled::class);
 
@@ -1332,13 +1431,14 @@ class FilamentActionRunner
      * choices depend on the other answers says which it offers for them, so
      * the agent can choose rather than guess again.
      */
-    protected function invalid(ValidationException $exception, string $prefix, ?Schema $schema = null, bool $perRecord = false): SourceResult
+    protected function invalid(ValidationException $exception, string $prefix, ?Schema $schema, ToolCall $call): SourceResult
     {
         $errors = [];
+        $perRecord = in_array('filament:data', $call->definition->input->get('data')->origin ?? [], true);
 
         foreach ($exception->errors() as $path => $messages) {
             $name = str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path;
-            $choices = $schema === null ? null : $this->choices($schema, $prefix, $name, $perRecord);
+            $choices = $schema === null ? null : $this->choices($schema, $prefix, $name, $perRecord, records: $this->offers($call, $perRecord ? "data.{$name}" : $name));
 
             if (is_array($messages) && $choices !== null && $choices !== []) {
                 $shown = array_map(fn (array $choice): string => $choice['label'] === '' || $choice['label'] === $choice['value'] ? $choice['value'] : "{$choice['value']} ({$choice['label']})", array_slice($choices, 0, 50));
@@ -1389,36 +1489,58 @@ class FilamentActionRunner
      */
     public static function relationManager(string $resource, string $relationship): ?string
     {
-        foreach (self::relationManagers($resource) as $class) {
-            if ($class::getRelationshipName() === $relationship) {
-                return $class;
-            }
-        }
+        $manager = self::relationManagers($resource)[$relationship] ?? null;
 
-        return null;
+        return $manager === null ? null : self::managerClass($manager);
     }
 
     /**
-     * The resource's relation managers, each group opened.
+     * The relation managers the resource registers, by relationship.
      *
      * @param  class-string<resource>  $resource
-     * @return list<class-string<RelationManager>>
+     * @return array<string, class-string<RelationManager>|RelationManagerConfiguration>
      */
     public static function relationManagers(string $resource): array
     {
+        return self::byRelationship($resource::getRelations());
+    }
+
+    /**
+     * Relation managers as a resource or a page lists them, each group
+     * opened, by relationship. A relationship two of them show is the first
+     * one's, since an entry names no more than the relationship.
+     *
+     * @param  array<mixed>  $entries
+     * @return array<string, class-string<RelationManager>|RelationManagerConfiguration>
+     */
+    protected static function byRelationship(array $entries): array
+    {
         $managers = [];
 
-        foreach ($resource::getRelations() as $entry) {
+        foreach ($entries as $entry) {
             foreach ($entry instanceof RelationGroup ? $entry->getManagers() : [$entry] as $manager) {
-                $class = $manager instanceof RelationManagerConfiguration ? $manager->relationManager : $manager;
-
-                if (is_subclass_of($class, RelationManager::class)) {
-                    $managers[] = $class;
+                if ($manager instanceof RelationManagerConfiguration || (is_string($manager) && is_subclass_of($manager, RelationManager::class))) {
+                    $managers[self::managerClass($manager)::getRelationshipName()] ??= $manager;
                 }
             }
         }
 
         return $managers;
+    }
+
+    /**
+     * @param  class-string<RelationManager>|RelationManagerConfiguration  $manager
+     * @return class-string<RelationManager>
+     */
+    public static function managerClass(string|RelationManagerConfiguration $manager): string
+    {
+        return $manager instanceof RelationManagerConfiguration ? $manager->relationManager : $manager;
+    }
+
+    /** The name a tool gives the key of one of a relationship's records: `note_id` for `notes`. */
+    public static function relatedKeyName(string $relationship, Model $related): string
+    {
+        return Str::singular($relationship).'_'.$related->getKeyName();
     }
 
     /**
@@ -1486,16 +1608,98 @@ class FilamentActionRunner
                 return SourceResult::failed(500, ['message' => 'The resource\'s index page is not a list page whose table a list can be narrowed through.']);
             }
 
-            $refused = $this->narrow($page, $call);
+            return $this->narrowed($page, $call);
+        });
+    }
 
-            if ($refused !== null) {
-                return $refused;
+    /**
+     * What a list of one record's related records answers from: the owner
+     * found through its resource, its page and the relation manager on it,
+     * or the page that manages the records, opened as the actor, and then
+     * that table narrowed as a list page's is.
+     *
+     * @param  class-string<resource>  $resource
+     * @return array{query: Builder<Model>, table: Table, livewire: RelationManager|ManageRelatedRecords}|SourceResult
+     */
+    public function relatedList(FilamentRelationTarget $target, string $resource, ToolCall $call): array|SourceResult
+    {
+        $missing = $this->missing();
+
+        if ($missing !== null) {
+            return SourceResult::failed(500, [
+                'message' => "These related records cannot be read here: {$this->versions()} lacks [{$missing}], which reading them relies on.",
+            ], null, ['code' => 'MCP_BRIDGE_SERVER_ERROR']);
+        }
+
+        $class = self::pageClass($resource, $target->page);
+
+        if ($class === null) {
+            return SourceResult::failed(500, ['message' => "The resource no longer has the [{$target->page}] page these records were on."]);
+        }
+
+        $key = $call->argument(FilamentExecutor::keyName($resource));
+
+        // Through the resource's own query first, as an action finds it.
+        if ((! is_int($key) && ! is_string($key)) || self::record($resource, $key) === null) {
+            return self::notFound();
+        }
+
+        $previousRedirector = $this->container->make('redirect');
+
+        try {
+            $livewire = $target->relation === 'table'
+                ? $this->mount($class, ['record' => $key])
+                : $this->mountRelation($resource, $class, $target->relation, $key);
+
+            if ($livewire instanceof SourceResult) {
+                return $livewire;
             }
 
-            $query = $page->getFilteredSortedTableQuery();
+            if (! $livewire instanceof RelationManager && ! $livewire instanceof ManageRelatedRecords) {
+                return SourceResult::failed(500, ['message' => "The [{$target->page}] page no longer manages related records."]);
+            }
 
-            return $query instanceof Builder ? ['query' => $query, 'table' => $page->getTable()] : $this->tableless();
-        });
+            $list = $this->narrowed($livewire, $call);
+
+            if ($list instanceof SourceResult) {
+                return $list;
+            }
+
+            if ($list['table']->hasPivotRecordKeys()) {
+                $keyed = (new ReflectionMethod($livewire, 'applyPivotRecordKeyToTableQuery'))->invoke($livewire, $list['query']);
+                $list['query'] = $keyed instanceof Builder ? $keyed : $list['query'];
+            }
+
+            return [...$list, 'livewire' => $livewire];
+        } finally {
+            $this->container->instance('redirect', $previousRedirector);
+        }
+    }
+
+    /**
+     * A page of a relationship's records as its table shows them: each with
+     * the link that relates it, where a table of links has one, and less the
+     * attributes the link's own model hides.
+     *
+     * @param  LengthAwarePaginator<int, Model>  $records
+     */
+    public function withPivots(RelationManager|ManageRelatedRecords $livewire, LengthAwarePaginator $records): void
+    {
+        (new ReflectionMethod($livewire, 'hydratePivotRelationForTableRecords'))->invoke($livewire, $records);
+    }
+
+    /** @return array{query: Builder<Model>, table: Table}|SourceResult */
+    protected function narrowed(ListRecords|RelationManager|ManageRelatedRecords $livewire, ToolCall $call): array|SourceResult
+    {
+        $refused = $this->narrow($livewire, $call);
+
+        if ($refused !== null) {
+            return $refused;
+        }
+
+        $query = $livewire->getFilteredSortedTableQuery();
+
+        return $query instanceof Builder ? ['query' => $query, 'table' => $livewire->getTable()] : $this->tableless();
     }
 
     /**
@@ -1572,7 +1776,7 @@ class FilamentActionRunner
 
     protected function tableless(): SourceResult
     {
-        return SourceResult::failed(500, ['message' => 'The resource\'s list page has no table query to read records through.']);
+        return SourceResult::failed(500, ['message' => 'The page has no table query to read records through.']);
     }
 
     /**
@@ -1582,7 +1786,7 @@ class FilamentActionRunner
      * than quietly ignored, since a list that ignored a filter would answer
      * as though it had applied it.
      */
-    protected function narrow(ListRecords $page, ToolCall $call): ?SourceResult
+    protected function narrow(ListRecords|RelationManager|ManageRelatedRecords $page, ToolCall $call): ?SourceResult
     {
         $table = $page->getTable();
         $errors = [];

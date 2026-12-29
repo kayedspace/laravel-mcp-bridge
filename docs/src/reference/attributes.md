@@ -36,7 +36,7 @@ Targets: class, method. Opts something in as a tool and overrides how the agent 
 | `description` | What the agent reads. Falls back to documentation, then to a generated sentence. A route's `routes.<name>.description` entry beats it. |
 | `operations` | On a model, which of `list`, `get`, `create`, `update`, `delete` this model offers. Narrows `sources.model.operations` and never widens it: an operation named here that the configuration does not enable is refused with the reason, visible in `mcp-bridge:tools --refused`. |
 
-On a controller class it applies to every action; on a method it overrides the class. On a command, job or action class it is what opts that item in, and the class is the only level there is. On a model it opts the model in and may narrow its operations; a model's tool names are generated and prefixed whatever `name` says, `title` is read, and `description` is not, because each operation describes itself (the lint says so). On a Filament resource of `sources.filament.panel` it opts the resource in, as listing it under `sources.filament.resources` does, and its arguments are not read, because each of the resource's tools names and describes itself (the lint says so).
+On a controller class it applies to every action; on a method it overrides the class. On a command, job or action class it is what opts that item in, and the class is the only level there is. On a model it opts the model in and may narrow its operations; a model's tool names are generated and prefixed whatever `name` says, `title` is read, and `description` is not, because each operation describes itself (the lint says so). On a Filament resource of `sources.filament.panel` it opts the resource in, as listing it under `sources.filament.resources` does, and its arguments are not read, because each of the resource's tools names and describes itself (the lint says so). On a relation manager, or a page that manages related records, it opts in the [list of what it shows](#on-a-relation-manager).
 
 Read by: `AttributeReader`, then every source's `validate()` (an opted-in item passes the opt-in check), `ToolNamer`, `ManifestCompiler` for the description and title, `ModelSource` for `operations`, `FilamentSource` for a resource's opt-in.
 
@@ -224,6 +224,21 @@ Targets: class; repeatable. On a Filament resource class, one entry of `sources.
 An entry in configuration for the same action adds to it: either one excludes, either one asks for a confirmation, the lists add up and the entry's rate limit wins. See [declaring on the resource](/sources/filament#declaring-on-the-resource).
 
 Read by: `FilamentSource`, from the resource class alone, never a parent or trait. On any other source it is not read, and `mcp-bridge:lint` reports it as `MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE`.
+
+### On a relation manager
+
+A relation manager, or a page that extends `ManageRelatedRecords`, takes the attributes of the [list of the records it shows](/sources/filament#related-records), and of that list alone. Each is the form of one setting of its `sources.filament.relations.<Resource>` entry:
+
+| Attribute | Entry |
+| --- | --- |
+| `#[McpTool]` | Listed under `relations`. Its arguments are not read |
+| `#[McpIgnore]` | `'exclude' => true`: the list is never served; its actions are not affected |
+| `#[McpScope]`, `#[McpAbility]` | `scopes`, `abilities` |
+| `#[McpOutput(withhold:)]` | `withhold` |
+| `#[McpConfirm]`, `#[McpRateLimit]` | `confirm => true`, `rate_limit` |
+| `#[McpGroup]` | None: the list's group, beside those of the resource |
+
+Read by: `FilamentSource`. An entry adds to them as it does to a resource's. `mcp-bridge:lint` reports any other attribute of this package there, `#[McpAction]` and `#[McpParam]` included, once the list is served.
 
 ## List queries
 

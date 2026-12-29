@@ -1,6 +1,6 @@
 # Filament resources
 
-A Filament source turns a Filament resource into two read tools, a list of its records and one record by its key, and, for the [actions](#actions) you list, a change tool per action. An agent gets what the same person would see in the panel, through the resource's own query, its own policy checks and the panel's own guard, because those are where the application already decided who sees what.
+A Filament source turns a Filament resource into two read tools, a list of its records and one record by its key, and, for what you list, a read tool per table of [related records](#related-records) and a change tool per [action](#actions). An agent gets what the same person would see in the panel, through the resource's own query, its own policy checks and the panel's own guard, because those are where the application already decided who sees what.
 
 The tools are `filament_list_<models>` and `filament_get_<model>`: `filament_list_tickets` and `filament_get_ticket` for a resource over a `Ticket` model. The `filament_` prefix comes from [`naming.source_prefixes`](/concepts/naming#source-prefixes), so these tools never want the names of a route or a model tool over the same model.
 
@@ -13,7 +13,7 @@ For each configured resource, two tools:
 | `list` | The query the list page's table runs for this person, a page at a time: the page's `getTableQuery()`, which it may override, with every `modifyQueryUsing()` scope, the table's filters, search and sort, and the active tab applied by Filament itself | The table's columns | `Resource::canViewAny()` |
 | `get` | `Resource::resolveRecordRouteBinding()`, which goes through `getEloquentQuery()` as the record's own page does; for a resource with no view or edit page, also the table's query, since its table is the only place the panel shows a record | The infolist's entries, or the table's columns when the resource has no infolist | `Resource::canView($record)` |
 
-Both are read-only. Nothing creates, edits or deletes a record through them; what changes a record is an [action](#actions), and only one you list.
+Both are read-only. Nothing creates, edits or deletes a record through them; what changes a record is an [action](#actions), and only one you list. What a record's relation managers show is not in its `get`: each is a [list of related records](#related-records) of its own.
 
 A record the query does not return is not found, with the same answer as a record that does not exist: an agent cannot tell an archived or out-of-scope record from a missing one. A key the model's route binding refuses, such as a malformed UUID on a model with `HasUuids`, gets that answer too.
 
@@ -74,7 +74,7 @@ class OrderResource extends Resource
 | `rate_limit` | `#[McpRateLimit(30)]`, or `#[McpRateLimit(10, perMinutes: 5)]` |
 | An `actions` entry | `#[McpAction('<entry>', exclude:, scopes:, abilities:, confirm:, withholdInput:, rateLimit:, preview:)]`, keyed as the entry is, `confirm` taking `true` or `false`. It repeats, and one attribute may name several entries that share its settings. |
 
-`#[McpGroup('orders')]` on the resource puts each of its tools in that group, as it does on a controller. `#[McpAction]` has its own attribute because an action is usually a closure, or a factory method that returns one, with no class or method of its own to carry `#[McpScope]` or `#[McpIgnore]`. It sits on the resource, not on a page or relation manager class, because its key names the page and relationship as the resource registers them, and one relation manager class may serve several resources.
+`#[McpGroup('orders')]` on the resource puts each of its tools in that group, as it does on a controller. `#[McpAction]` has its own attribute because an action is usually a closure, or a factory method that returns one, with no class or method of its own to carry `#[McpScope]` or `#[McpIgnore]`. It sits on the resource, not on a page or relation manager class, because its key names the page and relationship as the resource registers them, and one relation manager class may serve several resources. A relation manager carries the attributes of its own list alone: see [on the class that shows them](#on-the-class-that-shows-them).
 
 An entry in configuration adds to what the resource declares, as a [route's entry](/sources/route) adds to its attributes, and never takes any of it away:
 
@@ -90,7 +90,7 @@ What the attributes withhold is compiled into each tool, because a call reads no
 
 ### Serving the whole panel
 
-With `sources.filament.expose` set to `all`, every resource on each panel `sources.filament.panel` names is served, and every action its pages offer, as a person would find them there. Each takes the authority its entry does not name:
+With `sources.filament.expose` set to `all`, every resource on each panel `sources.filament.panel` names is served, with every list of related records and every action its pages offer, as a person would find them there. Each takes the authority its entry does not name:
 
 ```php
 // config/mcp-bridge.php
@@ -114,6 +114,7 @@ With `sources.filament.expose` set to `all`, every resource on each panel `sourc
 | Tool | Scope | Ability |
 | --- | --- | --- |
 | `list`, `get` | `scopes.read` | `viewAny,<Model>`, the model policy's `viewAny` |
+| A [list of related records](#related-records) | `scopes.read` | `viewAny,<Model>` and `viewAny,<Related>`, so both policies let the person in |
 | A create (`create:create`, a list page's `create`) | `scopes.write` | `create,<Model>` |
 | Any other action | `scopes.write` | `viewAny,<Model>` |
 
@@ -133,22 +134,23 @@ Many panels decide who may open a resource in the resource itself, with `canAcce
 
 | Tool | Ability under `authority = resource` |
 | --- | --- |
-| `list`, `get` and any action but a create | `mcp-bridge.canAccess,<Resource>`: the person enters the resource's panel and `Resource::canAccess()` lets them in |
+| `list`, `get`, a list of related records and any action but a create | `mcp-bridge.canAccess,<Resource>`: the person enters the resource's panel and `Resource::canAccess()` lets them in |
 | A create | `mcp-bridge.canCreate,<Resource>`: the same, and `Resource::canCreate()` |
 
 The package defines both abilities as gates. Each is asked as the person, inside the resource's panel, as Filament asks it on a page, so a resource that reads `Filament::auth()` or the current panel sees what it would see there. A person the panel would not let in has no tool; a resource that throws while it is asked hides the tool and the exception is reported, never read as yes.
 
-A resource with no answer of its own is refused, with what it lacks: one that overrides none of those methods, skips no authorisation, and whose model policy has no method for the operation. Filament lets everyone who enters the panel into such a resource, which is not an authority. Write one of the methods, or give the entry its own abilities. An entry's own `abilities` always win, as under `policy`. Any value other than `resource` is `policy`.
+A resource with no answer of its own is refused, with what it lacks: one that overrides none of those methods, skips no authorisation, and whose model policy has no method for the operation. Filament lets everyone who enters the panel into such a resource, which is not an authority. Write one of the methods, or give the entry its own abilities. A list of related records also needs an answer for those records: `canViewForRecord()` on the relation manager or `canAccess()` on the page that manages them, or else the related resource's own answer or, without a related resource, a `viewAny` in the related model's policy. An entry's own `abilities` always win, as under `policy`. Any value other than `resource` is `policy`.
 
 What `all` finds, and how it is told apart:
 
+- **Every list of related records**: the table of each relation manager on the view and edit pages, groups included, and of each page that manages related records. A relationship shown on more than one page is one tool, from the view page first, which more people may open than may edit the record.
 - **Every action a page offers**: the list page's header actions and its table's record actions, the create page's form, the edit page's form and header actions, the view page's header actions, each relation manager's header and record actions on the edit and view pages, and on each page that manages related records, its header actions and its table's header and record actions. Actions inside a group count; bulk actions never do, and neither does an action placed inside a schema, such as a section's header actions. Nothing is asked of a visibility or authorisation closure, since nobody is signed in: a call asks them all.
 - **One name, one tool.** An action on more than one page, such as a delete in the edit page's header and in the table, is served once, from the first page that can run it: edit, view, create, table, the list page's header, then a page that manages related records. An action that cannot run, such as one that opens a URL, never takes the name from one that can.
 - **Two resources over one model**, such as `OrderResource` and `LedgerResource` over `Order`, are told apart by the resource's own name when it differs from the model's: `filament_list_orders` and `filament_list_ledgers`. Listed resources keep the names they have always had.
-- **An entry overrides**: under `resources` or `actions`, it may name its own `scopes`, `abilities`, `confirm`, `rate_limit`, `preview`, `withhold` and `withhold_input`. A resource or action somebody listed is served as listed, before anything `all` found.
-- **`'exclude' => true` switches one off.** On a resource, its list, its get and every action `all` would find on it, including those of a relation manager or a page that manages related records whose related resource it is (the one it names in `$relatedResource`, or else the panel's resource for its relationship's model); on an action, the tool by that name, which is not handed to the same action on another page. An action listed with its own settings is still served when its resource is excluded.
+- **An entry overrides**: under `resources`, `relations` or `actions`, it may name its own `scopes`, `abilities`, `confirm`, `rate_limit`, `preview`, `withhold` and `withhold_input`. A resource or action somebody listed is served as listed, before anything `all` found.
+- **`'exclude' => true` switches one off.** On a resource, its list, its get and every list of related records and action `all` would find on it, including those of a relation manager or a page that manages related records whose related resource it is (the one it names in `$relatedResource`, or else the panel's resource for its relationship's model); on a list of related records or an action, the tool by that name, which is not handed to the same one on another page. An action listed with its own settings is still served when its resource is excluded.
 
-A tool is refused, with what it lacks, when the scope for its kind is unset or the model's policy has no method for its ability: write the method, or give the entry its own abilities. `mcp-bridge:lint` reports an unset scope once, as `MCP_BRIDGE_LINT_FILAMENT_SCOPE`. Since nobody listed what `all` found, a resource that cannot be served is a warning, and so is a page whose actions cannot be listed without a request, and an action refused only because its form asks for a [secret](#secret-fields); any other action that cannot run is a note, shown by `mcp-bridge:lint --all`. Any other value of `expose` is `listed`.
+A tool is refused, with what it lacks, when the scope for its kind is unset or the model's policy has no method for its ability: write the method, or give the entry its own abilities. `mcp-bridge:lint` reports an unset scope once, as `MCP_BRIDGE_LINT_FILAMENT_SCOPE`. Since nobody listed what `all` found, a resource or a list of related records that cannot be served is a warning, and so is a page whose actions cannot be listed without a request, and an action refused only because its form asks for a [secret](#secret-fields); any other action that cannot run is a note, shown by `mcp-bridge:lint --all`. Any other value of `expose` is `listed`.
 
 ### Several panels
 
@@ -360,6 +362,81 @@ Whether a person may use one is asked on every call, as them. A filter hidden fr
 
 Each part of the table is read on its own: tabs whose badges, or a filter whose form, cannot be read without a request cost that input, which the lint names, and never the list. `get` takes the resource's record route key, which is the model's route key unless the resource sets `$recordRouteKeyName`.
 
+## Related records
+
+A relation manager on a resource's view or edit page, and a page that extends `ManageRelatedRecords`, each show the records one record is related to. Each such table can be a read tool of its own: one owner's records, searched, sorted, filtered and narrowed as [any other list](#narrowing-a-list-as-its-table-does).
+
+Nothing is served unless you list it, by page and relationship under `sources.filament.relations`, with its own `scopes` and `abilities`. Who may read orders has not been given leave to read what is written about them, so the resource's authority is never borrowed:
+
+```php
+// config/mcp-bridge.php
+'sources' => [
+    'filament' => [
+        'enabled' => true,
+        'relations' => [
+            App\Filament\Resources\OrderResource::class => [
+                'view:notes' => ['scopes' => ['orders:read'], 'abilities' => ['view-orders']],
+                'payments:table' => ['scopes' => ['payments:read'], 'abilities' => ['view-payments'], 'withhold' => ['reference']],
+            ],
+        ],
+    ],
+],
+```
+
+| Entry | Is |
+| --- | --- |
+| `view:<relationship>`, `edit:<relationship>` | The table of the relation manager for that relationship on the view or edit page |
+| `<page>:table` | The table of a page that manages related records, by the page's name in `getPages()` |
+
+An entry also takes `withhold`, `confirm`, `rate_limit` and `exclude`, as a resource's does. Two entries for one relationship want one name, so one is served and the other refused as `MCP_BRIDGE_NAME_TAKEN`: list the page you mean.
+
+The tool is `filament_list_<model>_related_<relationship>`, such as `filament_list_order_related_notes`. The word `related` keeps it apart from `filament_list_order_notes`, which is the list of a resource over an `OrderNote` model and reads the notes of every order.
+
+### On the class that shows them
+
+The relation manager, or the page that manages related records, can say the same with attributes on its own class:
+
+```php
+use KayedSpace\McpBridge\Attributes\McpAbility;
+use KayedSpace\McpBridge\Attributes\McpOutput;
+use KayedSpace\McpBridge\Attributes\McpScope;
+use KayedSpace\McpBridge\Attributes\McpTool;
+
+#[McpTool]
+#[McpScope('orders:read')]
+#[McpAbility('view-orders')]
+#[McpOutput(withhold: ['internal'])]
+class NotesRelationManager extends RelationManager
+{
+    // ...
+}
+```
+
+`#[McpTool]` serves the list, for every resource of a panel `sources.filament.panel` names that shows the class. A relation manager on both pages is served from the view page, unless a `relations` entry names the edit page. `#[McpConfirm]`, `#[McpRateLimit]`, `#[McpGroup]` and `#[McpIgnore]` are read too, and an entry adds to them as it does to [a resource's](#declaring-on-the-resource). They concern the list alone: what the relation manager's buttons do is still declared on the resource, with `#[McpAction]`.
+
+### What a related list answers
+
+A call names the owner by the key `get` takes, and is answered as the person would be on that page:
+
+1. The owner is found through its resource's own query, so one the resource hides is not found, and neither is anything related to it.
+2. The page is mounted, which asks whether the person may open it. A relation manager the page leaves out in `getRelationManagers()`, or whose `canViewForRecord()` says no, is refused with `MCP_BRIDGE_FORBIDDEN`, and so is a page whose `canAccess()` does.
+3. The rows come from the table's own query, with the properties `NotesRelationManager::make([...])` sets, its tabs, filters and default sort, and never from another owner.
+4. Each column's visibility is asked [as for any list](#who-sees-a-field).
+
+Every row carries the related record's key. An action on one, such as `edit:notes:delete`, takes it as `note_id`. Where a table lets a record be attached twice with `allowDuplicates()`, its key does not say which of the two is meant, so each row carries `note_id` itself, the key of the link, and that is what the actions take.
+
+A column of the link between the two, `TextColumn::make('pivot.role')`, is a field like another, unless the pivot model hides it in `$hidden`.
+
+### What is kept back
+
+A field of the related records is withheld when any of these name it, and then no search, sort or filter on it is offered either:
+
+- the `withhold` of an entry for that relationship, or the `#[McpOutput(withhold:)]` of the class that shows it. It counts for the relationship on every page, and for the search of its [attach and associate actions](#choices-worked-out-from-earlier-answers);
+- the `withhold` of the related resource: the one the class names in `$relatedResource`, or else the panel's resource for the related model;
+- the `withhold` of the owner's resource, by its path through the relationship: `notes.body`. One that names the relationship, `notes`, refuses the list.
+
+A list is refused when the entry is not one of the two forms above, the page or relationship does not exist, the resource is nested under another, or no column can be read without a request.
+
 ## Configuration
 
 | Key | Default | Effect |
@@ -368,6 +445,7 @@ Each part of the table is read on its own: tabs whose badges, or a filter whose 
 | `sources.filament.panel` | `null` | The panel every resource is read through unless its own entry names one. `null` is Filament's default panel. A list of ids serves [several panels](#several-panels), and an id keyed to an array gives that panel [its own settings](#a-panel-s-own-settings). |
 | `sources.filament.panel_names` | `[]` | The words a tool description uses for a panel, by panel id, such as `['admin' => 'the back office']`. A panel not listed is "the `<id>` panel". |
 | `sources.filament.resources` | `[]` | Resource classes, each with its `scopes`, `abilities` and optional `panel`. The same can be written on the resource class: see [declaring on the resource](#declaring-on-the-resource). |
+| `sources.filament.relations` | `[]` | Resource classes, each with the `'<page>:<relationship>'` or `'<page>:table'` entries to list and their `scopes` and `abilities`, or `#[McpTool]` on the class that shows them. See [related records](#related-records). |
 | `sources.filament.actions` | `[]` | Resource classes, each with the `'<page>:<action>'` entries to serve and their `scopes` and `abilities`, or `#[McpAction]` on the resource class. See [actions](#actions). |
 | `sources.filament.authority` | `'policy'` | Under `expose = all`, what the default ability asks: the model policy, or with `resource` the resource itself. See [authority from the resource](#authority-from-the-resource). |
 | `sources.filament.rate_limit` | `null` | A rate limit for every Filament tool whose entry sets none, such as `30/minute`, or one for reads and one for changes: `['read' => '60/minute', 'write' => '10/minute']`. |
@@ -411,7 +489,7 @@ An entry names where the person would click:
 | `table:<action>` | A record action of the list page's table | The record's key and the action's form |
 | `create:create` | The create page's form, submitted as its Create button does | The page's form |
 | `edit:save` | The edit page's form, submitted as its Save button does | The record's key and any fields of the page's form: the record's values fill the rest, so a call names only what it changes |
-| `edit:<relationship>:<action>`, `view:<relationship>:<action>` | An action of the relation manager for that relationship on the edit or view page: a header action such as create or attach, or a record action | The owner's key; for a record action, also the related record's key, as `<relationship, singular>_<key>`: `note_id`; and the action's form |
+| `edit:<relationship>:<action>`, `view:<relationship>:<action>` | An action of the relation manager for that relationship on the edit or view page: a header action such as create, attach or associate, or a record action such as detach. Filament makes a relation manager read-only on a view page unless its `isReadOnly()`, or the panel, says otherwise, so list those that change something under `edit` | The owner's key; for a record action, also the related record's key, as `<relationship, singular>_<key>`: `note_id`; and the action's form |
 | `<page>:<action>`, where `<page>` is a `ManageRelatedRecords` page of the resource | A header action of that page | The owner's key and the action's form |
 | `<page>:table:<action>`, for such a page | An action of that page's table: a header action such as create or attach, or a record action | As for a relation manager: the owner's key, the related record's key for a record action, and the action's form |
 
@@ -428,7 +506,7 @@ In order, a call:
 1. lets the actor into the panel and asks `Resource::canAccess()`, as a read does;
 2. finds the record through `Resource::resolveRecordRouteBinding()`, so a record the resource's query hides is not found, with the same answer as one that does not exist, and so is a key the model's binding refuses, such as a malformed UUID on a model with `HasUuids`;
 3. opens the page as Filament does on mount: the list page asks `canViewAny()`, the create page `canCreate()`, the edit page `canEdit($record)`, the view page `canView($record)`, and a table action finds the record again through the table's own query;
-4. for a relation manager, asks its `canViewForRecord()`, as the page does before it shows one, and finds a related record through the relation manager's own table query, so a record of another owner is not found; a page that manages related records asks its own `canAccess()` for the owner, as Filament does on mount, and finds a related record through its table's query the same way;
+4. for a relation manager, asks that the page shows it and its `canViewForRecord()` lets the person in, as the page does before it shows one, and finds a related record through the relation manager's own table query, so a record of another owner is not found; a page that manages related records asks its own `canAccess()` for the owner, as Filament does on mount, and finds a related record through its table's query the same way;
 5. refuses with `MCP_BRIDGE_FORBIDDEN` an action that is hidden, disabled or not authorised for this actor and record;
 6. fills the form as the action fills it, `fillForm()` and defaults included, then gives it the arguments one field at a time, in the form's order, running each field's `afterStateUpdated()` as typing into it would, so a field that clears a later one clears it before the later answer is given;
 7. runs the action, or submits the page, Filament's validation first.
@@ -498,6 +576,8 @@ An `options_for` call is not confirmed and never spends or answers from an `idem
 A select whose options come from a `relationship()` is not offered `options_for`: its choices are rows of the database, which an agent finds through a read tool for that resource and sends by key.
 
 A select whose choices come only from `getSearchResultsUsing()`, with no `options()` and no relationship, is asked for with `options_for` and one more argument, `search`: the text typed into the panel's search box. The answer is what the panel shows for it, from the field's own `getSearchResults()` and cut to its `optionsLimit()`, in the same `options` shape. `search` is offered only on a tool with such a field, and a form field named `search` is then refused as one named `options_for` is. A multiple select's items are described as the key of one of those choices.
+
+The record that `AttachAction` and `AssociateAction` ask for is found this way too, by name as a person finds it in the dropdown: `{"id": 7, "options_for": "recordId", "search": "ada"}` answers the records the dropdown would show, those already attached left out, and `recordId` takes the key of one. The search is not offered when the title it shows or a column it searches is [kept back](#what-is-kept-back), or when a closure decides them and anything is, and then an answer refused by validation does not list the choices either. The agent then needs the key from another tool, such as the related resource's list. A form with a field of its own named `search` keeps it and goes without this one.
 
 #### Secret fields
 
@@ -574,7 +654,7 @@ A modal that offers further actions in its footer, such as a create modal's "Cre
 
 ### Filament versions
 
-Filament offers no public way to run an action outside a Livewire request, so the source relies on a handful of Livewire and Filament members that are public but undocumented, and one that is protected. They are listed in one place, `FilamentActionRunner::CONTRACT`, and the package's tests pin each by name, visibility and parameter names. If an upgrade removes one, actions are refused when the manifest compiles, and a manifest compiled before the upgrade answers `MCP_BRIDGE_SERVER_ERROR` naming the missing member and the installed versions rather than running.
+Filament offers no public way to run an action outside a Livewire request, so the source relies on a handful of Livewire and Filament members that are public but undocumented, and a few that are protected. They are listed in one place, `FilamentActionRunner::CONTRACT`, and the package's tests pin each by name, visibility and parameter names. If an upgrade removes one, actions and lists of related records are refused when the manifest compiles, and a manifest compiled before the upgrade answers `MCP_BRIDGE_SERVER_ERROR` naming the missing member and the installed versions rather than running.
 
 Tested from Filament 5.12.1 with Livewire 4.4.9 to the newest 5.x Composer allows, as [getting started](/guide/getting-started#what-it-is-tested-against) lists. The [Filament 5.12 findings](#filament-5-12-findings) below say what a run relies on in that release.
 
@@ -590,6 +670,7 @@ What a run relies on, checked against Filament 5.12.6 and Livewire 4.4.13. Every
 - **Resolving an action.** A header action resolves from the page's `mountedActions` with no context; a table record action, on the list page or a relation manager, with `table: true` and the record's key, which Filament finds through the table's own query. From 5.12, resolving the mounted actions throws when one is disabled or not authorised for the signed-in person, and `callMountedAction()` does nothing for one that is not available, so the runner asks `isAuthorized()` and `isDisabled()` first and answers `MCP_BRIDGE_FORBIDDEN` rather than a failure to resolve. Reading an action at compile time mounts none, so it needs nobody signed in.
 - **Page forms and relation managers.** `CreateRecord::create()`, `EditRecord::save()`, a relation manager's locked `$ownerRecord` and `$pageClass`, its static `canViewForRecord()` and `getRelationshipName()`, and `RelationGroup::getManagers()` for a group of them. A relation manager's and a `ManageRelatedRecords` page's `getRelatedResource()`, to tell an action that links to that resource's page.
 - **Pages that manage related records.** `ManageRelatedRecords` mounts with the owner's key and finds the owner through the resource, as an edit page does; the runner then asks its static `canAccess()` with the owner, reads its `$record`, `getRelationship()` and static `getRelationshipName()`, and resolves its table's actions as a relation manager's are.
+- **Related records.** The owner page's `getRelationManagers()` says which managers it shows this person, a `RelationManagerConfiguration`'s `getProperties()` what each is given, and the rows come from the same members as any list's, below. A table with `allowDuplicates()` (`Table::hasPivotRecordKeys()`) keys its rows by the link: the protected `applyPivotRecordKeyToTableQuery()` selects that key, and the protected `hydratePivotRelationForTableRecords()` puts the link on each row, as the table does before it draws one.
 - **Links.** `CanOpenUrl::getUrl()` gives an action the URL of its own `url()`, or of the component's `getDefaultActionUrl()`, and none when it is a `modal()`; `InteractsWithActions` never mounts an action whose URL is filled unless `isLivewireClickHandlerEnabled()`. The source reads the same settings (`$url`, `$hasModal`, `$isLivewireClickHandlerEnabled`, and `getModel()`) and the same rule, never the URL itself, which needs a record and the panel's routes. A view button is told by `getActionFunction()` and `$modalSubmitAction`.
 - **Choices in a list's items.** A repeater's items are read through `Repeater::getItems()`, each a schema with its own `getStatePath()`, since the outer form's flat fields do not reach into them.
 - **Finding what a panel offers**, under `expose = all`: a page's `getCachedHeaderActions()` once `bootedInteractsWithActions()` has cached them, the list table's `getRecordActions()`, and a relation manager's or related page's table's `getHeaderActions()` and `getRecordActions()`, with each `ActionGroup` read through `getFlatActions()`. Only definitions are read: no visibility or authorisation closure is asked, since nobody is signed in.

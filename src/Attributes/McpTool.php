@@ -21,7 +21,10 @@ use Attribute;
  *
  * On a Filament resource of the source's panel it opts the resource in, as
  * listing it under `sources.filament.resources` does; its arguments are not
- * read there, since each of its tools names and describes itself.
+ * read there, since each of its tools names and describes itself. On one of
+ * the resource's relation managers, or a page of it that manages related
+ * records, it opts in the list of those records, as naming that table under
+ * `sources.filament.relations` does. Read by `FilamentSource`.
  */
 #[Attribute(Attribute::TARGET_CLASS | Attribute::TARGET_METHOD)]
 final readonly class McpTool

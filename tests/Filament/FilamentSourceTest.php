@@ -25,6 +25,7 @@ use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Tests\Fixtures\AgentUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\DeclaredTicketResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\IgnoredTicketResource;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\KeyedTicketResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\LoudTicketResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OpsOnlyUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OptedInTicketResource;
@@ -405,6 +406,18 @@ describe('calling', function (): void {
         $this->callMcpTool('filament_list_tickets', [], ticketAgent());
 
         expect(Auth::guard('web')->user())->toBe($signedIn);
+    });
+
+    it('carries in each row the key its get takes, which is not always the model\'s', function (): void {
+        app(PanelRegistry::class)->register(Panel::make()->id('keyed')->path('keyed')->resources([KeyedTicketResource::class]));
+        config()->set('mcp-bridge.sources.filament.panel', 'keyed');
+        config()->set('mcp-bridge.sources.filament.resources', [KeyedTicketResource::class => ['scopes' => ['tickets:read'], 'abilities' => ['view-tickets']]]);
+        $agent = ticketAgent();
+
+        $row = $this->callMcpTool('filament_list_tickets', ['fields' => ['title']], $agent)->structured['data'][0];
+
+        expect($row)->toBe(['notes' => 'Tray 2', 'title' => 'Printer jam'])
+            ->and($this->callMcpTool('filament_get_ticket', ['notes' => $row['notes']], $agent)->structured['data']['title'] ?? null)->toBe('Printer jam');
     });
 
     it('serves two people in turn from one application, as an Octane worker does, without either taking the other\'s identity', function (): void {

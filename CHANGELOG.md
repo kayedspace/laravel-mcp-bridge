@@ -4,6 +4,27 @@ Every release of `kayedspace/laravel-mcp-bridge`, newest first, in the shape of 
 
 Each entry says what it means for an application that upgrades and does nothing: a new setting keeps today's behaviour unless the entry says it fixes a bug or a security weakness.
 
+## [Unreleased]
+
+An agent reads what a record's relation managers show, and finds by name the record it is to attach.
+
+### Upgrading
+
+- **Breaking: `sources.filament.expose = all` serves more.** Each relation manager on a view or edit page, and each page that extends `ManageRelatedRecords`, now has a tool that lists what it shows, behind `scopes.read` and an answer for both ends: the `viewAny` of the owner's policy and of the related model's, or with `authority = resource` the resource's own check and the relation manager's. One without such an answer is refused, and `mcp-bridge:lint` warns of it. Run `php artisan mcp-bridge:tools` to see what was added, and switch a list off with `'exclude' => true` under `sources.filament.relations`, or `#[McpIgnore]` on the relation manager. With `expose = listed` no list is added.
+- **An attach or associate action you serve now names the records it can take**, as its dropdown does, to an agent that may run it. Before, the agent had to know the key. Name the title in the related resource's `withhold` to keep it back.
+- An action of a relation manager is refused on a page whose `getRelationManagers()` leaves that manager out for the person or the record, as the page would not show it.
+- Rebuild the manifest with `php artisan mcp-bridge:cache` (or `optimize`). A manifest an earlier release cached is ignored until then, so each process compiles its own. No migration is added.
+
+### Added
+
+- `sources.filament.relations`: a read tool per table of related records, `filament_list_<model>_related_<relationship>`, with the `search`, `sort`, `tab`, `filter` and `fields` of any Filament list, for one owner's records alone. A relation manager, or a page that manages related records, can declare its own with `#[McpTool]`, `#[McpScope]`, `#[McpAbility]`, `#[McpOutput(withhold:)]`, `#[McpConfirm]`, `#[McpRateLimit]`, `#[McpGroup]` and `#[McpIgnore]`.
+- `options_for: recordId` with `search` on a tool that runs an `AttachAction` or `AssociateAction`: the records its dropdown offers for that text. Not offered when the title or a column it searches is withheld or redacted.
+
+### Fixed
+
+- A Filament list left the record's key out of its rows when the resource sets `$recordRouteKeyName`, or its model a route key, to a column the table does not show, so the agent had nothing to give `get`.
+- A relation manager given properties with `make([...])` ran its actions without them.
+
 ## [0.2.59] - 2026-12-29
 
 An agent chooses the columns of a Filament list, and gets each field exactly where the person it acts for would see it.

@@ -111,7 +111,14 @@ out from earlier answers takes `options_for` to ask for them, as
 choice field is asked for that way, as `data.<field>`. A button that only opens
 a page or shows a record is not a tool.
 A `ManageRelatedRecords` page's actions are `<page>:<action>` and
-`<page>:table:<action>`. See the Filament
+`<page>:table:<action>`. What a relation manager shows is a read tool of its
+own, `filament_list_<model>_related_<relationship>`, once
+`sources.filament.relations` lists it as `view:<relationship>` (or
+`<page>:table` for a `ManageRelatedRecords` page) with its own scopes and
+abilities, or the relation manager carries `#[McpTool]`, `#[McpScope]` and
+`#[McpAbility]`; `expose = 'all'` serves each whose related model's policy has
+a `viewAny` too. The record an attach or associate action takes is found with
+`options_for: recordId` and `search`. See the Filament
 source page of the documentation before enabling it.
 
 Model tools are named with the `model_` prefix (`model_list_courses`,
