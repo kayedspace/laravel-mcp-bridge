@@ -157,6 +157,11 @@ beforeEach(function (): void {
 });
 
 afterEach(function (): void {
+    // Runs for a skipped test too, and these extend classes Filament has.
+    if (! class_exists(Panel::class)) {
+        return;
+    }
+
     MembersRelationManager::$twice = false;
     MembersRelationManager::$linkedResource = null;
     NotesRelationManager::$linkedResource = null;
