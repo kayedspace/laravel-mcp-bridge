@@ -156,6 +156,38 @@ it('advertises a usable schema and all four hints for each tool', function () {
         ]);
 });
 
+it('advertises keyed wildcard fields with a schema for each value', function () {
+    test()->actingAs(new TestUser, 'mcp-bridge');
+
+    $tool = collect(rpc('tools/list')['result']['tools'])->firstWhere('name', 'create_course');
+    $labels = $tool['inputSchema']['properties']['labels'];
+
+    expect($labels)->toEqual([
+        'type' => 'object',
+        'additionalProperties' => ['type' => 'string', 'maxLength' => 255],
+        'minProperties' => 1,
+        'maxProperties' => 8,
+    ]);
+});
+
+it('preserves list bounds and nullable keyed objects inside list items', function () {
+    test()->actingAs(new TestUser, 'mcp-bridge');
+
+    $tool = collect(rpc('tools/list')['result']['tools'])->firstWhere('name', 'create_course');
+    $sets = $tool['inputSchema']['properties']['label_sets'];
+
+    expect($sets)->toEqual([
+        'type' => 'array',
+        'minItems' => 1,
+        'maxItems' => 8,
+        'items' => [
+            'type' => ['object', 'null'],
+            'additionalProperties' => ['type' => 'string', 'maxLength' => 255],
+            'minProperties' => 1,
+        ],
+    ]);
+});
+
 it('calls a tool over the protocol and returns structured content', function () {
     test()->actingAs(new TestUser, 'mcp-bridge');
 

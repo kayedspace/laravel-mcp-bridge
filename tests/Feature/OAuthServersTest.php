@@ -260,6 +260,39 @@ it('signs each server in on its own guard and binds the token to that server alo
     listsOn('/mcp', $refreshed['access_token'])->assertUnauthorized();
 });
 
+it('revokes a refreshed credential through the id listed before refresh', function (): void {
+    config(['mcp-bridge.api.enabled' => true, 'mcp-bridge.api.middleware' => ['web', 'auth:staff']]);
+    app()->register(McpBridgeServiceProvider::class, force: true);
+    $client = oauthServers(['guard' => 'web'], ['guard' => 'staff']);
+    Gate::define('viewMcpBridge', fn (): bool => true);
+    createAuditTable();
+
+    $person = OAuthPerson::query()->create(['name' => 'Person', 'email' => 'person@example.com', 'password' => 'x']);
+    $staff = OAuthStaff::query()->create(['name' => 'Staff', 'email' => 'staff@example.com', 'password' => 'x']);
+    expect($person->getKey())->toBe($staff->getKey());
+    signedIn($person, 'web');
+    signedIn($staff, 'staff');
+
+    $people = approved($client, '/mcp');
+    $ops = approved($client, '/mcp/ops');
+
+    nextRequest();
+    $listed = $this->getJson('/mcp-bridge/api/connections')->assertOk()->assertJsonCount(1, 'data')->json('data.0.id');
+
+    $refreshed = exchanged(['grant_type' => 'refresh_token', 'client_id' => $client, 'refresh_token' => $ops['refresh_token']]);
+    listsOn('/mcp/ops', $refreshed['access_token'])->assertOk();
+
+    nextRequest();
+    $this->deleteJson("/mcp-bridge/api/connections/{$listed}")->assertOk()->assertJsonPath('data.id', $listed);
+
+    listsOn('/mcp/ops', $refreshed['access_token'])->assertUnauthorized();
+    listsOn('/mcp', $people['access_token'])->assertOk();
+
+    nextRequest();
+    $this->post('/oauth/token', ['grant_type' => 'refresh_token', 'client_id' => $client, 'refresh_token' => $refreshed['refresh_token']])
+        ->assertBadRequest()->assertJsonPath('error', 'invalid_grant');
+});
+
 it('takes no server a client asks for itself', function (): void {
     $client = oauthServers(['guard' => 'web'], ['guard' => 'staff']);
     signedIn(OAuthPerson::query()->create(['name' => 'Person', 'email' => 'person@example.com', 'password' => 'x']), 'web');

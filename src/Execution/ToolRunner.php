@@ -202,8 +202,8 @@ class ToolRunner
     /**
      * An argument no field declares is refused rather than dropped, because
      * an agent that "filtered" and was handed an unfiltered page acts on the
-     * wrong data without knowing it. The schema cannot say this itself: the
-     * JSON Schema subset the compiler emits has no additionalProperties.
+     * wrong data without knowing it. The root schema stays open for tools
+     * whose inputs are intentionally free-form.
      *
      * A tool that declares nothing is left alone: a remote tool with a
      * free-form schema reads the same as one with no inputs, and only the

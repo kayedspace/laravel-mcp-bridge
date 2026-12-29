@@ -24,14 +24,14 @@ and the text is a summary line, "Returned 2 of 2 items.", followed on the next l
 1. **Unwrap** the `data` envelope that API Resources and collections add. A document whose other members are only `meta`, `links`, `included` or `jsonapi`, which covers Laravel's `JsonApiResource`, is unwrapped to its `data` too, so a JSON:API list is trimmed and budgeted as a list.
 2. **Redact and withhold.** Remove every key that contains an entry of `security.redact`, and every key named exactly in `security.withhold` or in the tool's own withheld names (`#[McpOutput(withhold:)]`, and on a route [its withholding settings](/sources/route#withholding-fields)). See [redaction](/guide/audit-and-events#redaction) and [withholding](/guide/audit-and-events#withholding).
 3. **Select.** If the tool declares [`#[McpOutput(fields: [...])]`](/reference/attributes#mcpoutput), keep only those keys, on a record or on every record of a list.
-4. **Trim.** Cut a list to `maxItems` from `#[McpOutput]`, or `output.max_items` (default 25).
+4. **Trim.** Cap each list, including lists inside records, at `output.max_items` (default 25). Set [`#[McpOutput(maxItems: 50)]`](/reference/attributes#mcpoutput) to raise the cap for one tool.
 5. **Compact.** Drop `null` values when `output.drop_nulls` is on (default) and truncate strings longer than `output.max_string` (default 2000).
 6. **Fit to a budget.** `output.token_budget` (default 8000 tokens, estimated at four bytes a token) drops rows from the end of a list until it fits, because `max_items` counts rows and an agent pays for bytes. One row always survives, since an empty list where rows exist reads as "there are none". A single record is never cut in half. `0` turns the budget off.
 7. **Keep pagination.** The keys `next_cursor`, `prev_cursor`, `has_more`, `current_page`, `last_page`, `per_page`, `total`, `from` and `to` survive the trimming and are returned under `pagination`. They are read after step 2, so a withheld or redacted key, or one under a withheld key such as `meta`, is not returned.
 
 A JSON:API document's `included` records come back under `included`, keeping only those a row still shown points at through its `relationships`, so they shrink with the list. They are redacted and compacted like the rows, and counted with them against the token budget.
 
-When anything was trimmed the result carries `truncated` in its metadata and the text says "The list was trimmed; narrow it with filters or paging."
+When a list is trimmed, the result carries `truncated` in its metadata. For nested lists the summary states the item cap. For the top-level list it gives the number of rows returned and points to filters or paging.
 
 ### JSON:API
 

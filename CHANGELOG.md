@@ -4,6 +4,22 @@ Every release of `kayedspace/laravel-mcp-bridge`, newest first, in the shape of 
 
 Each entry says what it means for an application that upgrades and does nothing: a new setting keeps today's behaviour unless the entry says it fixes a bug or a security weakness.
 
+## [0.2.58] - 2026-12-29
+
+Keyed object inputs and `present` fields are described as an application validates them, a cut list says so, and revoking ends the whole connection.
+
+### Upgrading
+
+- Rebuild the manifest with `php artisan mcp-bridge:cache` (or `optimize`). No migration and no configuration key is added. Clients see object schemas where they saw arrays for keyed inputs, and required keys where the application already required them. Connection lists gain `connection_expires_at`.
+
+### Fixed
+
+- OAuth connections expose `connection_expires_at` using the latest usable refresh expiry for the client and account, with access expiry as the fallback. The Filament table shows that date, and the JSON API still returns the access token expiry in `expires_at`.
+- Revoking an OAuth connection in the API or Filament now revokes the client's access and refresh tokens for the selected account. An id listed before a refresh still revokes the replacement as long as Passport retains the old record.
+- A cut nested output list now sets `truncated` in the result metadata and names the item cap in the text summary. Override the cap for one tool with `#[McpOutput(maxItems:)]`.
+- Validation rules that use `present` now require the key in the input schema. `sometimes` still makes the key optional, and nullable and empty values follow the other rules on the field.
+- Wildcard rules on inputs typed as objects advertise their value schema through `additionalProperties` and collection bounds through `minProperties` and `maxProperties`. Clients can send keyed objects, including nullable ones. Inputs declared as lists continue to use `items` and item bounds. For list inputs, declare Laravel's `list` rule or set the schema type to `array`.
+
 ## [0.2.57] - 2026-12-28
 
 An OAuth connection stays listed, and revocable, for as long as its client can renew it.
@@ -289,6 +305,7 @@ Filament resources and actions as tools, multi-tenant token binding, person-leve
 
 The first release: routes, Artisan commands, jobs, actions, models, resources, remote MCP servers and OpenAPI documents as MCP tools on top of `laravel/mcp`, with scopes and abilities checked at listing and at call, confirmation for destructive work, rate limits, an audit trail, package tokens, a token panel at `/mcp-bridge`, and the `mcp-bridge:*` commands.
 
+[0.2.58]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.57...v0.2.58
 [0.2.57]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.56...v0.2.57
 [0.2.56]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.55...v0.2.56
 [0.2.55]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.54...v0.2.55

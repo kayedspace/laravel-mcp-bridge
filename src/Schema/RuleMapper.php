@@ -115,7 +115,7 @@ class RuleMapper
         $field = new Field(
             path: $path,
             type: $type,
-            required: $this->has($parsed, 'required') && ! $this->has($parsed, 'sometimes'),
+            required: ($this->has($parsed, 'required') || $this->has($parsed, 'present')) && ! $this->has($parsed, 'sometimes'),
             nullable: $this->has($parsed, 'nullable'),
             wire: new Wire(in: $in, name: $this->wireName($path, $in)),
             origin: ['rules'],
@@ -154,9 +154,8 @@ class RuleMapper
     }
 
     /**
-     * A `.*` path describes the member, not the collection: `tags.*` being a
-     * string is what makes `tags` an array of strings, and the compiler adds
-     * the array around it.
+     * The wildcard path describes each member's type. The parent field's
+     * type determines whether those members are keyed or indexed.
      *
      * @param  list<mixed>  $rules
      */

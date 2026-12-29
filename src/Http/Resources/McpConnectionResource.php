@@ -40,6 +40,8 @@ final class McpConnectionResource extends JsonResource
             /** @var Carbon|null */
             'last_used_at' => $this->getAttribute('last_used_at'),
             'expires_at' => $this->expires_at, // @phpstan-ignore property.notFound
+            /** @var Carbon|null */
+            'connection_expires_at' => $this->getAttribute('connection_expires_at'),
             'created_at' => $this->created_at, // @phpstan-ignore property.notFound
         ];
     }

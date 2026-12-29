@@ -15,12 +15,8 @@ use KayedSpace\McpBridge\Data\InputSchema;
 use KayedSpace\McpBridge\Enums\FieldType;
 
 /**
- * The last step of the schema pipeline: the intermediate representation into
- * Illuminate\JsonSchema types, which is the only shape laravel/mcp accepts.
- *
- * The subset has no oneOf, const, exclusiveMinimum or additionalProperties
- * schema, so anything a field could not express stays in its description
- * rather than being dropped.
+ * Turns the intermediate representation into Illuminate\JsonSchema types and
+ * adds object keywords Laravel's types cannot express after serialization.
  */
 class JsonSchemaCompiler
 {
@@ -48,6 +44,64 @@ class JsonSchemaCompiler
         return $properties;
     }
 
+    /**
+     * Laravel serializes typed children itself. Keep an object wildcard in
+     * that tree until its schema is available as an array.
+     *
+     * @template TKey of array-key
+     *
+     * @param  array<TKey, mixed>  $schema
+     * @return array<TKey|string, mixed>
+     */
+    public function withObjectKeywords(array $schema, InputSchema $input, string $path = ''): array
+    {
+        $field = $input->get($path);
+        $object = $field?->type === FieldType::Object && ! $field->hidden;
+
+        if ($object) {
+            if (is_int($field->min)) {
+                $schema['minProperties'] = $field->min;
+            }
+
+            if (is_int($field->max)) {
+                $schema['maxProperties'] = $field->max;
+            }
+        }
+
+        $prefix = $path === '' ? '' : $path.'.';
+
+        if (is_array($schema['items'] ?? null)) {
+            $schema['items'] = $this->withObjectKeywords($schema['items'], $input, $prefix.'*');
+        }
+
+        if (is_array($schema['properties'] ?? null)) {
+            foreach ($schema['properties'] as $name => $property) {
+                if (is_array($property)) {
+                    $schema['properties'][$name] = $this->withObjectKeywords($property, $input, $prefix.$name);
+                }
+            }
+
+            if ($object && isset($schema['properties']['*'])) {
+                $schema['additionalProperties'] = $schema['properties']['*'];
+                unset($schema['properties']['*']);
+
+                if ($schema['properties'] === []) {
+                    unset($schema['properties']);
+                }
+
+                if (is_array($schema['required'] ?? null)) {
+                    $schema['required'] = array_values(array_filter($schema['required'], fn (mixed $name): bool => $name !== '*'));
+
+                    if ($schema['required'] === []) {
+                        unset($schema['required']);
+                    }
+                }
+            }
+        }
+
+        return $schema;
+    }
+
     /** @param list<string> $segments */
     protected function insert(SchemaNode $node, array $segments, Field $field): void
     {
@@ -62,7 +116,7 @@ class JsonSchemaCompiler
     {
         $type = match (true) {
             $node->isLeaf() => $this->scalar($node->field, $factory),
-            $node->isCollection() => $factory->array()->items($this->type($node->child('*'), $factory)),
+            $node->field?->type !== FieldType::Object && $node->isWildcardOnly() => $factory->array()->items($this->type($node->child('*'), $factory)),
             default => $factory->object($this->properties($node, $factory)),
         };
 

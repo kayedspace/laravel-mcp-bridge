@@ -395,6 +395,42 @@ describe('with the gate open', function (): void {
             $this->getJson('/mcp-bridge/api/connections')->assertOk()->assertJsonCount(0, 'data');
         });
 
+        it('reports the latest usable refresh expiry for the client and account beside each access expiry', function (): void {
+            config(['mcp-bridge.servers.default.oauth' => ['guard' => 'web']]);
+            $now = now()->startOfSecond();
+            $accessExpiry = $now->copy()->subDay();
+            $connectionExpiry = $now->copy()->addDays(90);
+            $scopes = ['mcp:use', OAuthServers::SCOPE.'ops'];
+
+            $older = oauthConnection($this->staff->getKey(), $this->client, $scopes, expires: $accessExpiry, refreshExpires: $now->copy()->addDays(60));
+            $recent = oauthConnection($this->staff->getKey(), $this->client, $scopes, refreshExpires: $now->copy()->addDays(30));
+            oauthConnection($this->staff->getKey(), $this->client, $scopes, revoked: true, refreshExpires: $connectionExpiry);
+            oauthConnection($this->staff->getKey(), $this->client, $scopes, refreshExpires: $now->copy()->addDays(120), refreshRevoked: true);
+            oauthConnection($this->person->getKey(), $this->client, ['mcp:use', OAuthServers::SCOPE.'default'], refreshExpires: $now->copy()->addDays(150));
+
+            $response = $this->actingAs($this->staff, 'sanctum')->getJson('/mcp-bridge/api/connections')
+                ->assertOk()->assertJsonCount(3, 'data');
+            $connections = collect($response->json('data'))->keyBy('id');
+
+            expect($connections[$older]['expires_at'])->toBe($accessExpiry->toISOString())
+                ->and($connections[$older]['connection_expires_at'])->toBe($connectionExpiry->toISOString())
+                ->and($connections[$recent]['connection_expires_at'])->toBe($connectionExpiry->toISOString());
+        });
+
+        it('uses the access expiry when the connection has no usable refresh token', function (): void {
+            $expiry = now()->startOfSecond()->addDay();
+            $token = oauthConnection($this->staff->getKey(), $this->client, [OAuthServers::SCOPE.'ops'], expires: $expiry, refreshRevoked: true);
+
+            $this->actingAs($this->staff, 'sanctum')->getJson('/mcp-bridge/api/connections')
+                ->assertOk()
+                ->assertJsonPath('data.0.id', $token)
+                ->assertJsonPath('data.0.connection_expires_at', $expiry->toISOString());
+
+            DB::table('oauth_refresh_tokens')->where('access_token_id', $token)->update(['revoked' => false, 'expires_at' => null]);
+
+            $this->getJson('/mcp-bridge/api/connections')->assertOk()->assertJsonPath('data.0.connection_expires_at', null);
+        });
+
         it('lists a bound token for its server\'s people, whatever provider its client names', function (?string $provider): void {
             $client = (string) Str::uuid();
             DB::table('oauth_clients')->insert(['id' => $client, 'name' => 'Mixed', 'provider' => $provider, 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => false]);

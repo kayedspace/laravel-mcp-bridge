@@ -127,6 +127,20 @@ it('renders resources nested inside a helper return value', function (): void {
         ->and($data['count'])->toBe(3);
 });
 
+it('reports nested list cuts in the text and metadata', function (bool $structured): void {
+    config(['mcp-bridge.output.max_items' => 2, 'mcp-bridge.output.structured' => $structured]);
+
+    [, $shaped] = shapeResource('summary_catalogue');
+    [$summary, $json] = explode("\n", $shaped->text, 2);
+    $data = json_decode($json, true);
+
+    expect($summary)->toEndWith('Nested lists were limited to 2 items.')
+        ->and($data['data']['all'])->toHaveCount(2)
+        ->and($data['data']['count'])->toBe(3)
+        ->and($shaped->structured)->toBe($structured ? $data : null)
+        ->and($shaped->meta)->toBe(['truncated' => true]);
+})->with([true, false]);
+
 it('keeps metadata a resource attached on purpose', function (): void {
     [, $shaped] = shapeResource('annotated_catalogue');
 

@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace KayedSpace\McpBridge\Http\Controllers;
 
 use Illuminate\Contracts\Auth\Access\Gate;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\Date;
@@ -54,15 +53,8 @@ final class ApiConnectionsController
         }
 
         $user = $this->user($request);
-        $connections = $this->servers->connections($user)
-            ->where('user_id', $user->getKey())
-            ->where('revoked', false)
-            ->where(fn (Builder $query) => $query
-                ->whereNull('expires_at')
-                ->orWhere('expires_at', '>', Date::now())
-                ->orWhereHas('refreshToken', fn (Builder $refresh) => $refresh
-                    ->where('revoked', false)
-                    ->where(fn (Builder $refresh) => $refresh->whereNull('expires_at')->orWhere('expires_at', '>', Date::now()))))
+        $scope = $this->servers->connections($user)->where('user_id', $user->getKey());
+        $connections = $this->servers->liveConnections($this->servers->withConnectionExpiry($scope))
             ->with('client')
             ->latest()
             ->get();
@@ -86,11 +78,11 @@ final class ApiConnectionsController
     }
 
     /**
-     * Revoked with its refresh token, or the client would mint a new access
-     * token at once. Found for anyone and then authorised, so someone
-     * else's connection is a 403.
+     * The listed id can refer to a token the client has already replaced.
+     * Found for anyone and then authorised, so someone else's connection
+     * is a 403.
      */
-    public function destroy(string $connection): McpConnectionResource
+    public function destroy(Request $request, string $connection): McpConnectionResource
     {
         if (! class_exists(Passport::class)) {
             throw new NotFoundHttpException;
@@ -100,8 +92,7 @@ final class ApiConnectionsController
 
         $this->gate->authorize('revokeConnection', [McpToken::class, $token]);
 
-        $token->revoke();
-        Passport::refreshToken()->newQuery()->where('access_token_id', $token->getKey())->update(['revoked' => true]);
+        $this->servers->revokeConnection($token, $this->servers->connections($this->user($request)));
 
         return new McpConnectionResource($token);
     }
