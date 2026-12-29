@@ -294,7 +294,8 @@ The fields are read once, when the manifest compiles, and stored as names: no Fi
 | Shown or hidden by a closure: `->hidden(fn () => ...)`, `->visible(fn () => ...)`, `hiddenOn()`, `visibleOn()` | A field, given to [whoever is shown it](#who-sees-a-field) |
 | Shown or hidden by JavaScript: `hiddenJs()`, `visibleJs()` | Left out, since only a browser can decide it |
 | Inside a layout component that is hidden outright, or by JavaScript, in the table (`Split`, `Stack`, `Panel`) or the infolist (`Section`, `Grid`, `Tabs`, ...) | Left out with it |
-| Inside an infolist layout component that reads another record or state path: `Group::make()->relationship('author')`, `->statePath(...)` | Left out, since its names are no longer paths on this record |
+| Inside an infolist layout component with `relationship()`: `Group::make()->relationship('author')` around `TextEntry::make('name')` | A field through that relationship, `author.name`, as an entry written that way is. A closure on it is asked about the author |
+| Inside an infolist layout component with a `statePath()` of its own | Left out, since its names are no longer paths on this record |
 | Computed by a closure: `->state(fn () => ...)`, `->getStateUsing(...)` | Left out |
 | An aggregate the table adds to its own query: `->counts()`, `->exists()`, `->avg()`, `->max()`, `->min()`, `->sum()` | Left out |
 | Toggled hidden by default: `->toggleable(isToggledHiddenByDefault: true)` | A field a list returns [when asked for it](#narrowing-a-list-as-its-table-does), since the person can show it |

@@ -65,6 +65,9 @@ class TicketResource extends Resource
             Group::make()->relationship('author')->schema([
                 TextEntry::make('email'),
             ]),
+            Group::make()->statePath('meta')->schema([
+                TextEntry::make('channel'),
+            ]),
             RepeatableEntry::make('replies')->schema([
                 TextEntry::make('body'),
             ]),

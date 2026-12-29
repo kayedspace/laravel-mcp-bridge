@@ -153,7 +153,7 @@ describe('discovery', function (): void {
 
     it('reads one record from the infolist, through its layout and into repeated entries', function (): void {
         expect($this->mcpTool('filament_get_ticket')->output?->fields)
-            ->toBe(['id', 'title', 'notes', 'author.name', 'author', 'internal_code', 'replies.body'])
+            ->toBe(['id', 'title', 'notes', 'author.name', 'author', 'internal_code', 'author.email', 'replies.body'])
             ->and(array_keys($this->mcpTool('filament_get_ticket')->input->fields))->toBe(['id']);
     });
 
@@ -210,7 +210,7 @@ describe('discovery', function (): void {
             ->and($notes['filament:'.TicketResource::class.':get']->message)
             ->toContain('because it shows an image, which never reaches an agent: photo.')
             ->toContain('because its value is computed by a closure: reply_summary.')
-            ->toContain('because it sits in a layout component that reads another record: email.');
+            ->toContain('because it sits in a layout component with a state path of its own: channel.');
     });
 
     it('prints the lint as one block per finding, with no table to break, errors first', function (): void {

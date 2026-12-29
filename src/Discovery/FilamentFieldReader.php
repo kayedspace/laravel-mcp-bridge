@@ -245,11 +245,8 @@ class FilamentFieldReader
 
             if ($component instanceof Entry && $children === []) {
                 $found = in_array($component->getName(), $fields, true) ? [$component->getName() => true] : [];
-            } elseif ($component instanceof Entry) {
-                $found = $this->shownWithin($component, $fields);
             } else {
-                $child = $component->getChildSchema();
-                $found = $child === null ? [] : $this->shownEntries($child, $fields);
+                $found = $this->shownWithin($component, $fields);
             }
 
             // Two entries may share a name, one for each kind of person, so
@@ -263,14 +260,15 @@ class FilamentFieldReader
     }
 
     /**
-     * The fields under an entry with entries of its own, by their full path.
+     * The fields under a layout, or an entry with entries of its own, by
+     * their full path.
      *
      * @param  list<string>  $fields
      * @return array<string, bool|array<array-key, mixed>>
      */
-    protected function shownWithin(Entry $entry, array $fields): array
+    protected function shownWithin(Component $component, array $fields): array
     {
-        $prefix = $entry->getName().'.';
+        $prefix = $this->under($component);
         $within = array_values(array_map(
             fn (string $field): string => Str::after($field, $prefix),
             array_filter($fields, fn (string $field): bool => str_starts_with($field, $prefix)),
@@ -280,18 +278,19 @@ class FilamentFieldReader
             return [];
         }
 
-        if (! $entry instanceof RepeatableEntry) {
-            $child = $entry->getChildSchema();
+        try {
+            $items = $component instanceof RepeatableEntry ? array_values($component->getItems()) : null;
+            $child = $items === null ? $component->getChildSchema() : null;
+        } catch (Throwable $exception) {
+            $this->exceptions->report($exception);
+
+            return [];
+        }
+
+        if ($items === null) {
             $answers = $child === null ? [] : $this->shownEntries($child, $within);
         } else {
-            try {
-                $items = array_map(fn (Schema $item): array => $this->shownEntries($item, $within), array_values($entry->getItems()));
-            } catch (Throwable $exception) {
-                $this->exceptions->report($exception);
-
-                return [];
-            }
-
+            $items = array_map(fn (Schema $item): array => $this->shownEntries($item, $within), $items);
             $answers = [];
 
             foreach ($within as $field) {
@@ -404,10 +403,11 @@ class FilamentFieldReader
 
     /**
      * Entries, walked through the layout around them. A repeatable entry's
-     * children are paths under it; a layout component's visibility applies
-     * to everything inside it, and a layout component that reads another
-     * record or another state path takes its entries with it, because their
-     * names are no longer paths on this record.
+     * children are paths under it, and so are those of a layout component
+     * that shows a related record; a layout component's visibility applies
+     * to everything inside it, and one that reads another state path takes
+     * its entries with it, because their names are no longer paths on this
+     * record.
      *
      * @param  array<mixed>  $components
      * @return array{fields: list<string>, asked: list<string>, omitted: array<string, string>}
@@ -443,7 +443,7 @@ class FilamentFieldReader
 
             $nested = $this->entries(
                 $children,
-                $component instanceof Entry ? $prefix.$component->getName().'.' : $prefix,
+                $prefix.$this->under($component),
                 $reason,
                 $isAsked,
             );
@@ -543,12 +543,24 @@ class FilamentFieldReader
         return $this->setting($component, 'isHidden') instanceof Closure || $this->setting($component, 'isVisible') instanceof Closure;
     }
 
-    /** A layout component that points its entries at a relation or another state path. */
+    /** The path the names inside a component are under: an entry's own, or the relationship a layout component reads. */
+    protected function under(Component $component): string
+    {
+        $path = $component instanceof Entry ? $component->getName() : $this->setting($component, 'relationship');
+
+        return is_string($path) && $path !== '' ? "{$path}." : '';
+    }
+
+    /**
+     * A layout component that points its entries at a state path of its own.
+     * `relationship()` sets one too, of the relationship's name, and then
+     * the entries are paths through it.
+     */
     protected function elsewhere(object $component): ?string
     {
-        return $this->setting($component, 'relationship') !== null || $this->setting($component, 'statePath') !== null
-            ? 'it sits in a layout component that reads another record'
-            : null;
+        return $this->setting($component, 'statePath') === $this->setting($component, 'relationship')
+            ? null
+            : 'it sits in a layout component with a state path of its own';
     }
 
     /**

@@ -104,6 +104,7 @@ beforeEach(function (): void {
 afterEach(function (): void {
     if (class_exists(Panel::class)) {
         ViewCase::$resolves = null;
+        CaseResource::$linked = false;
     }
 });
 
@@ -212,6 +213,40 @@ describe('the entries of a record', function (): void {
             ->and($member)->not->toHaveKey('replies.ticket_id')
             ->and(caseData($this->callMcpTool('filament_get_ticket', ['id' => 1], $this->lead))['replies.ticket_id'])->toBe([1, 1, 1])
             ->and(caseData($this->callMcpTool('filament_get_ticket', ['id' => 2], $this->member))['replies.body'])->toBe([]);
+    });
+
+    it('reads a layout with a relationship as paths through it, asking what is in it about the related record', function (): void {
+        CaseResource::$linked = true;
+        $lead = caseData($this->callMcpTool('filament_get_ticket', ['id' => 1], $this->lead));
+        $member = caseData($this->callMcpTool('filament_get_ticket', ['id' => 1], $this->member));
+
+        expect($lead)->toMatchArray([
+            'author.id' => $this->lead->id,
+            'author.email' => $this->lead->email,
+            'author.is_admin' => true,
+            'replies.ticket.title' => ['Printer jam', 'Printer jam', 'Printer jam'],
+            'replies.ticket.author.name' => ['Lead', 'Lead', 'Lead'],
+        ])
+            // Hidden by its own model, and two layouts whose state is elsewhere.
+            ->and($lead['author.password'] ?? null)->toBeNull()
+            ->and($this->mcpTool('filament_get_ticket')->output?->fields)->not->toContain('flag', 'author.panel_access', 'other.panel_access', 'panel_access')
+            ->and($member)->toHaveKeys(['author.email', 'replies.ticket.title'])->not->toHaveKeys(['author.is_admin', 'replies.ticket.author.name']);
+
+        Ticket::query()->whereKey(1)->update(['author_id' => $this->member->id]);
+        Ticket::query()->whereKey(2)->update(['author_id' => null]);
+
+        expect(caseData($this->callMcpTool('filament_get_ticket', ['id' => 1], $this->lead)))->toHaveKey('author.id')->not->toHaveKey('author.email')
+            ->and(caseData($this->callMcpTool('filament_get_ticket', ['id' => 2], $this->lead)))->toHaveKey('title')->not->toHaveKeys(['author.id', 'author.email']);
+    });
+
+    it('withholds and redacts a field of such a layout by its path, as an entry written that way', function (): void {
+        CaseResource::$linked = true;
+        serveCases(settings: ['withhold' => ['author.id']]);
+        config()->set('mcp-bridge.security.redact', ['email']);
+        $this->refreshMcpTools();
+
+        expect($this->mcpTool('filament_get_ticket')->output?->fields)->toContain('author.is_admin')->not->toContain('author.id')
+            ->and(caseData($this->callMcpTool('filament_get_ticket', ['id' => 1], $this->lead))['author.email'] ?? null)->not->toBe($this->lead->email);
     });
 
     it('reports a closure that fails and hides its field, never the record', function (): void {
