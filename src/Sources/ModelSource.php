@@ -233,6 +233,7 @@ class ModelSource implements Source
                 'rules' => $declarations->input?->request,
             ],
             declared: $declarations->toDeclared(),
+            consequence: $operation === 'delete' ? ToolCandidate::DELETES : null,
         );
     }
 

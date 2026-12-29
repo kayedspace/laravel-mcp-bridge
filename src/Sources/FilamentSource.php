@@ -1097,7 +1097,7 @@ class FilamentSource implements PreviewsCalls, Source
         $excluded = $this->excluded($settings);
         $segments = explode(':', $entry);
         [$page, $relation, $action] = count($segments) === 3 ? $segments : [$segments[0], null, $segments[1] ?? ''];
-        $read = ['fields' => [], 'destructive' => true, 'label' => null, 'description' => null, 'record' => true, 'related' => null, 'options' => []];
+        $read = ['fields' => [], 'destructive' => true, 'consequence' => null, 'label' => null, 'description' => null, 'record' => true, 'related' => null, 'options' => []];
         $model = null;
         $key = null;
         $secrets = [];
@@ -1183,7 +1183,7 @@ class FilamentSource implements PreviewsCalls, Source
             $page === 'edit' && $action === 'save' => "Change one {$label} with the form of its edit page in {$where}. Send only the fields to change; the rest keep their values.",
             $page === 'index' => "Run the \"{$shown}\" action from the {$label} list page in {$where}.",
             default => "Run the \"{$shown}\" action on one {$label}, as ".($page === 'table' ? "the {$label} table" : "the {$page} page")." in {$where} offers it.",
-        }.($read['description'] === null ? '' : ' '.rtrim($read['description'], '. ').'.');
+        }.($read['description'] === null ? '' : ' '.preg_replace('/[^.!?؟]$/u', '$0.', $read['description']));
 
         /** @var class-string $resource a missing class is refused by validate(), and the target is only ever read back */
         return new ToolCandidate(
@@ -1233,6 +1233,7 @@ class FilamentSource implements PreviewsCalls, Source
                 'problems' => $problems,
             ],
             declared: $this->declared($settings, fallback: is_string($limit) ? $limit : null),
+            consequence: $read['consequence'],
         );
     }
 

@@ -25,6 +25,16 @@ it('tells the agent only about what the server serves', function (): void {
         ->not->toContain('app://records');
 });
 
+it('describes a confirmation where a tool asks for one, not where one is destructive', function (array $routes, bool $described): void {
+    // Without the one route whose own code asks for a confirmation.
+    config(['mcp-bridge.security.destructive' => 'allow', 'mcp-bridge.discovery.exclude' => ['api/v1/courses/purge'], 'mcp-bridge.routes' => $routes]);
+
+    expect(str_contains(app(Instructions::class)->for('default'), 'confirmation handle'))->toBe($described);
+})->with([
+    'a DELETE route that runs unasked' => [[], false],
+    'a harmless route that asks' => [['api.v1.courses.publish' => ['confirm' => true]], true],
+]);
+
 it('yields to configured text, and sends nothing when told to', function (): void {
     config(['mcp-bridge.servers.default.instructions' => 'Use these tools for the catalogue only.']);
 

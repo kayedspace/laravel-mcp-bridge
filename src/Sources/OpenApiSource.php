@@ -128,6 +128,7 @@ class OpenApiSource implements Source
                 'body' => $body,
                 'unsupported' => $unsupported,
             ],
+            consequence: $method === 'DELETE' ? ToolCandidate::DELETES : null,
             declared: new Declared(
                 scopes: $this->strings($settings['scopes'] ?? null),
                 abilities: $this->strings($settings['abilities'] ?? null),

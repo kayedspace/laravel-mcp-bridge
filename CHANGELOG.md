@@ -25,6 +25,11 @@ An agent reads what a record's relation managers show, and finds by name the rec
 - Creates, edits, actions and lists of related records of a [nested](https://filamentphp.com/docs/5.x/resources/nesting) Filament resource, listed like any other. A form field that has the name of a parent's key refuses the form.
 - `options_for: recordId` with `search` on a tool that runs an `AttachAction` or `AssociateAction`: the records its dropdown offers for that text. Not offered when the title or a column it searches is withheld or redacted.
 
+### Changed
+
+- A destructive tool's description says "Deletes data." only when it does: a `DELETE` route or OpenAPI operation, a model tool's delete, Filament's `DeleteAction` and `ForceDeleteAction`. A detach or dissociate says "Removes the link, not the record.", and any other, such as a command or a Filament action that records a payment, "May make a change that is hard to undo." Which tools are destructive and ask first has not changed. A source of your own can say it with `ToolCandidate::$consequence`.
+- The server's `instructions` describe the confirmation handshake when a tool asks for one, whether or not it is destructive, and not when `security.destructive` is `allow` and nothing asks.
+
 ### Fixed
 
 - A file field named in `withhold_input` still had its whole form refused, with "asks for a file in [receipt]". The form is served without it, and the record keeps the file it has: a call writes neither the column nor the field's relationship, even when the file is missing from the disk, which in the panel empties the field. A form with no record that requires the file stays refused.

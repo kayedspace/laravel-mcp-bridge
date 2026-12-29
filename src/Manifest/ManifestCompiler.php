@@ -377,7 +377,9 @@ class ManifestCompiler
         $parts = [$summary];
 
         if ($safety->destructive) {
-            $parts[] = 'Deletes data.';
+            // Destructive is also what asks for a confirmation, a command or
+            // a payment, and an agent told it deletes would say so.
+            $parts[] = $candidate->consequence ?? 'May make a change that is hard to undo.';
         } elseif ($safety->readOnly) {
             $parts[] = 'Read-only.';
         }

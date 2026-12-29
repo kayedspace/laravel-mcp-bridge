@@ -325,6 +325,7 @@ class RouteSource implements Source
                 'action' => $action,
             ],
             declared: $this->declared($declarations->toDeclared(), $entry),
+            consequence: $method === 'DELETE' ? ToolCandidate::DELETES : null,
         );
     }
 

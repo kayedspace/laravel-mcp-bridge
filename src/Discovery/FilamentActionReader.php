@@ -64,6 +64,7 @@ use Illuminate\Validation\Rules\Exists;
 use Illuminate\Validation\Rules\Unique;
 use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\ToolCall;
+use KayedSpace\McpBridge\Data\ToolCandidate;
 use KayedSpace\McpBridge\Data\Wire;
 use KayedSpace\McpBridge\Enums\FieldType;
 use KayedSpace\McpBridge\Enums\WireIn;
@@ -99,7 +100,12 @@ use UnitEnum;
 class FilamentActionReader
 {
     /** The prebuilt actions that remove a record or its link, whatever colour they are painted. */
-    protected const DESTRUCTIVE = [DeleteAction::class, ForceDeleteAction::class, DetachAction::class, DissociateAction::class];
+    protected const DESTRUCTIVE = [
+        DeleteAction::class => ToolCandidate::DELETES,
+        ForceDeleteAction::class => ToolCandidate::DELETES,
+        DetachAction::class => 'Removes the link, not the record.',
+        DissociateAction::class => 'Removes the link, not the record.',
+    ];
 
     /**
      * The settings Filament turns into a field's validation rules, beside
@@ -128,11 +134,11 @@ class FilamentActionReader
      *                                            field `withhold_input` names that a form with no record requires.
      * @param  list<string>  $withheld  the fields `withhold_input` keeps out of the input, by path
      * @param  (Closure(list<string>): bool)|null  $searchable  whether a related record may be searched for by these columns, and named by them
-     * @return array{problems: list<string>, fields: list<FieldArray>, destructive: bool, label: string|null, description: string|null, record: bool, related: array{name: string, type: string}|null, perRecord: bool, secrets: array<string, string>, options: list<string>, unfillable: list<string>}
+     * @return array{problems: list<string>, fields: list<FieldArray>, destructive: bool, consequence: string|null, label: string|null, description: string|null, record: bool, related: array{name: string, type: string}|null, perRecord: bool, secrets: array<string, string>, options: list<string>, unfillable: list<string>}
      */
     public function read(string $resource, string $page, string $name, ?string $relation = null, array $withheld = [], ?Closure $searchable = null): array
     {
-        $read = ['problems' => [], 'fields' => [], 'destructive' => true, 'label' => null, 'description' => null, 'record' => ! in_array($page, ['index', 'create'], true), 'related' => null, 'perRecord' => false, 'secrets' => [], 'options' => [], 'unfillable' => []];
+        $read = ['problems' => [], 'fields' => [], 'destructive' => true, 'consequence' => null, 'label' => null, 'description' => null, 'record' => ! in_array($page, ['index', 'create'], true), 'related' => null, 'perRecord' => false, 'secrets' => [], 'options' => [], 'unfillable' => []];
         $missing = $this->runner->missing();
 
         if ($missing !== null) {
@@ -317,7 +323,7 @@ class FilamentActionReader
      * @param  class-string<resource>  $resource
      * @param  class-string<Page>  $class
      * @param  list<string>  $withheld
-     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
+     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, consequence?: string|null, label?: string|null, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
      */
     protected function pageForm(string $resource, string $class, string $page, array $withheld = []): array
     {
@@ -362,7 +368,7 @@ class FilamentActionReader
      * @param  class-string<Page>  $ownerPage
      * @param  list<string>  $withheld
      * @param  (Closure(list<string>): bool)|null  $searchable
-     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, related?: array{name: string, type: string}|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
+     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, consequence?: string|null, label?: string|null, description?: string|null, related?: array{name: string, type: string}|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
      */
     protected function relationAction(string $resource, string $ownerPage, string $relation, string $name, array $withheld = [], ?Closure $searchable = null): array
     {
@@ -397,7 +403,7 @@ class FilamentActionReader
      * @param  class-string<ManageRelatedRecords>  $class
      * @param  list<string>  $withheld
      * @param  (Closure(list<string>): bool)|null  $searchable
-     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, related?: array{name: string, type: string}|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
+     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, consequence?: string|null, label?: string|null, description?: string|null, related?: array{name: string, type: string}|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
      */
     protected function relatedPageAction(string $resource, string $class, string $name, bool $table, array $withheld = [], ?Closure $searchable = null): array
     {
@@ -426,8 +432,8 @@ class FilamentActionReader
      * A record action of a relationship's table, which takes the related
      * record's key, named for the relationship.
      *
-     * @param  array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}  $read
-     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, related?: array{name: string, type: string}|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
+     * @param  array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, consequence?: string|null, label?: string|null, description?: string|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}  $read
+     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, consequence?: string|null, label?: string|null, description?: string|null, related?: array{name: string, type: string}|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
      */
     protected function withRelated(array $read, RelationManager|ManageRelatedRecords $livewire, string $relation): array
     {
@@ -701,7 +707,7 @@ class FilamentActionReader
      * @param  class-string<resource>  $resource
      * @param  class-string<Page>  $class
      * @param  list<string>  $withheld
-     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
+     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, consequence?: string|null, label?: string|null, description?: string|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
      */
     protected function action(string $resource, string $class, string $page, string $name, array $withheld = []): array
     {
@@ -732,7 +738,7 @@ class FilamentActionReader
      * @param  class-string<resource>  $resource
      * @param  list<string>  $withheld
      * @param  (Closure(list<string>): bool)|null  $searchable
-     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, perRecord?: bool, header?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
+     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, consequence?: string|null, label?: string|null, description?: string|null, perRecord?: bool, header?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
      */
     protected function mounted(Page|RelationManager $livewire, string $resource, string $name, bool $table, bool $header = false, array $withheld = [], ?Closure $searchable = null): array
     {
@@ -803,6 +809,7 @@ class FilamentActionReader
             'problems' => [...$problems, ...$this->reserved($fields, $resource)],
             'fields' => array_map(fn (Field $field): array => $field->toArray(), $fields),
             'destructive' => $this->destructive($action),
+            'consequence' => $this->consequence($action),
             'label' => $this->text(fn (): mixed => $action->getLabel()),
             'description' => $this->text(fn (): mixed => $action->getModalDescription()),
             'perRecord' => $perRecord,
@@ -1563,10 +1570,8 @@ class FilamentActionReader
      */
     protected function destructive(Action $action): bool
     {
-        foreach (self::DESTRUCTIVE as $class) {
-            if ($action instanceof $class) {
-                return true;
-            }
+        if ($this->consequence($action) !== null) {
+            return true;
         }
 
         $confirmation = $this->setting($action, 'isConfirmationRequired');
@@ -1576,6 +1581,17 @@ class FilamentActionReader
             || $confirmation === true
             || $color instanceof Closure
             || $color === 'danger';
+    }
+
+    protected function consequence(Action $action): ?string
+    {
+        foreach (self::DESTRUCTIVE as $class => $consequence) {
+            if ($action instanceof $class) {
+                return $consequence;
+            }
+        }
+
+        return null;
     }
 
     /** A label or description as plain text, or null when it cannot be read without a request. */

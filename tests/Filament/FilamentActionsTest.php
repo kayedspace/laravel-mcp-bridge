@@ -237,6 +237,16 @@ describe('discovery', function (): void {
             ->and($this->mcpTool('filament_touch_order')->safety->destructive)->toBeFalse();
     });
 
+    it('says it deletes data of an action that does, and of no other destructive one', function (): void {
+        configureOrderActions(['edit:delete' => ORDER_AUTHORITY, 'edit:settle' => ORDER_AUTHORITY, 'edit:archive' => ORDER_AUTHORITY]);
+
+        expect($this->mcpTool('filament_delete_order')->description)->toContain('Are you sure you would like to do this? Deletes data.')
+            ->and($this->mcpTool('filament_settle_order')->description)->toContain('May make a change that is hard to undo.')->not->toContain('Deletes')
+            ->and($this->mcpTool('filament_archive_order')->description)->toContain('Are you sure you would like to do this? May make a change that is hard to undo.')
+            ->and($this->mcpTool('filament_settle_order')->safety->destructive)->toBeTrue()
+            ->and($this->mcpTool('filament_settle_order')->authority->confirm)->toBeTrue();
+    });
+
     it('marks an action destructive when whether it confirms, or its colour, is decided per record', function (): void {
         configureOrderActions(['edit:reopen' => ORDER_AUTHORITY, 'edit:void' => ORDER_AUTHORITY]);
 

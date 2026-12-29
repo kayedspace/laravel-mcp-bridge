@@ -590,7 +590,8 @@ describe('attaching and associating', function (): void {
 
         $released = $this->confirmMcpTool('filament_dissociate_project_tasks', ['id' => $project->id, 'task_id' => 1], $agent);
 
-        expect($released->isError)->toBeFalse()
+        expect($this->mcpTool('filament_dissociate_project_tasks')->description)->toContain('Removes the link, not the record.')->not->toContain('Deletes')
+            ->and($released->isError)->toBeFalse()
             ->and(Task::query()->find(1)?->project_id)->toBeNull();
     });
 
