@@ -13,6 +13,7 @@ use Illuminate\Config\Repository;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 use KayedSpace\McpBridge\Attributes\McpAction;
 use KayedSpace\McpBridge\Attributes\McpParam;
@@ -1244,7 +1245,10 @@ class FilamentSource implements PreviewsCalls, Source
                 $read = $this->fields->read($resource, $operation);
 
                 if ($operation === 'list') {
-                    [$table, $omitted] = $this->tableInputs(fn (): array => $this->actions->table($resource), $settings, $panel);
+                    [$table, $omitted] = $this->tableInputs(fn (): array => $this->actions->table($resource), [
+                        ...$settings,
+                        'withhold' => $this->everyName($this->strings($settings['withhold'] ?? null), $model),
+                    ], $panel);
                     $read['omitted'] = [...$read['omitted'], ...$omitted];
                     $kept = $this->kept($settings);
                     // The key too, which an agent naming its fields is apt
@@ -1511,7 +1515,7 @@ class FilamentSource implements PreviewsCalls, Source
 
         $kept = $this->kept($settings);
         $omitted = $read['omitted'];
-        $sorts = array_values(array_filter($read['sorts'], $kept));
+        $sorts = array_values(array_filter($read['sorts'], fn (string $column): bool => array_filter([$column, ...($read['attributes']["sort.{$column}"] ?? [])], fn (string $compared): bool => ! $kept($compared)) === []));
 
         foreach (array_diff($read['sorts'], $sorts) as $column) {
             $omitted["sort.{$column}"] = 'a sort on a withheld or redacted field';
@@ -1593,11 +1597,52 @@ class FilamentSource implements PreviewsCalls, Source
         $entries = array_keys(array_filter($this->relationTables($resource), fn (string $class): bool => $class::getRelationshipName() === $relationship));
         $through = array_filter($this->strings($this->settings($resource)['withhold'] ?? null), fn (string $field): bool => str_starts_with($field, "{$relationship}."));
 
-        return array_values(array_unique([
+        $withheld = array_values(array_unique([
             ...array_merge(...array_map(fn (string $entry): array => $this->strings($this->relationSettings($resource, $entry)['withhold'] ?? null), $entries)),
             ...($related === null ? [] : $this->strings($this->settings($related)['withhold'] ?? null)),
             ...array_map(fn (string $field): string => Str::after($field, "{$relationship}."), $through),
         ]));
+
+        try {
+            $relates = is_subclass_of($resource, Resource::class) ? (new ($resource::getModel()))->{$relationship}() : null;
+        } catch (Throwable) {
+            $relates = null;
+        }
+
+        if (! $relates instanceof Relation) {
+            return $withheld;
+        }
+
+        $link = $relates instanceof BelongsToMany ? $relates : null;
+
+        // What the link's own model hides too: Filament puts the columns of
+        // the link on the related record, whose `$hidden` knows nothing of them.
+        return $this->everyName([...$withheld, ...$this->strings($link?->newPivot()->getHidden())], $relates->getRelated(), $link);
+    }
+
+    /**
+     * Each withheld name in every form a table may say it. A filter or a sort
+     * may name a column by its database table, and a column of the link of a
+     * many-to-many relationship is `pivot.role`, `memberships.role` and, as
+     * Filament selects it onto the related record, `role`.
+     *
+     * @param  list<string>  $withheld
+     * @param  BelongsToMany<Model, Model>|null  $link
+     * @return list<string>
+     */
+    protected function everyName(array $withheld, Model $model, ?BelongsToMany $link = null): array
+    {
+        $prefixes = [$model->getTable().'.', ...($link === null ? [] : [$link->getPivotAccessor().'.', $link->getTable().'.'])];
+        $names = [];
+
+        foreach ($withheld as $name) {
+            $prefix = Arr::first($prefixes, fn (string $prefix): bool => str_starts_with($name, $prefix), '');
+            $bare = substr($name, strlen($prefix));
+
+            array_push($names, $name, $bare, ...array_map(fn (string $prefix): string => $prefix.$bare, $prefixes));
+        }
+
+        return array_values(array_unique($names));
     }
 
     /**

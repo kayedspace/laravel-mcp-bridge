@@ -23,6 +23,14 @@ class MembersRelationManager extends RelationManager
     /** Set by a test: whether a person may be on a project twice. */
     public static bool $twice = false;
 
+    /** Set by a test: the resource the people belong to. */
+    public static ?string $linkedResource = null;
+
+    public static function getRelatedResource(): ?string
+    {
+        return static::$linkedResource;
+    }
+
     public function getTabs(): array
     {
         return [
@@ -42,6 +50,8 @@ class MembersRelationManager extends RelationManager
                 TextColumn::make('salary')->sortable()->visible(fn (): bool => (bool) auth()->user()?->getAttribute('is_admin')),
                 TextColumn::make('pivot.role'),
                 TextColumn::make('pivot.token'),
+                // The same one, as Filament selects it onto the person.
+                TextColumn::make('token'),
             ])
             ->filters([
                 SelectFilter::make('role')->options(['lead' => 'Lead', 'guest' => 'Guest'])->attribute('memberships.role'),

@@ -50,6 +50,7 @@ use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Text;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
+use Filament\Tables\Columns\Column;
 use Filament\Tables\Filters\QueryBuilder;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TernaryFilter;
@@ -542,7 +543,7 @@ class FilamentActionReader
         try {
             foreach ($table->getColumns() as $name => $column) {
                 if ($column->isGloballySearchable()) {
-                    $read['search'][] = $name;
+                    array_push($read['search'], $name, ...$this->compared($column, $name, 'searchColumns'));
                 }
 
                 // Filament ignores a sort on a column the person has not
@@ -551,6 +552,7 @@ class FilamentActionReader
                     $read['omitted']["sort.{$name}"] = 'a sort on a column hidden until the person shows it, which Filament does not apply';
                 } elseif ($column->isSortable()) {
                     $read['sorts'][] = $name;
+                    $read['attributes']["sort.{$name}"] = $this->compared($column, $name, 'sortColumns');
                 }
             }
 
@@ -627,6 +629,27 @@ class FilamentActionReader
         }
 
         return $read;
+    }
+
+    /**
+     * The columns a sort or a search on one column compares where it was told
+     * which, as `sortable(['last_name'])` does: each as it is written, and
+     * by the path of the column, since those of `author.name` are the
+     * author's.
+     *
+     * @return list<string>
+     */
+    protected function compared(Column $column, string $name, string $setting): array
+    {
+        $told = $this->setting($column, $setting);
+        $path = str_contains($name, '.') ? Str::beforeLast($name, '.').'.' : '';
+        $compared = [];
+
+        foreach (is_array($told) ? array_filter($told, is_string(...)) : [] as $other) {
+            array_push($compared, $other, $path.$other);
+        }
+
+        return $compared;
     }
 
     /**

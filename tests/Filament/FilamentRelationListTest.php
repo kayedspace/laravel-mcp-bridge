@@ -24,6 +24,7 @@ use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\ManageOrderNotes;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\RelationManagers\NotesRelationManager;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\PanelUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Person;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\PersonResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Project;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\ProjectResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\ProjectResource\RelationManagers\MembersRelationManager;
@@ -157,6 +158,7 @@ beforeEach(function (): void {
 
 afterEach(function (): void {
     MembersRelationManager::$twice = false;
+    MembersRelationManager::$linkedResource = null;
     NotesRelationManager::$linkedResource = null;
     ManageOrderNotes::$linkedResource = null;
 });
@@ -349,7 +351,7 @@ describe('reading', function (): void {
         $answer = json_encode($this->callMcpTool('filament_list_project_related_members', ['id' => $project->id], projectAgent())->structured);
 
         expect($answer)->not->toContain('secret-token')
-            ->and($this->mcpTool('filament_list_project_related_members')->input->fields['fields.*']->enum)->not->toContain('pivot.token');
+            ->and($this->mcpTool('filament_list_project_related_members')->input->fields['fields.*']->enum)->not->toContain('pivot.token')->not->toContain('token');
     });
 
     it('carries the key of the link where a record can be here twice, which its actions take', function (): void {
@@ -402,6 +404,32 @@ describe('what is withheld', function (): void {
         serveRelations([ProjectResource::class => ['view:members' => [...PROJECT_AUTHORITY, 'withhold' => ['name', 'salary']]]]);
 
         expect(array_keys($this->mcpTool('filament_list_project_related_members')->input->fields))->not->toContain('search', 'sort');
+    });
+
+    it('takes no filter that would tell a withheld field of the link', function (array $resources, array $withhold): void {
+        config()->set('mcp-bridge.sources.filament.resources', $resources);
+        serveRelations([ProjectResource::class => ['view:members' => [...PROJECT_AUTHORITY, 'withhold' => $withhold]]]);
+        $tool = $this->mcpTool('filament_list_project_related_members');
+
+        expect($tool->input->fields['fields.*']->enum)->not->toContain('pivot.role')
+            ->and(array_keys($tool->input->fields))->not->toContain('filter.role');
+    })->with([
+        'by the entry' => [[], ['pivot.role']],
+        'by the entry, as Filament selects it onto the person' => [[], ['role']],
+        'by the entry, by its table' => [[], ['memberships.role']],
+        'by the owner' => [[ProjectResource::class => [...PROJECT_AUTHORITY, 'withhold' => ['members.pivot.role']]], []],
+    ]);
+
+    it('asks before it answers where the entry says to', function (): void {
+        $project = project('Ours', ['Ada' => 'lead']);
+        serveRelations([ProjectResource::class => ['view:members' => [...PROJECT_AUTHORITY, 'confirm' => true]]]);
+        $agent = projectAgent();
+
+        $asked = $this->callMcpTool('filament_list_project_related_members', ['id' => $project->id], $agent);
+
+        expect($asked->structured)->toHaveKey('confirmation')
+            ->and(json_encode($asked->structured))->not->toContain('Ada')
+            ->and(array_column(relatedRows($this->confirmMcpTool('filament_list_project_related_members', ['id' => $project->id], $agent)), 'name'))->toBe(['Ada']);
     });
 });
 
@@ -580,7 +608,26 @@ describe('attaching and associating', function (): void {
         expect(DB::table('memberships')->pluck('person_id')->all())->toBe([2]);
     });
 
-    it('offers no search that would tell a withheld title, nor names one when it refuses', function (array $relations, array $resources): void {
+    it('runs a manager\'s actions only on a page that shows it, and with the properties it is given', function (): void {
+        $project = project('Ours');
+        $project->tasks()->createMany([['title' => 'Open', 'done' => false], ['title' => 'Closed', 'done' => true]]);
+        Task::query()->create(['title' => 'Paint']);
+        serveRelatedActions([ProjectResource::class => array_fill_keys(['edit:tasks:associate', 'view:tasks:dissociate'], PROJECT_AUTHORITY)]);
+        $agent = projectAgent();
+
+        // The edit page leaves the tasks out, though the resource registers them.
+        $associated = $this->callMcpTool('filament_associate_project_tasks', ['id' => $project->id, 'recordId' => 3], $agent);
+        // The manager is told to show open tasks alone, so a closed one is not here.
+        $closed = $this->confirmMcpTool('filament_dissociate_project_tasks', ['id' => $project->id, 'task_id' => 2], $agent);
+
+        expect($associated->errorCode)->toBe('MCP_BRIDGE_FORBIDDEN')
+            ->and($closed->isError)->toBeTrue()
+            ->and(Task::query()->pluck('project_id', 'title')->all())->toBe(['Open' => $project->id, 'Closed' => $project->id, 'Paint' => null]);
+    });
+
+    it('offers no search that would tell a withheld title, nor names one when it refuses', function (array $relations, array $resources, array $everywhere = [], ?string $related = null): void {
+        MembersRelationManager::$linkedResource = $related;
+        config()->set('mcp-bridge.security.withhold', $everywhere);
         $project = project('Ours');
         project('Theirs', ['Ada' => 'lead']);
         config()->set('mcp-bridge.sources.filament.resources', $resources);
@@ -597,6 +644,8 @@ describe('attaching and associating', function (): void {
     })->with([
         'by the table\'s entry, on another page' => [[ProjectResource::class => ['view:members' => [...PROJECT_AUTHORITY, 'withhold' => ['name']]]], []],
         'by the owner, through the relationship' => [[], [ProjectResource::class => [...PROJECT_AUTHORITY, 'withhold' => ['members.name']]]],
+        'by the related resource' => [[], [PersonResource::class => [...PROJECT_AUTHORITY, 'withhold' => ['name']]], [], PersonResource::class],
+        'everywhere' => [[], [], ['name']],
     ]);
 
     it('leaves a form its own field named search', function (): void {

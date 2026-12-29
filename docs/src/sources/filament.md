@@ -358,7 +358,7 @@ Without `fields`, a list returns the columns the table shows by default, so one 
 
 Each of the others runs through Filament's own path on the mounted list page: the agent's values are set as the person's would be, over the defaults the page mounted with, and the query is the table's filtered and sorted query. A filter's default, the table's default sort and the default tab therefore apply to a list that leaves them out, as they do on the page. A filter sent as `null`, or a toggle sent as `false`, clears its default, as a person can.
 
-Whether a person may use one is asked on every call, as them. A filter hidden from them, a column they cannot see or a tab not shown to them answers `MCP_BRIDGE_VALIDATION` naming the input, never a list that quietly ignored it. A sort, or a select or ternary filter, on a field the resource withholds, or that `security.redact` or `security.withhold` names, is not offered, and neither is search when the table searches such a field, because each would answer the hidden value a row at a time. A sort on a column hidden until the person shows it (`toggleable(isToggledHiddenByDefault: true)`) is not offered either, since Filament does not apply it.
+Whether a person may use one is asked on every call, as them. A filter hidden from them, a column they cannot see or a tab not shown to them answers `MCP_BRIDGE_VALIDATION` naming the input, never a list that quietly ignored it. A sort, or a select or ternary filter, on a field the resource withholds, or that `security.redact` or `security.withhold` names, is not offered, and neither is search when the table searches such a field, because each would answer the hidden value a row at a time. What counts is the field compared, not the name of the input: a column with `sortable(['salary'])` or `searchable(['salary'])`, and a filter with `->attribute('orders.salary')`, go with `salary`. What a closure of the table's own compares, such as `sortable(query: ...)` or a filter's `query()`, cannot be read, so withhold the field by the name of that column or filter as well. A sort on a column hidden until the person shows it (`toggleable(isToggledHiddenByDefault: true)`) is not offered either, since Filament does not apply it.
 
 Each part of the table is read on its own: tabs whose badges, or a filter whose form, cannot be read without a request cost that input, which the lint names, and never the list. `get` takes the resource's record route key, which is the model's route key unless the resource sets `$recordRouteKeyName`.
 
@@ -425,7 +425,7 @@ A call names the owner by the key `get` takes, and is answered as the person wou
 
 Every row carries the related record's key. An action on one, such as `edit:notes:delete`, takes it as `note_id`. Where a table lets a record be attached twice with `allowDuplicates()`, its key does not say which of the two is meant, so each row carries `note_id` itself, the key of the link, and that is what the actions take.
 
-A column of the link between the two, `TextColumn::make('pivot.role')`, is a field like another, unless the pivot model hides it in `$hidden`.
+A column of the link between the two, `TextColumn::make('pivot.role')`, is a field like another, unless the pivot model hides it in `$hidden`. Filament also puts the link's columns on the related record, so a table may name the same one `role`, and a filter may name it by its table, `memberships.role`. A name withheld or hidden is held back under all three.
 
 ### What is kept back
 

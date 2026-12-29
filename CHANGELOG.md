@@ -24,6 +24,7 @@ An agent reads what a record's relation managers show, and finds by name the rec
 
 - A Filament list left the record's key out of its rows when the resource sets `$recordRouteKeyName`, or its model a route key, to a column the table does not show, so the agent had nothing to give `get`.
 - A relation manager given properties with `make([...])` ran its actions without them.
+- A Filament list offered a sort, a search or a filter that compared a field its resource withholds when the table named that field another way: a column with `sortable(['salary'])` or `searchable(['salary'])`, or a filter with `->attribute('orders.salary')`. An agent could work the value out from which rows came back. Such an input is no longer offered. `security.withhold` already covered the filter.
 
 ## [0.2.59] - 2026-12-29
 
