@@ -9,11 +9,14 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Filament\Widgets\TableWidget;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Date;
 use KayedSpace\McpBridge\Filament\Concerns\ReadsOwners;
 use KayedSpace\McpBridge\Filament\Pages\ManageMcpTokens;
 use KayedSpace\McpBridge\Filament\Pages\McpTokens;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
+use KayedSpace\McpBridge\Security\OAuthServers;
 use Laravel\Passport\Passport;
 use Laravel\Passport\Token;
 use Livewire\Attributes\Locked;
@@ -22,8 +25,8 @@ use Livewire\Attributes\Locked;
  * The OAuth connections beside the package's tokens, on the page that
  * lists them. An agent that signed in through Passport holds an access
  * token the tokens table never shows, and the person who would take a
- * token back looks for it there. Revoking takes the refresh token with it,
- * or the client would mint a new access token at once.
+ * connection back looks for it there. Revoking takes the client's grants
+ * for that account, including any issued since the page was opened.
  */
 class McpConnections extends TableWidget
 {
@@ -47,7 +50,15 @@ class McpConnections extends TableWidget
     {
         return $table
             ->heading(__('mcp-bridge::filament.connections.heading'))
-            ->query(fn (): Builder => $this->connections())
+            ->query(fn (): Builder => $this->connections()
+                ->where('revoked', false)
+                ->where(fn (Builder $query) => $query
+                    ->whereNull('expires_at')
+                    ->orWhere('expires_at', '>', Date::now())
+                    ->orWhereHas('refreshToken', fn (Builder $refresh) => $refresh
+                        ->where('revoked', false)
+                        ->where(fn (Builder $refresh) => $refresh->whereNull('expires_at')->orWhere('expires_at', '>', Date::now()))))
+                ->latest())
             ->columns([
                 TextColumn::make('client.name')->label(__('mcp-bridge::filament.connections.columns.client')),
                 TextColumn::make('person')
@@ -69,23 +80,24 @@ class McpConnections extends TableWidget
                     ->requiresConfirmation()
                     ->modalDescription(__('mcp-bridge::filament.connections.revoke_description'))
                     ->action(function (Token $record): void {
-                        $record->revoke();
-                        Passport::refreshToken()->newQuery()->where('access_token_id', $record->getKey())->update(['revoked' => true]);
+                        App::make(OAuthServers::class)->revokeConnection($record, $this->connections());
                     }),
             ])
             ->emptyStateHeading(__('mcp-bridge::filament.connections.empty.heading'))
             ->emptyStateDescription(__('mcp-bridge::filament.connections.empty.description'));
     }
 
+    /** @return Model|array<string, mixed>|null */
+    protected function resolveTableRecord(?string $key): Model|array|null
+    {
+        // A refresh can revoke the displayed record before the action runs.
+        return parent::resolveTableRecord($key)
+            ?? ($key === null ? null : $this->connections()->where('revoked', true)->find($key));
+    }
+
     /**
-     * The live connections the page's own query allows, asked again on
-     * every request. Revoke finds its record here, so a connection the page
-     * does not show cannot be revoked from it.
-     *
-     * Live is an unrevoked access token that is unexpired or holds a refresh
-     * token that can still renew it, as the connections API reads it: a
-     * client idle past a short access token can still come back, so it
-     * stays where it can be revoked.
+     * The page's account scope applies both to the visible rows and to
+     * credentials issued to the same account and client between requests.
      *
      * @return Builder<Token>
      */
@@ -97,16 +109,7 @@ class McpConnections extends TableWidget
             return Passport::token()->newQuery()->whereRaw('1 = 0');
         }
 
-        return (new $page)->connectionsQuery()
-            ->with('client')
-            ->where('revoked', false)
-            ->where(fn (Builder $query) => $query
-                ->whereNull('expires_at')
-                ->orWhere('expires_at', '>', Date::now())
-                ->orWhereHas('refreshToken', fn (Builder $refresh) => $refresh
-                    ->where('revoked', false)
-                    ->where(fn (Builder $refresh) => $refresh->whereNull('expires_at')->orWhere('expires_at', '>', Date::now()))))
-            ->latest();
+        return (new $page)->connectionsQuery()->with('client');
     }
 
     /**

@@ -94,15 +94,20 @@ it('shows a person their own live connections under their tokens, and revokes ac
 
     Livewire::actingAs($me)->test(McpTokens::class)->assertSeeLivewire(McpConnections::class);
 
-    Livewire::actingAs($me)
+    $widget = Livewire::actingAs($me)
         ->test(McpConnections::class, ['page' => McpTokens::class])
         ->assertCanSeeTableRecords([$mine])
         ->assertCanNotSeeTableRecords([$expired, $theirs])
-        ->assertSee('Claude.ai')
-        ->callTableAction('revoke', $mine);
+        ->assertSee('Claude.ai');
 
-    expect($mine->fresh()?->revoked)->toBeTrue()
-        ->and(DB::table('oauth_refresh_tokens')->where('access_token_id', $mine->id)->value('revoked'))->toBeTruthy()
+    $mine->revoke();
+    $mine->refreshToken()->update(['revoked' => true]);
+    $replacement = connection($me, $this->client);
+
+    $widget->callTableAction('revoke', $mine);
+
+    expect($replacement->fresh()?->revoked)->toBeTrue()
+        ->and(DB::table('oauth_refresh_tokens')->where('access_token_id', $replacement->id)->value('revoked'))->toBeTruthy()
         ->and($theirs->fresh()?->revoked)->toBeFalse();
 });
 
@@ -143,6 +148,13 @@ it('shows an administrator everyone\'s connections their owner query returns, wi
     }
 
     expect($hidden->fresh()?->revoked)->toBeFalse();
+
+    $replacement = connection(AgentUser::query()->findOrFail(2), $this->client);
+    $widget->callTableAction('revoke', $shown);
+
+    expect($shown->fresh()?->revoked)->toBeTrue()
+        ->and($replacement->fresh()?->revoked)->toBeTrue()
+        ->and($hidden->fresh()?->revoked)->toBeFalse();
 });
 
 it('shows nothing to someone the page itself would refuse', function (): void {

@@ -268,6 +268,33 @@ class OAuthServers
     }
 
     /**
+     * A refresh replaces the access token, so the listed id identifies the
+     * client and account whose grants must be revoked. The supplied scope
+     * keeps equal user ids from different providers apart.
+     *
+     * @param  Builder<Token>  $connections
+     */
+    public function revokeConnection(Token $token, Builder $connections): void
+    {
+        $tokens = (clone $connections)->where('user_id', $token->getAttribute('user_id'))
+            ->where('client_id', $token->getAttribute('client_id'));
+
+        // A custom policy may authorise a token outside the known account
+        // scope. Its decision cannot establish ownership of sibling tokens.
+        if (! (clone $tokens)->whereKey($token->getKey())->exists()) {
+            $tokens = $token->newQuery()->whereKey($token->getKey());
+        }
+
+        $token->getConnection()->transaction(function () use ($token, $tokens): void {
+            Passport::refreshToken()->newQuery()
+                ->whereIn('access_token_id', (clone $tokens)->select($token->getQualifiedKeyName()))
+                ->update(['revoked' => true]);
+
+            $tokens->where('revoked', false)->update(['revoked' => true]);
+        });
+    }
+
+    /**
      * The class and table each user provider signs people in from, the ones
      * `auth.providers` lists and the ones a guard names, or null for one that
      * is not an Eloquent model or cannot be built.

@@ -86,11 +86,11 @@ final class ApiConnectionsController
     }
 
     /**
-     * Revoked with its refresh token, or the client would mint a new access
-     * token at once. Found for anyone and then authorised, so someone
-     * else's connection is a 403.
+     * The listed id can refer to a token the client has already replaced.
+     * Found for anyone and then authorised, so someone else's connection
+     * is a 403.
      */
-    public function destroy(string $connection): McpConnectionResource
+    public function destroy(Request $request, string $connection): McpConnectionResource
     {
         if (! class_exists(Passport::class)) {
             throw new NotFoundHttpException;
@@ -100,8 +100,7 @@ final class ApiConnectionsController
 
         $this->gate->authorize('revokeConnection', [McpToken::class, $token]);
 
-        $token->revoke();
-        Passport::refreshToken()->newQuery()->where('access_token_id', $token->getKey())->update(['revoked' => true]);
+        $this->servers->revokeConnection($token, $this->servers->connections($this->user($request)));
 
         return new McpConnectionResource($token);
     }

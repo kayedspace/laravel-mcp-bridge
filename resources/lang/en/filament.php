@@ -103,7 +103,7 @@ return [
             'unknown' => 'unknown',
             'never' => 'never',
         ],
-        'revoke_description' => 'The client stops at its next request, and cannot use its refresh token to come back.',
+        'revoke_description' => 'This revokes every access and refresh token this client holds for this account.',
         'empty' => [
             'heading' => 'No OAuth connections',
             'description' => 'A client that signs in with OAuth shows here until its access is revoked or expires.',
