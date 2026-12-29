@@ -12,6 +12,7 @@ use Filament\Models\Contracts\HasTenants;
 use Filament\Panel;
 use Filament\Resources\Pages\ListRecords;
 use Filament\Resources\Pages\ManageRelatedRecords;
+use Filament\Resources\Pages\ViewRecord;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Resources\Resource;
 use Filament\Tables\Table;
@@ -709,22 +710,22 @@ class FilamentExecutor implements ExecutesTools
 
         $resource::authorizeView($record);
 
-        $shown = $this->shown($resource, $record, $fields);
+        $row = $this->shownRow($resource, $record, $fields, [self::keyName($resource) => true]);
 
-        return $shown instanceof SourceResult
-            ? $shown
-            : SourceResult::ok(['data' => $this->row($record, $fields, [self::keyName($resource) => true] + $shown)]);
+        return $row instanceof SourceResult ? $row : SourceResult::ok(['data' => $row]);
     }
 
     /**
-     * Which of the fields the panel shows this person on this record, and
-     * for one inside a repeatable entry, on which of its items.
+     * The fields of a record as the panel shows them to this person: the
+     * ones it shows, and for one inside a repeatable entry the items it
+     * shows, read from the record its page holds.
      *
      * @param  class-string<resource>  $resource
      * @param  list<string>  $fields
-     * @return array<string, bool|array<array-key, mixed>>|SourceResult
+     * @param  array<string, true>  $always  the fields shown whatever the page says
+     * @return array<string, mixed>|SourceResult
      */
-    protected function shown(string $resource, Model $record, array $fields): array|SourceResult
+    protected function shownRow(string $resource, Model $record, array $fields, array $always = []): array|SourceResult
     {
         $infolist = $this->fields->hasInfolist($resource);
 
@@ -736,24 +737,36 @@ class FilamentExecutor implements ExecutesTools
             // sent, and the record is still the person's to read.
             $this->exceptions->report($exception);
 
-            return $this->fields->shownToAll($resource, $fields);
+            return $this->row($record, $fields, $always + $this->fields->shownToAll($resource, $fields));
         }
 
         if ($page instanceof SourceResult) {
             return $page;
         }
 
+        if ($page instanceof ViewRecord) {
+            // What the page worked out as it found the record, such as a
+            // count, is on its own copy alone. What the model keeps out of
+            // output stays out, whatever the page makes visible on it.
+            $held = $page->getRecord()->makeHidden($record->getHidden());
+
+            if ($record->getVisible() !== []) {
+                $held->setVisible($record->getVisible());
+            }
+
+            $record = $held->loadMissing($this->relations($held, $fields));
+        }
+
+        $shown = [];
+
         if ($infolist) {
-            return $this->fields->shownEntries($this->fields->infolist($resource, $page, $record), $fields);
+            $shown = $this->fields->shownEntries($this->fields->infolist($resource, $page, $record), $fields);
+        } elseif ($page instanceof ListRecords) {
+            $table = $this->fields->table($resource, $page);
+            $shown = array_fill_keys($this->fields->columnsOn($table, $record, array_values(array_intersect($this->fields->columns($table), $fields))), true);
         }
 
-        if (! $page instanceof ListRecords) {
-            return [];
-        }
-
-        $table = $this->fields->table($resource, $page);
-
-        return array_fill_keys($this->fields->columnsOn($table, $record, array_values(array_intersect($this->fields->columns($table), $fields))), true);
+        return $this->row($record, $fields, $always + $shown);
     }
 
     /**
@@ -830,12 +843,12 @@ class FilamentExecutor implements ExecutesTools
 
         if ($record !== null && $fromRecord !== []) {
             $record->loadMissing($this->relations($record, $fromRecord));
-            $shown = $this->shown($resource, $record, $fromRecord);
+            $row = $this->shownRow($resource, $record, $fromRecord);
 
             // What the page would not show this person, the preview leaves
             // out, and so with all of it when they may not open the page.
-            if (is_array($shown)) {
-                $subject = [...$subject, ...$this->row($record, $fromRecord, $shown)];
+            if (is_array($row)) {
+                $subject = [...$subject, ...$row];
             }
         }
 

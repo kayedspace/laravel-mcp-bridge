@@ -62,6 +62,9 @@ class CaseResource extends Resource
                 TextEntry::make('updated_at')->visible(fn (): bool => throw new RuntimeException('No answer.')),
             ]),
             TextEntry::make('archived')->visibleJs('true'),
+            // On no ticket: a page works them out as it finds its record.
+            TextEntry::make('replies_count')->visible(fn (): bool => ViewCase::$resolves !== null),
+            TextEntry::make('secret')->visible(fn (): bool => ViewCase::$resolves !== null),
             RepeatableEntry::make('replies')->schema([
                 TextEntry::make('id'),
                 TextEntry::make('body')->hidden(fn (TicketReply $record): bool => str_starts_with($record->getAttribute('body'), 'Private')),

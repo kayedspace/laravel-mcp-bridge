@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Filament\Panel;
 use Filament\PanelRegistry;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -18,6 +19,7 @@ use KayedSpace\McpBridge\Tests\Fixtures\Filament\CaseResource\ViewCase;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\NestedCaseResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\PanelUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\StackedCaseResource;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\Ticket;
 
 /** @param array<string, mixed> $settings */
 function serveCases(string $resource = CaseResource::class, array $settings = []): void
@@ -100,6 +102,12 @@ beforeEach(function (): void {
     ]);
 });
 
+afterEach(function (): void {
+    if (class_exists(Panel::class)) {
+        ViewCase::$resolves = null;
+    }
+});
+
 describe('the columns of a list', function (): void {
     it('offers every column but the withheld ones as `fields`, naming those the table keeps toggled off', function (): void {
         $input = $this->mcpTool('filament_list_tickets')->input;
@@ -168,6 +176,24 @@ describe('the entries of a record', function (): void {
             // Masked for the member by an entry of the same name, whose value
             // is a closure's, so the raw one must not stand in for it.
             ->and($member)->toMatchArray(['title' => 'Printer jam', 'notes' => 'Tray 2'])->not->toHaveKeys(['internal_code', 'author.name']);
+    });
+
+    it('answers with the record the page holds, what it worked out for it included', function (): void {
+        ViewCase::$resolves = fn (Ticket $record): Ticket => $record->loadCount('replies')
+            ->load(['replies' => fn (HasMany $replies) => $replies->where('id', '>', 1)])
+            ->setAttribute('secret', 'hush')->makeVisible('secret');
+
+        $data = caseData($this->callMcpTool('filament_get_ticket', ['id' => 1], $this->lead));
+
+        expect($data)->toMatchArray(['id' => 1, 'replies_count' => 3, 'replies.id' => [2, 3]])
+            // The model's word that it is not for output, which no page takes back.
+            ->and($data['secret'] ?? null)->toBeNull();
+
+        serveCases(settings: ['confirm' => true, 'preview' => ['replies_count']]);
+        $this->refreshMcpTools();
+
+        expect($this->callMcpTool('filament_get_ticket', ['id' => 1], $this->lead)->structured['confirmation']['subject'] ?? null)
+            ->toBe(['replies_count' => 3]);
     });
 
     it('hides an entry by the record\'s own value', function (): void {

@@ -316,6 +316,8 @@ Whether a field is shown is asked on every call, as the person the call runs for
 
 When two entries share a name, such as the value for some people and a mask for the rest, the field is shown where the one that reads the attribute is.
 
+The values come from the record that page holds, so an entry for something the page works out as it finds the record, such as a count from `loadCount()` in `resolveRecord()`, is answered as the panel shows it. A confirmation's preview reads it there too. An attribute in the model's `$hidden` is never sent, even when the page calls `makeVisible()`.
+
 A closure that throws has not said the field may be shown, so the field is left out and the exception reported. When the view page itself does not open, because its `mount()` needs something only a browser's request carries, the exception is reported and `get` answers with the fields no closure decides. A nested resource's page finds its parent in the URL, which a tool call has none of, so its closures are asked of the page without mounting it.
 
 An absent field may also be an empty one, since [`output.drop_nulls`](/reference/configuration) removes `null` values by default. To keep a field from agents that a person sees in the panel, name it in the resource's `withhold`, which no closure overrides.
