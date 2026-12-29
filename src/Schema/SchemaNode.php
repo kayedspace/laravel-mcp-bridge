@@ -8,8 +8,8 @@ use KayedSpace\McpBridge\Data\Field;
 
 /**
  * One node while a dotted field list is being folded back into a tree, so
- * that `filter.title` becomes a `filter` object and `tags.*` becomes an array
- * of its member type.
+ * that `filter.title` becomes a `filter` object and `tags.*` describes a
+ * collection's member type.
  */
 final class SchemaNode
 {
@@ -28,8 +28,7 @@ final class SchemaNode
         return $this->children === [];
     }
 
-    /** Laravel's wildcard: the node describes array members, not properties. */
-    public function isCollection(): bool
+    public function isWildcardOnly(): bool
     {
         return array_keys($this->children) === ['*'];
     }

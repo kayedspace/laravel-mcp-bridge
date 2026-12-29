@@ -21,7 +21,7 @@ flowchart LR
   IS --> JC["JsonSchemaCompiler"] --> OUT(["What the agent reads"])
 ```
 
-Later layers win per field, not per schema: a rule that types `status` as a string and an `#[McpParam]` that gives it an enum produce one field with both, and the field remembers every layer that touched it. `JsonSchemaCompiler` then turns the merged `InputSchema` into `Illuminate\JsonSchema` types, which is the only shape `laravel/mcp` accepts.
+Later layers win per field, not per schema: a rule that types `status` as a string and an `#[McpParam]` that gives it an enum produce one field with both, and the field remembers every layer that touched it. `JsonSchemaCompiler` turns the merged `InputSchema` into `Illuminate\JsonSchema` types for `laravel/mcp` and adds keywords for keyed inputs when the tool is serialized.
 
 Other sources start from a different first layer:
 
@@ -42,7 +42,7 @@ The rule reader understands the common rules and records what it cannot express,
 | --- | --- |
 | `required`, `nullable` | Required and nullable flags. |
 | `string`, `integer`/`int`, `numeric`/`decimal`, `boolean`/`bool`/`accepted`/`declined` | A typed field. |
-| `array`, `list` | An object or an array. |
+| `array`, `list` | `array` maps to a JSON object. `list` maps to a JSON array. |
 | `email`, `url`, `uuid`, `ulid`, `ip`, `date` | A string with the matching `format`. |
 | `in:a,b,c` | An `enum`. |
 | `min`, `max`, `size`, `between` | Bounds, interpreted by the field's type. |
@@ -54,7 +54,7 @@ The rule reader understands the common rules and records what it cannot express,
 
 A custom rule object becomes a note on the field saying no schema can express it, unless a class in `schema.rule_mappers` says what it means. See [`MapsRules`](/reference/php-api#mapping-your-own-validation-rules).
 
-Dotted rules (`address.city`) become nested paths, and wildcard rules (`items.*.sku`) become arrays of items.
+Dotted rules such as `address.city` become nested paths. A wildcard such as `labels.*` describes each value of its parent field. An object parent uses `additionalProperties` for the value schema, and `min` and `max` count keys through `minProperties` and `maxProperties`. An array parent uses `items` for the value schema and counts items through `minItems` and `maxItems`. A lone rule such as `tags.*` also produces an array when the parent is undeclared.
 
 Inputs travel to the route the way the verb implies: `GET` and `DELETE` inputs go in the query string, everything else in a JSON body, and path parameters are substituted into the URI.
 
@@ -143,7 +143,7 @@ A [`spatie/laravel-data`](https://github.com/spatie/laravel-data) class is a rul
 
 ## What the schema cannot express
 
-The JSON Schema subset `laravel/mcp` accepts has no `oneOf`, `const`, `exclusiveMinimum` or `additionalProperties` schema. Anything a field cannot express stays in its description instead of vanishing, so the agent still reads the constraint.
+The compiler supports a subset of JSON Schema. Constraints such as `oneOf`, `const` and `exclusiveMinimum` are outside that subset. Validation rules the compiler cannot express stay in the field description so the agent still reads the constraint.
 
 A job or action parameter with no type, a closure, or an interface that is not a model cannot be built from JSON. Rather than expose a tool that fails on its first call, the candidate is refused at compile time with the parameter and the reason named. Fix it by typing the parameter, or keep the class out with `#[McpIgnore]`.
 

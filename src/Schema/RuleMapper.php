@@ -154,9 +154,8 @@ class RuleMapper
     }
 
     /**
-     * A `.*` path describes the member, not the collection: `tags.*` being a
-     * string is what makes `tags` an array of strings, and the compiler adds
-     * the array around it.
+     * The wildcard path describes each member's type. The parent field's
+     * type determines whether those members are keyed or indexed.
      *
      * @param  list<mixed>  $rules
      */

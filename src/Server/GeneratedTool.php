@@ -211,6 +211,17 @@ class GeneratedTool extends Tool
         return $this->compiler->compile($this->definition->input, $schema);
     }
 
+    public function toArray(): array
+    {
+        $tool = parent::toArray();
+
+        if (isset($tool['inputSchema'])) {
+            $tool['inputSchema'] = $this->compiler->withObjectKeywords($tool['inputSchema'], $this->definition->input);
+        }
+
+        return $tool;
+    }
+
     /**
      * A tool whose scopes or abilities the caller lacks is not listed at all.
      *

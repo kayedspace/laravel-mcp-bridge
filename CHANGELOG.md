@@ -4,6 +4,12 @@ Every release of `kayedspace/laravel-mcp-bridge`, newest first, in the shape of 
 
 Each entry says what it means for an application that upgrades and does nothing: a new setting keeps today's behaviour unless the entry says it fixes a bug or a security weakness.
 
+## [Unreleased]
+
+### Fixed
+
+- Wildcard rules on inputs typed as objects advertise their value schema through `additionalProperties` and collection bounds through `minProperties` and `maxProperties`. Clients can send keyed objects, including nullable ones. Inputs declared as lists continue to use `items` and item bounds. For list inputs, declare Laravel's `list` rule or set the schema type to `array`.
+
 ## [0.2.57] - 2026-12-28
 
 An OAuth connection stays listed, and revocable, for as long as its client can renew it.
