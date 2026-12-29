@@ -5,19 +5,9 @@ declare(strict_types=1);
 namespace KayedSpace\McpBridge\Sources;
 
 use Closure;
-use Filament\Infolists\Components\Entry;
-use Filament\Infolists\Components\ImageEntry;
 use Filament\Panel;
-use Filament\Resources\Pages\ListRecords;
 use Filament\Resources\Pages\ManageRelatedRecords;
 use Filament\Resources\Resource;
-use Filament\Schemas\Components\Component;
-use Filament\Schemas\Schema;
-use Filament\Tables\Columns\Column;
-use Filament\Tables\Columns\ColumnGroup;
-use Filament\Tables\Columns\ImageColumn;
-use Filament\Tables\Columns\Layout\Component as ColumnLayout;
-use Filament\Tables\Table;
 use Illuminate\Config\Repository;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
@@ -42,6 +32,7 @@ use KayedSpace\McpBridge\Data\Wire;
 use KayedSpace\McpBridge\Discovery\AttributeReader;
 use KayedSpace\McpBridge\Discovery\Declarations;
 use KayedSpace\McpBridge\Discovery\FilamentActionReader;
+use KayedSpace\McpBridge\Discovery\FilamentFieldReader;
 use KayedSpace\McpBridge\Discovery\ToolNamer;
 use KayedSpace\McpBridge\Enums\FieldType;
 use KayedSpace\McpBridge\Enums\WireIn;
@@ -54,7 +45,6 @@ use KayedSpace\McpBridge\Security\PolicyRequirement;
 use KayedSpace\McpBridge\Support\ReadsAttributes;
 use ReflectionClass;
 use ReflectionMethod;
-use ReflectionProperty;
 use Throwable;
 
 /**
@@ -70,26 +60,17 @@ use Throwable;
  * What a resource also carries is its own query and its own policy checks,
  * and the tools go through both on every call.
  *
- * The fields are read here, once, from the table's columns and the
- * infolist's entries, and stored as names. Anything whose presence or value
- * Filament decides with a closure is left out rather than guessed: a closure
- * is asked about a person and a record, and neither exists at build time.
+ * The fields are read once, from the table's columns and the infolist's
+ * entries, and stored as names. Which of them a person sees is Filament's
+ * to say, so it is asked on every call and never guessed at here. A value
+ * Filament computes with a closure is left out, since its name would answer
+ * with something the page does not show.
  *
  * @phpstan-import-type FieldArray from Field
  */
 class FilamentSource implements PreviewsCalls, Source
 {
     use ReadsAttributes;
-
-    /** The aggregates a column asks Filament to add to the table's own query, which a tool call never runs. */
-    protected const AGGREGATES = [
-        'relationshipsToCount',
-        'relationshipsToExistenceCheck',
-        'relationshipToAvg',
-        'relationshipToMax',
-        'relationshipToMin',
-        'relationshipToSum',
-    ];
 
     /** @var array<string, string> what each resource's tools are named for, set per discovery */
     protected array $nouns = [];
@@ -107,6 +88,7 @@ class FilamentSource implements PreviewsCalls, Source
         protected Redactor $redactor,
         protected PolicyRequirement $policies,
         protected AttributeReader $attributes,
+        protected FilamentFieldReader $fields,
     ) {}
 
     public function key(): string
@@ -607,9 +589,10 @@ class FilamentSource implements PreviewsCalls, Source
     }
 
     /**
-     * The list's table inputs, named as a person reads the table: `search`,
-     * `sort`, `tab` and `filter`. The table's own default applies to each
-     * one left out, as it does on the page.
+     * The list's table inputs, named as a person reads the table: `fields`
+     * for the columns it shows, `search`, `sort`, `tab` and `filter`. The
+     * table's own default applies to each one left out, as it does on the
+     * page.
      *
      * @return list<Field>
      */
@@ -623,6 +606,25 @@ class FilamentSource implements PreviewsCalls, Source
 
         $label = is_string($candidate->meta['label'] ?? null) ? $candidate->meta['label'] : 'record';
         $fields = [];
+        $columns = $this->strings($table['fields'] ?? null);
+
+        if ($columns !== []) {
+            $toggled = $this->strings($table['toggled'] ?? null);
+
+            // One flat list, where a query endpoint's fieldsets are keyed by
+            // resource: a table's columns already name their relations.
+            $fields[] = new Field(
+                path: 'fields',
+                type: FieldType::Array,
+                description: 'Return only these columns, beside the '.$columns[0].', which every row has. Without it, the columns the table shows by default'
+                    .($toggled === [] ? '.' : ', which leaves out ['.implode(', ', $toggled).'] until asked for.')
+                    .' A column this user may not see is refused by name, and one hidden on a record is left out of its row.',
+                min: 1,
+                wire: new Wire(in: WireIn::Body, name: 'fields'),
+                origin: ['filament:table'],
+            );
+            $fields[] = new Field(path: 'fields.*', type: FieldType::String, enum: $columns, origin: ['filament:table']);
+        }
 
         if (($table['search'] ?? false) === true) {
             $fields[] = new Field(path: 'search', type: FieldType::String, description: "Text to search the {$label} table for, as its search box does.", wire: new Wire(in: WireIn::Body, name: 'search'), origin: ['filament:table']);
@@ -942,7 +944,7 @@ class FilamentSource implements PreviewsCalls, Source
                 // the record the tool acts on, or what the action asks for.
                 // A relation manager's action acts on a related record, not
                 // the one the resource shows.
-                $shown = [...($read['record'] && $relation === null ? $this->read($resource, 'get')['fields'] : []), ...array_map(
+                $shown = [...($read['record'] && $relation === null ? $this->fields->read($resource, 'get')['fields'] : []), ...array_map(
                     fn (array $field): string => explode('.', $field['path'], 2)[0],
                     array_filter($read['fields'], fn (array $field): bool => ! $field['hidden']),
                 )];
@@ -1073,7 +1075,7 @@ class FilamentSource implements PreviewsCalls, Source
         if ($problems === []) {
             [$settings, $problems] = $this->defaultAuthority($resource, $settings, 'read', 'viewAny', "filament:{$serving}:{$operation}", $panel);
         }
-        $read = ['fields' => [], 'omitted' => []];
+        $read = ['fields' => [], 'omitted' => [], 'toggled' => []];
         $table = [];
         $model = null;
         $key = null;
@@ -1084,11 +1086,16 @@ class FilamentSource implements PreviewsCalls, Source
             try {
                 $model = new ($resource::getModel());
                 $key = FilamentExecutor::keyName($resource);
-                $read = $this->read($resource, $operation);
+                $read = $this->fields->read($resource, $operation);
 
                 if ($operation === 'list') {
                     [$table, $omitted] = $this->tableInputs($resource, $settings, $panel);
                     $read['omitted'] = [...$read['omitted'], ...$omitted];
+                    $kept = $this->kept($settings);
+                    // The key too, which an agent naming its fields is apt
+                    // to name, and which every row carries either way.
+                    $table['fields'] = array_values(array_unique([$key, ...array_filter($read['fields'], $kept)]));
+                    $table['toggled'] = array_values(array_filter($read['toggled'], $kept));
                 }
 
                 // A list, and a get on a resource that shows records nowhere
@@ -1178,9 +1185,7 @@ class FilamentSource implements PreviewsCalls, Source
         }
 
         $withheld = $this->strings($settings['withhold'] ?? null);
-        $kept = fn (string $column): bool => ! in_array($column, $withheld, true)
-            && ! $this->redactor->isWithheld($column)
-            && ! $this->redactor->isSecret($column);
+        $kept = $this->kept($settings);
         $omitted = $read['omitted'];
         $sorts = array_values(array_filter($read['sorts'], $kept));
 
@@ -1214,6 +1219,22 @@ class FilamentSource implements PreviewsCalls, Source
         }
 
         return [['search' => $search, 'sorts' => $sorts, 'tabs' => $read['tabs'], 'filters' => $filters], $omitted];
+    }
+
+    /**
+     * Whether a column may be offered as an input: not one the resource
+     * withholds, nor one `security.withhold` or `security.redact` names.
+     *
+     * @param  array<array-key, mixed>  $settings
+     * @return Closure(string): bool
+     */
+    protected function kept(array $settings): Closure
+    {
+        $withheld = $this->strings($settings['withhold'] ?? null);
+
+        return fn (string $column): bool => ! in_array($column, $withheld, true)
+            && ! $this->redactor->isWithheld($column)
+            && ! $this->redactor->isSecret($column);
     }
 
     /**
@@ -1289,231 +1310,6 @@ class FilamentSource implements PreviewsCalls, Source
         }
 
         return [];
-    }
-
-    /**
-     * The fields the operation shows: the table's columns for a list, the
-     * infolist's entries for one record, and the columns again for a
-     * resource with no infolist, which a person in the panel sees in the
-     * table row anyway.
-     *
-     * @param  class-string<resource>  $resource
-     * @return array{fields: list<string>, omitted: array<string, string>}
-     */
-    protected function read(string $resource, string $operation): array
-    {
-        $livewire = $this->livewire($resource);
-
-        if ($operation === 'get') {
-            $schema = Schema::make($livewire);
-            $resource::infolist($schema);
-            $components = $schema->getComponents(withHidden: true);
-
-            if ($components !== []) {
-                return $this->entries($components);
-            }
-        }
-
-        $table = Table::make($livewire);
-        $resource::configureTable($table);
-
-        $read = ['fields' => [], 'omitted' => []];
-
-        // The table flattens a split or a stack into its columns and keeps
-        // the layout apart, so a layout's own visibility is read from there.
-        $collapsible = $table->getCollapsibleColumnsLayout();
-        $blocked = $this->blockedColumns([...$table->getColumnsLayout(), ...($collapsible === null ? [] : [$collapsible])]);
-
-        foreach ($table->getColumns() as $name => $column) {
-            $reason = $blocked[$name] ?? $this->unreadable($column);
-
-            if ($reason === null) {
-                $read['fields'][] = $name;
-            } else {
-                $read['omitted'][$name] = $reason;
-            }
-        }
-
-        return $read;
-    }
-
-    /**
-     * The resource's own index page, unmounted, because a table and a
-     * schema both need a component to belong to and its closures are never
-     * asked anything here. A resource without one gets the base list page.
-     *
-     * @param  class-string<resource>  $resource
-     */
-    protected function livewire(string $resource): ListRecords
-    {
-        $page = ($resource::getPages()['index'] ?? null)?->getPage();
-
-        return is_string($page) && is_subclass_of($page, ListRecords::class) ? new $page : new ListRecords;
-    }
-
-    /**
-     * The columns a table layout component hides with itself, by name.
-     *
-     * @param  array<mixed>  $components
-     * @return array<string, string>
-     */
-    protected function blockedColumns(array $components, ?string $reason = null): array
-    {
-        $blocked = [];
-
-        foreach ($components as $component) {
-            if ($component instanceof Column) {
-                if ($reason !== null) {
-                    $blocked[$component->getName()] = $reason;
-                }
-            } elseif ($component instanceof ColumnGroup) {
-                $blocked = [...$blocked, ...$this->blockedColumns($component->getColumns(), $reason)];
-            } elseif ($component instanceof ColumnLayout) {
-                $blocked = [...$blocked, ...$this->blockedColumns($component->getComponents(), $reason ?? $this->visibility($component))];
-            }
-        }
-
-        return $blocked;
-    }
-
-    /**
-     * Entries, walked through the layout around them. A repeatable entry's
-     * children are paths under it; a layout component's visibility applies
-     * to everything inside it, and a layout component that reads another
-     * record or another state path takes its entries with it, because their
-     * names are no longer paths on this record.
-     *
-     * @param  array<mixed>  $components
-     * @return array{fields: list<string>, omitted: array<string, string>}
-     */
-    protected function entries(array $components, string $prefix = '', ?string $blocked = null): array
-    {
-        $read = ['fields' => [], 'omitted' => []];
-
-        foreach ($components as $component) {
-            if (! $component instanceof Component) {
-                continue;
-            }
-
-            $reason = $blocked ?? ($component instanceof Entry
-                ? $this->unreadable($component)
-                : $this->visibility($component) ?? $this->elsewhere($component));
-            $children = $this->children($component);
-
-            if ($component instanceof Entry && $children === []) {
-                $path = $prefix.$component->getName();
-
-                if ($reason === null) {
-                    $read['fields'][] = $path;
-                } else {
-                    $read['omitted'][$path] = $reason;
-                }
-
-                continue;
-            }
-
-            $nested = $this->entries(
-                $children,
-                $component instanceof Entry ? $prefix.$component->getName().'.' : $prefix,
-                $reason,
-            );
-
-            $read['fields'] = [...$read['fields'], ...$nested['fields']];
-            $read['omitted'] = [...$read['omitted'], ...$nested['omitted']];
-        }
-
-        return $read;
-    }
-
-    /** @return array<mixed> */
-    protected function children(Component $component): array
-    {
-        try {
-            $children = $component->getDefaultChildComponents();
-        } catch (Throwable) {
-            // Children built by a closure that needs a record; nothing to read.
-            return [];
-        }
-
-        return $children instanceof Schema ? $children->getComponents(withHidden: true) : $children;
-    }
-
-    /**
-     * Why a column or entry is left out: it shows an image, or it cannot be
-     * read without a request. Null when it is read.
-     */
-    protected function unreadable(object $component): ?string
-    {
-        // An image's value is a file or its address, which a form's file
-        // upload never takes from an agent either.
-        if ($component instanceof ImageColumn || $component instanceof ImageEntry) {
-            return 'it shows an image, which never reaches an agent';
-        }
-
-        $reason = $this->visibility($component);
-
-        if ($reason !== null) {
-            return $reason;
-        }
-
-        // Columns keep a state callback and entries a constant-state flag.
-        // A release with neither is one this cannot vouch for, so the field
-        // is left out rather than read by a name it may not mean.
-        if (! property_exists($component, 'getStateUsing') && ! property_exists($component, 'hasConstantState')) {
-            return 'whether its value is computed cannot be read in this Filament release';
-        }
-
-        if ($this->setting($component, 'getStateUsing') !== null || $this->setting($component, 'hasConstantState') === true) {
-            return 'its value is computed by a closure';
-        }
-
-        foreach (self::AGGREGATES as $aggregate) {
-            if ($this->setting($component, $aggregate) !== null) {
-                return 'its value is an aggregate the panel adds to its own query';
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * Why a component is not shown to everyone, or null when it is. Read
-     * from its settings rather than by asking isHidden(), which would
-     * evaluate a closure with nobody signed in and store that answer for
-     * everyone.
-     */
-    protected function visibility(object $component): ?string
-    {
-        if (! property_exists($component, 'isHidden') || ! property_exists($component, 'isVisible')) {
-            return 'its visibility cannot be read in this Filament release';
-        }
-
-        $hidden = $this->setting($component, 'isHidden');
-        $visible = $this->setting($component, 'isVisible');
-
-        if ($hidden instanceof Closure || $visible instanceof Closure
-            || $this->setting($component, 'hiddenJs') !== null || $this->setting($component, 'visibleJs') !== null) {
-            return 'its visibility is decided per request';
-        }
-
-        return $hidden === true || $visible === false ? 'it is hidden' : null;
-    }
-
-    /** A layout component that points its entries at a relation or another state path. */
-    protected function elsewhere(object $component): ?string
-    {
-        return $this->setting($component, 'relationship') !== null || $this->setting($component, 'statePath') !== null
-            ? 'it sits in a layout component that reads another record'
-            : null;
-    }
-
-    /**
-     * A protected setting on a Filament component. Filament offers getters
-     * that evaluate these, and the point is not to evaluate them.
-     */
-    protected function setting(object $component, string $name): mixed
-    {
-        return property_exists($component, $name) ? (new ReflectionProperty($component, $name))->getValue($component) : null;
     }
 
     /** The words a description uses for the panel: `sources.filament.panel_names`, else "the <id> panel". */

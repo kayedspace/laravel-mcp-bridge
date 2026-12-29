@@ -22,6 +22,7 @@ use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\ToggleButtons;
+use Filament\Infolists\Components\RepeatableEntry;
 use Filament\Notifications\NotificationMailbox;
 use Filament\Pages\Concerns\InteractsWithHeaderActions;
 use Filament\Panel;
@@ -44,11 +45,13 @@ use Filament\Schemas\Schema;
 use Filament\Support\Exceptions\Cancel;
 use Filament\Support\Exceptions\Halt;
 use Filament\Tables\Columns\Column;
+use Filament\Tables\Columns\Layout\Component as ColumnLayout;
 use Filament\Tables\Concerns\InteractsWithTable;
 use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Filters\BaseFilter;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Contracts\Support\Arrayable;
@@ -64,6 +67,7 @@ use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\FilamentActionTarget;
 use KayedSpace\McpBridge\Data\SourceResult;
 use KayedSpace\McpBridge\Data\ToolCall;
+use KayedSpace\McpBridge\Discovery\FilamentFieldReader;
 use Livewire\LivewireManager;
 use Livewire\Mechanisms\DataStore;
 
@@ -107,9 +111,13 @@ class FilamentActionRunner
         // What a list or a get answers from: the query the list page's table
         // runs, its page's override and every modifyQueryUsing() included,
         // and the state a list's search, sort, tab and filters are set on.
-        Table::class => ['getQuery', 'getColumns', 'getFilters', 'getFilter', 'isSearchable', 'getExtraSearchableColumns', 'getSortableVisibleColumn', 'getHeaderActions', 'getRecordActions'],
-        Column::class => ['isSortable', 'isGloballySearchable', 'isToggledHidden', 'isToggledHiddenByDefault'],
-        ListRecords::class => ['$tableFilters', '$tableSearch', '$tableSort', '$activeTab', 'getCachedTabs', 'getFilteredSortedTableQuery'],
+        Table::class => ['getQuery', 'getColumns', 'getFilters', 'getFilter', 'isSearchable', 'getExtraSearchableColumns', 'getSortableVisibleColumn', 'getHeaderActions', 'getRecordActions', 'hasColumnsLayout'],
+        Column::class => ['isSortable', 'isGloballySearchable', 'isToggledHidden', 'isToggledHiddenByDefault', 'isHidden', 'record', '$isHidden', '$isVisible', '$isToggleable', '$isToggledHiddenByDefault'],
+        // Who sees a column or an entry, asked of the page as the actor.
+        ColumnLayout::class => ['$isHidden', '$isVisible'],
+        RepeatableEntry::class => ['getItems'],
+        ViewRecord::class => ['$record', 'defaultInfolist'],
+        ListRecords::class => ['table', '$tableFilters', '$tableSearch', '$tableSort', '$activeTab', 'getCachedTabs', 'getFilteredSortedTableQuery'],
         BaseFilter::class => ['getFormSchema'],
         SelectFilter::class => ['$options', 'queriesRelationships', 'getAttribute', 'getRelationship', 'getRelationshipName', 'getRelationshipTitleAttribute'],
         InteractsWithSchemas::class => ['updatedInteractsWithSchemas'],
@@ -126,13 +134,13 @@ class FilamentActionRunner
         ActionGroup::class => ['getFlatActions'],
         Action::class => ['mount', 'isDisabled', 'isAuthorized', 'getStatus', 'callBeforeFormFilled', 'callAfterFormFilled', 'isWizard', 'getLabel', 'hasCustomModalHeading', 'getModalHeading', 'getModalDescription', '$url', '$extraModalFooterActions', '$schema', '$isConfirmationRequired', '$color', '$defaultColor', '$hasModal', '$isLivewireClickHandlerEnabled', '$modalSubmitAction', 'getActionFunction', 'getModel'],
         // The label of a layout around fields and a field's helper text, for descriptions.
-        Component::class => ['getStatePath', 'getContainer', 'getChildSchema', '$isHidden', '$isVisible'],
+        Component::class => ['getStatePath', 'getContainer', 'getChildSchema', 'getDefaultChildComponents', 'isHidden', '$isHidden', '$isVisible', '$hiddenJs', '$visibleJs'],
         Fieldset::class => ['getLabel'],
         Text::class => ['getContent'],
         Select::class => ['$isMultiple', '$relationship', '$options', '$getSearchResultsUsing', 'getEnabledOptions', 'getSearchResults', 'getOptionsLimit'],
         // What marks a field as a password, so the reader refuses it as an input.
         TextInput::class => ['$isPassword'],
-        Schema::class => ['fill', 'getRawState', 'getComponents', 'getValidationRules', 'getFlatFields', 'getStatePath'],
+        Schema::class => ['fill', 'getRawState', 'getComponents', 'getValidationRules', 'getFlatFields', 'getStatePath', 'isDirectlyHidden', 'operation', 'record'],
         // Each item's form, for the choices a field of a list's items offers.
         Repeater::class => ['getItems'],
         // The format and zone a date or time input is read in, for its description.
@@ -156,6 +164,7 @@ class FilamentActionRunner
         protected Container $container,
         protected Dispatcher $events,
         protected Redactor $redactor,
+        protected FilamentFieldReader $fields,
     ) {}
 
     /**
@@ -1449,15 +1458,100 @@ class FilamentActionRunner
      * what decides which records the panel shows this person, and the
      * resource's getEloquentQuery() alone is only where it starts.
      *
-     * With a list call, the table's search, sort, tab and filters are set
-     * from its arguments, over the defaults the page mounted with, and the
-     * query is the one the table shows: Filament's own filtered and sorted
-     * query, so a filter or a sort means what it means on the page.
-     *
      * @param  class-string<resource>  $resource
      * @return Builder<Model>|SourceResult
      */
-    public function tableQuery(string $resource, ?ToolCall $call = null): Builder|SourceResult
+    public function tableQuery(string $resource): Builder|SourceResult
+    {
+        return $this->onTablePage($resource, function (Page $page): Builder|SourceResult {
+            $query = $page instanceof HasTable ? $page->getTable()->getQuery() : null;
+
+            return $query instanceof Builder ? $query : $this->tableless();
+        });
+    }
+
+    /**
+     * What a list answers from: the query with the table's search, sort, tab
+     * and filters set from the call, over the defaults the page mounted
+     * with, so a filter or a sort means what it means on the page, and the
+     * table itself, which says what it shows this person.
+     *
+     * @param  class-string<resource>  $resource
+     * @return array{query: Builder<Model>, table: Table}|SourceResult
+     */
+    public function tableList(string $resource, ToolCall $call): array|SourceResult
+    {
+        return $this->onTablePage($resource, function (Page $page) use ($call): array|SourceResult {
+            if (! $page instanceof ListRecords) {
+                return SourceResult::failed(500, ['message' => 'The resource\'s index page is not a list page whose table a list can be narrowed through.']);
+            }
+
+            $refused = $this->narrow($page, $call);
+
+            if ($refused !== null) {
+                return $refused;
+            }
+
+            $query = $page->getFilteredSortedTableQuery();
+
+            return $query instanceof Builder ? ['query' => $query, 'table' => $page->getTable()] : $this->tableless();
+        });
+    }
+
+    /**
+     * The page that shows one of the resource's records, opened as the
+     * actor, so that asking what it shows asks the closures what they would
+     * be asked in the panel: the view page for an infolist, and otherwise
+     * the list page, whose table shows the record as a row and opens its
+     * infolist in a modal.
+     *
+     * A nested resource's pages find their parent in the URL, which a tool
+     * call has none of, so its page is asked without being mounted.
+     *
+     * @param  class-string<resource>  $resource
+     */
+    public function recordPage(string $resource, Model $record, bool $infolist): ListRecords|ViewRecord|SourceResult
+    {
+        $class = $infolist ? self::pageClass($resource, 'view') : null;
+        $class = $class !== null && is_subclass_of($class, ViewRecord::class) ? $class : self::pageClass($resource, 'table');
+
+        if ($class === null || (! is_subclass_of($class, ViewRecord::class) && ! is_subclass_of($class, ListRecords::class))) {
+            return new ListRecords;
+        }
+
+        if ($resource::getParentResourceRegistration() !== null) {
+            $page = $this->livewire->new($class);
+
+            if ($page instanceof ViewRecord) {
+                $page->record = $record;
+            }
+        } else {
+            $previousRedirector = $this->container->make('redirect');
+
+            try {
+                $page = $this->mount($class, is_subclass_of($class, ViewRecord::class) ? ['record' => $record->getAttribute(FilamentExecutor::keyName($resource))] : []);
+            } catch (AuthorizationException) {
+                return SourceResult::failed(403, ['message' => 'This user may not open this page of the resource. Do not retry.']);
+            } finally {
+                $this->container->instance('redirect', $previousRedirector);
+            }
+        }
+
+        return $page instanceof ListRecords || $page instanceof ViewRecord || $page instanceof SourceResult
+            ? $page
+            : SourceResult::failed(500, ['message' => "[{$class}] is not a resource page."]);
+    }
+
+    /**
+     * Runs the work on the resource's list page, mounted for the actor.
+     *
+     * @template TReturn
+     *
+     * @param  class-string<resource>  $resource
+     * @param  Closure(Page): TReturn  $work
+     * @return TReturn|SourceResult
+     */
+    protected function onTablePage(string $resource, Closure $work): mixed
     {
         $class = self::pageClass($resource, 'table');
 
@@ -1470,34 +1564,15 @@ class FilamentActionRunner
         try {
             $page = $this->mount($class, []);
 
-            if ($page instanceof SourceResult) {
-                return $page;
-            }
-
-            if (! $page instanceof HasTable) {
-                return SourceResult::failed(500, ['message' => 'The resource\'s list page has no table query to read records through.']);
-            }
-
-            if ($call === null) {
-                $query = $page->getTable()->getQuery();
-            } elseif (! $page instanceof ListRecords) {
-                return SourceResult::failed(500, ['message' => 'The resource\'s index page is not a list page whose table a list can be narrowed through.']);
-            } else {
-                $refused = $this->narrow($page, $call);
-
-                if ($refused !== null) {
-                    return $refused;
-                }
-
-                $query = $page->getFilteredSortedTableQuery();
-            }
-
-            return $query instanceof Builder
-                ? $query
-                : SourceResult::failed(500, ['message' => 'The resource\'s list page has no table query to read records through.']);
+            return $page instanceof SourceResult ? $page : $work($page);
         } finally {
             $this->container->instance('redirect', $previousRedirector);
         }
+    }
+
+    protected function tableless(): SourceResult
+    {
+        return SourceResult::failed(500, ['message' => 'The resource\'s list page has no table query to read records through.']);
     }
 
     /**
@@ -1566,13 +1641,21 @@ class FilamentActionRunner
             $filters[$name] = $state;
         }
 
-        if ($errors !== []) {
-            return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => $errors]);
-        }
-
         $page->tableFilters = $filters;
 
-        return null;
+        // As a sort is: only what the schema offered, and only what this
+        // person's table shows, toggled on or not. Asked once the filters are
+        // set, which a column's visibility may read.
+        $asked = $call->argument('fields');
+        $offered = $call->definition->input->get('fields.*')->enum ?? [];
+        $columns = [...array_slice($offered, 0, 1), ...array_intersect($this->fields->columns($table), $offered)];
+        $refused = array_filter(is_array($asked) ? $asked : [], fn (mixed $name): bool => ! in_array($name, $columns, true));
+
+        if ($refused !== []) {
+            $errors['fields'] = ['This table shows this user no ['.implode(', ', array_filter($refused, is_scalar(...))).'] column.'];
+        }
+
+        return $errors === [] ? null : SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => $errors]);
     }
 
     /**

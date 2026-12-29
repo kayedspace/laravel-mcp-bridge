@@ -97,7 +97,11 @@ and a resource two panels register is served through both. A panel with
 tenancy is refused unless its entry says `'tenancy' => true` and
 `ResolvesTenant` is bound; the tenant is the one the request belongs to, never
 an input. They read
-through the resource's own query and policies. A form field marked `password()`,
+through the resource's own query and policies, and a column's or entry's
+`hidden()` and `visible()` closures are asked on every call as the person
+calling, so an agent gets a field only where they would see it; name one agents
+must never read in `withhold`. A list takes `fields` to choose its columns,
+which is also how to ask for one the table keeps toggled off. A form field marked `password()`,
 or named by `security.redact` or `security.withhold`, refuses the action unless
 the entry lists it in `accept_secrets`. A field named in `withhold_input`, on
 the resource or the entry, is never taken from an agent and keeps the form's

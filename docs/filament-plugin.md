@@ -82,9 +82,9 @@ The agent now has `filament_list_tickets` and `filament_get_ticket`.
 | `filament_list_<models>` | The list page's table query, with its scopes, a page at a time | The table's columns | `Resource::canViewAny()` |
 | `filament_get_<model>` | One record, found as the record's own page finds it | The infolist's entries, or the table's columns | `Resource::canView($record)` |
 
-A list takes what the table offers a person: `search`, `sort`, `tab` and a `filter` per table filter. Both tools are read-only. A record the resource's query hides is not found, with the same answer as one that does not exist.
+A list takes what the table offers a person: `search`, `sort`, `tab` and a `filter` per table filter, and `fields` to choose its columns, which is also how to ask for one the table keeps toggled off. Both tools are read-only. A record the resource's query hides is not found, with the same answer as one that does not exist.
 
-Fields are the stored values of plain columns and entries. A column that is hidden, computed by a closure or shown per request is left out, an image is never sent, and the model's `$hidden` is respected. To keep a field from agents yourself, name it in the entry's `withhold`.
+Fields are the stored values of plain columns and entries. A `hidden()` or `visible()` closure is asked on every call, as the person calling and of the record, so an agent gets a field only where that person sees it. A column hidden from everyone or whose value a closure computes is left out, an image is never sent, and the model's `$hidden` is respected. To keep a field from agents yourself, name it in the entry's `withhold`.
 
 ### On the resource class
 

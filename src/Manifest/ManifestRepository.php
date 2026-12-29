@@ -25,8 +25,13 @@ use KayedSpace\McpBridge\Data\ToolDefinition;
  */
 class ManifestRepository
 {
-    /** Bumped whenever the stored shape changes, so an old file is ignored rather than misread. */
-    public const VERSION = 3;
+    /**
+     * Bumped whenever the stored shape changes, or what a stored value means,
+     * so a file another release wrote is ignored rather than misread. 4: a
+     * Filament tool's fields are those it may show, narrowed on every call,
+     * and a release that does not narrow them would send them all to anyone.
+     */
+    public const VERSION = 4;
 
     /** @var array<string, ToolDefinition>|null */
     protected ?array $definitions = null;

@@ -141,17 +141,17 @@ describe('discovery', function (): void {
             ->and($this->mcpTool('filament_get_ticket')->description)->toContain('with what the back office shows on its page.');
     });
 
-    it('reads the list from the table, leaving out what only a request can decide', function (): void {
+    it('reads the list from the table, leaving out what is hidden from everyone or is not the attribute it names', function (): void {
         $candidate = collect(app(ManifestCompiler::class)->compile()->definitions)
             ->firstWhere('name', 'filament_list_tickets');
 
-        expect($candidate?->output?->fields)->toBe(['id', 'title', 'status', 'author.name', 'secret', 'created_at'])
-            ->and(array_keys($candidate?->input->fields ?? []))->toEqualCanonicalizing(['page', 'per_page', 'search']);
+        expect($candidate?->output?->fields)->toBe(['id', 'title', 'status', 'author.name', 'secret', 'internal_code', 'created_at', 'internal_note'])
+            ->and(array_keys($candidate?->input->fields ?? []))->toEqualCanonicalizing(['page', 'per_page', 'fields', 'fields.*', 'search']);
     });
 
     it('reads one record from the infolist, through its layout and into repeated entries', function (): void {
         expect($this->mcpTool('filament_get_ticket')->output?->fields)
-            ->toBe(['id', 'title', 'notes', 'author.name', 'author', 'replies.body'])
+            ->toBe(['id', 'title', 'notes', 'author.name', 'author', 'internal_code', 'replies.body'])
             ->and(array_keys($this->mcpTool('filament_get_ticket')->input->fields))->toBe(['id']);
     });
 
@@ -201,14 +201,12 @@ describe('discovery', function (): void {
 
         expect($notes['filament:'.TicketResource::class.':list']->message)
             ->toContain('because it is hidden: notes.')
-            ->toContain('because their visibility is decided per request: internal_code, internal_note.')
+            ->not->toContain('internal_code')
             ->toContain('because its value is computed by a closure: summary.')
             ->toContain('because its value is an aggregate')
             ->toContain('because it shows an image, which never reaches an agent: photo.')
-            ->and(substr_count($notes['filament:'.TicketResource::class.':list']->message, 'visibility is decided per request'))->toBe(1)
             ->and($notes['filament:'.TicketResource::class.':get']->message)
             ->toContain('because it shows an image, which never reaches an agent: photo.')
-            ->toContain('internal_code')
             ->toContain('because its value is computed by a closure: reply_summary.')
             ->toContain('because it sits in a layout component that reads another record: email.');
     });
@@ -225,7 +223,7 @@ describe('discovery', function (): void {
         expect($exit)->toBe(1)
             ->and($output)->not->toContain('+---')->not->toContain('| Level')
             ->and($output)->toContain("\n    Fix: ")
-            ->and($said)->toContain('because their visibility is decided per request: internal_code, internal_note.')
+            ->and($said)->toContain('because its value is computed by a closure: summary.')
             ->and(strpos($said, 'ERROR'))->toBeLessThan(strpos($said, 'NOTE'));
     });
 
@@ -310,7 +308,7 @@ describe('calling', function (): void {
         expect($result->isError)->toBeFalse()
             ->and(array_column(listed($result), 'title'))->toBe(['Printer jam', 'Restricted'])
             ->and(listed($result)[0])->toMatchArray(['id' => 1, 'status' => 'open', 'author.name' => 'Admin'])
-            ->and(listed($result)[0])->not->toHaveKeys(['secret', 'notes', 'internal_code', 'summary']);
+            ->and(listed($result)[0])->not->toHaveKeys(['notes', 'summary']);
     });
 
     it('never reads a field the resource withholds, and leaves out one withheld or redacted everywhere', function (): void {
@@ -457,7 +455,7 @@ describe('declared on the resource', function (): void {
         $configured = [asServedBy($this->mcpTool('filament_list_tickets'), TicketResource::class), asServedBy($this->mcpTool('filament_get_ticket'), TicketResource::class)];
 
         expect($declared[0]['groups'])->toBe(['support'])
-            ->and($declared[0]['output']['fields'])->toBe(['id', 'title', 'secret', 'created_at'])
+            ->and($declared[0]['output']['fields'])->toBe(['id', 'title', 'secret', 'internal_code', 'created_at', 'internal_note'])
             ->and($declared[0]['authority']['confirm'])->toBeTrue()
             ->and([...$declared[0], 'groups' => []])->toBe($configured[0])
             ->and([...$declared[1], 'groups' => []])->toBe($configured[1]);
@@ -486,7 +484,7 @@ describe('declared on the resource', function (): void {
         expect($list->authority->abilities)->toBe(['view-tickets', 'audit-tickets'])
             ->and($list->authority->confirm)->toBeTrue()
             ->and($list->limits->rateLimit)->toBe('5/minute')
-            ->and($list->output?->fields)->toBe(['id', 'title', 'created_at']);
+            ->and($list->output?->fields)->toBe(['id', 'title', 'internal_code', 'created_at', 'internal_note']);
     });
 
     it('refuses a resource that opts itself in without a scope and an ability, as a listed one is', function (): void {
