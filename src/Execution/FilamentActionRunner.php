@@ -154,7 +154,9 @@ class FilamentActionRunner
         ActionGroup::class => ['getFlatActions'],
         Action::class => ['mount', 'isDisabled', 'isAuthorized', 'getStatus', 'callBeforeFormFilled', 'callAfterFormFilled', 'isWizard', 'getLabel', 'hasCustomModalHeading', 'getModalHeading', 'getModalDescription', '$url', '$extraModalFooterActions', '$schema', '$isConfirmationRequired', '$color', '$defaultColor', '$hasModal', '$isLivewireClickHandlerEnabled', '$modalSubmitAction', 'getActionFunction', 'getModel'],
         // The label of a layout around fields and a field's helper text, for descriptions.
-        Component::class => ['getStatePath', 'getContainer', 'getChildSchema', 'getDefaultChildComponents', 'isHidden', '$isHidden', '$isVisible', '$hiddenJs', '$visibleJs'],
+        Component::class => ['getStatePath', 'getContainer', 'getChildSchema', 'getChildSchemas', 'getDefaultChildComponents', 'getDefaultState', 'isHidden', '$isHidden', '$isVisible', '$hiddenJs', '$visibleJs', '$afterStateHydrated', 'saveRelationshipsUsing', 'saveRelationshipsBeforeChildrenUsing'],
+        // What a form does to a file nobody sends, so a run can leave it be.
+        BaseFileUpload::class => ['configureUsing', 'fetchFileInformation', 'reorderUploadedFilesUsing'],
         Fieldset::class => ['getLabel'],
         Text::class => ['getContent'],
         Select::class => ['$isMultiple', '$relationship', '$options', '$getSearchResultsUsing', 'getEnabledOptions', 'getSearchResults', 'getOptionsLimit'],
@@ -453,20 +455,59 @@ class FilamentActionRunner
         return $secrets;
     }
 
+    /**
+     * The components written inside one, a Repeater's item and a Builder's
+     * blocks included, whatever items it holds.
+     *
+     * @return array<mixed>
+     */
+    public function children(Component $component): array
+    {
+        try {
+            $children = $component->getDefaultChildComponents();
+        } catch (Throwable) {
+            // Built by a closure that needs a record; nothing to read.
+            return [];
+        }
+
+        return $children instanceof Schema ? $children->getComponents(withHidden: true) : $children;
+    }
+
+    /** A file field, or one anywhere inside, a list with no item yet to show it included. */
+    public function holdsFile(Component $component): bool
+    {
+        if ($component instanceof BaseFileUpload) {
+            return true;
+        }
+
+        foreach ($this->children($component) as $child) {
+            if ($child instanceof Component && $this->holdsFile($child)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether `withhold_input` keeps the field at a path out of the answers:
+     * named itself, inside one named, or a list with one named in its items.
+     *
+     * @param  list<string>  $withheld  paths without list stars
+     */
+    public function keptOut(array $withheld, string $path): bool
+    {
+        return $this->covers($withheld, $path)
+            || array_filter($withheld, fn (string $name): bool => str_starts_with($name, "{$path}.")) !== [];
+    }
+
     /** @return array<string, string> */
     protected function secretsUnder(Component $component, string $path): array
     {
         $reason = $this->secret($component, $path);
         $secrets = $reason === null ? [] : [$path => $reason];
 
-        try {
-            $children = $component->getDefaultChildComponents();
-        } catch (Throwable) {
-            // Children built by a closure that needs a record; nothing to read.
-            $children = [];
-        }
-
-        foreach ($children instanceof Schema ? $children->getComponents(withHidden: true) : $children as $child) {
+        foreach ($this->children($component) as $child) {
             if ($child instanceof Component) {
                 $secrets = [...$secrets, ...$this->secretsUnder($child, $child instanceof FormField ? "{$path}.{$child->getName()}" : $path)];
             }
@@ -591,6 +632,7 @@ class FilamentActionRunner
         }
 
         $previousRedirector = $this->container->make('redirect');
+        $undo = $this->keepStoredPaths();
 
         try {
             // Nothing to find first: the page's own mount asks whether the
@@ -623,7 +665,29 @@ class FilamentActionRunner
             // puts it back when it dehydrates one, which a page that is
             // never rendered never is.
             $this->container->instance('redirect', $previousRedirector);
+            $undo();
         }
+    }
+
+    /**
+     * A stored path Filament cannot find on the disk is dropped as a form
+     * fills, and the save that follows writes null over it. A person sees
+     * the empty field; an agent never sees a file at all, so for its run
+     * each file field keeps the path it was given. Set last, over what the
+     * field's own class sets, and undone with the closure given back.
+     */
+    protected function keepStoredPaths(): Closure
+    {
+        $undo = BaseFileUpload::configureUsing(function (BaseFileUpload $file): void {
+            $hydrate = (new ReflectionProperty($file, 'afterStateHydrated'))->getValue($file);
+
+            $file->afterStateHydrated(function (BaseFileUpload $component) use ($hydrate): void {
+                $component->fetchFileInformation(false);
+                $component->evaluate($hydrate);
+            });
+        }, isImportant: true);
+
+        return $undo instanceof Closure ? $undo : fn (): null => null;
     }
 
     /** @param class-string<Page> $class */
@@ -878,12 +942,19 @@ class FilamentActionRunner
         $sent = $keyedAs === '' ? $call->arguments : $sent;
         $lists = [];
 
+        $withheld = $call->definition->target instanceof FilamentActionTarget ? $this->withheldInput($call->definition->target) : [];
+
         foreach ($schema?->getFlatFields(withHidden: true) ?? [] as $component) {
             $path = (string) $component->getStatePath();
-            $lists[] = str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path;
+            $lists[] = $path = str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path;
+
+            // A list whose items turn out to hold a file for this record.
+            if (! $this->keptOut($withheld, $path) && Arr::has($sent, $path) && $this->holdsFile($component)) {
+                $errors[$keyedAs.$path] = ["[{$path}] holds a file, which reaches a Filament form only through a browser upload; leave [{$path}] out."];
+            }
         }
 
-        foreach ($call->definition->target instanceof FilamentActionTarget ? $this->withheldInput($call->definition->target) : [] as $path) {
+        foreach ($withheld as $path) {
             // A field of the form that holds the named one is a list of items.
             $list = array_values(array_filter($lists, fn (string $field): bool => str_starts_with($path, "{$field}.") && Arr::has($sent, $field)))[0] ?? null;
 
@@ -996,11 +1067,14 @@ class FilamentActionRunner
         $sent = $call->argument('data');
         $sent = is_array($sent) ? $sent : [];
         $fields = [];
+        // A file kept out by name is refused by it, and leaves its group be.
+        $withheld = $call->definition->target instanceof FilamentActionTarget ? $this->withheldInput($call->definition->target) : [];
 
         foreach ($schema?->getFlatFields(withHidden: true) ?? [] as $component) {
             $path = (string) $component->getStatePath();
-            $top = explode('.', str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path, 2)[0];
-            $fields[$top] = ($fields[$top] ?? true) && ! $component instanceof Hidden && ! $component instanceof BaseFileUpload;
+            $path = str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path;
+            $top = explode('.', $path, 2)[0];
+            $fields[$top] = ($fields[$top] ?? true) && ! $component instanceof Hidden && (! $this->holdsFile($component) || $this->keptOut($withheld, $path));
         }
 
         $configured = $this->container->make('config')->get('mcp-bridge.security.fill_from_auth', []);
@@ -1390,9 +1464,56 @@ class FilamentActionRunner
      * later one therefore resets it before the later answer is given, not
      * after.
      *
+     * A file is nobody's answer: whatever a hook makes of it meanwhile, it
+     * goes into the save as the form first held it.
+     *
      * @param  array<string, mixed>  $data
      */
     protected function fill(Page|RelationManager $livewire, Schema $schema, string $prefix, array $data, ToolCall $call): void
+    {
+        $files = [];
+
+        foreach ($schema->getFlatFields(withHidden: true) as $component) {
+            if ($this->holdsFile($component)) {
+                $files[(string) $component->getStatePath()] = $component->getRawState();
+            }
+        }
+
+        $this->answer($livewire, $schema, $prefix, $data, $call);
+
+        // The list around a file first, whose items the next ones are in.
+        foreach ($files as $path => $state) {
+            $component = $livewire;
+            data_set($component, $path, $state);
+        }
+
+        $this->leaveFiles($schema);
+    }
+
+    /**
+     * Keeps each file field, and each list holding one, from saving anything
+     * of its own: a media library field writes through its relationship, not
+     * the form's data, and drops every file its state does not name.
+     */
+    protected function leaveFiles(Schema $schema): void
+    {
+        foreach ($schema->getComponents(withActions: false, withHidden: true) as $component) {
+            if ($component instanceof FormField && $this->holdsFile($component)) {
+                $component->saveRelationshipsUsing(null)->saveRelationshipsBeforeChildrenUsing(null);
+            }
+
+            if ($component instanceof BaseFileUpload) {
+                $component->reorderUploadedFilesUsing(null);
+            }
+
+            foreach ($component instanceof Component ? $component->getChildSchemas(withHidden: true) : [] as $child) {
+                $this->leaveFiles($child);
+            }
+        }
+    }
+
+    /** @param array<string, mixed> $data */
+    protected function answer(Page|RelationManager $livewire, Schema $schema, string $prefix, array $data, ToolCall $call): void
     {
         if ($data === []) {
             return;

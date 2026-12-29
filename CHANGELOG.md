@@ -13,6 +13,7 @@ An agent reads what a record's relation managers show, and finds by name the rec
 - **Breaking: `sources.filament.expose = all` serves more.** Each relation manager on a view or edit page, and each page that extends `ManageRelatedRecords`, now has a tool that lists what it shows, behind `scopes.read` and an answer for both ends: the `viewAny` of the owner's policy and of the related model's, or with `authority = resource` the resource's own check and the relation manager's. One without such an answer is refused, and `mcp-bridge:lint` warns of it. Run `php artisan mcp-bridge:tools` to see what was added, and switch a list off with `'exclude' => true` under `sources.filament.relations`, or `#[McpIgnore]` on the relation manager. With `expose = listed` no list is added.
 - **An attach or associate action you serve now names the records it can take**, as its dropdown does, to an agent that may run it. Before, the agent had to know the key. Name the title in the related resource's `withhold` to keep it back.
 - **Breaking: a form refused only because a limit's closure needs a record is now served**, under `expose = all` as when it is listed. See the first fix below.
+- **Breaking: a form with a file upload is now served when `withhold_input` names the file**, on the action or the resource. If yours does already, `php artisan mcp-bridge:tools` shows the tool it gains.
 - An action of a relation manager is refused on a page whose `getRelationManagers()` leaves that manager out for the person or the record, as the page would not show it.
 - Rebuild the manifest with `php artisan mcp-bridge:cache` (or `optimize`). A manifest an earlier release cached is ignored until then, so each process compiles its own. No migration is added.
 
@@ -23,6 +24,8 @@ An agent reads what a record's relation managers show, and finds by name the rec
 
 ### Fixed
 
+- A file field named in `withhold_input` still had its whole form refused, with "asks for a file in [receipt]". The form is served without it, and the record keeps the file it has: a call writes neither the column nor the field's relationship, even when the file is missing from the disk, which in the panel empties the field. A form with no record that requires the file stays refused.
+- A form with no record was served when a list `withhold_input` names starts with an item that requires an answer, and every call to it failed validation. It is refused, naming the list.
 - A limit a closure works out for a record, such as `maxValue(fn (Order $record) => $record->balance)`, was published as a fixed limit for everyone, read from a blank record. It is no longer in the schema, and the field's description says that its limits depend on the record or the other answers. The same goes for `required`, lengths, dates, item counts, `regex`, `in`, `enum`, rules and their conditions, the choices of a `Radio` or `ToggleButtons`, and `minDate(now())`, which published the day the manifest was built. A closure that asks only for `$operation` is kept. The call always checked the real limit.
 - A Filament list left the record's key out of its rows when the resource sets `$recordRouteKeyName`, or its model a route key, to a column the table does not show, so the agent had nothing to give `get`.
 - A relation manager given properties with `make([...])` ran its actions without them.

@@ -631,6 +631,14 @@ On a relation manager or a page that manages related records, the related resour
 
 A form with no record to fill the field from, a create page or a create button, cannot be submitted when it requires the field. Such an action is refused, naming the field; `mcp-bridge:lint` reports it as an error when the action is listed and a warning when `expose = all` found it. An action on a record is served, since the record may fill the field; one whose form does not fill it answers Filament's own validation error. `withhold_input` is read again on every call, so adding a name takes effect at once.
 
+A file field is named the same way, and has to be for its form to be served, since an agent has no file to send. Its record keeps the file it has:
+
+```php
+'edit:save' => ['scopes' => ['expenses:write'], 'abilities' => ['edit-expenses'], 'withhold_input' => ['receipt', 'lines.*.scan']],
+```
+
+A call saves neither the field's column nor what the field saves through a relationship, as `SpatieMediaLibraryFileUpload` does. In the panel, a stored path whose file is missing from the disk comes up as an empty field, and saving the form writes `null` over it; a call leaves the path in place, and hands it to the action's own code in `$data`. A hook of the form that clears the file, such as another field's `afterStateUpdated()`, does not clear it here either. A list with a file in its items is withheld whole, as any list with a withheld field is. On a form with no record, that list is also refused when it starts with an item (`defaultItems()` is 1 unless you change it) that requires an answer.
+
 #### Forms built per record
 
 A form built per record or from its own state, `schema(fn (Order $record) => [...])` or `schema(fn (Get $get) => [...])`, can ask different things of different records, so it takes its answers as one `data` object instead. Its description names the fields the form has for a record with nothing set. On the call, Filament builds the form for the real record, and the answers are held to that form: a field it does not have, a `Hidden` one, a file and one filled from the signed-in user are each refused by name under `data.<field>`, as an unknown argument is refused everywhere else. A form that cannot be built for a blank record is refused with what stopped it. A field of it whose choices are worked out from earlier answers is asked for with [`options_for`](#choices-worked-out-from-earlier-answers) as `data.<field>`.
@@ -649,7 +657,7 @@ A form built per record or from its own state, `schema(fn (Order $record) => [..
 | A button Filament turns into a link: one with its own `url()`; a create, edit or view button when the resource has that page (an edit button on the edit page and a view button on the view page excepted); and a relation manager's or related page's create, edit or view button when its related resource has that page. A button that is a `modal()`, keeps its click handler with `livewireClickHandlerEnabled()`, or is set to a model other than that resource's is not a link | Filament never runs a link on the server. List `create:create` or `edit:save` to serve the page's form; `get` reads what a view page shows. |
 | A button that only shows something: no action closure, and its modal's submit turned off, such as a `ViewAction` | It changes nothing; `get` reads the record. |
 | A wizard, in a modal or on a create or edit page | Its steps validate one at a time in the browser. |
-| A form with a file upload | An agent has no file to send. |
+| A form with a file upload that `withhold_input` does not name | An agent has no file to send. Name the field and the form is served [without it](#fields-an-agent-never-fills), unless a form with no record requires the file. |
 | A form field named like the record key, the related key, `confirm`, `idempotency_key`, `options_for`, or `search` where the tool offers it | The tool already takes an argument by that name. |
 | A form field marked `password()`, or named by `security.redact` or `security.withhold`, that the entry's `accept_secrets` does not name | An agent's answers pass through the company that runs it. See [secret fields](#secret-fields). |
 | A form with no record whose required field `withhold_input` names, or one a closure requires of a blank record or fails to say | Nothing would ever fill the field, so the form could never be submitted. See [fields an agent never fills](#fields-an-agent-never-fills). |

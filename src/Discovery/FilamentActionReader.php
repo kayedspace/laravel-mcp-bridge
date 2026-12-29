@@ -18,7 +18,6 @@ use Filament\Actions\DissociateAction;
 use Filament\Actions\EditAction;
 use Filament\Actions\ForceDeleteAction;
 use Filament\Actions\ViewAction;
-use Filament\Forms\Components\BaseFileUpload;
 use Filament\Forms\Components\Builder;
 use Filament\Forms\Components\Checkbox;
 use Filament\Forms\Components\CheckboxList;
@@ -1130,8 +1129,11 @@ class FilamentActionReader
             $components,
         )), $prefix);
 
+        $kept = array_map(Field::unstarred(...), $withheld);
+
         foreach ($components as $path => $component) {
-            if ($this->upload($component)) {
+            // One an agent never fills is left as the record has it.
+            if ($this->runner->holdsFile($component) && ! $this->runner->keptOut($kept, $path)) {
                 $problems[] = "its form asks for a file in [{$path}], and a file reaches a Filament form only through a browser upload";
 
                 continue;
@@ -1153,6 +1155,10 @@ class FilamentActionReader
                     required: isset($undecidedHere['required']) && $this->withholds($withheld, $path) && ! $this->conditional($component) ? $this->mayBeRequired($component) : null,
                     unexpressible: array_values(array_unique([...$described[0]->unexpressible, ...array_values($undecidedHere)])),
                 );
+            }
+
+            if ($component instanceof Repeater && $this->runner->keptOut($kept, $path) && $this->opensUnanswered($component)) {
+                $described[0] = $described[0]->with(required: true);
             }
 
             $fields = [...$fields, ...$described];
@@ -1320,6 +1326,31 @@ class FilamentActionReader
         }
     }
 
+    /**
+     * Whether a list starts with an item that requires an answer, which on a
+     * form with no record nobody gives when the list is withheld. Filament
+     * starts one with an empty item unless told otherwise.
+     */
+    protected function opensUnanswered(Repeater $list): bool
+    {
+        try {
+            $items = $list->getDefaultState();
+        } catch (Throwable) {
+            return false;
+        }
+
+        foreach (is_array($items) ? $items : [] as $item) {
+            foreach ($this->runner->children($list) as $field) {
+                if ($field instanceof FormField && ! $this->conditional($field) && $this->mayBeRequired($field)
+                    && blank(is_array($item) ? ($item[$field->getName()] ?? null) : $item) && $this->setting($field, 'defaultState') === null) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     /** The nearest labelled Fieldset around a field. */
     protected function group(Component $component): ?Fieldset
     {
@@ -1409,7 +1440,7 @@ class FilamentActionReader
         }
 
         if ($component instanceof Repeater) {
-            foreach ($this->children($component) as $child) {
+            foreach ($this->runner->children($component) as $child) {
                 if ($child instanceof FormField && ! $child instanceof Hidden) {
                     $members = [...$members, ...$this->field("{$path}.*.{$child->getName()}", $child, [], $perRecord)];
                 }
@@ -1513,34 +1544,6 @@ class FilamentActionReader
         }
 
         return $keys;
-    }
-
-    /** A file field anywhere under this one, including in a Repeater's item, which has no item yet to show it. */
-    protected function upload(Component $component): bool
-    {
-        if ($component instanceof BaseFileUpload) {
-            return true;
-        }
-
-        foreach ($this->children($component) as $child) {
-            if ($child instanceof Component && $this->upload($child)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /** @return array<mixed> */
-    protected function children(Component $component): array
-    {
-        try {
-            $children = $component->getDefaultChildComponents();
-        } catch (Throwable) {
-            return [];
-        }
-
-        return $children instanceof Schema ? $children->getComponents(withHidden: true) : $children;
     }
 
     /** @param list<string> $paths */

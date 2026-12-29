@@ -10,6 +10,9 @@ use Illuminate\Database\Eloquent\Model;
  * @property int $id
  * @property string|null $title
  * @property string|null $answer
+ * @property string|null $receipt
+ * @property list<array<string, mixed>>|null $lines
+ * @property array<string, mixed>|null $meta
  */
 class Expense extends Model
 {
@@ -17,5 +20,5 @@ class Expense extends Model
 
     protected $guarded = [];
 
-    protected $casts = ['lines' => 'array'];
+    protected $casts = ['lines' => 'array', 'meta' => 'array'];
 }

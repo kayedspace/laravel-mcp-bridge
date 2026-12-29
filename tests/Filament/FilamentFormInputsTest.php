@@ -2,7 +2,10 @@
 
 declare(strict_types=1);
 
+use Filament\Actions\Action;
+use Filament\Actions\EditAction;
 use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Slider;
@@ -11,13 +14,17 @@ use Filament\Forms\Components\ToggleButtons;
 use Filament\Panel;
 use Filament\PanelRegistry;
 use Filament\Schemas\Components\Component;
+use Filament\Schemas\Components\Group;
+use Filament\Schemas\Components\Utilities\Set;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rules\Unique;
 use KayedSpace\McpBridge\Data\Field;
+use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Schema\JsonSchemaCompiler;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Expense;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\ExpenseResource;
@@ -73,6 +80,9 @@ beforeEach(function (): void {
         $table->id();
         $table->string('title')->nullable();
         $table->string('answer')->nullable();
+        $table->string('receipt')->nullable();
+        $table->json('lines')->nullable();
+        $table->json('meta')->nullable();
         $table->timestamps();
     });
 
@@ -201,4 +211,172 @@ describe('the limits a form publishes', function (): void {
         'not required of a blank record' => [fn (?Expense $record): bool => $record !== null, true],
         'fails without a record' => [fn (): bool => throw new RuntimeException('Asked without a record.'), false],
     ]);
+});
+
+describe('a file an agent never sends', function (): void {
+    /** Every place a form keeps a file, each of which saves in its own way. */
+    function formWithFiles(bool $required = false): Closure
+    {
+        $file = fn (string $name): FileUpload => FileUpload::make($name)->disk('receipts')->required($required);
+
+        return fn (): array => [
+            // The form's own hook, clearing a file for an answer an agent gives.
+            TextInput::make('title')->afterStateUpdated(fn (Set $set) => $set('receipt', null)),
+            $file('receipt'),
+            // As the media library's field saves: nothing in the data, everything through the relationship.
+            $file('media')->dehydrated(false)
+                ->loadStateFromRelationshipsUsing(fn (FileUpload $component) => $component->rawState(['m.pdf']))
+                ->saveRelationshipsUsing(function (): void {
+                    test()->saves[] = 'media';
+                }),
+            Repeater::make('lines')->schema([
+                TextInput::make('name'),
+                $file('scan')->saveRelationshipsUsing(function (): void {
+                    test()->saves[] = 'scan';
+                }),
+            ]),
+            Group::make([TextInput::make('note'), $file('photo')])->statePath('meta'),
+        ];
+    }
+
+    /** @param list<string> $present the files the disk still has */
+    function expenseWithFiles(array $present): Expense
+    {
+        Storage::fake('receipts');
+
+        foreach ($present as $file) {
+            Storage::disk('receipts')->put($file, 'x');
+        }
+
+        return Expense::query()->create([
+            'title' => 'Taxi',
+            'receipt' => 'r.pdf',
+            'lines' => [['name' => 'Ride', 'scan' => 's.pdf']],
+            'meta' => ['note' => 'Late', 'photo' => 'p.pdf'],
+        ]);
+    }
+
+    beforeEach(function (): void {
+        $this->saves = [];
+        $this->withheld = ['withhold_input' => ['receipt', 'media', 'lines.*.scan', 'meta.photo']];
+        $this->files = [
+            'on the disk' => ['r.pdf', 's.pdf', 'p.pdf'],
+            'gone from the disk' => [],
+        ];
+    });
+
+    it('serves the form without the withheld files, and refuses it for one nobody withholds', function (): void {
+        serveExpenseForm(formWithFiles(), $this->withheld);
+        $shown = fn (string $tool): array => array_keys(array_filter($this->mcpTool($tool)->input->fields, fn (Field $field): bool => ! $field->hidden && in_array('filament:form', $field->origin, true)));
+
+        expect($shown('filament_create_expense'))->toBe(['title', 'meta.note'])
+            ->and($shown('filament_save_expense'))->toBe(['title', 'meta.note']);
+
+        serveExpenseForm(formWithFiles(), ['withhold_input' => ['receipt', 'media', 'meta.photo']]);
+        $this->refreshMcpTools();
+
+        $this->assertToolRefused('filament:'.ExpenseResource::class.':edit:save', 'MCP_BRIDGE_SOURCE_REFUSED');
+    });
+
+    it('saves another field and leaves every file as it was', function (string $files, bool $required): void {
+        serveExpenseForm(formWithFiles($required), $this->withheld);
+        // The create would be refused for the files it requires.
+        config()->set('mcp-bridge.sources.filament.actions.'.ExpenseResource::class, ['edit:save' => config('mcp-bridge.sources.filament.actions')[ExpenseResource::class]['edit:save']]);
+        $expense = expenseWithFiles($this->files[$files]);
+
+        $result = $this->callMcpTool('filament_save_expense', ['id' => $expense->id, 'title' => 'Train', 'meta' => ['note' => 'Paid']], expenseAgent());
+
+        expect($result->isError)->toBeFalse($result->text)
+            ->and($expense->refresh()->title)->toBe('Train')
+            ->and($expense->receipt)->toBe('r.pdf')
+            ->and($expense->lines)->toBe([['name' => 'Ride', 'scan' => 's.pdf']])
+            ->and($expense->meta)->toEqual(['note' => 'Paid', 'photo' => 'p.pdf'])
+            ->and($this->saves)->toBe([]);
+    })->with(['on the disk', 'gone from the disk'])->with(['optional' => false, 'required' => true]);
+
+    it('makes a record without them, and refuses a create that requires one', function (): void {
+        serveExpenseForm(formWithFiles(), $this->withheld);
+
+        $result = $this->callMcpTool('filament_create_expense', ['title' => 'Bus'], expenseAgent());
+
+        expect($result->isError)->toBeFalse($result->text)
+            ->and(Expense::query()->sole())->title->toBe('Bus')->receipt->toBeNull();
+
+        serveExpenseForm(fn (): array => [TextInput::make('title'), FileUpload::make('receipt')->required()], ['withhold_input' => ['receipt']]);
+        $this->refreshMcpTools();
+
+        expect(app(ManifestCompiler::class)->compile()->refusals['filament:'.ExpenseResource::class.':create:create'][0]->message)
+            ->toContain('requires [receipt]', 'could never be submitted');
+    });
+
+    it('refuses a create whose list starts with an item nobody could fill', function (int $items, bool $served): void {
+        serveExpenseForm(fn (): array => [
+            TextInput::make('title'),
+            Repeater::make('lines')->schema([FileUpload::make('scan')->required()])->defaultItems($items),
+        ], ['withhold_input' => ['lines']]);
+
+        $served
+            ? expect($this->callMcpTool('filament_create_expense', ['title' => 'Bus'], expenseAgent())->isError)->toBeFalse()
+            : $this->assertToolRefused('filament:'.ExpenseResource::class.':create:create', 'MCP_BRIDGE_SOURCE_REFUSED');
+    })->with([[1, false], [0, true]]);
+
+    it('hands an action\'s own code the stored file, and nothing where there is none', function (string $files): void {
+        $authority = ['scopes' => ['expenses:write'], 'abilities' => ['change-expenses'], 'withhold_input' => ['receipt', 'media', 'lines', 'meta.photo']];
+        config()->set('mcp-bridge.sources.filament.actions', [ExpenseResource::class => ['edit:settle' => $authority, 'edit:file' => $authority, 'edit:edit' => $authority]]);
+        ExpenseResource::$form = formWithFiles();
+        $write = fn (array $data, Expense $record) => $record->update(['title' => $data['title'], 'receipt' => $data['receipt'], 'lines' => $data['lines'], 'meta' => $data['meta']]);
+        ExpenseResource::$actions = fn (): array => [
+            Action::make('settle')->schema(formWithFiles())->fillForm(fn (Expense $record): array => $record->attributesToArray())->action($write),
+            Action::make('file')->schema([TextInput::make('title'), FileUpload::make('receipt')->disk('receipts')])->action(fn (array $data, Expense $record) => $record->update(['answer' => $data['title'].'|'.json_encode($data['receipt'])])),
+            EditAction::make()->schema(formWithFiles()),
+        ];
+        $expense = expenseWithFiles($this->files[$files]);
+        $agent = expenseAgent();
+
+        foreach (['filament_settle_expense', 'filament_edit_expense'] as $tool) {
+            $result = $this->callMcpTool($tool, ['id' => $expense->id, 'title' => $tool], $agent);
+
+            expect($result->isError)->toBeFalse($result->text)
+                ->and($expense->refresh()->title)->toBe($tool)
+                ->and($expense->receipt)->toBe('r.pdf')
+                ->and($expense->lines)->toBe([['name' => 'Ride', 'scan' => 's.pdf']])
+                ->and($expense->meta)->toEqual(['note' => 'Late', 'photo' => 'p.pdf'])
+                ->and($this->saves)->toBe([]);
+        }
+
+        $this->callMcpTool('filament_file_expense', ['id' => $expense->id, 'title' => 'Tram'], $agent);
+        expect($expense->refresh()->answer)->toBe('Tram|null');
+    })->with(['on the disk', 'gone from the disk']);
+
+    it('refuses a list whose items turn out to hold one for this record, and saves without it', function (): void {
+        serveExpenseForm(fn (): array => [
+            TextInput::make('title'),
+            Repeater::make('lines')->schema(fn (?Expense $record): array => [TextInput::make('name'), ...($record?->exists ? [FileUpload::make('scan')->disk('receipts')] : [])]),
+        ]);
+        $expense = expenseWithFiles([]);
+        $agent = expenseAgent();
+
+        $sent = $this->callMcpTool('filament_save_expense', ['id' => $expense->id, 'lines' => [['name' => 'Ride']]], $agent);
+        $saved = $this->callMcpTool('filament_save_expense', ['id' => $expense->id, 'title' => 'Tram'], $agent);
+
+        expect(array_keys($sent->structured['errors'] ?? []))->toBe(['lines'])
+            ->and($saved->isError)->toBeFalse($saved->text)
+            ->and($expense->refresh()->title)->toBe('Tram')
+            ->and($expense->lines)->toBe([['name' => 'Ride', 'scan' => 's.pdf']]);
+    });
+
+    it('refuses the list that holds one in a form built per record, which would lose it', function (): void {
+        $authority = ['scopes' => ['expenses:write'], 'abilities' => ['change-expenses']];
+        config()->set('mcp-bridge.sources.filament.actions', [ExpenseResource::class => ['edit:settle' => $authority]]);
+        ExpenseResource::$form = fn (): array => [];
+        ExpenseResource::$actions = fn (): array => [
+            Action::make('settle')
+                ->schema(fn (?Expense $record): array => [TextInput::make('title'), ...($record?->exists ? [Repeater::make('lines')->schema([TextInput::make('name'), FileUpload::make('scan')->disk('receipts')])] : [])])
+                ->action(fn () => null),
+        ];
+
+        $result = $this->callMcpTool('filament_settle_expense', ['id' => expenseWithFiles([])->id, 'data' => ['lines' => [['name' => 'Ride']]]], expenseAgent());
+
+        expect(array_keys($result->structured['errors'] ?? []))->toBe(['data.lines']);
+    });
 });
