@@ -48,7 +48,7 @@ Every refusal above happens at build time, so a tool that should not exist never
 
 Which endpoint each tool is served from is decided separately; see [where a tool lands](/guide/servers-and-modules#where-a-tool-lands). With the shipped configuration only route tools are on `default`, and everything else is on `ops` behind `auth:mcp-bridge`.
 
-A Filament tool is listed only for someone its panel lets in, with the panel's guard, `canAccessPanel()` and email verification rule checked before it is offered. A panel with tenancy also needs a tenant the person may enter. These checks run again on every call, because a tool's declared abilities cannot grant entry to a panel that refuses the person. See [how Filament tools run](/sources/filament#how-it-runs) and [a panel with tenancy](/sources/filament#a-panel-with-tenancy).
+A Filament tool is listed only for someone its panel lets in, with the panel's guard, `canAccessPanel()` and email verification rule checked before it is offered. A panel with tenancy also needs a tenant the person may enter. These checks run again on every call, because a tool's declared abilities cannot grant entry to a panel that refuses the person. So does each `hidden()` and `visible()` closure of the resource's columns and entries, as that person and of that record: an agent is given a field only where the person would see it, and a closure that fails shows nothing. See [who sees a field](/sources/filament#who-sees-a-field). See [how Filament tools run](/sources/filament#how-it-runs) and [a panel with tenancy](/sources/filament#a-panel-with-tenancy).
 
 ## Routes follow the mode
 

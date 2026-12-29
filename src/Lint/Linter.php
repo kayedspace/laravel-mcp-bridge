@@ -365,9 +365,8 @@ class Linter
     }
 
     /**
-     * Fields a Filament tool leaves out because only a request could decide
-     * them. The tool works and the agent never sees the field, so nothing
-     * else would say so.
+     * Fields a Filament tool leaves out whoever asks. The tool works and the
+     * agent never sees the field, so nothing else would say so.
      *
      * @return list<Finding>
      */
@@ -407,7 +406,7 @@ class Linter
             'MCP_BRIDGE_LINT_FIELDS_OMITTED',
             $candidate->id,
             implode(' ', $sentences),
-            'A field shown or hidden per person, or computed by a closure, is not decided once for everyone. Give it a fixed visibility and a plain attribute to expose it.',
+            'A field hidden from everyone, hidden by JavaScript, or computed by a closure never reaches an agent. Give it a plain attribute, and a hidden() or visible() closure where only some people may see it, which is asked on every call.',
         )];
     }
 

@@ -24,6 +24,7 @@ use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\FilamentActionTarget;
 use KayedSpace\McpBridge\Data\ToolDefinition;
 use KayedSpace\McpBridge\Data\ToolResult;
+use KayedSpace\McpBridge\Discovery\FilamentFieldReader;
 use KayedSpace\McpBridge\Enums\FieldType;
 use KayedSpace\McpBridge\Execution\FilamentActionRunner;
 use KayedSpace\McpBridge\Execution\FilamentExecutor;
@@ -1783,7 +1784,7 @@ describe('entering a panel that requires a verified email', function (): void {
 /** Stand in a release that renamed one member, as the next one may. */
 function breakFilamentContract(): void
 {
-    app()->bind(FilamentActionRunner::class, fn ($app) => new class($app->make(LivewireManager::class), $app->make(DataStore::class), $app, $app->make('events'), $app->make(Redactor::class)) extends FilamentActionRunner
+    app()->bind(FilamentActionRunner::class, fn ($app) => new class($app->make(LivewireManager::class), $app->make(DataStore::class), $app, $app->make('events'), $app->make(Redactor::class), $app->make(FilamentFieldReader::class)) extends FilamentActionRunner
     {
         protected function contract(): array
         {

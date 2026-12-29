@@ -4,6 +4,31 @@ Every release of `kayedspace/laravel-mcp-bridge`, newest first, in the shape of 
 
 Each entry says what it means for an application that upgrades and does nothing: a new setting keeps today's behaviour unless the entry says it fixes a bug or a security weakness.
 
+## [Unreleased]
+
+An agent chooses the columns of a Filament list, and gets each field exactly where the person it acts for would see it.
+
+### Upgrading
+
+- **Breaking: Filament tools expose more.** A column or entry with a `hidden()` or `visible()` closure was left out for everyone; it is now sent to each person the closure shows it to. Before upgrading, run `php artisan mcp-bridge:lint --source=filament`: the fields it lists as "decided per request" are the ones that start to be served. Name any that agents must not read in the resource's `withhold`.
+- **Breaking: a list answers with the columns its table shows by default.** One with `toggleable(isToggledHiddenByDefault: true)` was always returned; an agent now asks for it with `fields`.
+- Rebuild the manifest with `php artisan mcp-bridge:cache` (or `optimize`). A manifest an earlier release cached is ignored, so until then every process compiles its own: the tools work, more slowly, and the changes above apply from the first call. The same holds for going back to an earlier release, which ignores this one's manifest rather than sending everyone the fields it names. No migration and no configuration key is added.
+- `get` on a resource with a view page and an infolist now mounts that page, as opening it in the panel does, so a refusal in its `mount()` refuses the call too.
+
+### Added
+
+- `fields` on every Filament list tool: the columns to return, beside the record's key. A column the person may not see is refused by name with `MCP_BRIDGE_VALIDATION`.
+
+### Changed
+
+- The visibility of a Filament field is asked on every call, as the person calling and of the record, through the layouts around it and per item of a `RepeatableEntry`. It covers `hidden()`, `visible()`, `hiddenOn()` and `visibleOn()`, in lists, gets and confirmation previews. A closure that throws hides its field and is reported. `hiddenJs()` and `visibleJs()` are still left out.
+- A list's columns are read from its page as well as its resource, so a list page that overrides `table()` is served as it is shown.
+
+### Fixed
+
+- A column shown or hidden by a plain boolean worked out per request, such as `->hidden(auth()->user()?->is_intern ?? false)`, kept for every caller the answer it gave with nobody signed in when the manifest compiled. It is asked again on every call, so it no longer reaches a person it hides the column from.
+- `output.drop_nulls` removed a `null` from inside a list, which left a gap and sent the list as an object keyed by number. A `null` in a list now keeps its place.
+
 ## [0.2.58] - 2026-12-29
 
 Keyed object inputs and `present` fields are described as an application validates them, a cut list says so, and revoking ends the whole connection.

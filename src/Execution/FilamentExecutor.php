@@ -10,6 +10,7 @@ use Filament\Facades\Filament;
 use Filament\Models\Contracts\FilamentUser;
 use Filament\Models\Contracts\HasTenants;
 use Filament\Panel;
+use Filament\Resources\Pages\ListRecords;
 use Filament\Resources\Pages\ManageRelatedRecords;
 use Filament\Resources\Resource;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -38,6 +39,7 @@ use KayedSpace\McpBridge\Data\FilamentActionTarget;
 use KayedSpace\McpBridge\Data\FilamentTarget;
 use KayedSpace\McpBridge\Data\SourceResult;
 use KayedSpace\McpBridge\Data\ToolCall;
+use KayedSpace\McpBridge\Discovery\FilamentFieldReader;
 use KayedSpace\McpBridge\McpBridgeManager;
 use Throwable;
 use WeakMap;
@@ -91,6 +93,7 @@ class FilamentExecutor implements ExecutesTools
         protected Repository $config,
         protected FilamentActionRunner $actions,
         protected ExceptionHandler $exceptions,
+        protected FilamentFieldReader $fields,
     ) {}
 
     /**
@@ -569,12 +572,22 @@ class FilamentExecutor implements ExecutesTools
     {
         $resource::authorizeViewAny();
 
-        $fields = $this->fields($call);
-        $query = $this->actions->tableQuery($resource, $call);
+        $list = $this->actions->tableList($resource, $call);
 
-        if ($query instanceof SourceResult) {
-            return $query;
+        if ($list instanceof SourceResult) {
+            return $list;
         }
+
+        ['query' => $query, 'table' => $table] = $list;
+
+        // The columns asked for, each already one this person's table shows,
+        // or the ones it shows before anyone toggles one.
+        $asked = $call->argument('fields');
+        $columns = is_array($asked) && $asked !== []
+            ? array_values(array_filter($asked, is_string(...)))
+            : $this->fields->untoggledColumns($table);
+        $key = self::keyName($resource);
+        $fields = array_values(array_filter($this->fields($call), fn (string $field): bool => $field === $key || in_array($field, $columns, true)));
 
         $query->with($this->relations($query->getModel(), $fields));
 
@@ -606,7 +619,10 @@ class FilamentExecutor implements ExecutesTools
         );
 
         return SourceResult::ok([
-            'data' => array_map(fn (Model $record): array => $this->row($record, $fields), $paginator->items()),
+            'data' => array_map(
+                fn (Model $record): array => $this->row($record, $fields, [$key => true] + array_fill_keys($this->fields->columnsOn($table, $record, $fields), true)),
+                $paginator->items(),
+            ),
             'meta' => [
                 'current_page' => $paginator->currentPage(),
                 'per_page' => $paginator->perPage(),
@@ -649,7 +665,51 @@ class FilamentExecutor implements ExecutesTools
 
         $resource::authorizeView($record);
 
-        return SourceResult::ok(['data' => $this->row($record, $fields)]);
+        $shown = $this->shown($resource, $record, $fields);
+
+        return $shown instanceof SourceResult
+            ? $shown
+            : SourceResult::ok(['data' => $this->row($record, $fields, [self::keyName($resource) => true] + $shown)]);
+    }
+
+    /**
+     * Which of the fields the panel shows this person on this record, and
+     * for one inside a repeatable entry, on which of its items.
+     *
+     * @param  class-string<resource>  $resource
+     * @param  list<string>  $fields
+     * @return array<string, bool|array<array-key, mixed>>|SourceResult
+     */
+    protected function shown(string $resource, Model $record, array $fields): array|SourceResult
+    {
+        $infolist = $this->fields->hasInfolist($resource);
+
+        try {
+            $page = $this->actions->recordPage($resource, $record, $infolist);
+        } catch (Throwable $exception) {
+            // A page that needs more than a call can give it, or that one of
+            // its own closures breaks. Nothing it would have decided is
+            // sent, and the record is still the person's to read.
+            $this->exceptions->report($exception);
+
+            return $this->fields->shownToAll($resource, $fields);
+        }
+
+        if ($page instanceof SourceResult) {
+            return $page;
+        }
+
+        if ($infolist) {
+            return $this->fields->shownEntries($this->fields->infolist($resource, $page, $record), $fields);
+        }
+
+        if (! $page instanceof ListRecords) {
+            return [];
+        }
+
+        $table = $this->fields->table($resource, $page);
+
+        return array_fill_keys($this->fields->columnsOn($table, $record, array_values(array_intersect($this->fields->columns($table), $fields))), true);
     }
 
     /**
@@ -726,9 +786,12 @@ class FilamentExecutor implements ExecutesTools
 
         if ($record !== null && $fromRecord !== []) {
             $record->loadMissing($this->relations($record, $fromRecord));
+            $shown = $this->shown($resource, $record, $fromRecord);
 
-            foreach ($fromRecord as $field) {
-                $subject[$field] = $this->value($record, explode('.', $field));
+            // What the page would not show this person, the preview leaves
+            // out, and so with all of it when they may not open the page.
+            if (is_array($shown)) {
+                $subject = [...$subject, ...$this->row($record, $fromRecord, $shown)];
             }
         }
 
@@ -797,18 +860,39 @@ class FilamentExecutor implements ExecutesTools
     }
 
     /**
+     * The fields this person is shown. One they are not is absent rather
+     * than null, which would say the record has no value there.
+     *
      * @param  list<string>  $fields
+     * @param  array<string, bool|array<array-key, mixed>>  $shown
      * @return array<string, mixed>
      */
-    protected function row(Model $record, array $fields): array
+    protected function row(Model $record, array $fields, array $shown): array
     {
         $row = [];
 
         foreach ($fields as $field) {
-            $row[$field] = $this->value($record, explode('.', $field));
+            if (isset($shown[$field])) {
+                $row[$field] = $this->showing($this->value($record, explode('.', $field)), $shown[$field]);
+            }
         }
 
         return $row;
+    }
+
+    /**
+     * A value with the items this person is not shown blanked in place:
+     * the fields of a repeatable entry are lists side by side, and dropping
+     * an item from one would match it to another item's in the next. Items
+     * that cannot be matched to their answers are not sent at all.
+     */
+    protected function showing(mixed $value, mixed $shown): mixed
+    {
+        return match (true) {
+            $shown === true => $value,
+            is_array($shown) && is_array($value) && count($shown) === count($value) => array_map($this->showing(...), array_values($value), array_values($shown)),
+            default => null,
+        };
     }
 
     /**

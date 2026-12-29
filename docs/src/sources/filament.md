@@ -282,27 +282,43 @@ Gate::define('view-tickets', fn (User $user): bool => $user->is_staff);
 
 ## The fields come from the resource
 
-The fields are read once, when the manifest compiles, and stored as names: no Filament object and no closure reaches the manifest. A column or entry is a field when the source can decide, with nobody signed in, that every person who sees the page sees it.
+The fields are read once, when the manifest compiles, and stored as names: no Filament object and no closure reaches the manifest. A column or entry is a field when somebody may see it and its value is the attribute it names; [who sees it](#who-sees-a-field) is asked on every call.
 
 | A column or entry that is | Is |
 | --- | --- |
 | Plain: `TextColumn::make('title')`, `TextEntry::make('author.name')` | A field, read by name |
 | Hidden outright: `->hidden()`, `->visible(false)` | Left out |
-| Shown or hidden per request: `->hidden(fn () => ...)`, `->visible(fn () => ...)`, `hiddenOn()`, `visibleOn()`, `hiddenJs()`, `visibleJs()` | Left out |
-| Inside a layout component that is hidden, or hidden per request, in the table (`Split`, `Stack`, `Panel`) or the infolist (`Section`, `Grid`, `Tabs`, ...) | Left out with it |
+| Shown or hidden by a closure: `->hidden(fn () => ...)`, `->visible(fn () => ...)`, `hiddenOn()`, `visibleOn()` | A field, given to [whoever is shown it](#who-sees-a-field) |
+| Shown or hidden by JavaScript: `hiddenJs()`, `visibleJs()` | Left out, since only a browser can decide it |
+| Inside a layout component that is hidden outright, or by JavaScript, in the table (`Split`, `Stack`, `Panel`) or the infolist (`Section`, `Grid`, `Tabs`, ...) | Left out with it |
 | Inside an infolist layout component that reads another record or state path: `Group::make()->relationship('author')`, `->statePath(...)` | Left out, since its names are no longer paths on this record |
 | Computed by a closure: `->state(fn () => ...)`, `->getStateUsing(...)` | Left out |
 | An aggregate the table adds to its own query: `->counts()`, `->exists()`, `->avg()`, `->max()`, `->min()`, `->sum()` | Left out |
-| Toggled hidden by default: `->toggleable(isToggledHiddenByDefault: true)` | A field, since the person can show it |
+| Toggled hidden by default: `->toggleable(isToggledHiddenByDefault: true)` | A field a list returns [when asked for it](#narrowing-a-list-as-its-table-does), since the person can show it |
 | A repeatable entry: `RepeatableEntry::make('replies')->schema([TextEntry::make('body')])` | The field `replies.body`, a list with one value per related record |
 | Named after a relation itself: `TextEntry::make('author')` | A field that is always empty, because its value would be the whole related record |
 | An image: `ImageColumn`, `ImageEntry`, and the image columns and entries built on them | Left out, as a form's file upload is, so an image's address never reaches an agent |
 
-::: warning A boolean decided while the table is built is decided once, for everyone
-`->hidden(auth()->user()?->is_intern ?? false)` passes Filament a plain boolean, worked out when `table()` runs. The source reads the table when the manifest compiles, with nobody signed in, so it sees whatever that expression gave for nobody and keeps it for every caller. It cannot tell such a boolean from a fixed one. Write a visibility that depends on the person as a closure, `->hidden(fn (): bool => auth()->user()?->is_intern ?? false)`, and the field is left out of the tool instead.
-:::
+### Who sees a field
 
-The record's key is always the first field, so every row of a list carries what `get` takes. `mcp-bridge:lint` names every field it left out, and why, as `MCP_BRIDGE_LINT_FIELDS_OMITTED`, saying each reason once with the fields it covers. To expose a field that was left out, give it a fixed visibility and a plain attribute.
+Whether a field is shown is asked on every call, as the person the call runs for, and never stored. A field they are not shown is absent from the answer, a confirmation's `preview` included.
+
+| Visibility decided by | Asked |
+| --- | --- |
+| The person: `->visible(fn () => auth()->user()->is_lead)` | On every call, as them |
+| The record: `->hidden(fn (Order $record) => $record->sealed)` | For the record of a `get`, and for each row of a list. A table without a layout evaluates its columns with no record for the header, so a column's closure takes `?Order $record`; a column hidden there is hidden on every row |
+| The page: `hiddenOn()`, `visibleOn()`, `fn ($livewire) => ...` | Of the view page for an infolist, mounted as the person opens it, and otherwise of the list page |
+| A layout around it: `Section`, `Grid`, `Tabs`, `Split`, `Stack` | With the field, which is shown only when all of them are |
+| An item of a `RepeatableEntry` | For each item. A hidden item is `null` in place, so that `replies.body` and `replies.author` still line up; a field shown on no item is left out |
+| A plain boolean worked out per request: `->hidden(auth()->user()?->is_intern ?? false)` | On every call too, when it shows the field to nobody signed in. One that hides it there is indistinguishable from `->hidden()`, so the field is left out for everyone: write it as a closure |
+
+When two entries share a name, such as the value for some people and a mask for the rest, the field is shown where the one that reads the attribute is.
+
+A closure that throws has not said the field may be shown, so the field is left out and the exception reported. When the view page itself does not open, because its `mount()` needs something only a browser's request carries, the exception is reported and `get` answers with the fields no closure decides. A nested resource's page finds its parent in the URL, which a tool call has none of, so its closures are asked of the page without mounting it.
+
+An absent field may also be an empty one, since [`output.drop_nulls`](/reference/configuration) removes `null` values by default. To keep a field from agents that a person sees in the panel, name it in the resource's `withhold`, which no closure overrides.
+
+The record's key is always the first field, so every row of a list carries what `get` takes. `mcp-bridge:lint` names every field it left out, and why, as `MCP_BRIDGE_LINT_FIELDS_OMITTED`, saying each reason once with the fields it covers. To expose a field that was left out, give it a plain attribute, and a closure where only some people may see it.
 
 A field is the raw value of the attribute or relation it names, not what the column renders: `formatStateUsing()`, `money()`, `date()` and the like are presentation, and the agent gets the value underneath. A model's `$hidden` and `$visible` are respected at every step of a dotted name, so `secret` in `$hidden` is never sent however the table lists it. Hiding a value by formatting it is not a way to keep it from an agent; `$hidden` and the policy are.
 
@@ -328,6 +344,7 @@ A list also takes what the table lets a person narrow and order it by, read from
 
 | Input | Offered when | Takes |
 | --- | --- | --- |
+| `fields` | Always | A list of the columns to return, less those withheld or redacted. The record's key comes with every row, named or not |
 | `search` | The table has a search box | Text, searched as the search box searches it |
 | `sort` | A column is `sortable()` | One column name, or `-` and the name for descending: `-created_at` |
 | `tab` | The list page has `getTabs()` | One tab key |
@@ -335,7 +352,9 @@ A list also takes what the table lets a person narrow and order it by, read from
 
 A `SelectFilter`'s options become an enum when they are written down or name an enum, and never when a closure or a relationship works them out. One with `relationship()` takes the related record's key, which the agent finds through that resource's read tool; it is not offered when the relation, its title or its foreign key is withheld, and its description says so when no resource of the panel serves the related model, since the keys then come only from what other tools return. A `QueryBuilder` filter is left out, since its nested constraints are not one input, and the lint names it.
 
-Each runs through Filament's own path on the mounted list page: the agent's values are set as the person's would be, over the defaults the page mounted with, and the query is the table's filtered and sorted query. A filter's default, the table's default sort and the default tab therefore apply to a list that leaves them out, as they do on the page. A filter sent as `null`, or a toggle sent as `false`, clears its default, as a person can.
+Without `fields`, a list returns the columns the table shows by default, so one with `toggleable(isToggledHiddenByDefault: true)` is off until `fields` names it, and the input's description says which those are. A table laid out with `Split` or `Stack` has no toggles, and returns every column it shows. Naming few columns is also how an agent keeps a wide table from filling its context.
+
+Each of the others runs through Filament's own path on the mounted list page: the agent's values are set as the person's would be, over the defaults the page mounted with, and the query is the table's filtered and sorted query. A filter's default, the table's default sort and the default tab therefore apply to a list that leaves them out, as they do on the page. A filter sent as `null`, or a toggle sent as `false`, clears its default, as a person can.
 
 Whether a person may use one is asked on every call, as them. A filter hidden from them, a column they cannot see or a tab not shown to them answers `MCP_BRIDGE_VALIDATION` naming the input, never a list that quietly ignored it. A sort, or a select or ternary filter, on a field the resource withholds, or that `security.redact` or `security.withhold` names, is not offered, and neither is search when the table searches such a field, because each would answer the hidden value a row at a time. A sort on a column hidden until the person shows it (`toggleable(isToggledHiddenByDefault: true)`) is not offered either, since Filament does not apply it.
 
@@ -576,4 +595,5 @@ What a run relies on, checked against Filament 5.12.6 and Livewire 4.4.13. Every
 - **Finding what a panel offers**, under `expose = all`: a page's `getCachedHeaderActions()` once `bootedInteractsWithActions()` has cached them, the list table's `getRecordActions()`, and a relation manager's or related page's table's `getHeaderActions()` and `getRecordActions()`, with each `ActionGroup` read through `getFlatActions()`. Only definitions are read: no visibility or authorisation closure is asked, since nobody is signed in.
 - **Order of a run.** `callBeforeFormFilled()`, `mount()` (which runs `fillForm()` and the defaults), `callAfterFormFilled()`, the answers, then `callMountedAction()`, which validates and runs `before()`, `action()` and `after()`. `ActionCalled` fires only when the action ran to its end, which is how a run tells success from a halt, a cancel and a validation failure alike.
 - **Page forms.** `CreateRecord::create()` and `EditRecord::save()` catch a `Halt` themselves, so success is the `RecordSaved` event for this page. Their form's state is at `data`.
+- **Who sees a field.** A column's `isHidden()` asks its own closures and its layouts', of the record a clone of it is given with `record()`, and `isToggledHidden()` reads the page's column manager. A table with a layout (`hasColumnsLayout()`) asks per record and has no manager; one without draws every row from the header's answer. An infolist's schema is set up as `ViewRecord::defaultInfolist()` does, or with the `view` operation a table's view action has, and `RepeatableEntry::getItems()` gives each item's schema with its record. `ViewRecord::mount()` asks the visibility of the infolist's outermost components itself, so one that throws there stops the page from opening.
 - **Lists.** The list page's `tableFilters`, `tableSearch`, `tableSort` (`column:direction`) and `activeTab` are set as a person sets them, and the records come from `getFilteredSortedTableQuery()`. `getFilters()` without hidden ones, `getSortableVisibleColumn()` and a tab's `isHidden()` say what this person is offered.

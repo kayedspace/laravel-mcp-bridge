@@ -268,7 +268,7 @@ How a successful result is shaped. See [output and errors](/concepts/output-and-
 | `output.max_items` | `25` | Most items returned from a list, and the largest `per_page` a list tool offers. `#[McpOutput(maxItems:)]` overrides both for one tool. |
 | `output.max_string` | `2000` | Longer strings are truncated. |
 | `output.token_budget` | `8000` | Row budget for a list, or `0` for none. |
-| `output.drop_nulls` | `true` | Removes `null` values. |
+| `output.drop_nulls` | `true` | Removes keys whose value is `null`. A `null` inside a list stays, since it holds an item's place. |
 | `output.structured` | `true` | Sends `structuredContent` as well as the text. |
 | `output.jsonapi` | `false` | Flattens a JSON:API document's resources to `{id, ...attributes}`, with each related record inlined where the document included it and its id otherwise. See [JSON:API](/concepts/output-and-errors#json-api). |
 

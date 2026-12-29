@@ -11,6 +11,7 @@ use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Illuminate\Support\Str;
 use KayedSpace\McpBridge\Contracts\AuthorizesTools;
+use KayedSpace\McpBridge\Data\FilamentTarget;
 use KayedSpace\McpBridge\Data\InputSchema;
 use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\Data\ToolDefinition;
@@ -107,7 +108,11 @@ class GeneratedTool extends Tool
             : $schema->object($this->compiler->compile($this->selected($typed, $fields), $schema));
 
         if ($fields !== [] && $typed === null) {
-            $record = $record->description('Each record has: '.implode(', ', $fields).'.');
+            // A panel shows a person some of a resource's fields, and a list
+            // the ones it was asked for.
+            $record = $record->description($this->definition->target instanceof FilamentTarget
+                ? 'Each record has those of these the user is shown: '.implode(', ', $fields).'. One that is absent is empty or not shown to them.'
+                : 'Each record has: '.implode(', ', $fields).'.');
         }
 
         $properties = [

@@ -81,6 +81,11 @@ exposure is opt-in and authority is explicit:
   `security.redact` or `security.withhold`) is never an input unless its entry
   names it in `accept_secrets`, because whatever an agent types passes through
   the company that runs it. It is refused at compile and again on every call.
+- A Filament column or entry a `hidden()` or `visible()` closure decides is a
+  field, asked on every call as the actor, of the record and on the page
+  Filament would ask it on. What the closure hides, or fails to answer, is
+  not sent, in an answer or a confirmation's preview, and a list asked for it
+  by name is refused. Nothing the build saw stands in for that answer.
 - A Filament tool is listed only for someone its panel lets in, and a panel
   with tenancy is refused unless its own entry under `sources.filament.panel`
   says `tenancy`. A call then runs inside the tenant `ResolvesTenant` names,
