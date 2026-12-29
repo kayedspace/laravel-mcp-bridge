@@ -65,7 +65,8 @@ it('describes its answers to an OpenAPI generator: lists of typed objects, strin
         expect($schemas['McpTokenResource']['properties']['id'])->toBe(['type' => 'integer'])
             ->and($schemas['McpActivityResource']['properties']['duration_ms'])->toBe(['type' => 'integer'])
             ->and($schemas['McpTokenResource']['properties']['created_at']['format'])->toBe('date-time')
-            ->and($schemas['McpConnectionResource']['properties']['expires_at'])->toBe(['type' => ['string', 'null'], 'format' => 'date-time']);
+            ->and($schemas['McpConnectionResource']['properties']['expires_at'])->toBe(['type' => ['string', 'null'], 'format' => 'date-time'])
+            ->and($schemas['McpConnectionResource']['properties']['connection_expires_at'])->toBe(['type' => ['string', 'null'], 'format' => 'date-time']);
     }
 })->skip(! class_exists(Generator::class), 'dedoc/scramble is not installed');
 
@@ -103,6 +104,7 @@ it('describes them as fully to a generator that reads the package from vendor, w
         ->and($schemas['McpConnectionResource']['properties']['scopes'])->toBe(['type' => 'array', 'items' => ['type' => 'string']])
         ->and($schemas['McpConnectionResource']['properties']['client'])->toBe(['type' => ['string', 'null']])
         ->and($schemas['McpConnectionResource']['properties']['last_used_at'])->toBe($date)
+        ->and($schemas['McpConnectionResource']['properties']['connection_expires_at'])->toBe($date)
         ->and($schemas['McpActivityResource']['properties']['duration_ms'])->toBe(['type' => 'integer']);
 })->skip(
     ! class_exists(Generator::class) || ! scrambleIsAtLeast('0.13.50'),

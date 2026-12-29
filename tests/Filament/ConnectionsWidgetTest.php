@@ -113,7 +113,8 @@ it('shows a person their own live connections under their tokens, and revokes ac
 
 it('keeps a connection listed and revocable past its access token while its refresh token can still renew it', function (): void {
     $me = connectedPerson(2);
-    $renewable = connection($me, $this->client, now()->subDay());
+    $expiry = now()->startOfSecond()->addDays(90);
+    $renewable = connection($me, $this->client, now()->subDay(), refreshExpires: $expiry);
     $lapsed = connection($me, $this->client, now()->subDay(), refreshExpires: now()->subMinute());
     $cut = connection($me, $this->client, now()->subDay(), refreshRevoked: true);
 
@@ -121,6 +122,7 @@ it('keeps a connection listed and revocable past its access token while its refr
         ->test(McpConnections::class, ['page' => McpTokens::class])
         ->assertCanSeeTableRecords([$renewable])
         ->assertCanNotSeeTableRecords([$lapsed, $cut])
+        ->assertTableColumnStateSet('connection_expires_at', $expiry, $renewable)
         ->callTableAction('revoke', $renewable);
 
     expect($renewable->fresh()?->revoked)->toBeTrue()

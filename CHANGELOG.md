@@ -8,6 +8,7 @@ Each entry says what it means for an application that upgrades and does nothing:
 
 ### Fixed
 
+- OAuth connections expose `connection_expires_at` using the latest usable refresh expiry for the client and account, with access expiry as the fallback. The Filament table shows that date, and the JSON API still returns the access token expiry in `expires_at`.
 - Revoking an OAuth connection in the API or Filament now revokes the client's access and refresh tokens for the selected account. An id listed before a refresh still revokes the replacement as long as Passport retains the old record.
 - A cut nested output list now sets `truncated` in the result metadata and names the item cap in the text summary. Override the cap for one tool with `#[McpOutput(maxItems:)]`.
 - Validation rules that use `present` now require the key in the input schema. `sometimes` still makes the key optional, and nullable and empty values follow the other rules on the field.

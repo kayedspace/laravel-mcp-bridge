@@ -11,7 +11,6 @@ use Filament\Widgets\TableWidget;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\App;
-use Illuminate\Support\Facades\Date;
 use KayedSpace\McpBridge\Filament\Concerns\ReadsOwners;
 use KayedSpace\McpBridge\Filament\Pages\ManageMcpTokens;
 use KayedSpace\McpBridge\Filament\Pages\McpTokens;
@@ -48,17 +47,11 @@ class McpConnections extends TableWidget
 
     public function table(Table $table): Table
     {
+        $servers = App::make(OAuthServers::class);
+
         return $table
             ->heading(__('mcp-bridge::filament.connections.heading'))
-            ->query(fn (): Builder => $this->connections()
-                ->where('revoked', false)
-                ->where(fn (Builder $query) => $query
-                    ->whereNull('expires_at')
-                    ->orWhere('expires_at', '>', Date::now())
-                    ->orWhereHas('refreshToken', fn (Builder $refresh) => $refresh
-                        ->where('revoked', false)
-                        ->where(fn (Builder $refresh) => $refresh->whereNull('expires_at')->orWhere('expires_at', '>', Date::now()))))
-                ->latest())
+            ->query(fn (): Builder => $servers->liveConnections($servers->withConnectionExpiry($this->connections()))->latest())
             ->columns([
                 TextColumn::make('client.name')->label(__('mcp-bridge::filament.connections.columns.client')),
                 TextColumn::make('person')
@@ -71,7 +64,7 @@ class McpConnections extends TableWidget
                     ->state(fn (Token $record): ?string => $this->lastUsed()[$this->key($record->getKey())] ?? null)
                     ->dateTime()
                     ->placeholder(__('mcp-bridge::filament.connections.placeholders.never')),
-                TextColumn::make('expires_at')->label(__('mcp-bridge::filament.connections.columns.expires_at'))->dateTime()->placeholder(__('mcp-bridge::filament.connections.placeholders.never')),
+                TextColumn::make('connection_expires_at')->label(__('mcp-bridge::filament.connections.columns.expires_at'))->dateTime()->placeholder(__('mcp-bridge::filament.connections.placeholders.never')),
             ])
             ->recordActions([
                 Action::make('revoke')
@@ -79,8 +72,8 @@ class McpConnections extends TableWidget
                     ->color('danger')
                     ->requiresConfirmation()
                     ->modalDescription(__('mcp-bridge::filament.connections.revoke_description'))
-                    ->action(function (Token $record): void {
-                        App::make(OAuthServers::class)->revokeConnection($record, $this->connections());
+                    ->action(function (Token $record) use ($servers): void {
+                        $servers->revokeConnection($record, $this->connections());
                     }),
             ])
             ->emptyStateHeading(__('mcp-bridge::filament.connections.empty.heading'))

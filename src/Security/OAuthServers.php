@@ -11,11 +11,13 @@ use Illuminate\Contracts\Container\Container;
 use Illuminate\Contracts\Encryption\Encrypter;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Redirector;
 use Illuminate\Routing\Router;
 use Illuminate\Routing\UrlGenerator;
+use Illuminate\Support\Facades\Date;
 use Laravel\Passport\AccessToken;
 use Laravel\Passport\Bridge\ScopeRepository as PassportScopeRepository;
 use Laravel\Passport\Passport;
@@ -292,6 +294,55 @@ class OAuthServers
 
             $tokens->where('revoked', false)->update(['revoked' => true]);
         });
+    }
+
+    /**
+     * @param  Builder<Token>  $connections
+     * @return Builder<Token>
+     */
+    public function liveConnections(Builder $connections): Builder
+    {
+        return $connections->where('revoked', false)
+            ->where(fn (Builder $query) => $query
+                ->whereNull('expires_at')
+                ->orWhere('expires_at', '>', Date::now())
+                ->orWhereHas('refreshToken', fn (Builder $refresh) => $refresh
+                    ->where('revoked', false)
+                    ->where(fn (Builder $refresh) => $refresh->whereNull('expires_at')->orWhere('expires_at', '>', Date::now()))));
+    }
+
+    /**
+     * Aggregate within the existing account scope so the same numeric user
+     * id in another provider cannot reveal or extend a connection's expiry.
+     *
+     * @param  Builder<Token>  $connections
+     * @return Builder<Token>
+     */
+    public function withConnectionExpiry(Builder $connections): Builder
+    {
+        $token = $connections->getModel();
+        $refreshTokens = Passport::refreshToken()->newQuery()
+            ->where('revoked', false)
+            ->where(fn (Builder $refresh) => $refresh->whereNull('expires_at')->orWhere('expires_at', '>', Date::now()))
+            ->select(['access_token_id as refresh_access_token_id', 'expires_at as refresh_expires_at']);
+
+        $expiry = (clone $connections)->reorder()
+            ->leftJoinSub($refreshTokens, 'connection_refresh_tokens', $token->getQualifiedKeyName(), '=', 'refresh_access_token_id')
+            ->groupBy('client_id', 'user_id')
+            ->select(['client_id as connection_client_id', 'user_id as connection_user_id'])
+            // Passport checks refresh revocation separately from access revocation.
+            // Count the joined id so absence of a refresh is distinct from no expiry.
+            ->selectRaw('case
+                when max(case when revoked = ? and expires_at is null then 1 else 0 end) = 1
+                    or count(refresh_expires_at) < count(refresh_access_token_id) then null
+                else coalesce(max(refresh_expires_at), max(case when revoked = ? then expires_at end))
+                end as connection_expires_at', [false, false]);
+
+        return $connections->leftJoinSub($expiry, 'connection_expiry', fn (JoinClause $join) => $join
+            ->on($token->qualifyColumn('client_id'), '=', 'connection_expiry.connection_client_id')
+            ->on($token->qualifyColumn('user_id'), '=', 'connection_expiry.connection_user_id'))
+            ->select($token->qualifyColumn('*'), 'connection_expiry.connection_expires_at')
+            ->withCasts(['connection_expires_at' => 'datetime']);
     }
 
     /**
