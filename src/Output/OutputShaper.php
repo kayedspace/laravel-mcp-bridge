@@ -432,7 +432,9 @@ class OutputShaper
             $truncated = true;
         }
 
-        $dropNulls = $this->config->boolean('mcp-bridge.output.drop_nulls', true);
+        // A null in a list holds a place: without it the list would have a
+        // gap, which JSON sends as an object keyed by number.
+        $dropNulls = ! array_is_list($value) && $this->config->boolean('mcp-bridge.output.drop_nulls', true);
         $out = [];
 
         foreach ($value as $key => $item) {
