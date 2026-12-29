@@ -115,7 +115,7 @@ class RuleMapper
         $field = new Field(
             path: $path,
             type: $type,
-            required: $this->has($parsed, 'required') && ! $this->has($parsed, 'sometimes'),
+            required: ($this->has($parsed, 'required') || $this->has($parsed, 'present')) && ! $this->has($parsed, 'sometimes'),
             nullable: $this->has($parsed, 'nullable'),
             wire: new Wire(in: $in, name: $this->wireName($path, $in)),
             origin: ['rules'],

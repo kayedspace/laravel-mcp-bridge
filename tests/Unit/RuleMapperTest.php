@@ -25,6 +25,17 @@ it('reads the type, the requirement and the bounds', function (): void {
         ->and($field->wire?->name)->toBe('per_page');
 });
 
+it('requires a present field while preserving its type and nullability', function (): void {
+    $field = mapper()->map('choices', ['present', 'nullable', 'list'], WireIn::Body);
+    $optional = mapper()->map('choices', ['sometimes', 'present', 'list'], WireIn::Body);
+
+    expect($field->required)->toBeTrue()
+        ->and($field->nullable)->toBeTrue()
+        ->and($field->type)->toBe(FieldType::Array)
+        ->and($field->min)->toBeNull()
+        ->and($optional->required)->toBeFalse();
+});
+
 it('reads sometimes as not required, nullable as nullable, and a decimal as a number', function (): void {
     $field = mapper()->map('price', ['sometimes', 'required', 'nullable', 'decimal:2', 'between:0,99.5'], WireIn::Body);
 

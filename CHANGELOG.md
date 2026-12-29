@@ -8,6 +8,7 @@ Each entry says what it means for an application that upgrades and does nothing:
 
 ### Fixed
 
+- Validation rules that use `present` now require the key in the input schema. `sometimes` still makes the key optional, and nullable and empty values follow the other rules on the field.
 - Wildcard rules on inputs typed as objects advertise their value schema through `additionalProperties` and collection bounds through `minProperties` and `maxProperties`. Clients can send keyed objects, including nullable ones. Inputs declared as lists continue to use `items` and item bounds. For list inputs, declare Laravel's `list` rule or set the schema type to `array`.
 
 ## [0.2.57] - 2026-12-28

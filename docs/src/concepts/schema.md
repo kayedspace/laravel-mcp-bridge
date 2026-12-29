@@ -40,7 +40,7 @@ The rule reader understands the common rules and records what it cannot express,
 
 | Rule | Becomes |
 | --- | --- |
-| `required`, `nullable` | Required and nullable flags. |
+| `required`, `present`, `nullable`, `sometimes` | `required` and `present` mark the key as required. `present` alone also allows an empty value. `nullable` allows `null`, and `sometimes` makes the key optional. |
 | `string`, `integer`/`int`, `numeric`/`decimal`, `boolean`/`bool`/`accepted`/`declined` | A typed field. |
 | `array`, `list` | `array` maps to a JSON object. `list` maps to a JSON array. |
 | `email`, `url`, `uuid`, `ulid`, `ip`, `date` | A string with the matching `format`. |
