@@ -59,6 +59,7 @@ Returned after a source ran, mapped by `ErrorMapper`.
 | `MCP_BRIDGE_JOB_FAILED` | A job could not be dispatched. |
 | `MCP_BRIDGE_FILAMENT_STOPPED` | A Filament action halted or cancelled before it finished (409). Anything it wrote before stopping stays written unless it runs in a database transaction. Carries the notifications it sent. See [Filament actions](/sources/filament#actions). |
 | `MCP_BRIDGE_FILAMENT_FAILED` | A Filament action ran and reported failure with `failure()` (409). Carries the notifications it sent. |
+| `MCP_BRIDGE_UNCERTAIN` | Not an error: `isError` is `false`. A Filament action or page form ran to its end and sent a danger notification, so part of its work may be saved. The answer says to check the record before trying again. Recorded as `failed`, and the idempotency key keeps this answer. See [what an action answers](/sources/filament#what-it-answers). |
 | `MCP_BRIDGE_REMOTE_ERROR` | A remote tool reported an error. Carries the remote's message. |
 | `MCP_BRIDGE_REMOTE_UNAVAILABLE` | A remote server or an OpenAPI document's API could not be reached (HTTP 502). |
 

@@ -1274,16 +1274,38 @@ class FilamentActionRunner
             return $this->stopped($notifications);
         }
 
+        return $this->ran($page, $page instanceof CreateRecord ? 'create' : 'save', $page->getRecord()?->getKey(), $notifications, $zones);
+    }
+
+    /**
+     * What an action or a page form that ran to its end answers. One that
+     * sent a danger notification caught a failure of its own and returned,
+     * so it is never told as a success, whatever else it said beside it.
+     *
+     * @param  array<string, string>  $zones
+     */
+    protected function ran(Page|RelationManager $page, ?string $action, mixed $record, ?NotificationMailbox $mailbox, array $zones): SourceResult
+    {
+        $notifications = $this->notifications($mailbox);
+        $uncertain = in_array('danger', array_column($notifications, 'status'), true);
+        $message = 'The action ran, but it reported a problem. Some of its work may already be saved. Read the notifications and check the record before you try again, because running it twice could repeat the change.';
+
+        // Reported, never followed: a redirect is where the panel would
+        // have sent a person next.
         $redirect = $this->store->get($page, 'redirect');
 
-        return SourceResult::ok(['data' => array_filter([
-            'action' => $page instanceof CreateRecord ? 'create' : 'save',
-            'status' => 'success',
-            'record' => $page->getRecord()?->getKey(),
-            'notifications' => $this->notifications($notifications),
+        $answer = ['data' => array_filter([
+            'action' => $action,
+            'status' => $uncertain ? 'uncertain' : 'success',
+            // Beside the text too: a client may show the agent only one of them.
+            'message' => $uncertain ? $message : null,
+            'record' => $record,
+            'notifications' => $notifications,
             'redirect' => is_string($redirect) ? $redirect : null,
             'time_zones' => $zones,
-        ], fn (mixed $value): bool => $value !== null && $value !== [])]);
+        ], fn (mixed $value): bool => $value !== null && $value !== [])];
+
+        return $uncertain ? SourceResult::uncertain($answer, $message) : SourceResult::ok($answer);
     }
 
     /**
@@ -1402,20 +1424,9 @@ class FilamentActionRunner
             ], null, ['code' => 'MCP_BRIDGE_FILAMENT_FAILED']);
         }
 
-        // Reported, never followed: a redirect is where the panel would
-        // have sent a person next.
-        $redirect = $this->store->get($page, 'redirect');
-
         // A record the action made, such as a create's, is named so the
         // agent can read it next.
-        return SourceResult::ok(['data' => array_filter([
-            'action' => $action->getName(),
-            'status' => 'success',
-            'record' => $made instanceof Model && $made->wasRecentlyCreated ? $made->getKey() : null,
-            'notifications' => $this->notifications($notifications),
-            'redirect' => is_string($redirect) ? $redirect : null,
-            'time_zones' => $zones,
-        ], fn (mixed $value): bool => $value !== null && $value !== [])]);
+        return $this->ran($page, $action->getName(), $made instanceof Model && $made->wasRecentlyCreated ? $made->getKey() : null, $notifications, $zones);
     }
 
     /**

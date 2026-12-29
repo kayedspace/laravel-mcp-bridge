@@ -110,6 +110,7 @@ Schedule::command('mcp-bridge:prune-uploads')->hourly();  // staged files past u
 | A tool is missing | `mcp-bridge:tools --refused` says why. Then: a stale manifest, a killed tool, or a token without the scope, in that order of likelihood. |
 | `MCP_BRIDGE_SCOPE` | The token lacks the scope the tool declares. Issue a new token; scopes are not edited in place. |
 | `MCP_BRIDGE_FILAMENT_STOPPED`, `MCP_BRIDGE_FILAMENT_FAILED` | A Filament action halted, cancelled or called `failure()`. The message carries the notifications it sent. |
+| `MCP_BRIDGE_UNCERTAIN` | Not an error: a Filament action ran and sent a danger notification. Part of its work may be saved, so read the record before running it again. |
 | `MCP_BRIDGE_DISABLED` | The kill switch. `mcp-bridge:kill --list`. |
 | `MCP_BRIDGE_RATE_LIMITED` | `throttle:mcp` is 60 a minute and `throttle:mcp-ops` 20, per user; `#[McpRateLimit]` and `sources.command.rate_limit` are per tool per actor. |
 | A removed route still answers | The cached manifest. Rebuild and reload workers. |

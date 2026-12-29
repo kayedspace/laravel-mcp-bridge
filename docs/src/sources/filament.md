@@ -547,10 +547,13 @@ A record action with no `authorize()` is still bounded by the resource's query a
 | --- | --- |
 | The action ran | `action`, `status: success`, the `record` it made when it made one, the `notifications` it sent (title, body and status, as text), the `redirect` it would have sent the person to, which is not followed, and the `time_zones` each time field read its answer in. Whatever the action's closure returns is not sent. |
 | The page form was submitted | The same, with `action` `create` or `save` and the record's key. |
+| Either sent a danger notification | The same, with `status: uncertain` and a `message` that tells the agent to read the notifications and check the record before it tries again. Its code is `MCP_BRIDGE_UNCERTAIN`. |
 | The form did not validate | `MCP_BRIDGE_VALIDATION`, with the errors under the field names the tool takes. Nothing ran. |
 | The action called `halt()` or `cancel()` | `MCP_BRIDGE_FILAMENT_STOPPED`. Anything it wrote before stopping stays written unless it runs in a database transaction. |
 | The action called `failure()` | `MCP_BRIDGE_FILAMENT_FAILED`, with its failure notification. |
 | The action threw | `MCP_BRIDGE_SERVER_ERROR`, as any source's exception does. |
+
+An action that catches its exception, sends `Notification::make()->danger()` and returns has run to its end, and part of its work may be saved. So the answer is not an error, which a client would retry, and not a success either. The audit trail records the call as `failed`, and a retry with the same [idempotency key](/concepts/output-and-errors#retries-and-idempotency-keys) is given this answer rather than run again. A danger notification sent beside a success one counts the same. For a problem the agent may retry safely, call `$action->failure()` or `$action->halt()` instead.
 
 The page is never rendered and the call needs no session: notifications are read rather than queued for a browser.
 

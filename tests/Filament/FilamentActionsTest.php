@@ -26,6 +26,8 @@ use KayedSpace\McpBridge\Data\ToolDefinition;
 use KayedSpace\McpBridge\Data\ToolResult;
 use KayedSpace\McpBridge\Discovery\FilamentFieldReader;
 use KayedSpace\McpBridge\Enums\FieldType;
+use KayedSpace\McpBridge\Enums\Outcome;
+use KayedSpace\McpBridge\Events\ToolCalled;
 use KayedSpace\McpBridge\Execution\FilamentActionRunner;
 use KayedSpace\McpBridge\Execution\FilamentExecutor;
 use KayedSpace\McpBridge\Lint\Linter;
@@ -578,6 +580,60 @@ describe('calling', function (): void {
         'failure()' => ['filament_fails_order', 'MCP_BRIDGE_FILAMENT_FAILED', 'draft', 'The courier refused it'],
         'an exception' => ['filament_throws_order', 'MCP_BRIDGE_SERVER_ERROR', 'draft', null],
     ]);
+
+    it('never answers success for an action that sent a danger notification, and says to look before trying again', function (string $action, string $tool, array $notifications): void {
+        configureOrderActions(["edit:{$action}" => ORDER_AUTHORITY]);
+        Event::fake([ToolCalled::class]);
+
+        $result = $this->callMcpTool($tool, ['id' => $this->order->id], $this->owner);
+
+        // Not an error: a client retries one, and part of the work may be saved.
+        expect($result->isError)->toBeFalse()
+            ->and($result->errorCode)->toBe('MCP_BRIDGE_UNCERTAIN')
+            ->and($result->text)->toStartWith('The action ran, but it reported a problem. Some of its work may already be saved. Read the notifications and check the record before you try again, because running it twice could repeat the change.')
+            ->and(answered($result))->toMatchArray(['action' => $action, 'status' => 'uncertain', 'notifications' => $notifications])
+            ->and(answered($result)['message'] ?? '')->toContain('check the record before you try again');
+
+        Event::assertDispatched(fn (ToolCalled $event): bool => $event->outcome === Outcome::Failed && $event->result->errorCode === 'MCP_BRIDGE_UNCERTAIN');
+    })->with([
+        'alone' => ['charge', 'filament_charge_order', [['title' => 'The receipt was not sent', 'body' => 'Mail is down', 'status' => 'danger']]],
+        'beside its success' => ['dispatch', 'filament_dispatch_order', [['title' => 'No courier today', 'status' => 'danger'], ['title' => 'Dispatched', 'status' => 'success']]],
+    ]);
+
+    it('answers success for an action that only warned', function (): void {
+        configureOrderActions(['edit:warn' => ORDER_AUTHORITY]);
+
+        $result = $this->callMcpTool('filament_warn_order', ['id' => $this->order->id], $this->owner);
+
+        expect($result->errorCode)->toBeNull()
+            ->and(answered($result))->toMatchArray(['status' => 'success', 'notifications' => [['title' => 'Low stock', 'status' => 'warning']]]);
+    });
+
+    it('never runs an action again for the idempotency key of one that sent a danger notification', function (): void {
+        configureOrderActions(['edit:charge' => ORDER_AUTHORITY]);
+        EditOrder::$log = [];
+
+        $this->callMcpTool('filament_charge_order', ['id' => $this->order->id], $this->owner, idempotencyKey: 'charge-1');
+        $again = $this->callMcpTool('filament_charge_order', ['id' => $this->order->id], $this->owner, idempotencyKey: 'charge-1');
+
+        expect(EditOrder::$log)->toBe(['charge'])
+            ->and($again->meta['replayed'] ?? false)->toBeTrue()
+            ->and($again->errorCode)->toBe('MCP_BRIDGE_UNCERTAIN')
+            ->and(answered($again)['status'] ?? null)->toBe('uncertain');
+    });
+
+    it('never answers success for a page form whose save sent a danger notification', function (): void {
+        configureOrderActions(['create:create' => ORDER_AUTHORITY, 'edit:save' => ORDER_AUTHORITY]);
+
+        $created = $this->callMcpTool('filament_create_order', ['title' => 'Unsent', 'status' => 'live'], $this->owner);
+        $saved = $this->callMcpTool('filament_save_order', ['id' => $this->order->id, 'title' => 'Unsent'], $this->owner);
+
+        expect($created->errorCode)->toBe('MCP_BRIDGE_UNCERTAIN')
+            // Named, so the agent can read what was made before it makes another.
+            ->and(answered($created))->toMatchArray(['action' => 'create', 'status' => 'uncertain', 'record' => Order::query()->where('status', 'live')->value('id')])
+            ->and($saved->errorCode)->toBe('MCP_BRIDGE_UNCERTAIN')
+            ->and(answered($saved))->toMatchArray(['action' => 'save', 'status' => 'uncertain', 'record' => $this->order->id]);
+    });
 
     it('reports an exception the action throws to the application, as one thrown anywhere else is', function (): void {
         Exceptions::fake();

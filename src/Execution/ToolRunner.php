@@ -124,8 +124,11 @@ class ToolRunner
         $shaped = $this->execute($source, $call, $status);
 
         // Refused when a middleware answered before the source ran, failed
-        // when the source answered badly, allowed otherwise.
+        // when the source answered badly or could not say its work was done,
+        // allowed otherwise. The agent is not answered an error for the last,
+        // but an operator looking for what went wrong has to find it.
         $outcome = match (true) {
+            $shaped->errorCode === 'MCP_BRIDGE_UNCERTAIN' => Outcome::Failed,
             ! $shaped->isError => Outcome::Allowed,
             $status === null => Outcome::Refused,
             default => Outcome::Failed,

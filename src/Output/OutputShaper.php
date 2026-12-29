@@ -76,15 +76,20 @@ class OutputShaper
             $structured['meta'] = $meta;
         }
 
-        $summary = $this->summary($definition, $trimmed, $pagination);
+        // A source that ran and could not vouch for the outcome says what to
+        // do about it, which matters more than how much it returned.
+        $code = $result->meta['code'] ?? null;
+        $message = $result->meta['message'] ?? null;
+        $summary = is_string($code) && is_string($message) ? $message : $this->summary($definition, $trimmed, $pagination);
 
         if ($nestedTruncated) {
             $summary .= " Nested lists were limited to {$maxItems} items.";
         }
 
-        return ToolResult::ok(
+        return new ToolResult(
             text: $this->text($summary, $structured),
             structured: $this->config->boolean('mcp-bridge.output.structured', true) ? $structured : null,
+            errorCode: is_string($code) ? $code : null,
             meta: $trimmed['truncated'] || $nestedTruncated ? ['truncated' => true] : [],
         );
     }
