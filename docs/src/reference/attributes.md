@@ -176,7 +176,7 @@ Read by: `SchemaBuilder::rulesFor()` for routes, `ModelSource` and `ModelSchema`
 #[McpOutput(array $fields = [], ?int $maxItems = null, array $withhold = [])]
 ```
 
-Targets: class, method. Shapes and trims what the agent receives. On both, the method's `fields` and `maxItems` win, and the keys each withholds add up. `fields` keeps only these keys of each record. `maxItems` caps a list, overriding `output.max_items` for this tool both on the way out and in the `per_page` the agent may ask for. `withhold` removes these keys at every depth, from `included` and `meta` too, matched as `security.withhold` matches; on a route it adds to `sources.route.withhold` and the route's `routes.<name>.withhold`. See [withholding fields](/sources/route#withholding-fields).
+Targets: class, method. Shapes and trims what the agent receives. On both, the method's `fields` and `maxItems` win, and the keys each withholds add up. `fields` keeps only these keys of each record. Set `maxItems` to override `output.max_items` for this tool. It caps each output list, including lists inside records, and the `per_page` the agent may ask for. `withhold` removes these keys at every depth, from `included` and `meta` too, matched as `security.withhold` matches; on a route it adds to `sources.route.withhold` and the route's `routes.<name>.withhold`. See [withholding fields](/sources/route#withholding-fields).
 
 On a Filament resource only `withhold` is read, by `FilamentSource`: it is the resource entry's `withhold`, fields by dotted path that its list and get tools never read and a confirmation never names. The lint reports `fields` or `maxItems` there as unread.
 

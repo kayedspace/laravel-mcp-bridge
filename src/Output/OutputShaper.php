@@ -50,7 +50,7 @@ class OutputShaper
         $maxItems = $definition->output->maxItems ?? $this->config->integer('mcp-bridge.output.max_items', 25);
         // A row's related records cost what the row costs, so they count
         // against the budget with it and are compacted like it.
-        $related = fn (mixed $rows): mixed => $this->compact($this->included($payload, $rows, $withheld), $maxItems);
+        $related = fn (mixed $rows, bool &$truncated = false): mixed => $this->compact($this->included($payload, $rows, $withheld), $maxItems, $truncated);
 
         $trimmed = $this->fit($this->trim(
             $this->select($this->redactor->remove($this->unwrap($payload), $withheld), $definition),
@@ -59,7 +59,8 @@ class OutputShaper
 
         $structured = ['data' => $trimmed['value']];
 
-        $included = $related($trimmed['value']);
+        $nestedTruncated = $trimmed['nestedTruncated'];
+        $included = $related($trimmed['value'], $nestedTruncated);
 
         if ($included !== []) {
             $structured['included'] = $included;
@@ -75,10 +76,16 @@ class OutputShaper
             $structured['meta'] = $meta;
         }
 
+        $summary = $this->summary($definition, $trimmed, $pagination);
+
+        if ($nestedTruncated) {
+            $summary .= " Nested lists were limited to {$maxItems} items.";
+        }
+
         return ToolResult::ok(
-            text: $this->text($this->summary($definition, $trimmed, $pagination), $structured),
+            text: $this->text($summary, $structured),
             structured: $this->config->boolean('mcp-bridge.output.structured', true) ? $structured : null,
-            meta: $trimmed['truncated'] ? ['truncated' => true] : [],
+            meta: $trimmed['truncated'] || $nestedTruncated ? ['truncated' => true] : [],
         );
     }
 
@@ -340,7 +347,7 @@ class OutputShaper
 
     /**
      * @param  array<array-key, mixed>  $data
-     * @return array{value: mixed, count: int|null, truncated: bool}
+     * @return array{value: mixed, count: int|null, truncated: bool, nestedTruncated: bool}
      */
     protected function trim(array $data, int $maxItems): array
     {
@@ -353,7 +360,10 @@ class OutputShaper
             $truncated = true;
         }
 
-        return ['value' => $this->compact($data, $maxItems), 'count' => $count, 'truncated' => $truncated];
+        $nestedTruncated = false;
+        $value = $this->compact($data, $maxItems, $nestedTruncated);
+
+        return ['value' => $value, 'count' => $count, 'truncated' => $truncated, 'nestedTruncated' => $nestedTruncated];
     }
 
     /**
@@ -367,9 +377,9 @@ class OutputShaper
      * large answer, which is a wrong one. Long strings inside it are already
      * capped by `max_string`.
      *
-     * @param  array{value: mixed, count: int|null, truncated: bool}  $trimmed
+     * @param  array{value: mixed, count: int|null, truncated: bool, nestedTruncated: bool}  $trimmed
      * @param  Closure(mixed): mixed  $beside  what is sent beside the rows shown, counted with them
-     * @return array{value: mixed, count: int|null, truncated: bool}
+     * @return array{value: mixed, count: int|null, truncated: bool, nestedTruncated: bool}
      */
     protected function fit(array $trimmed, Closure $beside): array
     {
@@ -407,7 +417,7 @@ class OutputShaper
         return intdiv(strlen((string) json_encode($value)), 4);
     }
 
-    protected function compact(mixed $value, int $maxItems): mixed
+    protected function compact(mixed $value, int $maxItems, bool &$truncated): mixed
     {
         if (is_string($value)) {
             return $this->truncate($value);
@@ -419,6 +429,7 @@ class OutputShaper
 
         if (array_is_list($value) && count($value) > $maxItems) {
             $value = array_slice($value, 0, $maxItems);
+            $truncated = true;
         }
 
         $dropNulls = $this->config->boolean('mcp-bridge.output.drop_nulls', true);
@@ -429,7 +440,7 @@ class OutputShaper
                 continue;
             }
 
-            $out[$key] = $this->compact($item, $maxItems);
+            $out[$key] = $this->compact($item, $maxItems, $truncated);
         }
 
         return $out;
