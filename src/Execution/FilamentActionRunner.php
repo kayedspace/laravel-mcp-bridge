@@ -646,15 +646,23 @@ class FilamentActionRunner
             }
 
             if ($target->page === 'index') {
-                return $this->onPage($target, $page, null, null, $call, $preview);
+                return $this->onPage($target, $page, null, $call, $preview);
             }
 
             $key = $call->argument(FilamentExecutor::keyName($resource));
 
+            if (! is_int($key) && ! is_string($key)) {
+                return self::notFound();
+            }
+
+            if ($target->page === 'table') {
+                return $this->onTable($target, $resource, $page, $key, $call, $preview);
+            }
+
             // Through the resource's own query first, as `get` does, so a
             // record it does not show is not found, with the answer a missing
             // one gets, before any page or action is asked about it.
-            if ((! is_int($key) && ! is_string($key)) || ! ($record = self::record($resource, $key)) instanceof Model) {
+            if (self::record($resource, $key) === null) {
                 return self::notFound();
             }
 
@@ -662,7 +670,7 @@ class FilamentActionRunner
                 is_subclass_of($page, ManageRelatedRecords::class) => $this->onRelatedPage($target, $page, $key, $call, $preview),
                 $target->relation !== null => $this->onRelation($target, $resource, $page, $key, $call, $preview),
                 $target->page === 'edit' && $target->action === 'save' => $preview ? SourceResult::ok([]) : $this->onForm($page, $key, $call),
-                default => $this->onPage($target, $page, $record, $key, $call, $preview),
+                default => $this->onPage($target, $page, $key, $call, $preview),
             };
         } finally {
             // Livewire swaps the redirector for the component it boots and
@@ -695,31 +703,106 @@ class FilamentActionRunner
     }
 
     /** @param class-string<Page> $class */
-    protected function onPage(FilamentActionTarget $target, string $class, ?Model $record, int|string|null $key, ToolCall $call, bool $preview): SourceResult
+    protected function onPage(FilamentActionTarget $target, string $class, int|string|null $key, ToolCall $call, bool $preview): SourceResult
     {
-        $table = $target->page === 'table';
-        $page = $this->mount($class, $table || $key === null ? [] : ['record' => $key]);
+        $page = $this->mount($class, $key === null ? [] : ['record' => $key]);
 
-        if ($page instanceof SourceResult) {
-            return $page;
+        return $page instanceof SourceResult
+            ? $page
+            : $this->runAction($page, $target->action, [], $call, $key === null, $preview);
+    }
+
+    /**
+     * A record action of the list page's table, on the row the call names.
+     *
+     * @param  class-string<resource>  $resource
+     * @param  class-string<Page>  $class
+     */
+    protected function onTable(FilamentActionTarget $target, string $resource, string $class, int|string $key, ToolCall $call, bool $preview): SourceResult
+    {
+        $page = $this->mount($class, []);
+        $record = $page instanceof SourceResult ? $page : $this->tableRow($page, $resource, $key, $call);
+
+        if ($page instanceof SourceResult || $record instanceof SourceResult) {
+            return $record;
         }
 
-        $context = [];
+        $recordKey = $record->getKey();
 
-        if ($table && $record !== null) {
-            $recordKey = $record->getKey();
+        return $this->runAction($page, $target->action, [
+            'table' => true,
+            'recordKey' => is_int($recordKey) || is_string($recordKey) ? (string) $recordKey : '',
+        ], $call, false, $preview);
+    }
 
-            // The table finds the record through its own query, filters
-            // included, and an action on a record the table does not show
-            // is one the person could not have clicked.
-            if (! $page instanceof HasTable || (! is_int($recordKey) && ! is_string($recordKey)) || $page->getTableRecord((string) $recordKey) === null) {
-                return self::notFound();
-            }
+    /**
+     * The record a call names on the resource's list page, mounted for the
+     * actor: what a record action of its table acts on, for a confirmation
+     * to name.
+     *
+     * @param  class-string<resource>  $resource
+     */
+    public function tableRecord(string $resource, int|string $key, ToolCall $call): Model|SourceResult
+    {
+        return $this->onTablePage($resource, fn (Page $page): Model|SourceResult => $this->tableRow($page, $resource, $key, $call));
+    }
 
-            $context = ['table' => true, 'recordKey' => (string) $recordKey];
+    /**
+     * The row of a list page's table that a call names, with the tab and the
+     * filters the call sets, as a person sets them before they click.
+     *
+     * The table has to find it, through its own query, because an action on
+     * a record it does not show is one the person could not have clicked. So
+     * does the resource, as for any record, except that a call which narrows
+     * the table may name what it then lists: a table can show what no page
+     * of the resource opens, such as a deleted record, to be restored there.
+     *
+     * @param  class-string<resource>  $resource
+     */
+    protected function tableRow(Page $page, string $resource, int|string $key, ToolCall $call): Model|SourceResult
+    {
+        if (! $page instanceof HasTable) {
+            return self::notFound();
         }
 
-        return $this->runAction($page, $target->action, $context, $call, $record === null, $preview);
+        $narrows = $page instanceof ListRecords && $this->narrows($call);
+        $errors = $narrows ? $this->narrowRows($page, $call) : [];
+
+        if ($errors !== []) {
+            return self::refusedInputs($errors);
+        }
+
+        $record = self::record($resource, $key) ?? ($narrows ? $this->listedRecord($page, $resource, $key) : null);
+        $recordKey = $record?->getKey();
+
+        return $record === null || (! is_int($recordKey) && ! is_string($recordKey)) || $page->getTableRecord((string) $recordKey) === null
+            ? self::notFound()
+            : $record;
+    }
+
+    /**
+     * A record among those the list shows as it is narrowed, by the key the
+     * resource finds one by. Null too for a key the model's binding refuses.
+     *
+     * @param  class-string<resource>  $resource
+     */
+    protected function listedRecord(ListRecords $page, string $resource, int|string $key): ?Model
+    {
+        $query = $page->getFilteredSortedTableQuery();
+
+        if (! $query instanceof Builder) {
+            return null;
+        }
+
+        $model = $query->getModel();
+
+        try {
+            $named = $model->resolveRouteBindingQuery($model->newQueryWithoutScopes(), $key, FilamentExecutor::keyName($resource));
+        } catch (ModelNotFoundException) {
+            return null;
+        }
+
+        return $query->whereIn($model->getQualifiedKeyName(), $named->select($model->getQualifiedKeyName()))->first();
     }
 
     /**
@@ -884,6 +967,14 @@ class FilamentActionRunner
                     return self::notFound();
                 }
 
+                if ($livewire instanceof RelationManager || $livewire instanceof ManageRelatedRecords) {
+                    $errors = $this->narrowRows($livewire, $call);
+
+                    if ($errors !== []) {
+                        return self::refusedInputs($errors);
+                    }
+                }
+
                 if ($livewire->getTableRecord((string) $related) === null) {
                     return self::notFound();
                 }
@@ -969,7 +1060,7 @@ class FilamentActionRunner
             }
         }
 
-        return $errors === [] ? null : SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => $errors]);
+        return $errors === [] ? null : self::refusedInputs($errors);
     }
 
     /**
@@ -1055,7 +1146,7 @@ class FilamentActionRunner
             }
         }
 
-        return $errors === [] ? null : SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => $errors]);
+        return $errors === [] ? null : self::refusedInputs($errors);
     }
 
     /**
@@ -1101,7 +1192,7 @@ class FilamentActionRunner
         }
 
         if ($errors !== []) {
-            return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => $errors]);
+            return self::refusedInputs($errors);
         }
 
         foreach ($fromAuth as $name) {
@@ -1586,7 +1677,7 @@ class FilamentActionRunner
             $errors[$name] = $messages;
         }
 
-        return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => $errors]);
+        return self::refusedInputs($errors);
     }
 
     /**
@@ -2024,7 +2115,6 @@ class FilamentActionRunner
         $errors = [];
         $search = $call->argument('search');
         $sort = $call->argument('sort');
-        $tab = $call->argument('tab');
 
         if (is_string($search) && $search !== '') {
             $table->isSearchable()
@@ -2043,10 +2133,58 @@ class FilamentActionRunner
                 : $errors['sort'] = ["This table cannot be ordered by [{$column}] for this user."];
         }
 
+        $errors = [...$errors, ...$this->narrowRows($page, $call)];
+
+        // As a sort is: only what the schema offered, and only what this
+        // person's table shows, toggled on or not. Asked once the filters are
+        // set, which a column's visibility may read.
+        $asked = $call->argument('fields');
+        $offered = $call->definition->input->get('fields.*')->enum ?? [];
+        $columns = [...array_slice($offered, 0, 1), ...array_intersect($this->fields->columns($table), $offered)];
+        $refused = array_filter(is_array($asked) ? $asked : [], fn (mixed $name): bool => ! in_array($name, $columns, true));
+
+        if ($refused !== []) {
+            $errors['fields'] = ['This table shows this user no ['.implode(', ', array_filter($refused, is_scalar(...))).'] column.'];
+        }
+
+        return $errors === [] ? null : self::refusedInputs($errors);
+    }
+
+    /** @param array<array-key, mixed> $errors */
+    protected static function refusedInputs(array $errors): SourceResult
+    {
+        return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => $errors]);
+    }
+
+    /** Whether the call sets a tab or a filter of the table, and not a field of the action's form by that name. */
+    protected function narrows(ToolCall $call): bool
+    {
+        foreach ($call->definition->input->fields as $path => $field) {
+            if (array_intersect($field->origin, ['filament:filter', 'filament:tab']) !== [] && ! str_contains($path, '*') && Arr::has($call->arguments, $path)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Sets the tab and the filters a call asked for, which decide the rows
+     * the table has, for a list of them and for an action on one alike.
+     *
+     * @return array<string, list<string>> what this person's table does not have, by input
+     */
+    protected function narrowRows(ListRecords|RelationManager|ManageRelatedRecords $page, ToolCall $call): array
+    {
+        $table = $page->getTable();
+        $errors = [];
+        $offered = $call->definition->input->get('tab');
+        $tab = in_array('filament:tab', $offered->origin ?? [], true) ? $call->argument('tab') : null;
+
         if ((is_string($tab) && $tab !== '') || is_int($tab)) {
             $shown = $page->getCachedTabs()[$tab] ?? null;
 
-            in_array((string) $tab, $call->definition->input->get('tab')->enum ?? [], true) && $shown instanceof Component && ! $shown->isHidden()
+            in_array((string) $tab, $offered->enum ?? [], true) && $shown instanceof Component && ! $shown->isHidden()
                 ? $page->activeTab = (string) $tab
                 : $errors['tab'] = ["This list has no [{$tab}] tab for this user."];
         }
@@ -2079,19 +2217,7 @@ class FilamentActionRunner
 
         $page->tableFilters = $filters;
 
-        // As a sort is: only what the schema offered, and only what this
-        // person's table shows, toggled on or not. Asked once the filters are
-        // set, which a column's visibility may read.
-        $asked = $call->argument('fields');
-        $offered = $call->definition->input->get('fields.*')->enum ?? [];
-        $columns = [...array_slice($offered, 0, 1), ...array_intersect($this->fields->columns($table), $offered)];
-        $refused = array_filter(is_array($asked) ? $asked : [], fn (mixed $name): bool => ! in_array($name, $columns, true));
-
-        if ($refused !== []) {
-            $errors['fields'] = ['This table shows this user no ['.implode(', ', array_filter($refused, is_scalar(...))).'] column.'];
-        }
-
-        return $errors === [] ? null : SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => $errors]);
+        return $errors;
     }
 
     /**

@@ -503,16 +503,24 @@ An entry names where the person would click:
 | --- | --- | --- |
 | `index:<action>` | A header action of the list page, such as a modal create or an export | The action's form |
 | `edit:<action>`, `view:<action>` | A header action of the edit or view page | The record's key and the action's form |
-| `table:<action>` | A record action of the list page's table | The record's key and the action's form |
+| `table:<action>` | A record action of the list page's table | The record's key, [the table's `tab` and `filter`](#the-row-a-table-action-acts-on) and the action's form |
 | `create:create` | The create page's form, submitted as its Create button does | The page's form |
 | `edit:save` | The edit page's form, submitted as its Save button does | The record's key and any fields of the page's form: the record's values fill the rest, so a call names only what it changes |
-| `edit:<relationship>:<action>`, `view:<relationship>:<action>` | An action of the relation manager for that relationship on the edit or view page: a header action such as create, attach or associate, or a record action such as detach. Filament makes a relation manager read-only on a view page unless its `isReadOnly()`, or the panel, says otherwise, so list those that change something under `edit` | The owner's key; for a record action, also the related record's key, as `<relationship, singular>_<key>`: `note_id`; and the action's form |
+| `edit:<relationship>:<action>`, `view:<relationship>:<action>` | An action of the relation manager for that relationship on the edit or view page: a header action such as create, attach or associate, or a record action such as detach. Filament makes a relation manager read-only on a view page unless its `isReadOnly()`, or the panel, says otherwise, so list those that change something under `edit` | The owner's key; for a record action, also the related record's key, as `<relationship, singular>_<key>`: `note_id`, and the table's `tab` and `filter`; and the action's form |
 | `<page>:<action>`, where `<page>` is a `ManageRelatedRecords` page of the resource | A header action of that page | The owner's key and the action's form |
-| `<page>:table:<action>`, for such a page | An action of that page's table: a header action such as create or attach, or a record action | As for a relation manager: the owner's key, the related record's key for a record action, and the action's form |
+| `<page>:table:<action>`, for such a page | An action of that page's table: a header action such as create or attach, or a record action | As for a relation manager: the owner's key, the related record's key and the table's `tab` and `filter` for a record action, and the action's form |
 
 An action's authority is never the resource's: a resource listed under `resources` for reading gives none of its actions anything, and an entry without both `scopes` and `abilities` is refused like any other non-HTTP candidate. The resource needs no entry under `resources` for its actions to be served.
 
 The tool is `filament_<action>_<model>`: `filament_refund_order`, `filament_create_order`, `filament_save_order`; a relation manager's, or a page's that manages related records, adds the relationship, `filament_create_order_notes`. The record's key has the name `get` takes it by, and each field of the form is an argument of its own. Two entries with the same action name on one resource, such as `edit:archive` and `table:archive`, want the same name: one is served and the other refused as `MCP_BRIDGE_NAME_TAKEN`, so list the one you mean. The action's own name is used as it is: `naming.verbs` maps route names only, so an action named `show` is `filament_show_order`, never the resource's `filament_get_order`.
+
+### The row a table action acts on
+
+A person who clicks a button on a row of a table first has to see the row, so a record action of a table takes the `tab` and `filter` its [list](#narrowing-a-list-as-its-table-does) takes. Without them the row is looked for in the table as it opens. An order that a default filter hides, such as a void one, is found when the call clears that filter, `filter: {not_void: false}`, as the person would clear it.
+
+A `RestoreAction` works this way: a deleted record is on no page of the resource, and its table lists it once the `TrashedFilter` asks for it, so the call sends `filter: {trashed: true}`.
+
+The table's own query applies to every call, with every `modifyQueryUsing()` scope, so no filter reaches a record the table never shows this person. An input the list leaves out, such as a filter on a withheld field, is left out here too, and one this person's table does not have is refused by name. When the action's own form has a field named `filter` or `tab`, that name is the form's, and the table's input is left out.
 
 ### What a call checks
 
@@ -522,7 +530,7 @@ In order, a call:
 
 1. lets the actor into the panel and asks `Resource::canAccess()`, as a read does, and for a [nested resource](#nested-resources) that of each parent first;
 2. finds the record through `Resource::resolveRecordRouteBinding()`, so a record the resource's query hides is not found, with the same answer as one that does not exist, and so is a key the model's binding refuses, such as a malformed UUID on a model with `HasUuids`;
-3. opens the page as Filament does on mount: the list page asks `canViewAny()`, the create page `canCreate()`, the edit page `canEdit($record)`, the view page `canView($record)`, and a table action finds the record again through the table's own query;
+3. opens the page as Filament does on mount: the list page asks `canViewAny()`, the create page `canCreate()`, the edit page `canEdit($record)`, the view page `canView($record)`, and a table action finds the record again through the table's own query, narrowed by the [`tab` and `filter`](#the-row-a-table-action-acts-on) the call sends;
 4. for a relation manager, asks that the page shows it and its `canViewForRecord()` lets the person in, as the page does before it shows one, and finds a related record through the relation manager's own table query, so a record of another owner is not found; a page that manages related records asks its own `canAccess()` for the owner, as Filament does on mount, and finds a related record through its table's query the same way;
 5. refuses with `MCP_BRIDGE_FORBIDDEN` an action that is hidden, disabled or not authorised for this actor and record;
 6. fills the form as the action fills it, `fillForm()` and defaults included, then gives it the arguments one field at a time, in the form's order, running each field's `afterStateUpdated()` as typing into it would, so a field that clears a later one clears it before the later answer is given;
@@ -530,7 +538,7 @@ In order, a call:
 
 A field in `security.fill_from_auth` (`user_id` by default) is filled with the caller's id when the call makes a record: a list page's create, a relation manager's create, the create of a page that manages related records, `create:create`. On a record that exists it is left as the record has it, because the policy that allowed the change was asked "may update", never "may reassign".
 
-A record action with no `authorize()` is still bounded by the resource's query and by the page's own check, because the record is found through both.
+A record action with no `authorize()` is still bounded by the resource's query and by the page's own check, because the record is found through both. On a table, a record that the call's `tab` or `filter` brings into the list is bounded by the table's query instead.
 
 ### What it answers
 

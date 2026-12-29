@@ -788,10 +788,13 @@ class FilamentExecutor implements ExecutesTools
         // record is a related one the resource's title does not name.
         if ($keyField !== null && in_array('filament:key', $keyField->origin, true) && ! ($target instanceof FilamentActionTarget && $target->relation !== null)) {
             $key = $call->argument($keyName);
-            $record = FilamentActionRunner::record($resource, $key);
+            $row = $target instanceof FilamentActionTarget && $target->page === 'table';
+            $record = $row && (is_int($key) || is_string($key))
+                ? $this->actions->tableRecord($resource, $key, $call)
+                : FilamentActionRunner::record($resource, $key);
 
             if (! $record instanceof Model) {
-                return FilamentActionRunner::notFound();
+                return $record ?? FilamentActionRunner::notFound();
             }
 
             // Where the call itself finds the record: an action's page, and
@@ -801,7 +804,9 @@ class FilamentExecutor implements ExecutesTools
                 ? $target->page
                 : (isset($pages['view']) || isset($pages['edit']) ? 'view' : 'table');
 
-            if ($page === 'table') {
+            if ($row) {
+                // Found as the table's row, which is all the call asks.
+            } elseif ($page === 'table') {
                 $query = $this->actions->tableQuery($resource);
 
                 if ($query instanceof SourceResult) {

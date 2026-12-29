@@ -591,6 +591,10 @@ class FilamentSource implements PreviewsCalls, Source
             ));
         }
 
+        if ($operation === 'action') {
+            $schema = $schema->with(...$this->tableFields($candidate));
+        }
+
         $fields = $operation === 'action' ? ($candidate->meta['fields'] ?? []) : [];
         // Each field whose choices the form works out, as options_for names
         // it: a Repeater item's with `*` for the item, and one of a form
@@ -730,7 +734,7 @@ class FilamentSource implements PreviewsCalls, Source
         $tabs = $this->strings($table['tabs'] ?? null);
 
         if ($tabs !== []) {
-            $fields[] = new Field(path: 'tab', type: FieldType::String, description: "Which tab of the table to read. Without one, the first: [{$tabs[0]}].", enum: $tabs, wire: new Wire(in: WireIn::Body, name: 'tab'), origin: ['filament:table']);
+            $fields[] = new Field(path: 'tab', type: FieldType::String, description: 'Which tab of the table to '.(($candidate->meta['operation'] ?? null) === 'action' ? 'find the row on' : 'read').". Without one, the first: [{$tabs[0]}].", enum: $tabs, wire: new Wire(in: WireIn::Body, name: 'tab'), origin: ['filament:tab']);
         }
 
         foreach (is_array($table['filters'] ?? null) ? $table['filters'] : [] as $field) {
@@ -1107,6 +1111,7 @@ class FilamentSource implements PreviewsCalls, Source
         $declaredInput = $this->strings($this->declaredOn($resource)['actions'][$entry]['withhold_input'] ?? null);
         // The relationship of a page that manages related records.
         $managed = null;
+        $table = [];
 
         if ($page === '' || $action === '' || $relation === '' || count($segments) > 3) {
             $problems[] = "lists [{$entry}], which is not <page>:<action> or <page>:<relationship>:<action>, such as edit:close, table:close, edit:replies:create or, on a page that manages related records, replies:table:create";
@@ -1166,6 +1171,10 @@ class FilamentSource implements PreviewsCalls, Source
                 if ($problems === [] && ($unknown = $this->unknownPreview($settings, $shown, $resource)) !== null) {
                     $problems[] = $unknown;
                 }
+
+                if ($problems === [] && ($page === 'table' || $read['related'] !== null)) {
+                    $table = $this->rowInputs($resource, $page, $relation, $relatedTo, $model, $read['fields'], $panel);
+                }
             } catch (Throwable $exception) {
                 $problems[] = 'cannot be read without a request: '.$exception->getMessage();
             }
@@ -1183,7 +1192,8 @@ class FilamentSource implements PreviewsCalls, Source
             $page === 'edit' && $action === 'save' => "Change one {$label} with the form of its edit page in {$where}. Send only the fields to change; the rest keep their values.",
             $page === 'index' => "Run the \"{$shown}\" action from the {$label} list page in {$where}.",
             default => "Run the \"{$shown}\" action on one {$label}, as ".($page === 'table' ? "the {$label} table" : "the {$page} page")." in {$where} offers it.",
-        }.($read['description'] === null ? '' : ' '.preg_replace('/[^.!?؟]$/u', '$0.', $read['description']));
+        }.($read['description'] === null ? '' : ' '.preg_replace('/[^.!?؟]$/u', '$0.', $read['description']))
+            .($table === [] ? '' : ' Where the table does not show the '.($relation === null ? 'record' : 'row').' by default, send the '.implode(' or ', array_map(fn (string $input): string => Str::singular($input), array_keys($table))).' that does.');
 
         /** @var class-string $resource a missing class is refused by validate(), and the target is only ever read back */
         return new ToolCandidate(
@@ -1227,6 +1237,7 @@ class FilamentSource implements PreviewsCalls, Source
                 'record' => $read['record'],
                 'related' => $read['related'],
                 'relation' => $related,
+                'table' => $table,
                 'excluded' => $excluded,
                 'secrets' => array_keys($secrets),
                 'unfillable' => $unfillable,
@@ -1606,6 +1617,40 @@ class FilamentSource implements PreviewsCalls, Source
         }
 
         return [['search' => $search, 'sorts' => $sorts, 'tabs' => $read['tabs'], 'filters' => $filters], $omitted];
+    }
+
+    /**
+     * The filters and tabs of the table a record action is on, as its list
+     * takes them, for the row it acts on may be one that only they show. A
+     * field of the action's own form keeps its name.
+     *
+     * @param  class-string<resource>  $resource
+     * @param  list<FieldArray>  $form
+     * @return array{filters?: list<FieldArray>, tabs?: list<string>}
+     */
+    protected function rowInputs(string $resource, string $page, ?string $relation, ?string $relationship, Model $model, array $form, ?Panel $panel): array
+    {
+        $livewire = $relationship === null ? null : $this->actions->relatedTable($resource, $page, $relation ?? 'table');
+
+        if (is_string($livewire)) {
+            return [];
+        }
+
+        $settings = $this->settings($resource);
+        [$table] = $livewire === null
+            ? $this->tableInputs(fn (): array => $this->actions->table($resource), [
+                ...$settings,
+                'withhold' => $this->everyName($this->strings($settings['withhold'] ?? null), $model),
+            ], $panel)
+            : $this->tableInputs(fn (): array => $this->actions->readTable($livewire), [
+                'withhold' => $this->withheldRelated($resource, $page, $relation ?? 'table', $relationship, $panel),
+            ], $panel);
+        $taken = array_map(fn (array $field): string => explode('.', $field['path'], 2)[0], $form);
+
+        return array_filter([
+            'filters' => in_array('filter', $taken, true) ? [] : $table['filters'],
+            'tabs' => in_array('tab', $taken, true) ? [] : $table['tabs'],
+        ]);
     }
 
     /**

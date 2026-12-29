@@ -82,6 +82,19 @@ function configureOrderActions(?array $actions = null): void
     ]);
 }
 
+function registerVouchers(): void
+{
+    Schema::create('vouchers', function (Blueprint $table): void {
+        $table->uuid('id')->primary();
+        $table->foreignUuid('parent_id')->nullable();
+        $table->string('code');
+        $table->timestamps();
+        $table->softDeletes();
+    });
+
+    app(PanelRegistry::class)->register(Panel::make()->id('desk')->path('desk')->resources([OrderResource::class, VoucherResource::class]));
+}
+
 /** @param list<string> $scopes */
 function orderAgent(bool $admin = true, array $scopes = ['orders:write']): PanelUser
 {
@@ -227,7 +240,10 @@ describe('discovery', function (): void {
 
     it('reads each action\'s own form, not the one read before it from the same page', function (): void {
         expect(array_keys($this->mcpTool('filament_slugify_order')->input->fields))->toEqualCanonicalizing(['id', 'name', 'slug', 'idempotency_key'])
-            ->and(array_keys($this->mcpTool('filament_rename_order')->input->fields))->toEqualCanonicalizing(['id', 'title', 'idempotency_key']);
+            ->and(array_keys(array_filter(
+                $this->mcpTool('filament_rename_order')->input->fields,
+                fn (Field $field): bool => in_array('filament:form', $field->origin, true),
+            )))->toBe(['title']);
     });
 
     it('marks an action destructive when it asks for confirmation, is painted danger, or deletes', function (): void {
@@ -1769,6 +1785,113 @@ describe('narrowing a list as its table does', function (): void {
     });
 });
 
+describe('acting on a row the table is filtered to', function (): void {
+    beforeEach(function (): void {
+        Auth::shouldUse('mcp-bridge');
+        $this->owner = orderAgent();
+    });
+
+    it('takes the tab and the filters the list takes, on a record action of a table and nowhere else', function (): void {
+        configureOrderActions(array_fill_keys(['table:touch', 'edit:publish', 'notes:table:create', 'notes:table:delete'], ORDER_AUTHORITY));
+        config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => [...ORDER_AUTHORITY, 'withhold' => ['headline']]]);
+        $narrows = fn (string $tool): array => array_values(array_filter(
+            array_keys($this->mcpTool($tool)->input->fields),
+            fn (string $path): bool => $path === 'tab' || str_starts_with($path, 'filter'),
+        ));
+
+        expect($narrows('filament_touch_order'))->toBe($narrows('filament_list_orders'))
+            ->toContain('tab', 'filter.not_void', 'filter.status')
+            ->not->toContain('filter.headline')
+            ->and(array_keys($this->mcpTool('filament_touch_order')->input->fields))->not->toContain('sort', 'fields', 'search')
+            ->and($narrows('filament_publish_order'))->toBe([])
+            ->and($narrows('filament_create_order_notes'))->toBe([])
+            ->and($this->mcpTool('filament_touch_order')->description)->toContain('filter')
+            ->and($this->mcpTool('filament_publish_order')->description)->not->toContain('filter');
+    });
+
+    it('reaches a row a default filter hides once the call clears it, and no row the filter or tab leaves out', function (): void {
+        $void = order($this->owner, ['status' => 'void']);
+        $draft = order($this->owner);
+        $touch = fn (Order $order, array $narrow = []): mixed => $this->callMcpTool('filament_touch_order', ['id' => $order->id, ...$narrow], $this->owner)->errorCode;
+
+        expect($touch($void))->toBe('MCP_BRIDGE_NOT_FOUND')
+            ->and($touch($void, ['filter' => ['not_void' => false, 'status' => 'live']]))->toBe('MCP_BRIDGE_NOT_FOUND')
+            ->and($touch($draft, ['tab' => 'live']))->toBe('MCP_BRIDGE_NOT_FOUND')
+            ->and($void->fresh()?->status)->toBe('void')
+            ->and($draft->fresh()?->status)->toBe('draft')
+            ->and($touch($void, ['filter' => ['not_void' => false]]))->toBeNull()
+            ->and($void->fresh()?->status)->toBe('touched');
+    });
+
+    it('finds no row the table\'s own query hides, whatever the call filters by, and names a filter or tab this person has not', function (): void {
+        $clerk = orderAgent(admin: false);
+        $touch = fn (Order $order, array $narrow): ToolResult => $this->callMcpTool('filament_touch_order', ['id' => $order->id, ...$narrow], $clerk);
+
+        // Another person's, one the resource hides and one the page does.
+        foreach ([order($this->owner), order($clerk, ['hidden' => true]), order($clerk, ['title' => 'Private'])] as $order) {
+            expect($touch($order, ['filter' => ['not_void' => false], 'tab' => 'all'])->errorCode)->toBe('MCP_BRIDGE_NOT_FOUND')
+                ->and($order->fresh()?->status)->toBe('draft');
+        }
+
+        $own = order($clerk);
+
+        expect($touch($own, ['filter' => ['owner' => $clerk->id]]))->errorCode->toBe('MCP_BRIDGE_VALIDATION')->text->toContain('[owner]')
+            ->and($touch($own, ['tab' => 'archived']))->errorCode->toBe('MCP_BRIDGE_VALIDATION')->text->toContain('[archived]')
+            ->and($own->fresh()?->status)->toBe('draft');
+    });
+
+    it('restores a deleted row the call filters to, by the key the resource finds one by', function (?string $keyedBy): void {
+        VoucherResource::$keyedBy = $keyedBy;
+        registerVouchers();
+        config()->set('mcp-bridge.sources.filament.actions', [VoucherResource::class => ['table:restore' => [...ORDER_AUTHORITY, 'preview' => ['code']]]]);
+        $voucher = Voucher::query()->create(['code' => 'SPRING']);
+        $voucher->delete();
+        $named = [$keyedBy ?? 'id' => $voucher->getAttribute($keyedBy ?? 'id')];
+        $restore = fn (array $arguments): ToolResult => $this->callMcpTool('filament_restore_voucher', $arguments, $this->owner);
+
+        expect($restore($named)->errorCode)->toBe('MCP_BRIDGE_NOT_FOUND')
+            ->and($restore([...$named, 'filter' => ['trashed' => null]])->errorCode)->toBe('MCP_BRIDGE_NOT_FOUND')
+            ->and($restore([$keyedBy ?? 'id' => 'not-a-uuid', 'filter' => ['trashed' => true]])->errorCode)->toBe('MCP_BRIDGE_NOT_FOUND');
+
+        $asked = $restore([...$named, 'filter' => ['trashed' => true]]);
+        expect($asked->structured['confirmation']['subject'] ?? null)->toBe(['code' => 'SPRING'])
+            ->and($voucher->fresh()?->trashed())->toBeTrue();
+
+        $this->confirmMcpTool('filament_restore_voucher', [...$named, 'filter' => ['trashed' => true]], $this->owner);
+        expect($voucher->fresh()?->trashed())->toBeFalse();
+    })->with(['its id' => [null], 'its code' => ['code']]);
+
+    it('narrows the table of related records the same way', function (): void {
+        registerVouchers();
+        config()->set('mcp-bridge.sources.filament.actions', [VoucherResource::class => ['children:table:stamp' => ORDER_AUTHORITY]]);
+        $voucher = Voucher::query()->create(['code' => 'SPRING']);
+        $child = Voucher::query()->create(['code' => 'spent', 'parent_id' => $voucher->id]);
+        $other = Voucher::query()->create(['code' => 'spent', 'parent_id' => $child->id]);
+        $stamp = fn (Voucher $row, array $narrow = []): mixed => $this->callMcpTool('filament_stamp_voucher_children', ['id' => $voucher->id, 'child_id' => $row->id, ...$narrow], $this->owner)->errorCode;
+
+        expect($stamp($child))->toBe('MCP_BRIDGE_NOT_FOUND')
+            ->and($stamp($other, ['filter' => ['unspent' => false]]))->toBe('MCP_BRIDGE_NOT_FOUND')
+            ->and($stamp($child, ['filter' => ['unspent' => false]]))->toBeNull()
+            ->and($child->fresh()?->code)->toBe('stamped');
+    });
+
+    it('leaves the name to a field of the action\'s own form', function (): void {
+        registerVouchers();
+        config()->set('mcp-bridge.sources.filament.actions', [VoucherResource::class => ['table:recode' => ORDER_AUTHORITY]]);
+        $voucher = Voucher::query()->create(['code' => 'SPRING']);
+
+        expect(array_keys($this->mcpTool('filament_recode_voucher')->input->fields))->toBe(['id', 'filter', 'idempotency_key'])
+            ->and($this->callMcpTool('filament_recode_voucher', ['id' => $voucher->id, 'filter' => 'SUMMER'], $this->owner)->isError)->toBeFalse()
+            ->and($voucher->fresh()?->code)->toBe('SUMMER');
+    });
+
+    afterEach(function (): void {
+        if (class_exists(Panel::class)) {
+            VoucherResource::$keyedBy = null;
+        }
+    });
+});
+
 describe('entering a panel that requires a verified email', function (): void {
     it('keeps out a user who has not verified one, as the panel would, and lets them in once they have', function (): void {
         Auth::shouldUse('mcp-bridge');
@@ -1837,13 +1960,7 @@ describe('a Filament that lacks what running an action relies on', function (): 
 
 describe('a record key the model refuses', function (): void {
     it('answers a malformed UUID as a record that does not exist, in get, the confirmation and the run', function (): void {
-        Schema::create('vouchers', function (Blueprint $table): void {
-            $table->uuid('id')->primary();
-            $table->foreignUuid('parent_id')->nullable();
-            $table->string('code');
-            $table->timestamps();
-        });
-        app(PanelRegistry::class)->register(Panel::make()->id('desk')->path('desk')->resources([OrderResource::class, VoucherResource::class]));
+        registerVouchers();
         config()->set('mcp-bridge.sources.filament.resources', [VoucherResource::class => ORDER_AUTHORITY]);
         config()->set('mcp-bridge.sources.filament.actions', [VoucherResource::class => ['table:void' => ORDER_AUTHORITY]]);
         Auth::shouldUse('mcp-bridge');
@@ -1863,13 +1980,7 @@ describe('a record key the model refuses', function (): void {
     });
 
     it('answers a malformed related key as not found, before the database is asked', function (): void {
-        Schema::create('vouchers', function (Blueprint $table): void {
-            $table->uuid('id')->primary();
-            $table->foreignUuid('parent_id')->nullable();
-            $table->string('code');
-            $table->timestamps();
-        });
-        app(PanelRegistry::class)->register(Panel::make()->id('desk')->path('desk')->resources([OrderResource::class, VoucherResource::class]));
+        registerVouchers();
         config()->set('mcp-bridge.sources.filament.actions', [VoucherResource::class => ['children:table:stamp' => ORDER_AUTHORITY]]);
         Auth::shouldUse('mcp-bridge');
         $agent = orderAgent();
