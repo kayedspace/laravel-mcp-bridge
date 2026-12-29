@@ -12,6 +12,7 @@ An agent reads what a record's relation managers show, and finds by name the rec
 
 - **Breaking: `sources.filament.expose = all` serves more.** Each relation manager on a view or edit page, and each page that extends `ManageRelatedRecords`, now has a tool that lists what it shows, behind `scopes.read` and an answer for both ends: the `viewAny` of the owner's policy and of the related model's, or with `authority = resource` the resource's own check and the relation manager's. One without such an answer is refused, and `mcp-bridge:lint` warns of it. Run `php artisan mcp-bridge:tools` to see what was added, and switch a list off with `'exclude' => true` under `sources.filament.relations`, or `#[McpIgnore]` on the relation manager. With `expose = listed` no list is added.
 - **An attach or associate action you serve now names the records it can take**, as its dropdown does, to an agent that may run it. Before, the agent had to know the key. Name the title in the related resource's `withhold` to keep it back.
+- **Breaking: a form refused only because a limit's closure needs a record is now served**, under `expose = all` as when it is listed. See the first fix below.
 - An action of a relation manager is refused on a page whose `getRelationManagers()` leaves that manager out for the person or the record, as the page would not show it.
 - Rebuild the manifest with `php artisan mcp-bridge:cache` (or `optimize`). A manifest an earlier release cached is ignored until then, so each process compiles its own. No migration is added.
 
@@ -22,6 +23,7 @@ An agent reads what a record's relation managers show, and finds by name the rec
 
 ### Fixed
 
+- A limit a closure works out for a record, such as `maxValue(fn (Order $record) => $record->balance)`, was published as a fixed limit for everyone, read from a blank record. It is no longer in the schema, and the field's description says that its limits depend on the record or the other answers. The same goes for `required`, lengths, dates, item counts, `regex`, `in`, `enum`, rules and their conditions, the choices of a `Radio` or `ToggleButtons`, and `minDate(now())`, which published the day the manifest was built. A closure that asks only for `$operation` is kept. The call always checked the real limit.
 - A Filament list left the record's key out of its rows when the resource sets `$recordRouteKeyName`, or its model a route key, to a column the table does not show, so the agent had nothing to give `get`.
 - A relation manager given properties with `make([...])` ran its actions without them.
 - A Filament list offered a sort, a search or a filter that compared a field its resource withholds when the table named that field another way: a column with `sortable(['salary'])` or `searchable(['salary'])`, or a filter with `->attribute('orders.salary')`. An agent could work the value out from which rows came back. Such an input is no longer offered. `security.withhold` already covered the filter.

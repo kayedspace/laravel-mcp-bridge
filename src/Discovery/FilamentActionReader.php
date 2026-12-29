@@ -6,6 +6,7 @@ namespace KayedSpace\McpBridge\Discovery;
 
 use BackedEnum;
 use Closure;
+use DateTimeInterface;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\AssociateAction;
@@ -60,6 +61,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rules\Exists;
+use Illuminate\Validation\Rules\Unique;
 use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\Data\Wire;
@@ -70,9 +73,11 @@ use KayedSpace\McpBridge\Execution\FilamentExecutor;
 use KayedSpace\McpBridge\Execution\IdempotencyKeys;
 use KayedSpace\McpBridge\Schema\RuleMapper;
 use Livewire\LivewireManager;
+use ReflectionClass;
 use ReflectionFunction;
 use ReflectionMethod;
 use ReflectionNamedType;
+use ReflectionParameter;
 use ReflectionProperty;
 use Throwable;
 use UnitEnum;
@@ -97,6 +102,16 @@ class FilamentActionReader
 {
     /** The prebuilt actions that remove a record or its link, whatever colour they are painted. */
     protected const DESTRUCTIVE = [DeleteAction::class, ForceDeleteAction::class, DetachAction::class, DissociateAction::class];
+
+    /**
+     * The settings Filament turns into a field's validation rules, beside
+     * `isRequired`. Read before Filament is asked for the rules, since its
+     * answer no longer says which of them a closure gave.
+     */
+    protected const LIMITS = [
+        'regexPattern', 'inValidationRuleValues', 'enum', 'length', 'maxLength', 'minLength', 'minItems', 'maxItems',
+        'minValue', 'maxValue', 'rangePadding', 'step', 'isNumeric', 'isInteger', 'minDate', 'maxDate',
+    ];
 
     /** The state path Filament gives the first mounted action's form. */
     protected const PREFIX = 'mountedActions.0.data.';
@@ -329,7 +344,7 @@ class FilamentActionReader
 
         $schema = $livewire instanceof CreateRecord || $livewire instanceof EditRecord ? $livewire->getSchema('form') : null;
         $problems = [];
-        $fields = $schema instanceof Schema ? $this->fields($schema, $problems, 'data.') : [];
+        $fields = $schema instanceof Schema ? $this->fields($schema, $problems, 'data.', withheld: $withheld) : [];
         [$fields, $unfillable] = $this->withholdInput($fields, $withheld, $page === 'create');
 
         if ($page === 'edit') {
@@ -778,7 +793,7 @@ class FilamentActionReader
             // the fields it usually has, and one that cannot be built that
             // way is refused with what stopped it.
             $schema = (new ReflectionMethod($livewire, 'getMountedActionSchema'))->invokeArgs($livewire, ['mountedAction' => $action]);
-            $fields = $schema instanceof Schema ? $this->fields($schema, $problems, perRecord: $perRecord) : [];
+            $fields = $schema instanceof Schema ? $this->fields($schema, $problems, perRecord: $perRecord, withheld: $withheld) : [];
             $secrets = $schema instanceof Schema ? $this->asSecrets($this->runner->secrets($schema, self::PREFIX), $withheld) : [];
 
             if ($schema instanceof Schema && $searchable !== null) {
@@ -1088,21 +1103,23 @@ class FilamentActionReader
      * sends it.
      *
      * @param  list<string>  $problems
+     * @param  list<string>  $withheld  the fields an agent never fills, by path
      * @return list<Field>
      */
-    protected function fields(Schema $schema, array &$problems, string $prefix = self::PREFIX, bool $perRecord = false): array
+    protected function fields(Schema $schema, array &$problems, string $prefix = self::PREFIX, bool $perRecord = false, array $withheld = []): array
     {
-        $rules = [];
-
-        foreach ($schema->getValidationRules() as $path => $pathRules) {
-            $rules[str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path] = $pathRules;
-        }
-
         $components = [];
 
         foreach ($schema->getFlatFields(withHidden: true) as $component) {
             $path = (string) $component->getStatePath();
             $components[str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path] = $component;
+        }
+
+        [$read, $undecided] = $this->rules($schema, $components);
+        $rules = [];
+
+        foreach ($read as $path => $pathRules) {
+            $rules[str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path] = $pathRules;
         }
 
         $fields = [];
@@ -1126,7 +1143,19 @@ class FilamentActionReader
                 continue;
             }
 
-            $fields = [...$fields, ...$this->field($path, $component, $rules[$path] ?? [], $perRecord, $mapper)];
+            $described = $this->field($path, $component, $rules[$path] ?? [], $perRecord, $mapper);
+            $undecidedHere = $undecided[$path] ?? [];
+
+            if ($undecidedHere !== []) {
+                $described[0] = $described[0]->with(
+                    // Nobody is told of a field an agent never fills, but a
+                    // form that may require it is one nobody could submit.
+                    required: isset($undecidedHere['required']) && $this->withholds($withheld, $path) && ! $this->conditional($component) ? $this->mayBeRequired($component) : null,
+                    unexpressible: array_values(array_unique([...$described[0]->unexpressible, ...array_values($undecidedHere)])),
+                );
+            }
+
+            $fields = [...$fields, ...$described];
 
             if (($group = $this->group($component)) !== null) {
                 $id = spl_object_id($group);
@@ -1146,6 +1175,149 @@ class FilamentActionReader
         }
 
         return $fields;
+    }
+
+    /**
+     * The form's validation rules as far as they are written down, and what
+     * each field leaves to the call. Asked here, with nobody signed in and a
+     * blank record, a closure would answer for that record alone, and the
+     * schema would hold every other to it. So each one is taken out of the
+     * fields, which only this build reads, while Filament is asked for the
+     * rules, and Filament asks it again of the real record on every call.
+     *
+     * @param  array<string, FormField>  $components  by path
+     * @return array{0: array<string, array<mixed>>, 1: array<string, array<string, string>>}
+     */
+    protected function rules(Schema $schema, array $components): array
+    {
+        $undecided = [];
+        $restore = [];
+        $unbounded = [];
+
+        foreach ($components as $path => $component) {
+            $defaults = (new ReflectionClass($component))->getDefaultProperties();
+            $swap = function (string $setting, mixed $value) use ($component, &$restore): void {
+                $property = new ReflectionProperty($component, $setting);
+                $restore[] = [$property, $component, $property->getValue($component)];
+                $property->setValue($component, $value);
+            };
+
+            if ($this->undecided($this->setting($component, 'isRequired'))) {
+                $undecided[$path]['required'] = 'it can be required, depending on the record or the other answers';
+                $swap('isRequired', false);
+            }
+
+            // Its choices are asked for with options_for.
+            if ($this->undecided($this->setting($component, 'options'))) {
+                $swap('options', []);
+            }
+
+            foreach (self::LIMITS as $limit) {
+                $setting = $this->setting($component, $limit);
+
+                // A date object is most often today, which is the build's.
+                if ($setting instanceof DateTimeInterface) {
+                    $undecided[$path]['checks'] = 'further checks run when it is sent';
+                } elseif ($this->undecided($setting)) {
+                    $undecided[$path]['limits'] = 'its limits depend on the record or the other answers';
+                } else {
+                    continue;
+                }
+
+                $swap($limit, $defaults[$limit] ?? null);
+
+                // A slider's own range stands in for the one left out.
+                if (is_int($defaults[$limit] ?? null)) {
+                    $unbounded[] = $component->getStatePath();
+                }
+            }
+
+            $rules = $this->setting($component, 'rules');
+            $kept = [];
+
+            foreach (is_array($rules) ? $rules : [] as $entry) {
+                [$rule, $condition] = is_array($entry) ? array_values($entry) + [null, true] : [$entry, true];
+
+                if (! $this->undecided($rule) && ! $this->undecided($condition)) {
+                    $kept[] = $entry;
+
+                    continue;
+                }
+
+                $made = $this->undecided($condition) ? null : $this->uniqueness($component, $rule);
+
+                if ($made === null) {
+                    $undecided[$path]['checks'] = 'further checks run when it is sent';
+                } else {
+                    $kept[] = [$made, $condition];
+                }
+            }
+
+            if ($kept !== $rules) {
+                $swap('rules', $kept);
+            }
+        }
+
+        try {
+            $read = $schema->getValidationRules();
+        } finally {
+            foreach (array_reverse($restore) as [$property, $component, $value]) {
+                $property->setValue($component, $value);
+            }
+        }
+
+        foreach ($unbounded as $path) {
+            $read[$path] = array_filter($read[$path] ?? [], fn (mixed $rule): bool => ! is_string($rule) || preg_match('/^(min|max):/', $rule) !== 1);
+        }
+
+        return [$read, $undecided];
+    }
+
+    /**
+     * Whether a setting waits for the call: a closure the application wrote,
+     * or one of Filament's own that carries one, as `startsWith(fn () => ...)`
+     * leaves behind. One that asks only which page it is on is decided by
+     * the page the tool is of, the same for every record.
+     */
+    protected function undecided(mixed $setting): bool
+    {
+        if (! $setting instanceof Closure) {
+            return false;
+        }
+
+        $closure = new ReflectionFunction($setting);
+
+        if (! str_starts_with((string) $closure->getClosureScopeClass()?->getName(), 'Filament\\')) {
+            return array_map(fn (ReflectionParameter $parameter): string => $parameter->getName(), $closure->getParameters()) !== ['operation'];
+        }
+
+        return array_filter($closure->getClosureUsedVariables(), $this->undecided(...)) !== [];
+    }
+
+    /**
+     * The unique or exists rule a closure makes, or null for any other. What
+     * those two ask of an answer is the same for every record, whichever
+     * rows the closure narrows them to, so that much can be said of it.
+     */
+    protected function uniqueness(FormField $component, mixed $rule): Unique|Exists|null
+    {
+        try {
+            $made = $component->evaluate($rule);
+        } catch (Throwable) {
+            return null;
+        }
+
+        return $made instanceof Unique || $made instanceof Exists ? $made : null;
+    }
+
+    /** Whether a field with no record behind it is required, as far as asking tells. */
+    protected function mayBeRequired(FormField $component): bool
+    {
+        try {
+            return $component->isRequired();
+        } catch (Throwable) {
+            return true;
+        }
     }
 
     /** The nearest labelled Fieldset around a field. */
