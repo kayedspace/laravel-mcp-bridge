@@ -810,6 +810,11 @@ class FilamentActionReader
 
         $thrown = null;
 
+        // Named as mounted before it is found, as a click does: its form is
+        // built on the way, and asks which action it is open for, such as by
+        // disabledOn('edit').
+        $livewire->mountedActions[] = ['name' => $name, 'arguments' => [], 'context' => $context];
+
         try {
             $action = $livewire->getAction([['name' => $name, 'context' => $context]]);
         } catch (ActionNotResolvableException $exception) {
@@ -827,7 +832,6 @@ class FilamentActionReader
             }.'; an action that only opens from inside another action\'s modal, or from a form field, cannot be a tool'.($thrown === null ? '' : ". Filament said: {$thrown}")]];
         }
 
-        $livewire->mountedActions[] = ['name' => $name, 'arguments' => [], 'context' => $context];
         $problems = $this->unsupported($action, $resource, $livewire);
         $configured = $this->setting($action, 'schema');
         $perRecord = $configured instanceof Closure && $this->perRecord($configured);
@@ -1539,20 +1543,13 @@ class FilamentActionReader
         if ($component instanceof Repeater) {
             $own = [];
 
-            foreach ($this->runner->children($component) as $child) {
-                if (! $child instanceof FormField) {
-                    continue;
-                }
-
-                // Read as set: an item's field belongs to no form yet.
-                $disabled = $this->setting($child, 'isDisabled');
-
+            foreach ($this->itemFields($component) as $name => [$child, $disabled]) {
                 if ($child instanceof Hidden || ($disabled === true && $this->setting($child, 'isDehydrated') === true)) {
-                    $own[] = $child->getName();
+                    $own[] = $name;
                 }
 
                 if (! $child instanceof Hidden) {
-                    $members = [...$members, ...$this->whenDisabled($this->field("{$path}.*.{$child->getName()}", $child, [], $perRecord), $disabled instanceof Closure ? null : $disabled === true)];
+                    $members = [...$members, ...$this->whenDisabled($this->field("{$path}.*.{$name}", $child, [], $perRecord), $disabled)];
                 }
             }
 
@@ -1568,6 +1565,39 @@ class FilamentActionReader
         }
 
         return [$field, ...$members];
+    }
+
+    /**
+     * The fields of a list's item by their path in it, those inside a layout
+     * included, and whether each is disabled, by itself or with the layout:
+     * null when a closure decides. Read as set, since an item's field belongs
+     * to no form yet.
+     *
+     * @return array<string, array{FormField, bool|null}>
+     */
+    protected function itemFields(Component $list, string $at = '', ?bool $disabled = false): array
+    {
+        $fields = [];
+
+        foreach ($this->runner->children($list) as $child) {
+            if (! $child instanceof Component) {
+                continue;
+            }
+
+            $set = $this->setting($child, 'isDisabled');
+            $isDisabled = $disabled === true || $set === true ? true : ($set instanceof Closure ? null : $disabled);
+
+            if ($child instanceof FormField) {
+                $fields[$at.$child->getName()] = [$child, $isDisabled];
+
+                continue;
+            }
+
+            $path = (string) $child->getStatePath(isAbsolute: false);
+            $fields += $this->itemFields($child, $path === '' ? $at : "{$at}{$path}.", $isDisabled);
+        }
+
+        return $fields;
     }
 
     /**

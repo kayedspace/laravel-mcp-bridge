@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KayedSpace\McpBridge\Execution;
 
+use BackedEnum;
 use Closure;
 use Composer\InstalledVersions;
 use Filament\Actions\Action;
@@ -176,7 +177,7 @@ class FilamentActionRunner
         FormField::class => ['$hint', '$hintIcon', '$helperTextSchema', 'helperText'],
         Section::class => ['$heading'],
         HasLabel::class => ['$label'],
-        Component::class => ['$childComponents', 'evaluate', 'getStatePath', 'getContainer', 'isDisabled', '$isDisabled', 'getChildSchema', 'getChildSchemas', 'getDefaultChildComponents', 'getDefaultState', 'isHidden', '$isHidden', '$isVisible', '$hiddenJs', '$visibleJs', '$afterStateHydrated', 'state', 'rawState', 'saveRelationshipsUsing', 'saveRelationshipsBeforeChildrenUsing'],
+        Component::class => ['$childComponents', 'evaluate', 'getStatePath', 'getRawState', 'getContainer', 'isDisabled', '$isDisabled', 'getChildSchema', 'getChildSchemas', 'getDefaultChildComponents', 'getDefaultState', 'isHidden', '$isHidden', '$isVisible', '$hiddenJs', '$visibleJs', '$afterStateHydrated', 'state', 'rawState', 'saveRelationshipsUsing', 'saveRelationshipsBeforeChildrenUsing'],
         // What a form does to a file nobody sends, so a run can leave it be.
         BaseFileUpload::class => ['configureUsing', 'fetchFileInformation', 'reorderUploadedFilesUsing'],
         Fieldset::class => ['getLabel'],
@@ -534,7 +535,8 @@ class FilamentActionRunner
 
         foreach ($this->children($component) as $child) {
             if ($child instanceof Component) {
-                $secrets = [...$secrets, ...$this->secretsUnder($child, $child instanceof FormField ? "{$path}.{$child->getName()}" : $path)];
+                $within = $child instanceof FormField ? $child->getName() : (string) $child->getStatePath(isAbsolute: false);
+                $secrets = [...$secrets, ...$this->secretsUnder($child, $within === '' ? $path : "{$path}.{$within}")];
             }
         }
 
@@ -1687,9 +1689,10 @@ class FilamentActionRunner
      * What was sent that no agent fills, and why, by path. Filament would
      * save it, or drop it while the call said it saved: one the form does
      * not have, a Hidden one, whose value is the form's own, one the form
-     * does not show, unless it is sent as it was, and one the form disables,
-     * which nobody changes in the panel. Asked once the answers are given,
-     * since one of them can show a field or disable it.
+     * does not show, and one it disables, which nobody changes in the panel.
+     * One that is sent as it was changes nothing, so a record that was read
+     * can be sent back. Asked once the answers are given, since one of them
+     * can show a field or disable it.
      *
      * @param  array<array-key, mixed>  $sent
      * @param  array<array-key, mixed>  $before  what was there: the form's state, or each item of the list
@@ -1702,16 +1705,17 @@ class FilamentActionRunner
 
         foreach (array_keys($this->answers($fields, $sent)) as $path) {
             $field = $fields[$path] ?? null;
+            $hidden = $field !== null && ! $field instanceof Hidden && ! $this->isShown($field);
 
-            if ($field === null || $field instanceof Hidden) {
-                $refused[$path] = "This form has no [{$path}] field an agent can fill.";
-            } elseif (! $this->isShown($field)) {
-                if (! $this->hadBefore($before, $sent, (string) $path, orNothing: true)) {
-                    $refused[$path] = "This form does not show [{$path}] for these answers, so it would not be saved; send the answer that shows it as well, or leave it out.";
-                }
-            } elseif ($field->isDisabled()) {
-                $refused[$path] = "[{$path}] is disabled in this form, so it cannot be changed here; leave it out.";
+            if ($field !== null && ($this->isFillable($field) || $this->hadBefore($before, $sent, (string) $path, orNothing: $hidden))) {
+                continue;
             }
+
+            $refused[$path] = match (true) {
+                $hidden => "This form does not show [{$path}] for these answers, so it would not be saved; send the answer that shows it as well, or leave it out.",
+                $field === null || $field instanceof Hidden => "This form has no [{$path}] field an agent can fill.",
+                default => "[{$path}] is disabled in this form, so it cannot be changed here; leave it out.",
+            };
         }
 
         return $refused;
@@ -1738,26 +1742,37 @@ class FilamentActionRunner
      * later one therefore resets it before the later answer is given, not
      * after.
      *
+     * An answer the form holds already is no change, and a browser sends
+     * none: its hook, such as one that clears what depends on it, stays
+     * quiet. What an agent does not fill is not given again, so what a hook
+     * works out for it stands.
+     *
      * @param  array<array-key, mixed>  $data
      * @param  array<array-key, mixed>  $held  what was there before: the form's state, or each item of the list
      * @param  bool  $typed  whether the hooks fire, or the answers are only set
+     * @param  bool  $isItem  whether this is an item of a list, which is new and so answered whole
      */
-    protected function answer(Page|RelationManager $livewire, Schema $schema, string $prefix, array $data, array $held, bool $typed = true): void
+    protected function answer(Page|RelationManager $livewire, Schema $schema, string $prefix, array $data, array $held, bool $typed = true, bool $isItem = false): void
     {
         foreach ($typed ? [false, true] : [false] as $fires) {
             $given = [];
 
-            while (true) {
+            do {
+                $before = count($given);
                 $fields = $this->answerable($schema, $prefix);
-                $left = array_diff_key(array_intersect_key($this->answers($fields, $data), $fields), $given);
 
-                if ($left === []) {
-                    break;
-                }
-
-                foreach ($left as $path => $value) {
+                foreach (array_diff_key(array_intersect_key($this->answers($fields, $data), $fields), $given) as $path => $value) {
                     $field = $fields[$path];
+
+                    if ($fires && ! $this->isFillable($field)) {
+                        continue;
+                    }
+
                     $given[$path] = true;
+
+                    if (! $isItem && $this->isSame($field->getRawState(), $value) && $this->hadBefore($held, $data, (string) $path)) {
+                        continue;
+                    }
 
                     if ($field instanceof Repeater || $field instanceof BlockList) {
                         $this->answerItems($livewire, $field, $value, array_map(fn (mixed $one): mixed => is_array($one) ? Arr::get($one, $path) : null, $held), $fires);
@@ -1776,8 +1791,10 @@ class FilamentActionRunner
                 // Built again for these answers, as each request of a browser
                 // builds it, and asked again: an answer or its hook can bring
                 // the field of another one into the form.
-                $schema->clearCachedChildSchemas();
-            }
+                if (count($given) > $before) {
+                    $schema->clearCachedChildSchemas();
+                }
+            } while (count($given) > $before);
         }
     }
 
@@ -1805,7 +1822,9 @@ class FilamentActionRunner
         $answers = [];
 
         foreach (is_array($value) || $value === null ? $value ?? [] : [$value] as $item) {
-            $item = $only === null ? $item : [$only => $item];
+            // A list of single values takes each as it is read, or keyed by
+            // its field, as the tool describes an item.
+            $item = $only === null || (is_array($item) && array_keys($item) === [$only]) ? $item : [$only => $item];
             $answer = $list instanceof BlockList && is_array($item) ? $item['data'] ?? [] : $item;
 
             if (! is_array($item) || ! is_array($answer)) {
@@ -1836,16 +1855,13 @@ class FilamentActionRunner
             $prefix = $schema->getStatePath().'.';
             $answer = $answers[$key];
             $schema->fill();
-            $this->answer($livewire, $schema, $prefix, $answer, $before, false);
+            $this->answer($livewire, $schema, $prefix, $answer, $before, false, true);
 
             // A new item holds nothing, so nothing is lost with what it does not show.
-            $own = $this->unanswerable($schema, $prefix, $answer, [[], ...$before]);
-            $this->refuseAnswers($prefix, array_filter($own, fn (int|string $path): bool => ! $this->hadBefore($before, $answer, (string) $path), ARRAY_FILTER_USE_KEY));
+            $this->refuseAnswers($prefix, $this->unanswerable($schema, $prefix, $answer, [[], ...$before]));
 
             if ($fires) {
-                // Not given again: a hook that works one out has the last word.
-                Arr::forget($answer, array_keys($own));
-                $this->answer($livewire, $schema, $prefix, $answer, $before);
+                $this->answer($livewire, $schema, $prefix, $answer, $before, true, true);
             }
         }
     }
@@ -1867,15 +1883,41 @@ class FilamentActionRunner
         $sent = Arr::get($item, $path);
 
         foreach ($before as $one) {
-            $had = is_array($one) && ($orNothing || Arr::has($one, $path)) ? [Arr::get($one, $path)] : [];
-
-            // A number can be read as text and sent back as a number.
-            if ($had === [$sent] || ($had !== [] && is_scalar($had[0]) && is_scalar($sent) && (string) $had[0] === (string) $sent)) {
+            if (is_array($one) && ($orNothing || Arr::has($one, $path)) && $this->isSame(Arr::get($one, $path), $sent)) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * Whether a value sent is the one that is held. A form holds a number as
+     * text or with its decimals, a toggle that is off as nothing, and a
+     * list's items under keys of its own.
+     */
+    protected function isSame(mixed $held, mixed $sent): bool
+    {
+        $held = $held instanceof BackedEnum ? $held->value : $held;
+
+        if (is_array($held) && is_array($sent)) {
+            $held = array_is_list($sent) ? array_values($held) : $held;
+
+            return count($held) === count($sent) && array_filter(
+                $sent,
+                fn (mixed $value, int|string $key): bool => ! array_key_exists($key, $held) || ! $this->isSame($held[$key], $value),
+                ARRAY_FILTER_USE_BOTH,
+            ) === [];
+        }
+
+        if (is_bool($held) || is_bool($sent)) {
+            return ($held === null || is_scalar($held)) && ($sent === null || is_scalar($sent)) && (bool) $held === (bool) $sent;
+        }
+
+        return $held === $sent
+            || (is_scalar($held) && is_scalar($sent) && (string) $held === (string) $sent)
+            // Only a number sent as one: `007` typed for `7` is another text.
+            || (is_numeric($held) && (is_int($sent) || is_float($sent)) && (float) $held === (float) $sent);
     }
 
     /**
@@ -1911,6 +1953,12 @@ class FilamentActionRunner
         }
 
         return $fields;
+    }
+
+    /** Whether a person could fill the field in the form as it stands. */
+    protected function isFillable(FormField $field): bool
+    {
+        return ! $field instanceof Hidden && $this->isShown($field) && ! $field->isDisabled();
     }
 
     /**
@@ -1981,27 +2029,49 @@ class FilamentActionRunner
                 $messages = [...$messages, 'For the answers given it offers: '.implode(', ', $shown).(count($choices) > 50 ? ', and '.(count($choices) - 50).' more.' : '.')];
             }
 
-            $errors[$sent] = $messages;
+            // The form's words can name a field by its state path as well.
+            $errors[$sent] = is_array($messages) ? array_map(fn (mixed $message): mixed => is_string($message) ? $this->placed($message, $state) : $message, $messages) : $messages;
         }
 
         return self::refusedInputs($errors);
     }
 
     /**
-     * A path with each item of a list named by its place, `lines.1.price`,
-     * as the agent sent it rather than by the key Filament gives the item.
+     * A path, or words that hold one, with each item of a list named by its
+     * place, `lines.1.price`, as the agent sent it rather than by the key
+     * Filament gives the item.
      */
-    protected function placed(string $path, mixed $state): string
+    protected function placed(string $text, mixed $state): string
     {
-        $segments = explode('.', $path);
+        return (string) preg_replace_callback(
+            '/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/',
+            fn (array $key): string => $this->place($key[0], $state) ?? $key[0],
+            $text,
+        );
+    }
 
-        foreach ($segments as $index => $segment) {
-            $place = is_array($state) && Str::isUuid($segment) ? array_search($segment, array_keys($state), true) : false;
-            $segments[$index] = $place === false ? $segment : (string) $place;
-            $state = is_array($state) ? $state[$segment] ?? null : null;
+    /** The place of the item a list holds under a key, wherever in the form the list is. */
+    protected function place(string $key, mixed $state): ?string
+    {
+        if (! is_array($state)) {
+            return null;
         }
 
-        return implode('.', $segments);
+        $place = array_search($key, array_keys($state), true);
+
+        if ($place !== false) {
+            return (string) $place;
+        }
+
+        foreach ($state as $value) {
+            $place = $this->place($key, $value);
+
+            if ($place !== null) {
+                return $place;
+            }
+        }
+
+        return null;
     }
 
     /**

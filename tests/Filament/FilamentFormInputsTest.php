@@ -21,6 +21,7 @@ use Filament\Forms\Components\ToggleButtons;
 use Filament\Panel;
 use Filament\PanelRegistry;
 use Filament\Schemas\Components\Component;
+use Filament\Schemas\Components\Fieldset;
 use Filament\Schemas\Components\FusedGroup;
 use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Section;
@@ -709,6 +710,32 @@ describe('an answer to one field of a form', function (): void {
             ->and($this->expense->answer)->toBe('A,Own');
     });
 
+    it('fires no hook for an answer the form holds already, as a browser sends none', function (): void {
+        serveExpenseForm(fn (): array => [
+            TextInput::make('title')->afterStateUpdated(fn (Set $set) => $set('answer', null)),
+            TextInput::make('answer'),
+        ]);
+
+        ($this->send)('filament_save_expense', false, ['title' => 'Taxi']);
+
+        expect($this->expense->refresh()->answer)->toBe('1000');
+
+        ($this->send)('filament_save_expense', false, ['title' => 'Bus']);
+
+        expect($this->expense->refresh()->answer)->toBeNull();
+    });
+
+    it('is given again when a field above it reset it, though the record had it', function (): void {
+        serveExpenseForm(fn (): array => [
+            TextInput::make('title')->afterStateUpdated(fn (Set $set) => $set('answer', null)),
+            TextInput::make('answer'),
+        ]);
+
+        ($this->send)('filament_save_expense', false, ['title' => 'Bus', 'answer' => '1000']);
+
+        expect($this->expense->refresh()->only(['title', 'answer']))->toBe(['title' => 'Bus', 'answer' => '1000']);
+    });
+
     it('is given after a field above it reset it, a list as well', function (): void {
         serveExpenseForm(fn (): array => [
             TextInput::make('title')->afterStateUpdated(fn (Set $set) => $set('meta.tags', [])),
@@ -795,9 +822,11 @@ describe('an answer to one field of a form', function (): void {
         ]);
 
         $this->expense->update(['lines' => [700], 'meta' => []]);
-        $result = ($this->send)('filament_save_expense', false, ['lines' => [3, 4], 'meta' => [['type' => 'note', 'data' => ['fee' => 2]]]]);
+        // Single values as they are read, or each keyed by its field as the tool describes an item.
+        $result = ($this->send)('filament_save_expense', false, ['lines' => [3, ['price' => 4]], 'meta' => [['type' => 'note', 'data' => ['fee' => 2]]]]);
 
-        expect($result->isError)->toBeFalse($result->text)
+        expect($this->mcpTool('filament_save_expense')->input->get('lines.*.price'))->not->toBeNull()
+            ->and($result->isError)->toBeFalse($result->text)
             ->and($this->expense->refresh()->lines)->toEqual([300, 400])
             ->and($this->expense->meta)->toEqual([['type' => 'note', 'data' => ['fee' => 200, 'text' => 'None']]]);
     });
@@ -919,6 +948,36 @@ describe('an answer to one field of a form', function (): void {
             ->and(described($input->get('lines')))->toContain('an item that was read goes back with the [key, total] it had, and a new one has none');
     });
 
+    it('describes the fields a list\'s item holds in a group or a layout, and refuses a secret there', function (): void {
+        $form = fn (TextInput ...$secret): Closure => fn (): array => [Repeater::make('lines')->schema([
+            Fieldset::make('Name')->schema([TextInput::make('name.en')->label('English'), TextInput::make('name.ar')]),
+            Group::make([TextInput::make('size'), Hidden::make('key'), ...$secret])->statePath('box'),
+            Section::make()->disabled()->schema([TextInput::make('total')]),
+        ])];
+        serveExpenseForm($form());
+        $input = $this->mcpTool('filament_save_expense')->input;
+        $offered = array_keys(array_filter($input->fields, fn (Field $field): bool => str_starts_with($field->path, 'lines.') && ! $field->hidden));
+
+        expect($offered)->toEqualCanonicalizing(['lines.*.name.en', 'lines.*.name.ar', 'lines.*.box.size'])
+            ->and($input->get('lines.*.name.en')?->description)->toContain('English')
+            ->and(described($input->get('lines')))->toContain('goes back with the [box.key] it had');
+
+        serveExpenseForm($form(TextInput::make('pin')->password()));
+
+        expect(app(ManifestCompiler::class)->compile()->refusals['filament:'.ExpenseResource::class.':edit:save'][0]->message)->toContain('lines.box.pin: the form marks it as a password');
+    });
+
+    it('names an item by its place in what the form says of it as well', function (): void {
+        serveExpenseForm(fn (): array => [Repeater::make('lines')->schema([
+            TextInput::make('name'),
+            TextInput::make('price')->rule(fn (TextInput $component): Closure => fn (string $attribute, mixed $value, Closure $fail) => $fail("{$component->getStatePath()} is too much.")),
+        ])]);
+
+        $errors = ($this->send)('filament_save_expense', false, ['lines' => [['name' => 'Fare'], ['price' => 9]]])->structured['errors'];
+
+        expect($errors['lines.1.price'][0] ?? '')->toContain('lines.1.price is too much');
+    });
+
     it('reaches a field that another one\'s hook brings into the form', function (): void {
         serveExpenseForm(fn (): array => [
             Section::make()->statePath('meta')->schema(fn (Get $get): array => $get('answer') === 'seated' ? [TextInput::make('seat')] : [TextInput::make('note')]),
@@ -992,6 +1051,44 @@ describe('a field the form disables', function (): void {
         'with what is around it' => [fn (): array => [TextInput::make('title'), Section::make()->disabled()->schema([TextInput::make('answer')])], ['answer' => '99'], 'answer'],
         'in a group' => [fn (): array => [TextInput::make('title'), Group::make([TextInput::make('size')->disabled()->dehydrated(), TextInput::make('note')])->statePath('meta')], ['meta' => ['size' => 'L']], 'meta.size'],
         'a list' => [fn (): array => [TextInput::make('title'), TagsInput::make('lines')->disabled()], ['lines' => ['a']], 'lines'],
+    ]);
+
+    it('is known by the action its form opens in, as disabledOn() asks', function (string $entry): void {
+        ExpenseResource::$form = fn (): array => [];
+        ExpenseResource::$recordActions = ExpenseResource::$actions = fn (): array => [
+            Action::make('edit')->schema([TextInput::make('title'), TextInput::make('answer')->disabledOn('edit'), TextInput::make('receipt')->disabledOn('create')]),
+        ];
+        config()->set('mcp-bridge.sources.filament.actions', [ExpenseResource::class => [$entry => ['scopes' => ['expenses:write'], 'abilities' => ['change-expenses']]]]);
+        $input = $this->mcpTool('filament_edit_expense')->input;
+
+        expect($input->get('answer')?->hidden)->toBeTrue()
+            ->and($input->get('receipt')?->hidden)->toBeFalse();
+    })->with(['on a row' => ['table:edit'], 'on a page' => ['edit:edit']]);
+
+    it('is taken as the record has it, and nothing follows from it', function (Closure $total, mixed $held, array $sent): void {
+        serveExpenseForm(fn (): array => [
+            TextInput::make('title')->afterStateUpdated(fn (Set $set) => $set('answer', '20')),
+            $total(TextInput::make('answer'))->dehydrated()->afterStateUpdated(fn (Set $set) => $set('meta.note', 'Cleared')),
+            Group::make([TextInput::make('size'), TextInput::make('note')])->statePath('meta'),
+        ]);
+        $this->expense->update(['answer' => $held]);
+
+        foreach ($sent as $same) {
+            expect(($this->send)(['answer' => $same])->isError)->toBeFalse()
+                ->and($this->expense->refresh()->only(['answer', 'meta']))->toEqual(['answer' => $held, 'meta' => ['size' => 'M', 'note' => 'Late']]);
+        }
+
+        expect(($this->send)(['answer' => '99'])->isError)->toBeTrue()
+            // What the form works out for the other answers stands.
+            ->and(($this->send)(['title' => 'Bus', 'answer' => $sent[0]])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->answer)->toBe('20');
+    })->with([
+        'disabled' => [fn (TextInput $field): TextInput => $field->disabled(fn (?Expense $record): bool => $record !== null)],
+        'hidden' => [fn (TextInput $field): TextInput => $field->hidden(fn (?Expense $record): bool => $record !== null)->dehydratedWhenHidden()],
+    ])->with([
+        'a number' => ['10', ['10', 10]],
+        'an amount' => ['10.00', ['10.00', 10]],
+        'nothing' => [null, [null]],
     ]);
 
     it('is an input when only some records disable it, and says so', function (): void {

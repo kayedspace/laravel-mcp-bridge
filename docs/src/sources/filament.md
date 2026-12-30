@@ -602,12 +602,13 @@ The fields are read once, when the manifest compiles, from every field of the ac
 
 A call changes the fields it sends and no other, as a person does who opens the form, changes a field and saves.
 
-- **A group of fields**, such as a `Section` with `statePath('address')`, is opened at every level: `{"address": {"city": "Cairo"}}` changes the city and leaves the street as it is saved, or on a create page as its default. The same holds for the fields of a layout with `relationship()`, which are saved to the related record.
+- **A group of fields**, such as a `Section` with `statePath('address')` or a translated name kept as `name.en` and `name.ar`, is opened at every level: `{"address": {"city": "Cairo"}}` changes the city and leaves the street as it is saved, or on a create page as its default. The same holds for the fields of a layout with `relationship()`, which are saved to the related record.
 - **A value is what the form shows**, not what the database keeps. A price kept in cents and shown in pounds with `formatStateUsing()` is sent in pounds, and one that is not sent is saved as it was.
-- **A list is replaced whole**, `[]` for none: a multiple select, a `CheckboxList`, a `TagsInput`, a `KeyValue`, a `Repeater` or a `Builder`. Each item starts with the defaults its fields have when a person adds one.
+- **A list is replaced whole**, `[]` for none: a multiple select, a `CheckboxList`, a `TagsInput`, a `KeyValue`, a `Repeater` or a `Builder`. Each item starts with the defaults its fields have when a person adds one. An item of a `simple()` repeater is sent as the value alone, as it is read, or keyed by its field.
 - **A `Repeater` with `relationship()`** makes the rows it is sent when the record has none yet. Once it has some, sending the list is refused by name, since its items carry no key and replacing them would delete the rows and make new ones, and the description of the list says so. Change those rows with the actions of a relation manager.
-- **A field the form does not show** for this record and these answers is refused by name, since nobody could fill it in the panel. Send the answer that shows it in the same call, such as the toggle it depends on, in any order. One that is sent as the form already holds it, or empty in a list's item, is let through.
+- **A field the form does not show** for this record and these answers is refused by name, since nobody could fill it in the panel. Send the answer that shows it in the same call, such as the toggle it depends on, in any order. One that is empty in a list's item is let through.
 - **A name the form does not have**, a `Hidden` field, and a field that is disabled for this record and these answers are refused by name, at the top, in a group and in a list's items.
+- **An answer the form already holds changes nothing**, as in a browser: it is let through for a field that is hidden or disabled, so what was read can be sent back, and its `afterStateUpdated()` does not run.
 - **An item of a list goes back as it was read.** The value a saved item has for a `Hidden` or a disabled field is taken back with it, since replacing the list would lose it, and the description of the list names those fields. Any other value for one is refused. A total that a hook of the item works out is worked out again.
 
 #### Limits a closure sets
