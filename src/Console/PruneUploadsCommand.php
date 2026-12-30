@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Date;
 use KayedSpace\McpBridge\Console\Concerns\ReadsInput;
 use KayedSpace\McpBridge\Models\McpUpload;
 use KayedSpace\McpBridge\Support\Duration;
+use Throwable;
 
 class PruneUploadsCommand extends Command
 {
@@ -30,17 +31,36 @@ class PruneUploadsCommand extends Command
 
         $before = Date::now()->subSeconds($seconds);
         $deleted = 0;
+        $kept = [];
 
         // The file goes with the row. A staging area that keeps bytes nobody
-        // can reach any more is just a slow disk leak.
+        // can reach any more is just a slow disk leak, and once its row is
+        // gone nothing knows the file is there, so a file that stays keeps it.
         foreach (McpUpload::query()->where('created_at', '<', $before)->cursor() as $upload) {
-            $filesystem->disk($upload->disk)->delete($upload->path);
+            try {
+                $problem = $filesystem->disk($upload->disk)->delete($upload->path) ? null : 'the disk did not delete it.';
+            } catch (Throwable $exception) {
+                $problem = $exception->getMessage();
+            }
+
+            if ($problem !== null) {
+                $kept[] = "[{$upload->path}] on the [{$upload->disk}] disk: {$problem}";
+
+                continue;
+            }
+
             $upload->delete();
             $deleted++;
         }
 
         $this->components->info("Deleted {$deleted} staged files older than {$before->diffForHumans()}.");
 
-        return self::SUCCESS;
+        if ($kept === []) {
+            return self::SUCCESS;
+        }
+
+        $this->components->error('Kept '.count($kept).' staged files that could not be deleted, for the next run to try again. The first is '.$kept[0]);
+
+        return self::FAILURE;
     }
 }

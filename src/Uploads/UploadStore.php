@@ -55,7 +55,11 @@ class UploadStore
         $id = (string) Str::uuid();
         $path = 'mcp-bridge/uploads/'.$id.'.'.$this->extension($name);
 
-        $this->filesystem->disk($disk)->put($path, $contents);
+        // A disk answers false rather than throwing unless its `throw` is on,
+        // and an id for a file that is not there fails only when it is used.
+        if ($this->filesystem->disk($disk)->put($path, $contents) === false) {
+            throw new RuntimeException('The file could not be stored. This is a problem on the server, not with the file.');
+        }
 
         $upload = new McpUpload;
         $upload->forceFill([

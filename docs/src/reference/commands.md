@@ -242,4 +242,4 @@ Deletes tokens that were revoked or expired more than `--days` ago. They are kep
 php artisan mcp-bridge:prune-uploads [--older-than=]
 ```
 
-Deletes staged files, and their rows, that were created longer ago than the window, whether or not a tool claimed them. `--older-than` takes `30s`, `5m`, `2h` or `1d` style durations and defaults to `uploads.ttl`.
+Deletes staged files, and their rows, that were created longer ago than the window, whether or not a tool claimed them. `--older-than` takes `30s`, `5m`, `2h` or `1d` style durations and defaults to `uploads.ttl`. A file its disk does not delete keeps its row, so the next run tries it again, and the command says how many were kept and exits non-zero once it has been through the rest.

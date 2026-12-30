@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Support\Defer\DeferredCallbackCollection;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Gate;
@@ -49,6 +50,15 @@ describe('staging', function (): void {
         expect(fn () => app(UploadStore::class)->stage('cover.txt', 'not base64!!', new TestUser))
             ->toThrow(RuntimeException::class, 'not valid base64');
     });
+});
+
+it('stages nothing when the disk does not take the file', function (): void {
+    $disk = Mockery::mock(Filesystem::class);
+    $disk->shouldReceive('put')->andReturnFalse();
+    Storage::set('local', $disk);
+
+    expect(fn () => stage())->toThrow(RuntimeException::class, 'could not be stored')
+        ->and(McpUpload::query()->count())->toBe(0);
 });
 
 describe('claiming', function (): void {
@@ -134,6 +144,25 @@ describe('pruning', function (): void {
         Storage::disk('local')->assertMissing($old->path);
         Storage::disk('local')->assertExists($kept->path);
     });
+
+    it('keeps the row of a file its disk does not delete, says so, and goes on to the next', function (Closure $delete): void {
+        $stuck = stage('stuck.txt');
+        $stuck->forceFill(['created_at' => Date::now()->subDays(4), 'disk' => 'archive'])->save();
+        stage('old.txt')->forceFill(['created_at' => Date::now()->subDays(3)])->save();
+        $disk = Mockery::mock(Filesystem::class);
+        $disk->shouldReceive('delete')->andReturnUsing($delete);
+        Storage::set('archive', $disk);
+
+        $this->artisan('mcp-bridge:prune-uploads --older-than=24h')
+            ->expectsOutputToContain('Deleted 1 staged files')
+            ->expectsOutputToContain('Kept 1')
+            ->assertFailed();
+
+        expect(McpUpload::query()->pluck('name')->all())->toBe(['stuck.txt']);
+    })->with([
+        'and answers false' => [fn (): bool => false],
+        'and throws' => [fn (): bool => throw new RuntimeException('Unable to delete file.')],
+    ]);
 });
 
 it('is hidden from and refused to an account the accessMcp gate turns away', function (): void {
