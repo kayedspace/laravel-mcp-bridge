@@ -355,8 +355,8 @@ describe('a table row\'s form that asks for the record', function (): void {
 
         expect($this->mcpTool($tool)->input->get('fare')?->description)->toContain('Asked for only under some conditions.')
             ->and($run('Taxi')->isError)->toBeFalse()
-            ->and($run('Hotel')->isError)->toBeFalse()
-            ->and($this->paid)->toBe([['answer' => null, 'fare' => '9'], ['answer' => null]]);
+            ->and($run('Hotel')->structured['errors']['fare'][0] ?? '')->toContain('does not show')
+            ->and($this->paid)->toBe([['answer' => null, 'fare' => '9']]);
     })->with([
         'a row' => ['table:pay', 'filament_pay_expense'],
         'the edit page' => ['edit:refund', 'filament_refund_expense'],
@@ -757,6 +757,8 @@ describe('an answer to one field of a form', function (): void {
         serveExpenseForm(fn (): array => [TextInput::make('title'), Repeater::make('parts')->relationship()->schema([TextInput::make('title')])]);
         $send = fn (array $answers): ToolResult => ($this->send)('filament_save_expense', false, $answers);
 
+        expect(toolNamed('filament_save_expense', app(ManifestCompiler::class)->compile())->input->get('parts')?->unexpressible)->toContain('it makes new records, and is taken only while the record has none saved');
+
         expect($send(['parts' => [['title' => 'Fare'], ['title' => 'Tip']]])->isError)->toBeFalse()
             ->and($this->expense->parts()->pluck('title')->all())->toBe(['Fare', 'Tip']);
 
@@ -810,6 +812,47 @@ describe('an answer to one field of a form', function (): void {
         'one it has not' => [['meta' => ['font' => ['colour' => 'red']]], 'meta.font.colour'],
         'nothing for a group' => [['meta' => null], 'meta'],
     ]);
+
+    it('is refused for a field the form does not show for these answers, and taken with the answer that shows it', function (): void {
+        // Hidden by a layout two levels up, and named again by one shown for other answers.
+        $when = fn (string $title, TextInput $seat): Section => Section::make($title)
+            ->statePath('meta')
+            ->visible(fn (Get $get): bool => $get('title') === $title)
+            ->schema([Group::make([$seat])]);
+        serveExpenseForm(fn (): array => [
+            TextInput::make('title'),
+            // Saved even while it is hidden, so an answer for it would be.
+            TextInput::make('answer')->visible(fn (Get $get): bool => $get('title') === 'Flight')->dehydratedWhenHidden(),
+            $when('Flight', TextInput::make('seat')),
+            $when('Train', TextInput::make('seat')->dehydrateStateUsing(fn (?string $state): string => "Car {$state}")),
+        ]);
+        $this->expense->update(['meta' => ['seat' => '4A']]);
+        $send = fn (array $answers): ToolResult => ($this->send)('filament_save_expense', false, $answers);
+        $saved = fn (): array => $this->expense->refresh()->only(['title', 'meta']);
+
+        expect($send(['answer' => '5'])->structured['errors']['answer'][0] ?? '')->toContain('does not show')
+            ->and($this->expense->refresh()->answer)->toBe('1000')
+            ->and($send(['title' => 'Cab', 'meta' => ['seat' => '9C']])->structured['errors']['meta.seat'][0] ?? '')->toContain('does not show')
+            ->and($saved())->toBe(['title' => 'Taxi', 'meta' => ['seat' => '4A']])
+            // What was read goes back unharmed.
+            ->and($send(['title' => 'Cab', 'meta' => ['seat' => '4A']])->isError)->toBeFalse()
+            ->and($saved())->toBe(['title' => 'Cab', 'meta' => ['seat' => '4A']])
+            ->and($send(['meta' => ['seat' => '9C'], 'title' => 'Flight'])->isError)->toBeFalse()
+            ->and($saved())->toBe(['title' => 'Flight', 'meta' => ['seat' => '9C']])
+            ->and($send(['title' => 'Train', 'meta' => ['seat' => '7']])->isError)->toBeFalse()
+            ->and($saved())->toBe(['title' => 'Train', 'meta' => ['seat' => 'Car 7']]);
+    });
+
+    it('is refused for a field a list\'s item does not show, unless it is empty', function (Closure $list, Closure $as): void {
+        serveExpenseForm(fn (): array => $list([TextInput::make('kind'), TextInput::make('size')->visible(fn (Get $get): bool => $get('kind') === 'box')]));
+        $send = fn (array $items): ToolResult => ($this->send)('filament_save_expense', false, ['lines' => $as($items)]);
+        $errors = $send([['kind' => 'bag', 'size' => 3]])->structured['errors'] ?? [];
+
+        expect(array_keys($errors)[0] ?? '')->toStartWith('lines.0.')->toEndWith('.size')
+            ->and($errors[array_key_first($errors)][0] ?? '')->toContain('does not show')
+            ->and($send([['kind' => 'box', 'size' => 3], ['kind' => 'bag', 'size' => null]])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->lines)->toEqual($as([['kind' => 'box', 'size' => 3], ['kind' => 'bag']]));
+    })->with('lists');
 
     it('leaves one filled from the signed-in person as it is on a record, and its group\'s others to the agent', function (): void {
         config()->set('mcp-bridge.security.fill_from_auth', ['meta.minutes']);

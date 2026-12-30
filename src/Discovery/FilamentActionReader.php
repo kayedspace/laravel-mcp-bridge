@@ -1560,6 +1560,11 @@ class FilamentActionReader
             if ($own !== []) {
                 $field = $field->with(unexpressible: [...$field->unexpressible, 'an item that was read goes back with the ['.implode(', ', $own).'] it had, and a new one has none']);
             }
+
+            // Its rows carry no key an item could name, so none is replaced.
+            if ($this->setting($component, 'relationship') !== null) {
+                $field = $field->with(unexpressible: [...$field->unexpressible, 'it makes new records, and is taken only while the record has none saved']);
+            }
         }
 
         return [$field, ...$members];

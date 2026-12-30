@@ -191,9 +191,9 @@ class FilamentActionRunner
         HasEnum::class => ['$enum'],
         HasOptions::class => ['$options'],
         Slider::class => ['$minValue', '$maxValue', '$rangePadding'],
-        Schema::class => ['fill', 'getRawState', 'getComponents', 'getValidationRules', 'getFlatFields', 'getStatePath', 'isDirectlyHidden', 'operation', 'record', 'clearCachedChildSchemas'],
+        Schema::class => ['fill', 'getRawState', 'getComponents', 'getValidationRules', 'getFlatFields', 'getStatePath', 'isHidden', 'isDirectlyHidden', 'getParentComponent', 'operation', 'record', 'clearCachedChildSchemas'],
         // Each item's form, to answer its fields and for the choices they offer.
-        Repeater::class => ['getItems', 'generateUuid', 'getSimpleField', 'hasRelationship', 'getCachedExistingRecords'],
+        Repeater::class => ['getItems', 'generateUuid', 'getSimpleField', '$relationship', 'hasRelationship', 'getCachedExistingRecords'],
         BlockList::class => ['getItems', 'generateUuid', 'getBlocks'],
         // The format, zone and range a date or time input is read in, for its description.
         DateTimePicker::class => ['$timezone', '$hasTime', '$minDate', '$maxDate', 'getTimezone', 'getInternalFormat', 'hasTime'],
@@ -1641,12 +1641,13 @@ class FilamentActionRunner
             }
         }
 
-        $held = $schema->getRawState();
-        $this->answer($livewire, $schema, $prefix, $data, [$held instanceof Arrayable ? $held->toArray() : $held]);
+        $state = $schema->getRawState();
+        $held = [$state instanceof Arrayable ? $state->toArray() : $state];
+        $this->answer($livewire, $schema, $prefix, $data, $held);
 
         // One filled from the signed-in person is this package's own answer.
         $this->refuseAnswers($prefix, array_filter(
-            $this->unanswerable($schema, $prefix, $this->sent($data, $call)),
+            $this->unanswerable($schema, $prefix, $this->sent($data, $call), $held),
             fn (int|string $path): bool => ! $this->filledFromAuth($call, (string) $path),
             ARRAY_FILTER_USE_KEY,
         ));
@@ -1685,15 +1686,16 @@ class FilamentActionRunner
     /**
      * What was sent that no agent fills, and why, by path. Filament would
      * save it, or drop it while the call said it saved: one the form does
-     * not have, a Hidden one, whose value is the form's own, and one the
-     * form disables, which nobody changes in the panel. Asked once the
-     * answers are given, since one of them can bring a field into the form
-     * or disable it.
+     * not have, a Hidden one, whose value is the form's own, one the form
+     * does not show, unless it is sent as it was, and one the form disables,
+     * which nobody changes in the panel. Asked once the answers are given,
+     * since one of them can show a field or disable it.
      *
      * @param  array<array-key, mixed>  $sent
+     * @param  array<array-key, mixed>  $before  what was there: the form's state, or each item of the list
      * @return array<string, string>
      */
-    protected function unanswerable(Schema $schema, string $prefix, array $sent): array
+    protected function unanswerable(Schema $schema, string $prefix, array $sent, array $before): array
     {
         $fields = $this->answerable($schema, $prefix);
         $refused = [];
@@ -1703,7 +1705,11 @@ class FilamentActionRunner
 
             if ($field === null || $field instanceof Hidden) {
                 $refused[$path] = "This form has no [{$path}] field an agent can fill.";
-            } elseif (! $field->isHidden() && $field->isDisabled()) {
+            } elseif (! $this->isShown($field)) {
+                if (! $this->hadBefore($before, $sent, (string) $path, orNothing: true)) {
+                    $refused[$path] = "This form does not show [{$path}] for these answers, so it would not be saved; send the answer that shows it as well, or leave it out.";
+                }
+            } elseif ($field->isDisabled()) {
                 $refused[$path] = "[{$path}] is disabled in this form, so it cannot be changed here; leave it out.";
             }
         }
@@ -1832,7 +1838,8 @@ class FilamentActionRunner
             $schema->fill();
             $this->answer($livewire, $schema, $prefix, $answer, $before, false);
 
-            $own = $this->unanswerable($schema, $prefix, $answer);
+            // A new item holds nothing, so nothing is lost with what it does not show.
+            $own = $this->unanswerable($schema, $prefix, $answer, [[], ...$before]);
             $this->refuseAnswers($prefix, array_filter($own, fn (int|string $path): bool => ! $this->hadBefore($before, $answer, (string) $path), ARRAY_FILTER_USE_KEY));
 
             if ($fires) {
@@ -1844,12 +1851,14 @@ class FilamentActionRunner
     }
 
     /**
-     * Whether an item of the list had the value that is sent back at a path.
+     * Whether what was there, such as an item of the list, had the value
+     * that is sent back at a path.
      *
-     * @param  list<mixed>  $before
+     * @param  array<array-key, mixed>  $before
      * @param  array<array-key, mixed>  $item
+     * @param  bool  $orNothing  whether one without the path had null there
      */
-    protected function hadBefore(array $before, array $item, string $path): bool
+    protected function hadBefore(array $before, array $item, string $path, bool $orNothing = false): bool
     {
         if (! Arr::has($item, $path)) {
             return false;
@@ -1858,7 +1867,7 @@ class FilamentActionRunner
         $sent = Arr::get($item, $path);
 
         foreach ($before as $one) {
-            $had = is_array($one) && Arr::has($one, $path) ? [Arr::get($one, $path)] : [];
+            $had = is_array($one) && ($orNothing || Arr::has($one, $path)) ? [Arr::get($one, $path)] : [];
 
             // A number can be read as text and sent back as a number.
             if ($had === [$sent] || ($had !== [] && is_scalar($had[0]) && is_scalar($sent) && (string) $had[0] === (string) $sent)) {
@@ -1895,13 +1904,29 @@ class FilamentActionRunner
             }
 
             foreach ($found as $name => $field) {
-                if (! isset($fields[$name]) || $fields[$name]->isHidden()) {
+                if (! isset($fields[$name]) || ! $this->isShown($fields[$name])) {
                     $fields[$name] = $field;
                 }
             }
         }
 
         return $fields;
+    }
+
+    /**
+     * Whether the form shows a field: Filament asks a component about itself
+     * alone, and a layout around it can be what is hidden. Not past the list
+     * an item belongs to, which is an answer of its own.
+     */
+    protected function isShown(FormField $field): bool
+    {
+        for ($node = $field; $node !== null && ($node === $field || ! ($node instanceof Repeater || $node instanceof BlockList)); $node = $node->getContainer()->getParentComponent()) {
+            if ($node->isHidden() || $node->getContainer()->isHidden()) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

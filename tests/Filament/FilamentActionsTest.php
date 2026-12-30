@@ -1092,7 +1092,7 @@ describe('every shape a person can drive', function (): void {
 
         expect($this->mcpTool('filament_reword_order_notes')->input->get('data')?->description)->toContain('body', 'reason')
             // Named as it is sent.
-            ->and($reword(['reason' => 'Late'])->structured['errors'] ?? [])->toHaveKey('data.body')
+            ->and($reword(['body' => ''])->structured['errors'] ?? [])->toHaveKey('data.body')
             ->and($reword(['body' => 'Wait'])->isError)->toBeFalse()
             ->and($note->refresh()->body)->toBe('Wait');
     });
