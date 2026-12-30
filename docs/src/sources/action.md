@@ -124,7 +124,7 @@ This holds whether the input comes from the signature, `rules()` or `#[McpInput]
 3. Call the action's own `authorize()` through the container, with the records. A `false` answer is a refusal (`MCP_BRIDGE_FORBIDDEN`). It is called rather than reimplemented, so an action behaves for an agent exactly as it does elsewhere, and an action package this one has never heard of gets the same treatment.
 4. Call `handle()` or `__invoke()` through the container with the validated arguments and the records, as the actor.
 
-Whatever the action returns becomes the result: return an array, a model or a resource, and it is shaped like any other output.
+Return an array, and it is shaped like any other output, with every model, collection or data object inside it as the JSON it becomes. A text or a number is answered as it is. An object returned by itself, such as a model or a resource, answers only that the call succeeded: put it in an array, `['course' => $course]`, to send it.
 
 ## Safety
 
