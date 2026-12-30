@@ -19,6 +19,7 @@ use KayedSpace\McpBridge\Tests\Fixtures\Policies\CoursePolicy;
 use KayedSpace\McpBridge\Tests\Fixtures\Policies\MemberPolicy;
 use KayedSpace\McpBridge\Tests\Fixtures\Programme;
 use KayedSpace\McpBridge\Tests\Fixtures\TokenUser;
+use KayedSpace\McpBridge\Tests\Fixtures\Waitlist;
 
 function compileModels(array $operations = ['list', 'get', 'create', 'update', 'delete']): CompileResult
 {
@@ -81,6 +82,18 @@ describe('discovery', function (): void {
 
     it('only honours the operations the application configured', function (): void {
         expect(compileModels(['list'])->names())->toBe(['model_list_cohorts', 'model_list_courses', 'model_list_members', 'model_list_programmes']);
+    });
+
+    it('opens nothing for a model that names an operation there is none of, and says so', function (): void {
+        Gate::policy(Waitlist::class, CoursePolicy::class);
+
+        $result = compileModels();
+
+        // It asked for fewer tools than the configuration allows, not for all of them.
+        expect(array_filter($result->names(), fn (string $name): bool => str_contains($name, 'waitlist')))->toBe([])
+            ->and($result->refusals['model:'.Waitlist::class.':view'][0]->message)
+            ->toContain('[view]')
+            ->toContain('list, get, create, update, delete');
     });
 
     it('produces no tool from an empty operations list', function (): void {

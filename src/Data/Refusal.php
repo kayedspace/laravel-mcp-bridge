@@ -24,6 +24,15 @@ final readonly class Refusal
         );
     }
 
+    /** @param list<string> $operations */
+    public static function unknownOperation(string $id, string $operation, array $operations): self
+    {
+        return new self(
+            'MCP_BRIDGE_SOURCE_REFUSED',
+            "The model asks for the [{$operation}] operation, and there is none of that name. An operation is one of ".implode(', ', $operations).'.',
+        );
+    }
+
     public static function deniedCommand(string $command): self
     {
         return new self('MCP_BRIDGE_SOURCE_REFUSED', "The command [{$command}] is on the deny list.");
