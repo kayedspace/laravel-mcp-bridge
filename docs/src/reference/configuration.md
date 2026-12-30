@@ -100,7 +100,7 @@ Each source has an `enabled` flag, read at compile time. See [the sources](/sour
 
 ### sources.job
 
-`reauthorize` asks the Gate again, and checks the token the job was queued with, when a queued job runs, so revoking either stops queued work. `paths` globs are expanded.
+`reauthorize` asks again when a queued job runs: the kill switch, the `accessMcp` gate, the token the job was queued with, the person's scopes and the Gate, so taking any of them away [stops queued work](/sources/job#authority-outlives-dispatch). `paths` globs are expanded.
 
 | Key | Default | Effect |
 | --- | --- | --- |
@@ -109,7 +109,7 @@ Each source has an `enabled` flag, read at compile time. See [the sources](/sour
 | `queue` | `mcp-bridge` | The queue agent-dispatched jobs go to; `#[McpQueue]` on the job overrides it. Call time. |
 | `paths` | `['app/Jobs']` | Where job classes are scanned. Compile time. |
 | `timeout` | `30` | Seconds a job tool without `#[McpTimeout]` is expected to take, after which a retry with the same idempotency key is told to check the work instead of wait. Compile time. |
-| `reauthorize` | `true` | Checks the Gate again when the job runs. Call time. |
+| `reauthorize` | `true` | Asks again, when the job runs, whether its agent may still have it. Call time. |
 | `status_ttl` | `24h` | How long `job_status` can answer for a queued job. Call time. |
 
 ### sources.action

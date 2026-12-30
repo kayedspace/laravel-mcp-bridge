@@ -94,7 +94,7 @@ return [
             'queue' => 'mcp-bridge',  // agent work never shares the application's queues
             'paths' => ['app/Jobs'],
             'timeout' => 30,
-            'reauthorize' => true,    // re-check the Gate when the job runs, so a revoked token stops queued work
+            'reauthorize' => true,    // ask again when the job runs, so a revoked token or a switched off tool stops queued work
             'status_ttl' => '24h',    // how long `job_status` can answer after dispatch; lives in the cache
         ],
         'action' => [

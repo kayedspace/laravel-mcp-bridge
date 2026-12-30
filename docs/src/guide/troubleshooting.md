@@ -96,7 +96,7 @@ A confirmation that never succeeds on retry usually means the arguments differ b
 - **"The route did not return JSON."** The route answered HTML. An `auth` middleware redirecting to a login page is the usual cause: the guard your route uses is not in `security.guards`. List it, or turn on [`security.route_guards`](/guide/connecting-clients) when its provider's model is the caller's.
 - **A redirect.** Reported with where it went. Same cause.
 - **A job reports `queued` but nothing happens.** There is no worker for `sources.job.queue` (`mcp-bridge` by default).
-- **A job fails with "can no longer [ability]".** `JobNoLongerAuthorized`: the actor lost the ability or was deleted between dispatch and run. This is working as intended.
+- **A job fails with "so it was not run".** `JobNoLongerAuthorized`: between dispatch and run the tool was switched off, or the actor lost the token, the access, the scope or the ability the call had. The message says which. This is working as intended.
 - **A command fails with a non-zero exit.** The result carries the exit code and the last `output_tail_lines` lines. A command that prompts fails because interaction is off; `mcp-bridge:lint` reports it as `MCP_BRIDGE_LINT_INTERACTIVE`.
 
 ## Lint messages

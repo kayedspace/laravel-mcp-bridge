@@ -218,6 +218,31 @@ class TokenScopes
         return null;
     }
 
+    /**
+     * The first of these scopes the person does not hold now, whatever their
+     * token says, or null. For a queued job: the worker has the person and
+     * not the token's answer. Nobody is asked while `GrantsMcpScopes` is not
+     * bound.
+     *
+     * @param  list<string>  $scopes
+     */
+    public function lostBy(Authenticatable $actor, array $scopes, string $server): ?string
+    {
+        $person = $this->person($actor, $server, listing: false);
+
+        if ($person === null) {
+            return null;
+        }
+
+        foreach ($scopes as $scope) {
+            if (! $this->grants($person, $scope)) {
+                return $scope;
+            }
+        }
+
+        return null;
+    }
+
     /** @param list<string> $scopes */
     public function holds(?Authenticatable $actor, array $scopes, string $subject = 'tool'): bool
     {

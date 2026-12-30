@@ -29,6 +29,28 @@ class JobNoLongerAuthorized extends RuntimeException
         );
     }
 
+    /** `queue:retry` runs it once the tool is back on. */
+    public static function switchedOff(string $tool): self
+    {
+        return new self(
+            "[{$tool}] was switched off after it was queued, so it was not run.",
+        );
+    }
+
+    public static function accessLost(string $tool, string $server): self
+    {
+        return new self(
+            "[{$tool}] was queued by an actor who may no longer use the server [{$server}], so it was not run.",
+        );
+    }
+
+    public static function scopeLost(string $tool, string $scope): self
+    {
+        return new self(
+            "[{$tool}] was queued by an actor who can no longer hold the scope [{$scope}], so it was not run.",
+        );
+    }
+
     public static function abilityLost(string $tool, string $ability): self
     {
         return new self(

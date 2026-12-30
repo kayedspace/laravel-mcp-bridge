@@ -104,7 +104,15 @@ class SendDigestNow implements ShouldQueue { /* ... */ }
 
 ## Authority outlives dispatch
 
-Revoking a token should stop work the agent already queued, not only the calls it has still to make. With `sources.job.reauthorize` on (the default), a job that declares `#[McpAbility]` is dispatched with middleware that asks the Gate again, as the original actor, when the worker picks it up. The job also carries the token it was queued with, the package's own or a Sanctum access token. If the account is gone, the ability is lost, or that token has been revoked, has expired (by its own `expires_at`, or for Sanctum by `sanctum.expiration`) or was deleted, the job fails with `JobNoLongerAuthorized` instead of running or silently vanishing. A Passport token is not carried, and neither is any token on a job queued by v0.1: those jobs are checked on the account and abilities alone.
+Revoking a token should stop work the agent already queued, not only the calls it has still to make. With `sources.job.reauthorize` on (the default), a job that declares `#[McpAbility]`, as every job tool must unless `security.require_scope_for_non_http` is off, is dispatched with middleware that asks again, as the original actor, when the worker picks it up. The job fails with `JobNoLongerAuthorized`, instead of running or silently vanishing, when:
+
+- its tool, the job source, its server or everything has been switched off with the [kill switch](/guide/operations#the-kill-switch). `php artisan queue:retry` runs it once the tool is back on.
+- the account is gone, or your [`accessMcp` gate](/guide/security#who-may-use-mcp-at-all) no longer lets it use the tool's server.
+- the token it was queued with, the package's own, a Sanctum or a Passport access token, has been revoked, has expired (by its own `expires_at`, or for Sanctum by `sanctum.expiration`) or was deleted.
+- the person no longer holds a scope of the tool, where [`GrantsMcpScopes`](/guide/security#scope-levels) is bound.
+- the ability is lost.
+
+Your gate and your `GrantsMcpScopes` are asked in the worker, where there is no HTTP request: answer from the person and the server they are given.
 
 A job that cannot carry the middleware (it declares `$middleware` as anything but public, so it cannot be given one) is refused at dispatch with `MCP_BRIDGE_SERVER_ERROR`; add the middleware to the job's own `middleware()` method. Synchronous jobs are not re-checked, because they have already run when the answer could change.
 
@@ -121,5 +129,5 @@ A job is **not** destructive by default, unlike a command. A job that sends a re
 | `sources.job.queue` | `mcp-bridge` | The queue agent work is dispatched to. |
 | `sources.job.paths` | `['app/Jobs']` | Where classes are scanned. |
 | `sources.job.timeout` | `30` | Seconds a job tool without `#[McpTimeout]` is expected to take, after which a retry with the same idempotency key is told to check the work instead of wait. Nothing else reads it, and nothing interrupts a job. Compile time. |
-| `sources.job.reauthorize` | `true` | Ask the Gate again when the job runs. Call time. |
+| `sources.job.reauthorize` | `true` | Ask again, when the job runs, whether its agent may still have it. Call time. |
 | `sources.job.status_ttl` | `24h` | How long `job_status` can answer for a queued job. Call time. |

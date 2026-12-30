@@ -92,5 +92,5 @@ Returned after a source ran, mapped by `ErrorMapper`.
 
 | Class | When |
 | --- | --- |
-| `Exceptions\JobNoLongerAuthorized` | A queued job's actor was deleted or lost the ability before the worker ran it. The job fails rather than running. |
+| `Exceptions\JobNoLongerAuthorized` | Before the worker ran a queued job, its tool was switched off, or its actor was deleted or lost the token, the access, the scope or the ability the call had. The job fails rather than running. |
 | `Exceptions\InvalidQueryInput` | `ApiQuery`, running without Spatie, was given a filter, sort, include or field that is not allowed. |
