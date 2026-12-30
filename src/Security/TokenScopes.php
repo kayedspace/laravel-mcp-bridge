@@ -36,10 +36,41 @@ use Laravel\Mcp\Server\Registrar;
  */
 class TokenScopes
 {
+    /**
+     * What each person was found to hold while one message is handled, by
+     * person and server, and null while none is.
+     *
+     * @var array<string, list<string>|null>|null
+     */
+    protected ?array $people = null;
+
     public function __construct(
         protected Container $container,
         protected ServerKeyResolver $servers,
     ) {}
+
+    /**
+     * Runs the work, asking what a person holds once per server for all the
+     * tools it lists: a list asks about every tool, and an application's
+     * answer is often a query. For one message and never longer, because a
+     * stdio process and an Octane worker outlive a person's level.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $work
+     * @return T
+     */
+    public function remembering(callable $work): mixed
+    {
+        $outer = $this->people;
+        $this->people = [];
+
+        try {
+            return $work();
+        } finally {
+            $this->people = $outer;
+        }
+    }
 
     /**
      * The reason these scopes are not held, or null when they are.
@@ -47,11 +78,12 @@ class TokenScopes
      * `$subject` only shapes the sentence, because the same refusal reads
      * differently for a tool and for a resource. `$server` is the one the
      * person is asked about: a tool's own, or else the one this connection
-     * is talking to.
+     * is talking to. `$listing` may answer from what this message already
+     * found the person to hold; whatever lets something run never does.
      *
      * @param  list<string>  $scopes
      */
-    public function refusalFor(array $scopes, ?Authenticatable $actor, string $subject = 'tool', ?string $server = null): ?string
+    public function refusalFor(array $scopes, ?Authenticatable $actor, string $subject = 'tool', ?string $server = null, bool $listing = false): ?string
     {
         if ($scopes === []) {
             return null;
@@ -63,7 +95,7 @@ class TokenScopes
             return $needs.', and the caller is not authenticated.';
         }
 
-        $person = $this->person($actor, $server ?? $this->servers->current());
+        $person = $this->person($actor, $server ?? $this->servers->current(), $listing);
         $token = method_exists($actor, 'currentMcpToken') ? $actor->currentMcpToken() : null;
 
         if ($token instanceof McpToken) {
@@ -126,20 +158,33 @@ class TokenScopes
     }
 
     /**
-     * Asked on every check and never remembered, so a level lowered a moment
-     * ago narrows the next call.
+     * Asked again for every call that runs, so a level lowered a moment ago
+     * narrows the next one, and once per message for the tools it lists.
      *
      * @return list<string>|null
      */
-    protected function person(Authenticatable $actor, string $server): ?array
+    protected function person(Authenticatable $actor, string $server, bool $listing): ?array
     {
         if (! $this->container->bound(GrantsMcpScopes::class)) {
             return null;
         }
 
-        $scopes = $this->container->make(GrantsMcpScopes::class)->for($actor, $server);
+        // The class beside the id: two user models share ids.
+        $id = $actor->getAuthIdentifier();
+        $key = implode('|', [$actor::class, is_scalar($id) ? (string) $id : '', $server]);
 
-        return $scopes === null ? null : array_values(array_filter($scopes, is_string(...)));
+        if ($listing && $this->people !== null && array_key_exists($key, $this->people)) {
+            return $this->people[$key];
+        }
+
+        $scopes = $this->container->make(GrantsMcpScopes::class)->for($actor, $server);
+        $held = $scopes === null ? null : array_values(array_filter($scopes, is_string(...)));
+
+        if ($this->people !== null) {
+            $this->people[$key] = $held;
+        }
+
+        return $held;
     }
 
     /**

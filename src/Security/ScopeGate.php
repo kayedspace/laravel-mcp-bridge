@@ -45,7 +45,7 @@ class ScopeGate implements AuthorizesTools
     {
         return ! $this->kill->isKilled($definition)
             && ! $this->deniedAccess($definition, $actor)
-            && $this->missingScope($definition, $actor) === null
+            && $this->missingScope($definition, $actor, listing: true) === null
             && $this->deniedAbility($definition, $actor) === null
             && ! $this->barredFromPanel($definition, $actor);
     }
@@ -187,9 +187,9 @@ class ScopeGate implements AuthorizesTools
             && ! $this->gate->forUser($actor)->allows(FilamentExecutor::ENTER, [$target->resource, $target->panel]);
     }
 
-    protected function missingScope(ToolDefinition $definition, ?Authenticatable $actor): ?string
+    protected function missingScope(ToolDefinition $definition, ?Authenticatable $actor, bool $listing = false): ?string
     {
-        return $this->scopes->refusalFor($definition->authority->scopes, $actor, 'tool', $definition->server);
+        return $this->scopes->refusalFor($definition->authority->scopes, $actor, 'tool', $definition->server, $listing);
     }
 
     protected function deniedAbility(ToolDefinition $definition, ?Authenticatable $actor): ?string

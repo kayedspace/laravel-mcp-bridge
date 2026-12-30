@@ -36,6 +36,9 @@ An agent reads what a record's relation managers show, and finds by name the rec
 - A destructive tool's description says "Deletes data." only when it does: a `DELETE` route or OpenAPI operation, a model tool's delete, Filament's `DeleteAction` and `ForceDeleteAction`. A detach or dissociate says "Removes the link, not the record.", and any other, such as a command or a Filament action that records a payment, "May make a change that is hard to undo." Which tools are destructive and ask first has not changed. A source of your own can say it with `ToolCandidate::$consequence`.
 - The server's `instructions` describe the confirmation handshake when a tool asks for one, whether or not it is destructive, and not when `security.destructive` is `allow` and nothing asks.
 
+- `GrantsMcpScopes` is asked once for a list of tools, not once per tool. It is asked again for each call that runs, and nothing is kept for the next message, so a lowered level still narrows the next call in a stdio process or an Octane worker.
+- A call asks only the tool it names whether the person may see it. Before, every tool of the server was asked its scope, policy and panel first.
+
 ### Fixed
 
 - A Filament action or page form that caught its exception, sent `Notification::make()->danger()` and returned was answered with `status: success`. The answer now says that the action reported a problem, and to read the notifications and check the record before trying again. It is not an error, since a client retries one and part of the work may be saved, and a retry with the same idempotency key is given this answer rather than run again.

@@ -39,8 +39,8 @@ class CallTool extends BaseCallTool
             return parent::handle($request, $context);
         }
 
-        // Found here rather than by the parent, which would ask every tool
-        // whether this caller may see it a second time.
+        // The server leaves only the tool of this name in the context, and
+        // the context keeps it only for a caller who may see it.
         $tool = $context->tools()->first(fn (Tool $tool): bool => $tool->name() === $name);
 
         if ($tool instanceof Tool) {

@@ -12,6 +12,7 @@ use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\McpBridgeManager;
 use KayedSpace\McpBridge\Resources\RecordResource;
 use KayedSpace\McpBridge\Resources\ResourceRegistry;
+use KayedSpace\McpBridge\Security\TokenScopes;
 use KayedSpace\McpBridge\Support\Duration;
 use KayedSpace\McpBridge\Uploads\Uploads;
 use Laravel\Mcp\Enums\CacheScope;
@@ -20,7 +21,9 @@ use Laravel\Mcp\Server\Attributes\Cacheable;
 use Laravel\Mcp\Server\Contracts\Transport;
 use Laravel\Mcp\Server\Prompt;
 use Laravel\Mcp\Server\Resource;
+use Laravel\Mcp\Server\ServerContext;
 use Laravel\Mcp\Server\Tool;
+use Laravel\Mcp\Transport\JsonRpcRequest;
 
 /**
  * The server laravel/mcp serves, filled from the compiled manifest for
@@ -39,6 +42,7 @@ class GeneratedServer extends Server
         Instructions $instructions,
         Repository $config,
         Container $container,
+        protected TokenScopes $scopes,
     ) {
         parent::__construct($transport);
 
@@ -102,6 +106,37 @@ class GeneratedServer extends Server
         $this->addMethod('tools/call', CallTool::class);
 
         $this->cacheHints = $this->hints($config, array_values($manifest->forServer($key)));
+    }
+
+    /**
+     * One message, for which what the person holds is asked once for all
+     * the tools listed. This server handles many of them over stdio, so
+     * nothing is kept for the next.
+     */
+    public function handle(string $rawMessage): void
+    {
+        $this->scopes->remembering(fn () => parent::handle($rawMessage));
+    }
+
+    /**
+     * A call asks only the tool it names whether this person may see it.
+     * laravel/mcp finds that tool in the list of all they may see, which
+     * asks each one its scope, its policy and its panel first.
+     */
+    protected function handleMessage(JsonRpcRequest $request, ServerContext $context): void
+    {
+        $tools = $this->tools;
+
+        if ($request->method === 'tools/call') {
+            $this->tools = array_filter($tools, fn (mixed $tool): bool => $tool instanceof Tool && $tool->name() === $request->get('name'));
+            $context = $this->createContext();
+        }
+
+        try {
+            parent::handleMessage($request, $context);
+        } finally {
+            $this->tools = $tools;
+        }
     }
 
     /**

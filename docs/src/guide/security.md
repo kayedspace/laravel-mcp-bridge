@@ -278,7 +278,7 @@ final class RoleScopes implements GrantsMcpScopes
 $this->app->bind(GrantsMcpScopes::class, RoleScopes::class);
 ```
 
-Then a token holds a scope only when the token and the person both hold it, so lowering someone's role narrows every token they hold at the next call, with nothing to revoke. The answer is never remembered between calls.
+Then a token holds a scope only when the token and the person both hold it, so lowering someone's role narrows every token they hold at the next call, with nothing to revoke. For one listing the person is asked once per server, however many tools it has. Every call that runs asks again, and nothing is remembered from one message to the next, in a stdio process and an Octane worker too.
 
 | The person's answer | The token holds |
 | --- | --- |

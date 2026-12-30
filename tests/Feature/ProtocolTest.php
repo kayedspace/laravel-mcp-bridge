@@ -3,12 +3,16 @@
 declare(strict_types=1);
 
 use Illuminate\Contracts\Auth\Access\Gate;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Defer\DeferredCallbackCollection;
 use Illuminate\Support\Facades\Event;
+use KayedSpace\McpBridge\Contracts\AuthorizesTools;
+use KayedSpace\McpBridge\Contracts\GrantsMcpScopes;
 use KayedSpace\McpBridge\Events\ToolCalled;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
+use KayedSpace\McpBridge\Security\TokenScopes;
 use KayedSpace\McpBridge\Tests\Fixtures\CoursePrompt;
 use KayedSpace\McpBridge\Tests\Fixtures\HandbookResource;
 use KayedSpace\McpBridge\Tests\Fixtures\TestUser;
@@ -98,6 +102,106 @@ it('answers a hidden tool exactly as it answers one that does not exist', functi
     expect($hidden['result']['isError'])->toBeTrue()
         ->and($hidden['result']['content'][0]['text'])->toBe('No tool named [list_reports] is available to you. List the tools to see what you can call.')
         ->and(str_replace('no_such_tool', 'list_reports', json_encode($missing)))->toBe(json_encode($hidden));
+});
+
+describe('asking what a person holds', function (): void {
+    beforeEach(function (): void {
+        // Every tool asks for a scope, so listing them asks about the person for each.
+        config(['mcp-bridge.security.default_scopes' => ['read' => 'mcp:read', 'write' => 'mcp:write']]);
+        app(Gate::class)->define('run-reports', fn (): bool => true);
+        app(ManifestRepository::class)->write(app(ManifestCompiler::class)->compile()->definitions);
+
+        $this->person = new class implements GrantsMcpScopes
+        {
+            /** @var array<string, list<string>|null> what each person holds, by their id */
+            public array $holds = [];
+
+            /** @var list<string> */
+            public array $asked = [];
+
+            public function for(Authenticatable $user, string $server): ?array
+            {
+                $this->asked[] = $id = (string) $user->getAuthIdentifier();
+
+                return $this->holds[$id] ?? null;
+            }
+        };
+        app()->instance(GrantsMcpScopes::class, $this->person);
+
+        $this->signIn = function (int $id): void {
+            test()->actingAs(new TokenUser(['*'], $id), 'mcp-bridge');
+        };
+        $this->listed = fn (): array => array_column(rpc('tools/list')['result']['tools'], 'name');
+    });
+
+    it('asks once for a whole list, a null answer included, and again for the next message', function (?array $holds): void {
+        ($this->signIn)(7);
+        $this->person->holds = ['7' => $holds];
+
+        expect(count(($this->listed)()))->toBeGreaterThan(5)
+            ->and($this->person->asked)->toBe(['7']);
+
+        ($this->listed)();
+
+        expect($this->person->asked)->toBe(['7', '7']);
+    })->with(['a list' => [['*']], 'no opinion' => [null]]);
+
+    it('sees a level lowered between two messages of one process', function (): void {
+        ($this->signIn)(7);
+        $this->person->holds = ['7' => ['*']];
+
+        expect(($this->listed)())->toContain('list_courses');
+
+        $this->person->holds = ['7' => []];
+
+        expect(($this->listed)())->not->toContain('list_courses')
+            ->and(rpc('tools/call', ['name' => 'list_courses', 'arguments' => []], 'list_courses')['result']['isError'])->toBeTrue();
+    });
+
+    it('never gives one person what another was found to hold', function (): void {
+        $this->person->holds = ['7' => ['*'], '8' => []];
+        $gate = app(AuthorizesTools::class);
+        $tool = toolNamed('list_courses');
+        $seen = app(TokenScopes::class)->remembering(function () use ($gate, $tool): array {
+            [$ann, $bob] = [new TokenUser(['*'], 7), new TokenUser(['*'], 8)];
+
+            return [$gate->visible($tool, $ann), $gate->visible($tool, $bob), $gate->visible($tool, $ann)];
+        });
+
+        expect($seen)->toBe([true, false, true])->and($this->person->asked)->toBe(['7', '8']);
+    });
+
+    it('asks only the tool a call names whether this person may see it', function (): void {
+        ($this->signIn)(7);
+        $asked = [];
+        app(Gate::class)->define('run-reports', function () use (&$asked): bool {
+            $asked[] = 'run-reports';
+
+            return true;
+        });
+
+        expect(rpc('tools/call', ['name' => 'list_courses', 'arguments' => []], 'list_courses')['result']['isError'])->toBeFalse()
+            ->and($asked)->toBe([])
+            // Once to find the tool, and again to let it run.
+            ->and($this->person->asked)->toBe(['7', '7']);
+    });
+
+    it('asks again before each tool runs, so a call that lowered the level ends the calls sent with it', function (): void {
+        config(['mcp-bridge.tool_search_threshold' => 1]);
+        ($this->signIn)(7);
+        $this->person->holds = ['7' => ['*']];
+        Event::listen(ToolCalled::class, function (): void {
+            $this->person->holds = ['7' => []];
+        });
+
+        $result = rpc('tools/call', ['name' => 'execute_tools', 'arguments' => ['calls' => [
+            ['name' => 'list_courses'], ['name' => 'list_courses'],
+        ]]], 'execute_tools');
+        $answers = json_decode($result['result']['content'][0]['text'], true)['results'];
+
+        expect(array_column($answers, 'isError'))->toBe([false, true])
+            ->and($answers[1]['content'][0]['text'])->toContain('needs the scope');
+    });
 });
 
 it('answers and audits a name the caller cannot call alike on both sides of the search threshold', function () {
