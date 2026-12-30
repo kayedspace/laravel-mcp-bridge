@@ -12,6 +12,7 @@ use KayedSpace\McpBridge\Events\ToolCalled;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
+use KayedSpace\McpBridge\Security\KillSwitch;
 use KayedSpace\McpBridge\Security\TokenScopes;
 use KayedSpace\McpBridge\Server\GeneratedServer;
 use KayedSpace\McpBridge\Tests\Fixtures\CoursePrompt;
@@ -233,6 +234,28 @@ describe('asking what a person holds', function (): void {
         expect(array_column($answers, 'isError'))->toBe([false, true])
             ->and($answers[1]['content'][0]['text'])->toContain('needs the scope');
     });
+});
+
+it('keeps a built-in tool that is switched off out of the list and the search catalog', function (): void {
+    createKillsTable();
+    app(Gate::class)->define('run-reports', fn (): bool => true);
+    config(['mcp-bridge.sources.job.enabled' => true, 'mcp-bridge.sources.job.paths' => [__DIR__.'/../Fixtures/Jobs'], 'mcp-bridge.tool_search_threshold' => 0]);
+    app(ManifestRepository::class)->write(app(ManifestCompiler::class)->compile()->definitions);
+    test()->actingAs(new TokenUser(['ops:write'], 7), 'mcp-bridge');
+    $listed = fn (): array => array_column(rpc('tools/list', path: '/mcp/ops')['result']['tools'], 'name');
+
+    expect($listed())->toContain('job_status', 'recalculate_course');
+
+    app(KillSwitch::class)->kill('job_status');
+
+    expect($listed())->toContain('recalculate_course')->not->toContain('job_status');
+
+    config(['mcp-bridge.tool_search_threshold' => 1]);
+    $searched = rpc('tools/call', ['name' => 'execute_tools', 'arguments' => ['calls' => [
+        ['name' => 'job_status', 'arguments' => ['id' => 'x']],
+    ]]], 'execute_tools', '/mcp/ops');
+
+    expect($searched['result']['content'][0]['text'])->toContain('No tool named [job_status] is available to you');
 });
 
 it('answers and audits a name the caller cannot call alike on both sides of the search threshold', function () {

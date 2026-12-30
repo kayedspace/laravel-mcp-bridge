@@ -16,6 +16,7 @@ use KayedSpace\McpBridge\Execution\TracksJobStatus;
 use KayedSpace\McpBridge\Manifest\CompileResult;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Models\McpToken;
+use KayedSpace\McpBridge\Security\KillSwitch;
 use KayedSpace\McpBridge\Server\JobStatusTool;
 use KayedSpace\McpBridge\Tests\Fixtures\AgentUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Course;
@@ -426,6 +427,28 @@ describe('what became of it', function (): void {
         expect($response->isError())->toBeTrue()
             ->and(app(JobStatusTool::class)->handle(new McpRequest(['id' => 'no-such-id']))->isError())->toBeTrue();
     });
+
+    it('is hidden and refused while it is switched off, or to an account the accessMcp gate turns away', function (Closure $close, string $said): void {
+        createKillsTable();
+        $actor = new TokenUser(['ops:write'], 7);
+        $id = app(JobStatuses::class)->queued(callTool(toolNamed('recalculate_course', compileJobs()), actor: $actor), RecalculateCourse::class);
+        auth()->guard()->setUser($actor);
+        $request = new McpRequest(['id' => $id]);
+
+        expect(app(JobStatusTool::class)->shouldRegister($request))->toBeTrue();
+
+        $close();
+        $response = app(JobStatusTool::class)->handle($request);
+
+        expect(app(JobStatusTool::class)->shouldRegister($request))->toBeFalse()
+            ->and($response->isError())->toBeTrue()
+            ->and((string) $response->content())->toContain($said);
+    })->with([
+        'itself' => [fn () => app(KillSwitch::class)->kill('job_status'), 'is switched off'],
+        'every job' => [fn () => app(KillSwitch::class)->kill('source:job'), 'is switched off'],
+        'everything' => [fn () => app(KillSwitch::class)->kill('*'), 'is switched off'],
+        'accessMcp' => [fn () => app(Gate::class)->define('accessMcp', fn (): bool => false), 'does not have access'],
+    ]);
 
     it('marks the job running, then done, or failed with the reason', function (): void {
         $statuses = app(JobStatuses::class);

@@ -90,6 +90,8 @@ php artisan mcp-bridge:kill --all --revive
 
 A killed tool is neither listed nor callable (`MCP_BRIDGE_DISABLED`, "Do not retry"), and a client that cached its list a minute ago is stopped too, because the switch is checked on both. It is stored in the `mcp_bridge_kills` table with no expiry, so it does not turn itself back on and `cache:clear` does not revive it. Every listing and every call asks, so workers read the table through the cache for ten seconds at a time, and a flush costs one query. The command clears that cached copy, so with a shared cache store every worker and every server sees the change on its next listing or call, and none goes longer than ten seconds without it.
 
+`upload_file` and `job_status`, which [the server adds itself](/sources/#built-in-tools), are switched off with everything and with their server, by name, and by `--source=upload` and `--source=job`.
+
 The table comes from the package's migrations. Until it exists nothing is switched off, rather than every call failing for want of the switch's storage, and `mcp-bridge:doctor` reports the missing table. `mcp-bridge:doctor` also shows what is switched off.
 
 To stop one agent rather than a tool, revoke its token: `php artisan mcp-bridge:tokens --revoke=<id>`. For queued jobs, revoking a package or Sanctum token, or the ability, stops work already queued as well, because [the job asks again](/sources/job#authority-outlives-dispatch).

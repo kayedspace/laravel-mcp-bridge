@@ -43,8 +43,7 @@ class ScopeGate implements AuthorizesTools
 
     public function visible(ToolDefinition $definition, ?Authenticatable $actor): bool
     {
-        return ! $this->kill->isKilled($definition)
-            && ! $this->deniedAccess($definition, $actor)
+        return $this->turnedAway($definition->name, $definition->source, $definition->server, $actor) === null
             && $this->missingScope($definition, $actor, listing: true) === null
             && $this->deniedAbility($definition, $actor) === null
             && ! $this->barredFromPanel($definition, $actor);
@@ -55,20 +54,10 @@ class ScopeGate implements AuthorizesTools
         $definition = $call->definition;
         $actor = $call->actor;
 
-        // A client that cached a tool list a minute ago must not be able to
-        // call something that has since been switched off.
-        if ($this->kill->isKilled($definition)) {
-            return ToolResult::error(
-                'MCP_BRIDGE_DISABLED',
-                "The tool [{$definition->name}] is switched off. Do not retry.",
-            );
-        }
+        $turnedAway = $this->turnedAway($definition->name, $definition->source, $definition->server, $actor);
 
-        if ($this->deniedAccess($definition, $actor)) {
-            return ToolResult::error(
-                'MCP_BRIDGE_ACCESS',
-                'This account does not have access to these tools. Do not retry.',
-            );
+        if ($turnedAway !== null) {
+            return $turnedAway;
         }
 
         $scope = $this->missingScope($definition, $actor);
@@ -101,6 +90,26 @@ class ScopeGate implements AuthorizesTools
         }
 
         return $this->confirmation($call);
+    }
+
+    /**
+     * What is asked before anything about the tool itself, and so of one
+     * with no definition too: whether it is switched off, and whether the
+     * application lets this account use the server at all.
+     */
+    public function turnedAway(string $tool, string $source, string $server, ?Authenticatable $actor): ?ToolResult
+    {
+        // A client that cached a tool list a minute ago must not be able to
+        // call something that has since been switched off.
+        if ($this->kill->isOff($tool, $source, $server)) {
+            return ToolResult::error('MCP_BRIDGE_DISABLED', "The tool [{$tool}] is switched off. Do not retry.");
+        }
+
+        if ($this->gate->has(self::ACCESS) && $this->gate->forUser($actor)->denies(self::ACCESS, [$server])) {
+            return ToolResult::error('MCP_BRIDGE_ACCESS', 'This account does not have access to these tools. Do not retry.');
+        }
+
+        return null;
     }
 
     /**
@@ -163,12 +172,6 @@ class ScopeGate implements AuthorizesTools
         return $message.' Arguments: '.$arguments.'. '
             .'Ask the user to confirm, then call this tool again with this value as the [confirm] argument: '
             .$handle;
-    }
-
-    protected function deniedAccess(ToolDefinition $definition, ?Authenticatable $actor): bool
-    {
-        return $this->gate->has(self::ACCESS)
-            && $this->gate->forUser($actor)->denies(self::ACCESS, [$definition->server]);
     }
 
     /**

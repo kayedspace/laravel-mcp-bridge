@@ -91,6 +91,7 @@ The model names its policy with `#[UsePolicy]`: `KayedSpace\McpBridge\Policies\M
 | `reviveAll()` | Clear everything. |
 | `killed()` | The list of targets currently off. |
 | `isKilled(ToolDefinition $definition)` | Whether a tool is off. |
+| `isOff(string $tool, string $source, string $server)` | The same for a tool with no definition, such as `upload_file`. |
 
 ## Contracts you can replace
 

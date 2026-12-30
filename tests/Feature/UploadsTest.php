@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Models\McpUpload;
+use KayedSpace\McpBridge\Security\KillSwitch;
 use KayedSpace\McpBridge\Server\UploadTool;
 use KayedSpace\McpBridge\Tests\Fixtures\TestUser;
 use KayedSpace\McpBridge\Uploads\UploadStore;
@@ -146,6 +147,24 @@ it('is hidden from and refused to an account the accessMcp gate turns away', fun
         ->and($response->isError())->toBeTrue()
         ->and(McpUpload::query()->count())->toBe(0);
 });
+
+it('is hidden and refused while it is switched off, by itself or with everything', function (string $target): void {
+    createKillsTable();
+    test()->actingAs(new TestUser, 'mcp-bridge');
+    app(KillSwitch::class)->kill($target);
+
+    $request = new Request(['name' => 'cover.txt', 'contents' => base64_encode('a cover')]);
+    $response = app(UploadTool::class)->handle($request);
+
+    expect(app(UploadTool::class)->shouldRegister($request))->toBeFalse()
+        ->and($response->isError())->toBeTrue()
+        ->and((string) $response->content())->toContain('is switched off')
+        ->and(McpUpload::query()->count())->toBe(0);
+
+    app(KillSwitch::class)->revive($target);
+
+    expect(app(UploadTool::class)->shouldRegister($request))->toBeTrue();
+})->with(['upload_file', 'source:upload', 'server:default', '*']);
 
 it('records a staged upload in the audit trail, without the file in it', function (): void {
     createAuditTable();
