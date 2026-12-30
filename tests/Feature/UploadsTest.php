@@ -3,9 +3,12 @@
 declare(strict_types=1);
 
 use Illuminate\Contracts\Filesystem\Filesystem;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Defer\DeferredCallbackCollection;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Models\McpUpload;
@@ -57,7 +60,7 @@ it('stages nothing when the disk does not take the file', function (): void {
     $disk->shouldReceive('put')->andReturnFalse();
     Storage::set('local', $disk);
 
-    expect(fn () => stage())->toThrow(RuntimeException::class, 'could not be stored')
+    expect(fn () => stage())->toThrow(RuntimeException::class, '[local] disk could not store the file')
         ->and(McpUpload::query()->count())->toBe(0);
 });
 
@@ -194,6 +197,24 @@ it('is hidden and refused while it is switched off, by itself or with everything
 
     expect(app(UploadTool::class)->shouldRegister($request))->toBeTrue();
 })->with(['upload_file', 'source:upload', 'server:default', '*']);
+
+it('tells the agent what is wrong with its file, and keeps what is wrong with the server to the log', function (): void {
+    test()->actingAs(new TestUser, 'mcp-bridge');
+    Exceptions::fake();
+    $say = fn (string $contents): string => (string) app(UploadTool::class)->handle(new Request(['name' => 'cover.txt', 'contents' => $contents]))->content();
+
+    expect($say('not base64!!'))->toContain('not valid base64');
+    Exceptions::assertNothingReported();
+
+    Schema::drop('mcp_bridge_uploads');
+
+    expect($say(base64_encode('a cover')))->not->toContain('mcp_bridge_uploads')->toContain('failed to store the file');
+    Exceptions::assertReported(QueryException::class);
+
+    config()->set('mcp-bridge.security.expose_error_details', true);
+
+    expect($say(base64_encode('a cover')))->toContain('mcp_bridge_uploads');
+});
 
 it('records a staged upload in the audit trail, without the file in it', function (): void {
     createAuditTable();

@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace KayedSpace\McpBridge\Server;
 
+use Illuminate\Config\Repository;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Support\Str;
 use KayedSpace\McpBridge\Audit\Redactor;
 use KayedSpace\McpBridge\Contracts\StoresAudit;
 use KayedSpace\McpBridge\Data\AuditEntry;
 use KayedSpace\McpBridge\Enums\Outcome;
+use KayedSpace\McpBridge\Exceptions\UploadRefused;
 use KayedSpace\McpBridge\Security\ActorResolver;
 use KayedSpace\McpBridge\Security\ScopeGate;
 use KayedSpace\McpBridge\Server\Concerns\AsksTheGate;
@@ -41,6 +44,8 @@ class UploadTool extends Tool
         protected ServerKeyResolver $keys,
         protected ActorResolver $actors,
         protected ScopeGate $gate,
+        protected Repository $config,
+        protected ExceptionHandler $exceptions,
     ) {}
 
     protected function source(): string
@@ -115,8 +120,14 @@ class UploadTool extends Tool
 
         try {
             $upload = $this->uploads->stage($name, $contents, $actor);
-        } catch (Throwable $exception) {
+        } catch (UploadRefused $exception) {
             return Response::error($exception->getMessage());
+        } catch (Throwable $exception) {
+            $this->exceptions->report($exception);
+
+            $detail = $this->config->boolean('mcp-bridge.security.expose_error_details', false) ? ' '.$exception->getMessage() : '';
+
+            return Response::error('The application failed to store the file.'.$detail);
         }
 
         $this->record($upload->name, $upload->size, $actor, $this->clientName($request));

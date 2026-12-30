@@ -93,4 +93,5 @@ Returned after a source ran, mapped by `ErrorMapper`.
 | Class | When |
 | --- | --- |
 | `Exceptions\JobNoLongerAuthorized` | Before the worker ran a queued job, its tool was switched off, or its actor was deleted or lost the token, the access, the scope or the ability the call had. The job fails rather than running. |
+| `Exceptions\UploadRefused` | A file an agent staged is not valid base64 or is larger than `uploads.max_kb`. Its message is what `upload_file` answers; anything else that fails there is reported to your application's log. |
 | `Exceptions\InvalidQueryInput` | `ApiQuery`, running without Spatie, was given a filter, sort, include or field that is not allowed. |

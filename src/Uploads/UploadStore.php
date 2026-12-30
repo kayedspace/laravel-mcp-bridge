@@ -10,6 +10,7 @@ use Illuminate\Contracts\Filesystem\Factory as FilesystemFactory;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
+use KayedSpace\McpBridge\Exceptions\UploadRefused;
 use KayedSpace\McpBridge\Models\McpUpload;
 use KayedSpace\McpBridge\Support\Duration;
 use RuntimeException;
@@ -39,13 +40,13 @@ class UploadStore
         $contents = base64_decode($base64, strict: true);
 
         if ($contents === false) {
-            throw new RuntimeException('The file contents are not valid base64.');
+            throw new UploadRefused('The file contents are not valid base64.');
         }
 
         $max = $this->config->integer('mcp-bridge.uploads.max_kb', 10240) * 1024;
 
         if (strlen($contents) > $max) {
-            throw new RuntimeException(
+            throw new UploadRefused(
                 'That file is larger than this application accepts, which is '.
                 round($max / 1024 / 1024, 1).' MB.'
             );
@@ -58,7 +59,7 @@ class UploadStore
         // A disk answers false rather than throwing unless its `throw` is on,
         // and an id for a file that is not there fails only when it is used.
         if ($this->filesystem->disk($disk)->put($path, $contents) === false) {
-            throw new RuntimeException('The file could not be stored. This is a problem on the server, not with the file.');
+            throw new RuntimeException("The [{$disk}] disk could not store the file.");
         }
 
         $upload = new McpUpload;
