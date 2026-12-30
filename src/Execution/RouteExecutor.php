@@ -426,8 +426,10 @@ class RouteExecutor implements ExecutesTools
     /**
      * The exception handler renders a missing model as "No query results for
      * model [App\Models\Course] 12", and the class name is the application's
-     * business rather than the agent's. The rest of a 404 message is kept,
-     * since a route that aborts with its own words meant them.
+     * business rather than the agent's. Laravel 13.50 says "Not Found" for
+     * it while debug is off, which is no sentence for the hint after it to
+     * follow. The rest of a 404 message is kept, since a route that aborts
+     * with its own words meant them.
      *
      * @param  array<array-key, mixed>  $payload
      * @return array<array-key, mixed>
@@ -436,7 +438,7 @@ class RouteExecutor implements ExecutesTools
     {
         $message = $payload['message'] ?? null;
 
-        if (is_string($message) && str_starts_with($message, 'No query results for model')) {
+        if (is_string($message) && ($message === 'Not Found' || str_starts_with($message, 'No query results for model'))) {
             $payload['message'] = 'Not found.';
         }
 

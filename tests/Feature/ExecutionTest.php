@@ -486,7 +486,9 @@ describe('through the kernel', function () {
             ->and($shaped->text)->toContain('Allowed filter(s) are `title, status`');
     });
 
-    it('keeps the model class out of a not found answer', function () {
+    it('answers for a missing record in the same words on every Laravel, without the model class', function (bool $debug) {
+        config(['app.debug' => $debug]);
+
         defineResourceRoutes();
 
         Schema::create('courses', function ($table): void {
@@ -499,13 +501,15 @@ describe('through the kernel', function () {
 
         // The handler renders a missing bound model as "No query results for
         // model [...]", naming the class, which is the application's
-        // business rather than the agent's.
+        // business rather than the agent's. From 13.50 it says "Not Found"
+        // instead while debug is off.
         $definition = toolNamed('get_catalogue', app(ManifestCompiler::class)->compile());
         $result = app(ExecutesTools::class)->execute(callTool($definition, ['course' => 404]));
+        $shaped = app(ErrorMapper::class)->map($result, $definition);
 
         expect($result->status)->toBe(404)
-            ->and($result->payload['message'])->toBe('Not found.');
-    });
+            ->and($shaped->text)->toBe('Not found. Use the matching list tool to find a valid id.');
+    })->with(['with debug off' => false, 'with debug on' => true]);
 });
 
 it('cuts a list down to the token budget even when it fits the item limit', function () {
