@@ -38,7 +38,7 @@ Both checks apply, in this order:
 1. **The resource scopes.** `sources.resource.scopes` is checked first, as for every resource, when listing and when reading.
 2. **The tool's own gate.** The read then runs the named tool through the same runner a tool call uses, so the tool's scope and ability, the model's policy, the shaping and the audit entry are all the tool's own. An actor who could not call `model_get_course` cannot read through it either.
 
-A URI that names a tool that is not a model `get` tool on this server, or an id that does not exist, answers with an error that says so.
+A URI that names a tool that is not a model `get` tool on this server, the same model's `update` and `delete` included, or an id that does not exist, answers with an error that says so.
 
 ## Who may read them
 
