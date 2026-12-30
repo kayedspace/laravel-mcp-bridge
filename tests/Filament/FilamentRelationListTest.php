@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
 use KayedSpace\McpBridge\Data\ToolResult;
+use KayedSpace\McpBridge\Execution\FilamentActionRunner;
 use KayedSpace\McpBridge\Lint\Finding;
 use KayedSpace\McpBridge\Lint\Linter;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
@@ -191,6 +192,32 @@ describe('discovery', function (): void {
                 'relation' => 'members',
             ])
             ->and($tool->description)->toContain("List one project's members, as the members table on its view page in the works panel shows them");
+    });
+
+    it('names the input a row\'s key goes to only where a tool it serves takes it', function (array $actions, bool $named, string $destructive = 'confirm'): void {
+        config()->set('mcp-bridge.security.destructive', $destructive);
+        serveRelations([ProjectResource::class => ['view:tasks' => PROJECT_AUTHORITY]]);
+        serveRelatedActions([ProjectResource::class => $actions]);
+
+        $description = $this->mcpTool('filament_list_project_related_tasks')->description;
+
+        $named
+            ? expect($description)->toContain('A tool that acts on one of them takes its id as task_id.')
+            : expect($description)->not->toContain('task_id');
+    })->with([
+        'no action at all' => [[], false],
+        'one on a row' => [['view:tasks:dissociate' => PROJECT_AUTHORITY], true],
+        'one on a row, on another page' => [['edit:tasks:dissociate' => PROJECT_AUTHORITY], true],
+        'one that is switched off' => [['view:tasks:dissociate' => [...PROJECT_AUTHORITY, 'exclude' => true]], false],
+        'one in the table\'s header' => [['view:tasks:associate' => PROJECT_AUTHORITY], false],
+        'one that is refused for its missing ability' => [['view:tasks:dissociate' => ['scopes' => ['projects']]], false],
+        'a destructive one where none is served' => [['view:tasks:dissociate' => PROJECT_AUTHORITY], false, 'deny'],
+        'one on the rows of another relationship' => [['view:members:detach' => PROJECT_AUTHORITY], false],
+    ]);
+
+    it('names a row\'s key as every other input is named', function (): void {
+        expect(FilamentActionRunner::relatedKeyName('slotRules', new Person))->toBe('slot_rule_id')
+            ->and(FilamentActionRunner::relatedKeyName('members', new Person))->toBe('member_id');
     });
 
     it('takes the owner, and the search, sort, tab, filters and fields of the table', function (): void {

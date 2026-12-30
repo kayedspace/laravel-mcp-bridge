@@ -27,11 +27,11 @@ class ManifestRepository
 {
     /**
      * Bumped whenever the stored shape changes, or what a stored value means,
-     * so a file another release wrote is ignored rather than misread. 5: a
-     * target may be a Filament relationship's table, which an older release
-     * has no class for.
+     * so a file another release wrote is ignored rather than misread. 6: the
+     * key of a Filament relationship's row is in snake case, and a call looks
+     * it up by that name, which a tool stored before does not take.
      */
-    public const VERSION = 5;
+    public const VERSION = 6;
 
     /** @var array<string, ToolDefinition>|null */
     protected ?array $definitions = null;

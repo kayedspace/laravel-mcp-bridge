@@ -1836,7 +1836,7 @@ class FilamentActionRunner
     /** The name a tool gives the key of one of a relationship's records: `note_id` for `notes`. */
     public static function relatedKeyName(string $relationship, Model $related): string
     {
-        return Str::singular($relationship).'_'.$related->getKeyName();
+        return Str::snake(Str::singular($relationship)).'_'.$related->getKeyName();
     }
 
     /**

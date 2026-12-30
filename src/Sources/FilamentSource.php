@@ -46,6 +46,7 @@ use KayedSpace\McpBridge\Execution\FilamentExecutor;
 use KayedSpace\McpBridge\Query\QueryDefinition;
 use KayedSpace\McpBridge\Query\QuerySchema;
 use KayedSpace\McpBridge\Schema\FormRequestReader;
+use KayedSpace\McpBridge\Security\AuthorityRequirement;
 use KayedSpace\McpBridge\Security\PolicyRequirement;
 use KayedSpace\McpBridge\Support\ReadsAttributes;
 use ReflectionClass;
@@ -95,6 +96,7 @@ class FilamentSource implements PreviewsCalls, Source
         protected PolicyRequirement $policies,
         protected AttributeReader $attributes,
         protected FilamentFieldReader $fields,
+        protected AuthorityRequirement $authority,
     ) {}
 
     public function key(): string
@@ -172,23 +174,35 @@ class FilamentSource implements PreviewsCalls, Source
             }
         }
 
+        $actions = [];
+        // The input each relationship's row key goes to, by resource and
+        // relationship, where an action served takes one.
+        $rowKeys = [];
+
+        foreach ($entries as $key => $list) {
+            foreach ($list as $entry => [$settings, $listed]) {
+                $actions[] = $candidate = $this->actionCandidate((string) $key, $servings[$key]['resource'], $servings[$key]['panel'], $entry, $settings, $listed);
+                ['related' => $row, 'relation' => $relation, 'excluded' => $switchedOff, 'problems' => $problems] = $candidate->meta;
+
+                if (is_array($row) && is_string($relation) && $switchedOff === false && $problems === [] && $this->authority->refusals($this->key(), $candidate) === []) {
+                    $rowKeys[$key][$relation] = true;
+                }
+            }
+        }
+
         // Grouped by the name each would take, so one name is one tool.
         $named = [];
 
         foreach ($this->relationEntriesServed($servings, $excluded) as $key => $list) {
             foreach ($list as $entry => $listed) {
-                $candidate = $this->relationCandidate((string) $key, $servings[$key]['resource'], $servings[$key]['panel'], $entry, $listed);
+                $candidate = $this->relationCandidate((string) $key, $servings[$key]['resource'], $servings[$key]['panel'], $entry, $listed, $rowKeys[$key] ?? []);
 
                 $named[$candidate->suggestedName ?? $candidate->id][] = $candidate;
             }
         }
 
-        foreach ($entries as $key => $list) {
-            foreach ($list as $entry => [$settings, $listed]) {
-                $candidate = $this->actionCandidate((string) $key, $servings[$key]['resource'], $servings[$key]['panel'], $entry, $settings, $listed);
-
-                $named[$candidate->suggestedName ?? $candidate->id][] = $candidate;
-            }
+        foreach ($actions as $candidate) {
+            $named[$candidate->suggestedName ?? $candidate->id][] = $candidate;
         }
 
         foreach ($named as $group) {
@@ -1407,8 +1421,10 @@ class FilamentSource implements PreviewsCalls, Source
      * its page, or the page that manages them, shows them. Its authority is
      * its own entry's, as an action's is: who may read orders has not been
      * given leave to read what is written about them.
+     *
+     * @param  array<string, true>  $rowKeys  the relationships whose row key an action served takes, as their words
      */
-    protected function relationCandidate(string $serving, string $resource, ?Panel $panel, string $entry, bool $listed): ToolCandidate
+    protected function relationCandidate(string $serving, string $resource, ?Panel $panel, string $entry, bool $listed, array $rowKeys = []): ToolCandidate
     {
         $id = "filament:{$serving}:list:{$entry}";
         $settings = $this->relationSettings($resource, $entry);
@@ -1459,9 +1475,13 @@ class FilamentSource implements PreviewsCalls, Source
                     $name = FilamentActionRunner::relatedKeyName($livewire::getRelationshipName(), $related);
                     $linked = $relates instanceof BelongsToMany && $livewire->getTable()->hasPivotRecordKeys();
                     $keys = [$related->getKeyName(), ...($linked ? [$name] : [])];
-                    $acts = $linked
-                        ? " One can be here twice, so a tool that acts on one takes the {$name} of its row."
-                        : " A tool that acts on one of them takes its {$related->getKeyName()} as {$name}.";
+                    // Named only where something takes it: a related resource's
+                    // own tools take the key by its own name.
+                    $acts = match (true) {
+                        ! isset($rowKeys[Str::lower(Str::headline($livewire::getRelationshipName()))]) => '',
+                        $linked => " One can be here twice, so a tool that acts on one takes the {$name} of its row.",
+                        default => " A tool that acts on one of them takes its {$related->getKeyName()} as {$name}.",
+                    };
                     $read = $this->fields->readTable($livewire->getTable());
                     [$table, $omitted] = $this->tableInputs(fn (): array => $this->actions->readTable($livewire), $settings, $related, $panel);
                     $read['omitted'] = [...$read['omitted'], ...$omitted];
