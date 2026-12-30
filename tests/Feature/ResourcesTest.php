@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Facades\Gate;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Resources\ConfigResource;
 use KayedSpace\McpBridge\Resources\ResourceRegistry;
@@ -123,6 +124,38 @@ describe('the schema resource', function (): void {
         }
 
         expect($tools['create_course']['input'])->not->toHaveKey('title');
+    });
+});
+
+describe('the tools a resource names', function (): void {
+    beforeEach(function (): void {
+        $this->named = fn (): array => [
+            array_column(readResource(SchemaResource::class)['tools'], 'name'),
+            array_values(array_filter(array_column(readResource(RoutesResource::class)['routes'], 'tool'))),
+        ];
+    });
+
+    it('are the ones this person may see, as in the tool list', function (): void {
+        config(['mcp-bridge.routes' => ['api.v1.courses.purge' => ['abilities' => ['purge-courses']]]]);
+        Gate::define('purge-courses', fn (TokenUser $user): bool => $user->getAuthIdentifier() === 2);
+        app(ManifestRepository::class)->write(compileFixtures()->definitions);
+
+        [$schema, $routes] = ($this->named)();
+
+        expect($schema)->toContain('list_courses')->not->toContain('purge_course')
+            ->and($routes)->toContain('list_courses')->not->toContain('purge_course');
+
+        test()->actingAs(new TokenUser([], 2), 'mcp-bridge');
+        [$schema, $routes] = ($this->named)();
+
+        expect($schema)->toContain('purge_course')
+            ->and($routes)->toContain('purge_course');
+    });
+
+    it('are none for a person kept out of MCP', function (): void {
+        Gate::define('accessMcp', fn (): bool => false);
+
+        expect(($this->named)())->toBe([[], []]);
     });
 });
 

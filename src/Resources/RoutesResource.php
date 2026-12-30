@@ -10,7 +10,10 @@ use Illuminate\Routing\Router;
 use KayedSpace\McpBridge\Discovery\RouteFilter;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Resources\Concerns\RequiresResourceScopes;
+use KayedSpace\McpBridge\Security\ActorResolver;
+use KayedSpace\McpBridge\Security\ScopeGate;
 use KayedSpace\McpBridge\Security\TokenScopes;
+use KayedSpace\McpBridge\Server\ServerKeyResolver;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Resource;
@@ -36,24 +39,39 @@ class RoutesResource extends Resource
 
     protected string $title = 'HTTP routes';
 
-    protected string $description = 'Every API route this application serves, and which of them are tools.';
+    protected string $description = 'Every API route this application serves, and which of them are tools you have here.';
 
     protected string $uri = 'app://routes';
 
     protected string $mimeType = 'application/json';
 
-    public function handle(Request $request, Router $router, RouteFilter $filter, ManifestRepository $manifest, Repository $mcpConfig, TokenScopes $mcpScopes): Response
-    {
+    public function handle(
+        Request $request,
+        Router $router,
+        RouteFilter $filter,
+        ManifestRepository $manifest,
+        ServerKeyResolver $keys,
+        ScopeGate $gate,
+        ActorResolver $actors,
+        Repository $mcpConfig,
+        TokenScopes $mcpScopes,
+    ): Response {
         $refused = $this->refusalFor($request, $mcpConfig, $mcpScopes);
 
         if ($refused !== null) {
             return $refused;
         }
 
+        $actor = $actors->resolve($request->user());
         $tools = [];
 
-        foreach ($manifest->all() as $definition) {
-            $tools[$definition->candidateId] = $definition->name;
+        // The tools the person has here, as tools/list would name them. One
+        // they may not see reads like a route that is no tool, so a token
+        // never learns a name the list keeps from it.
+        foreach ($manifest->forServer($keys->current()) as $definition) {
+            if ($definition->source === 'route' && $gate->visible($definition, $actor)) {
+                $tools[$definition->candidateId] = $definition->name;
+            }
         }
 
         $routes = [];
