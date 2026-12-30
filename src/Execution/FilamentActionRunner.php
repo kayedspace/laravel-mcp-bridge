@@ -1645,11 +1645,12 @@ class FilamentActionRunner
 
         $state = $schema->getRawState();
         $held = [$state instanceof Arrayable ? $state->toArray() : $state];
+        $shown = array_keys(array_filter($this->answerable($schema, $prefix), $this->isShown(...)));
         $this->answer($livewire, $schema, $prefix, $data, $held);
 
         // One filled from the signed-in person is this package's own answer.
         $this->refuseAnswers($prefix, array_filter(
-            $this->unanswerable($schema, $prefix, $this->sent($data, $call), $held),
+            $this->unanswerable($schema, $prefix, $this->sent($data, $call), $held, $shown),
             fn (int|string $path): bool => ! $this->filledFromAuth($call, (string) $path),
             ARRAY_FILTER_USE_KEY,
         ));
@@ -1696,18 +1697,25 @@ class FilamentActionRunner
      *
      * @param  array<array-key, mixed>  $sent
      * @param  array<array-key, mixed>  $before  what was there: the form's state, or each item of the list
+     * @param  list<int|string>|null  $shown  the fields the form showed before the answers; null for an item of a list, which is new
      * @return array<string, string>
      */
-    protected function unanswerable(Schema $schema, string $prefix, array $sent, array $before): array
+    protected function unanswerable(Schema $schema, string $prefix, array $sent, array $before, ?array $shown = null): array
     {
         $fields = $this->answerable($schema, $prefix);
         $refused = [];
 
-        foreach (array_keys($this->answers($fields, $sent)) as $path) {
+        foreach ($this->answers($fields, $sent) as $path => $value) {
             $field = $fields[$path] ?? null;
             $hidden = $field !== null && ! $field instanceof Hidden && ! $this->isShown($field);
 
-            if ($field !== null && ($this->isFillable($field) || $this->hadBefore($before, $sent, (string) $path, orNothing: $hidden))) {
+            if ($field !== null && ($this->isFillable($field) || match (true) {
+                ! $hidden => $this->hadBefore($before, $field, $value, (string) $path),
+                // A new item loses what it does not show, unless it is an old one, sent back whole.
+                $shown === null => $this->isNothing($value) || array_filter($before, fn (mixed $one): bool => $this->isSame($one, $sent)) !== [],
+                // One of these answers hid it, so what it held is about to be lost.
+                default => $this->hadBefore($before, $field, $value, (string) $path, orNothing: true) && ($this->isNothing($value) || ! in_array($path, $shown, true)),
+            })) {
                 continue;
             }
 
@@ -1770,7 +1778,7 @@ class FilamentActionRunner
 
                     $given[$path] = true;
 
-                    if (! $isItem && $this->isSame($field->getRawState(), $value) && $this->hadBefore($held, $data, (string) $path)) {
+                    if (! $isItem && $this->isSame($field->getRawState(), $this->keyed($field, $value)) && $this->hadBefore($held, $field, $value, (string) $path)) {
                         continue;
                     }
 
@@ -1817,14 +1825,10 @@ class FilamentActionRunner
             $refuse("lists saved records, which carry no key here, so a list sent would delete them and make new ones; leave [{$list->getName()}] out.");
         }
 
-        $only = $list instanceof Repeater ? $list->getSimpleField()?->getName() : null;
         $items = [];
         $answers = [];
 
-        foreach (is_array($value) || $value === null ? $value ?? [] : [$value] as $item) {
-            // A list of single values takes each as it is read, or keyed by
-            // its field, as the tool describes an item.
-            $item = $only === null || (is_array($item) && array_keys($item) === [$only]) ? $item : [$only => $item];
+        foreach (Arr::wrap($this->keyed($list, Arr::wrap($value))) as $item) {
             $answer = $list instanceof BlockList && is_array($item) ? $item['data'] ?? [] : $item;
 
             if (! is_array($item) || ! is_array($answer)) {
@@ -1857,8 +1861,7 @@ class FilamentActionRunner
             $schema->fill();
             $this->answer($livewire, $schema, $prefix, $answer, $before, false, true);
 
-            // A new item holds nothing, so nothing is lost with what it does not show.
-            $this->refuseAnswers($prefix, $this->unanswerable($schema, $prefix, $answer, [[], ...$before]));
+            $this->refuseAnswers($prefix, $this->unanswerable($schema, $prefix, $answer, $before));
 
             if ($fires) {
                 $this->answer($livewire, $schema, $prefix, $answer, $before, true, true);
@@ -1867,20 +1870,30 @@ class FilamentActionRunner
     }
 
     /**
+     * The items of a list of single values as the form holds them, each keyed
+     * by its field. One can be sent as it is read, or keyed already, as the
+     * tool describes an item. Anything else is as it was sent.
+     */
+    protected function keyed(FormField $field, mixed $value): mixed
+    {
+        $only = $field instanceof Repeater ? $field->getSimpleField()?->getName() : null;
+
+        return $only === null || ! is_array($value) ? $value : array_map(
+            fn (mixed $item): mixed => is_array($item) && array_keys($item) === [$only] ? $item : [$only => $item],
+            $value,
+        );
+    }
+
+    /**
      * Whether what was there, such as an item of the list, had the value
      * that is sent back at a path.
      *
      * @param  array<array-key, mixed>  $before
-     * @param  array<array-key, mixed>  $item
      * @param  bool  $orNothing  whether one without the path had null there
      */
-    protected function hadBefore(array $before, array $item, string $path, bool $orNothing = false): bool
+    protected function hadBefore(array $before, FormField $field, mixed $sent, string $path, bool $orNothing = false): bool
     {
-        if (! Arr::has($item, $path)) {
-            return false;
-        }
-
-        $sent = Arr::get($item, $path);
+        $sent = $this->keyed($field, $sent);
 
         foreach ($before as $one) {
             if (is_array($one) && ($orNothing || Arr::has($one, $path)) && $this->isSame(Arr::get($one, $path), $sent)) {
@@ -1891,23 +1904,35 @@ class FilamentActionRunner
         return false;
     }
 
+    /** Whether a value is what a form holds for a field nobody filled. */
+    protected function isNothing(mixed $value): bool
+    {
+        return in_array($value, [null, '', [], false], true);
+    }
+
     /**
      * Whether a value sent is the one that is held. A form holds a number as
-     * text or with its decimals, a toggle that is off as nothing, and a
-     * list's items under keys of its own.
+     * text or with its decimals, a toggle that is off as nothing, a list's
+     * items under keys of its own, and every field of an item, those nobody
+     * filled included.
      */
     protected function isSame(mixed $held, mixed $sent): bool
     {
         $held = $held instanceof BackedEnum ? $held->value : $held;
 
         if (is_array($held) && is_array($sent)) {
-            $held = array_is_list($sent) ? array_values($held) : $held;
+            $isList = array_is_list($sent);
+            $held = $isList ? array_values($held) : $held;
 
-            return count($held) === count($sent) && array_filter(
-                $sent,
-                fn (mixed $value, int|string $key): bool => ! array_key_exists($key, $held) || ! $this->isSame($held[$key], $value),
-                ARRAY_FILTER_USE_BOTH,
-            ) === [];
+            foreach (array_keys($held + $sent) as $key) {
+                $isBoth = array_key_exists($key, $held) && array_key_exists($key, $sent);
+
+                if ($isBoth ? ! $this->isSame($held[$key], $sent[$key]) : ($isList || ! $this->isNothing($held[$key] ?? $sent[$key] ?? null))) {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         if (is_bool($held) || is_bool($sent)) {
@@ -2017,12 +2042,15 @@ class FilamentActionRunner
         $errors = [];
         $perRecord = in_array('filament:data', $call->definition->input->get('data')->origin ?? [], true);
         $state = $schema?->getRawState();
+        $fields = $schema === null ? [] : $this->answerable($schema, $prefix);
 
         foreach ($exception->errors() as $path => $messages) {
             $name = str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path;
             // A form built per record takes its answers under `data`.
             $sent = ($perRecord && $name !== $path ? 'data.' : '').$this->placed($name, $state);
-            $choices = $schema === null ? null : $this->choices($schema, $prefix, $name, $perRecord, records: $this->offers($call, $sent));
+            // One nobody can fill now offers nothing to choose.
+            $isClosed = isset($fields[$name]) && ! $this->isFillable($fields[$name]);
+            $choices = $schema === null || $isClosed ? null : $this->choices($schema, $prefix, $name, $perRecord, records: $this->offers($call, $sent));
 
             if (is_array($messages) && $choices !== null && $choices !== []) {
                 $shown = array_map(fn (array $choice): string => $choice['label'] === '' || $choice['label'] === $choice['value'] ? $choice['value'] : "{$choice['value']} ({$choice['label']})", array_slice($choices, 0, 50));

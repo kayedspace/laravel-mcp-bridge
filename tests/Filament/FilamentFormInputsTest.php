@@ -872,6 +872,33 @@ describe('an answer to one field of a form', function (): void {
             ->and($saved())->toBe(['title' => 'Train', 'meta' => ['seat' => 'Car 7']]);
     });
 
+    it('is refused for a value the form held when another answer hides its field, which would lose it', function (): void {
+        serveExpenseForm(fn (): array => [
+            TextInput::make('title'),
+            Section::make()->statePath('meta')->schema([TextInput::make('note'), TextInput::make('seat')->visible(fn (Get $get): bool => $get('../title') !== 'Cab')]),
+        ]);
+        $this->expense->update(['meta' => ['note' => 'Late', 'seat' => '4A']]);
+        $send = fn (array $answers): ToolResult => ($this->send)('filament_save_expense', false, $answers);
+
+        expect($send(['title' => 'Cab', 'meta' => ['seat' => '4A']])->structured['errors']['meta.seat'][0] ?? '')->toContain('does not show')
+            ->and($this->expense->refresh()->meta)->toEqual(['note' => 'Late', 'seat' => '4A'])
+            ->and($send(['title' => 'Bus', 'meta' => ['seat' => '4A']])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->meta)->toEqual(['note' => 'Late', 'seat' => '4A']);
+    });
+
+    it('is taken back as a list was read, single values and fields left empty included', function (Closure $list, array $saved, array $sent): void {
+        serveExpenseForm(fn (): array => [TextInput::make('title'), $list()->disabled(fn (?Expense $record): bool => $record?->title === 'Taxi')]);
+        $this->expense->update(['lines' => $saved]);
+
+        expect(($this->send)('filament_save_expense', false, ['lines' => $sent])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->lines)->toEqual($saved)
+            ->and(array_keys(($this->send)('filament_save_expense', false, ['lines' => [...$sent, ...$sent]])->structured['errors'] ?? []))->toBe(['lines']);
+    })->with([
+        'single values' => [fn (): Repeater => Repeater::make('lines')->simple(TextInput::make('id')), ['a', 'b'], ['a', 'b']],
+        'single values keyed by their field' => [fn (): Repeater => Repeater::make('lines')->simple(TextInput::make('id')), ['a', 'b'], [['id' => 'a'], ['id' => 'b']]],
+        'without a field the form holds empty' => [fn (): Repeater => Repeater::make('lines')->schema([TextInput::make('name'), TagsInput::make('tags')]), [['name' => 'Ride', 'tags' => []]], [['name' => 'Ride']]],
+    ]);
+
     it('is refused for a field a list\'s item does not show, unless it is empty', function (Closure $list, Closure $as): void {
         serveExpenseForm(fn (): array => $list([TextInput::make('kind'), TextInput::make('size')->visible(fn (Get $get): bool => $get('kind') === 'box')]));
         $send = fn (array $items): ToolResult => ($this->send)('filament_save_expense', false, ['lines' => $as($items)]);
@@ -880,6 +907,9 @@ describe('an answer to one field of a form', function (): void {
         expect(array_keys($errors)[0] ?? '')->toStartWith('lines.0.')->toEndWith('.size')
             ->and($errors[array_key_first($errors)][0] ?? '')->toContain('does not show')
             ->and($send([['kind' => 'box', 'size' => 3], ['kind' => 'bag', 'size' => null]])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->lines)->toEqual($as([['kind' => 'box', 'size' => 3], ['kind' => 'bag']]))
+            // The size another item had is no reason to lose this one's.
+            ->and($send([['kind' => 'bag', 'size' => 3]])->isError)->toBeTrue()
             ->and($this->expense->refresh()->lines)->toEqual($as([['kind' => 'box', 'size' => 3], ['kind' => 'bag']]));
     })->with('lists');
 
@@ -1090,6 +1120,23 @@ describe('a field the form disables', function (): void {
         'an amount' => ['10.00', ['10.00', 10]],
         'nothing' => [null, [null]],
     ]);
+
+    it('is not required by an edit action, which opens with the record\'s own values', function (): void {
+        ExpenseResource::$form = fn (): array => [];
+        ExpenseResource::$actions = fn (): array => [EditAction::make()->schema([TextInput::make('title')->required(), TextInput::make('receipt')])];
+        config()->set('mcp-bridge.sources.filament.actions', [ExpenseResource::class => ['edit:edit' => ['scopes' => ['expenses:write'], 'abilities' => ['change-expenses']]]]);
+
+        expect($this->mcpTool('filament_edit_expense')->input->get('title')?->required)->toBeFalse()
+            ->and($this->callMcpTool('filament_edit_expense', ['id' => $this->expense->id, 'receipt' => 'r'], expenseAgent())->isError)->toBeFalse()
+            ->and($this->expense->refresh()->only(['title', 'receipt']))->toBe(['title' => 'Taxi', 'receipt' => 'r'])
+            ->and($this->callMcpTool('filament_edit_expense', ['id' => $this->expense->id, 'title' => ''], expenseAgent())->structured['errors'] ?? [])->toHaveKey('title');
+    });
+
+    it('is refused without the choices it offers, since none can be taken', function (): void {
+        serveExpenseForm(fn (): array => [TextInput::make('title'), Select::make('answer')->options(fn (): array => ['10' => 'Ten', '20' => 'Twenty'])->disabled(fn (?Expense $record): bool => $record !== null)]);
+
+        expect(($this->send)(['answer' => '20'])->structured['errors']['answer'] ?? [])->toHaveCount(1);
+    });
 
     it('is an input when only some records disable it, and says so', function (): void {
         serveExpenseForm(fn (): array => [TextInput::make('title'), TextInput::make('answer')->disabled(fn (?Expense $record): bool => $record?->title === 'Taxi')->dehydrated()]);

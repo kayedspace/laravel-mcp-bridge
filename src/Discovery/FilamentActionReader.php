@@ -858,6 +858,12 @@ class FilamentActionReader
 
             // An action with no record fills its form from defaults alone.
             [$fields, $unfillable] = $this->withholdInput($fields, $withheld, $recordless);
+
+            // Opened with the record's own values, as an edit page is, so a
+            // call names only what it changes.
+            if ($action instanceof EditAction) {
+                $fields = array_map(fn (Field $field): Field => $field->with(required: false), $fields);
+            }
         }
 
         // A form built per record takes its answers under `data`.
