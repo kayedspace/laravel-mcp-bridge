@@ -112,7 +112,8 @@ class ToolRunner
         // cheaper of the two mistakes by a wide margin.
         // A call that only asks a field's choices runs nothing, so it never
         // spends or answers from a key meant for the call that does.
-        $replayed = $call->asksOptions() ? null : $this->idempotency->claim($call);
+        $key = $call->asksOptions() ? null : $this->idempotency->key($call);
+        $replayed = $key === null ? null : $this->idempotency->claim($key, $call);
 
         if ($replayed !== null) {
             $this->record($call, $replayed, $this->elapsed($started), Outcome::Allowed);
@@ -136,8 +137,8 @@ class ToolRunner
 
         $this->record($call, $shaped, $this->elapsed($started), $outcome, $status);
 
-        if (! $call->asksOptions()) {
-            $this->idempotency->record($call, $shaped);
+        if ($key !== null) {
+            $this->idempotency->record($key, $shaped);
         }
 
         return $shaped;

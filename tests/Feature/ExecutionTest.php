@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
 use KayedSpace\McpBridge\Contracts\ExecutesTools;
+use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Data\Authority;
 use KayedSpace\McpBridge\Data\RouteTarget;
 use KayedSpace\McpBridge\Data\SourceResult;
@@ -26,9 +27,11 @@ use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Output\ErrorMapper;
 use KayedSpace\McpBridge\Output\OutputShaper;
 use KayedSpace\McpBridge\Tests\Fixtures\Course;
+use KayedSpace\McpBridge\Tests\Fixtures\Middleware\EntersTenant;
 use KayedSpace\McpBridge\Tests\Fixtures\Middleware\RecordsContext;
 use KayedSpace\McpBridge\Tests\Fixtures\Middleware\ThrowsInMiddleware;
 use KayedSpace\McpBridge\Tests\Fixtures\Middleware\VetoesEverything;
+use KayedSpace\McpBridge\Tests\Fixtures\Tenancy\TenantResolver;
 use KayedSpace\McpBridge\Tests\Fixtures\TestUser;
 use KayedSpace\McpBridge\Tests\Fixtures\TokenUser;
 
@@ -623,6 +626,57 @@ describe('idempotency keys', function () {
         expect($call(new TokenUser(['*'], 1))->meta['replayed'] ?? false)->toBeFalse();
     });
 
+    it('does not replay to someone in one tenant what they were answered in another', function () {
+        app()->bind(ResolvesTenant::class, TenantResolver::class);
+        $definition = toolNamed('create_course');
+
+        $call = function (string $tenant) use ($definition): ToolResult {
+            TenantResolver::$answer = $tenant;
+
+            return app(ToolRunner::class)->run(new ToolCall(
+                definition: $definition,
+                arguments: ['title' => 'Shared', 'status' => 'draft'],
+                actor: new TestUser,
+                requestId: 'tenant',
+                idempotencyKey: 'same-key',
+            ));
+        };
+
+        try {
+            expect($call('a')->meta)->not->toHaveKey('replayed')
+                ->and($call('b')->meta)->not->toHaveKey('replayed')
+                ->and($call('a')->meta['replayed'] ?? false)->toBeTrue();
+        } finally {
+            TenantResolver::$answer = null;
+        }
+    });
+
+    it('remembers under the key it claimed, whatever tenant the call then runs in', function () {
+        app()->bind(ResolvesTenant::class, TenantResolver::class);
+        config(['mcp-bridge.execution.middleware' => [EntersTenant::class]]);
+        $definition = toolNamed('create_course');
+
+        $call = function () use ($definition): ToolResult {
+            TenantResolver::$answer = null;
+
+            return app(ToolRunner::class)->run(new ToolCall(
+                definition: $definition,
+                arguments: ['title' => 'Entered', 'status' => 'draft'],
+                actor: new TestUser,
+                requestId: 'entered',
+                idempotencyKey: 'entered',
+            ));
+        };
+
+        try {
+            $call();
+
+            expect($call()->meta['replayed'] ?? false)->toBeTrue();
+        } finally {
+            TenantResolver::$answer = null;
+        }
+    });
+
     it('reads the same arguments in another key order as the same call', function () {
         $definition = toolNamed('create_course');
         $call = fn (array $arguments): ToolResult => app(ToolRunner::class)->run(new ToolCall(
@@ -691,15 +745,16 @@ describe('idempotency keys', function () {
         );
 
         $keys = app(IdempotencyKeys::class);
+        $key = (string) $keys->key($call);
 
         // A first call that claimed the key and died before recording: the
         // claim must expire with the tool's timeout, not the result's ttl.
-        expect($keys->claim($call))->toBeNull()
-            ->and($keys->claim($call)?->errorCode)->toBe('MCP_BRIDGE_IN_FLIGHT');
+        expect($keys->claim($key, $call))->toBeNull()
+            ->and($keys->claim($key, $call)?->errorCode)->toBe('MCP_BRIDGE_IN_FLIGHT');
 
         $this->travel($definition->limits->timeout + 1)->seconds();
 
-        expect($keys->claim($call))->toBeNull();
+        expect($keys->claim($key, $call))->toBeNull();
     });
 
     it('treats the same key on another tool as another operation', function () {

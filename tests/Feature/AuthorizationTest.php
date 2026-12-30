@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use KayedSpace\McpBridge\Contracts\AuthorizesTools;
+use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Data\Authority;
 use KayedSpace\McpBridge\Data\ToolDefinition;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
@@ -21,6 +22,7 @@ use KayedSpace\McpBridge\Server\GeneratedTool;
 use KayedSpace\McpBridge\Server\ServerKeyResolver;
 use KayedSpace\McpBridge\Tests\Fixtures\AgentUser;
 use KayedSpace\McpBridge\Tests\Fixtures\EnrolmentController;
+use KayedSpace\McpBridge\Tests\Fixtures\Tenancy\TenantResolver;
 use KayedSpace\McpBridge\Tests\Fixtures\TestUser;
 use KayedSpace\McpBridge\Tests\Fixtures\TokenUser;
 use Laravel\Mcp\Request as McpRequest;
@@ -324,6 +326,25 @@ describe('confirmation', function () {
 
         expect($gate->check(callTool($definition, actor: new TokenUser(['*'], 1), confirm: $handle))->errorCode)
             ->toBe('MCP_BRIDGE_CONFIRMATION_EXPIRED');
+    });
+
+    it('rejects a handle issued to the same person in another tenant', function () {
+        app()->bind(ResolvesTenant::class, TenantResolver::class);
+        $gate = app(AuthorizesTools::class);
+        $definition = toolNamed('purge_course');
+
+        try {
+            TenantResolver::$answer = 'a';
+            $handle = $gate->check(callTool($definition))->structured['confirmation']['handle'];
+
+            TenantResolver::$answer = 'b';
+            expect($gate->check(callTool($definition, confirm: $handle))->errorCode)->toBe('MCP_BRIDGE_CONFIRMATION_EXPIRED');
+
+            TenantResolver::$answer = 'a';
+            expect($gate->check(callTool($definition, confirm: $handle)))->toBeNull();
+        } finally {
+            TenantResolver::$answer = null;
+        }
     });
 
     it('invalidates a handle when the arguments change', function () {

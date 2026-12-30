@@ -6,8 +6,10 @@ namespace KayedSpace\McpBridge\Execution;
 
 use Illuminate\Config\Repository;
 use Illuminate\Contracts\Cache\Repository as Cache;
+use Illuminate\Contracts\Foundation\Application;
 use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\Data\ToolResult;
+use KayedSpace\McpBridge\Security\Concerns\IdentifiesCaller;
 use KayedSpace\McpBridge\Support\Duration;
 use KayedSpace\McpBridge\Support\Fingerprint;
 use Ramsey\Uuid\Uuid;
@@ -29,6 +31,8 @@ use Throwable;
  */
 class IdempotencyKeys
 {
+    use IdentifiesCaller;
+
     public const INPUT = 'idempotency_key';
 
     protected const PREFIX = 'mcp-bridge:idempotent:';
@@ -36,6 +40,7 @@ class IdempotencyKeys
     public function __construct(
         protected Cache $cache,
         protected Repository $config,
+        protected Application $app,
     ) {}
 
     public function enabled(): bool
@@ -54,20 +59,19 @@ class IdempotencyKeys
      * rather than the token is sound for that reason and only for it: the
      * scopes are re-checked on every call, replays included.
      *
+     * The key is made once, before the call, and handed back to record():
+     * the application's own middleware may enter a tenant in between, and a
+     * key made again afterwards would be another one, leaving this one
+     * claimed and the answer where no retry looks.
+     *
      * Returns null when the caller should go ahead. Fails open rather than
      * closed, unlike a confirmation handle: a cache that cannot answer means
      * a write runs twice at worst, while refusing would mean an agent cannot
      * write at all, and declining to act is not the safer outcome for an
      * operation whose point is to happen once.
      */
-    public function claim(ToolCall $call): ?ToolResult
+    public function claim(string $key, ToolCall $call): ?ToolResult
     {
-        $key = $this->key($call);
-
-        if ($key === null) {
-            return null;
-        }
-
         try {
             // The claim lives only as long as the tool may run. A first call
             // that died before recording anything would otherwise hold the
@@ -112,14 +116,8 @@ class IdempotencyKeys
      * must get the corrected call run, not the old refusal replayed, so the
      * claim is released instead.
      */
-    public function record(ToolCall $call, ToolResult $result): void
+    public function record(string $key, ToolResult $result): void
     {
-        $key = $this->key($call);
-
-        if ($key === null) {
-            return;
-        }
-
         try {
             $result->isError
                 ? $this->cache->forget($key)
@@ -144,6 +142,8 @@ class IdempotencyKeys
     }
 
     /**
+     * The key this call holds, or null when it holds none.
+     *
      * Keys are per tool, per caller and per set of arguments, so one agent's
      * key cannot collide with another's, the same key on a different tool is
      * a different operation, and a key reused with different arguments is a
@@ -155,7 +155,7 @@ class IdempotencyKeys
      * about: the record's policy is asked by the tool's own code, which a
      * replay never reaches.
      */
-    protected function key(ToolCall $call): ?string
+    public function key(ToolCall $call): ?string
     {
         $supplied = $call->idempotencyKey;
 
@@ -163,14 +163,9 @@ class IdempotencyKeys
             return null;
         }
 
-        $actor = $call->actor->getAuthIdentifier();
-
-        // The actor's class beside its id: two user models share ids, and
-        // one's key must not replay the other's result.
         return self::PREFIX.hash('sha256', implode('|', [
             $call->definition->name,
-            $call->actor::class,
-            is_scalar($actor) ? (string) $actor : '',
+            $this->caller($call),
             $supplied,
             $this->fingerprint($call),
         ]));

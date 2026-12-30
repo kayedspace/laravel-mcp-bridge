@@ -408,7 +408,7 @@ The last two lines are the point of the handshake. A dropped connection and a re
 The handle is encrypted with the application key and carries its own contents: the tool name, the actor, a fingerprint of the arguments and an expiry. So it survives Octane workers and several app servers, and:
 
 - changing any argument invalidates it;
-- it works only for the tool it was issued for and the actor it was issued to;
+- it works only for the tool it was issued for and the actor it was issued to, in the same tenant when [`ResolvesTenant`](/guide/multi-tenancy#binding-tokens-to-a-tenant) is bound;
 - it expires after `security.confirm_handle_ttl` (default `5m`);
 - **it is good once.** Spending it writes a marker to the cache with `Cache::add`, which succeeds for exactly one of two racing calls, so an agent that retries a dropped connection cannot delete twice;
 - it fails closed: when the cache cannot answer, a handle is not honoured, because a cache that cannot answer cannot promise single use.
