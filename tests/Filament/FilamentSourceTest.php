@@ -452,6 +452,19 @@ describe('calling', function (): void {
         'what the filter compares' => [['status'], ['title', 'author.name', 'created_at', '-title', '-author.name', '-created_at'], true, false],
     ]);
 
+    it('offers nothing on a field withheld by the path the answer has it at', function (): void {
+        app(PanelRegistry::class)->register(Panel::make()->id('aliased')->path('aliased')->resources([AliasedTicketResource::class]));
+        config()->set('mcp-bridge.sources.filament.panel', 'aliased');
+        config()->set('mcp-bridge.sources.filament.resources', [AliasedTicketResource::class => ['scopes' => ['tickets:read'], 'abilities' => ['view-tickets']]]);
+        config()->set('mcp-bridge.security.withhold', ['data.title', 'data.status']);
+
+        $tool = $this->mcpTool('filament_list_tickets');
+
+        expect($tool->input->fields['sort']->enum)->toBe(['author.name', 'created_at', '-author.name', '-created_at'])
+            ->and($tool->input->fields)->not->toHaveKey('filter.state')
+            ->and($tool->output?->fields)->toContain('author.name')->not->toContain('title');
+    });
+
     it('takes no sort, search or filter that compares what the model hides, which no row carries', function (array $hides, array $shows, array $authorHides, array $sorts, bool $search, bool $filter): void {
         [HidingTicket::$hides, HidingTicket::$shows, HidingTicket::$authorHides] = [$hides, $shows, $authorHides];
         app(PanelRegistry::class)->register(Panel::make()->id('hiding')->path('hiding')->resources([HidingTicketResource::class]));

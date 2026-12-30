@@ -1673,6 +1673,9 @@ class FilamentSource implements PreviewsCalls, Source
 
         return fn (string $column): bool => ! in_array($column, $withheld, true)
             && ! $this->redactor->isWithheld($column)
+            // By its path in the answer too: `data.status` names the row's own
+            // status, which a filter may call by its table.
+            && ! $this->redactor->isWithheld('data.'.($model === null ? $column : Str::chopStart($column, $model->getTable().'.')))
             && ! $this->redactor->isSecret($column)
             && ($model === null || ! $this->hidden($model, $column, fn (Model $model, string $attribute): bool => in_array($attribute, $model->getHidden(), true)));
     }

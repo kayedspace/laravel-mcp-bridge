@@ -272,10 +272,11 @@ class ModelSchema
     {
         // A withheld column stays writable, since writing it shows the agent
         // nothing, but a filter or a sort on it would answer what its value is.
-        // The same goes for one the model leaves out of `$visible`.
+        // The same goes for one the model leaves out of `$visible`. Matched by
+        // its path in the answer, so `data.email` names it too.
         return array_values(array_filter(
             $this->exposed($model),
-            fn (string $attribute): bool => ! $this->redactor->isWithheld($attribute) && $this->shows($model, $attribute),
+            fn (string $attribute): bool => ! $this->redactor->isWithheld("data.{$attribute}") && $this->shows($model, $attribute),
         ));
     }
 

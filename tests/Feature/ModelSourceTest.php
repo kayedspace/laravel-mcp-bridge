@@ -145,16 +145,16 @@ describe('the schema', function (): void {
     });
 });
 
-it('keeps a withheld attribute out of filters and sorts, and leaves it writable', function (): void {
+it('keeps a withheld attribute out of filters and sorts, and leaves it writable', function (string $withheld): void {
     Gate::policy(Member::class, MemberPolicy::class);
-    config()->set('mcp-bridge.security.withhold', ['email']);
+    config()->set('mcp-bridge.security.withhold', [$withheld]);
 
     $result = compileModels(['list', 'create']);
 
     expect(toolNamed('model_list_members', $result)->input->get('filter.email'))->toBeNull()
         ->and(toolNamed('model_list_members', $result)->input->get('sort.*')?->enum)->not->toContain('email', '-email')
         ->and(toolNamed('model_create_member', $result)->input->get('email'))->not->toBeNull();
-});
+})->with(['by its name' => 'email', 'by the path the answer has it at' => 'data.email']);
 
 it('keeps hidden and redacted attributes out of filters, sorts and writes', function (): void {
     Gate::policy(Member::class, MemberPolicy::class);
