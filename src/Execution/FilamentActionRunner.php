@@ -11,6 +11,7 @@ use Filament\Actions\ActionGroup;
 use Filament\Actions\Concerns\InteractsWithActions;
 use Filament\Actions\Enums\ActionStatus;
 use Filament\Actions\Events\ActionCalled;
+use Filament\Actions\Exceptions\ActionNotResolvableException;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\BaseFileUpload;
 use Filament\Forms\Components\CheckboxList;
@@ -46,7 +47,9 @@ use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Resources\RelationManagers\RelationManagerConfiguration;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Component;
+use Filament\Schemas\Components\Concerns\HasLabel;
 use Filament\Schemas\Components\Fieldset;
+use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Text;
 use Filament\Schemas\Concerns\InteractsWithSchemas;
 use Filament\Schemas\Schema;
@@ -164,9 +167,14 @@ class FilamentActionRunner
         // What `expose = all` reads to find the actions a panel offers.
         InteractsWithHeaderActions::class => ['getCachedHeaderActions'],
         ActionGroup::class => ['getFlatActions'],
-        Action::class => ['mount', 'isDisabled', 'isAuthorized', 'getStatus', 'callBeforeFormFilled', 'callAfterFormFilled', 'isWizard', 'getLabel', 'hasCustomModalHeading', 'getModalHeading', 'getModalDescription', '$url', '$extraModalFooterActions', '$schema', '$isConfirmationRequired', '$color', '$defaultColor', '$hasModal', '$isLivewireClickHandlerEnabled', '$modalSubmitAction', 'getActionFunction', 'getModel'],
-        // The label of a layout around fields and a field's helper text, for descriptions.
-        Component::class => ['getStatePath', 'getContainer', 'getChildSchema', 'getChildSchemas', 'getDefaultChildComponents', 'getDefaultState', 'isHidden', '$isHidden', '$isVisible', '$hiddenJs', '$visibleJs', '$afterStateHydrated', 'saveRelationshipsUsing', 'saveRelationshipsBeforeChildrenUsing'],
+        Action::class => ['mount', 'isDisabled', 'isAuthorized', 'getStatus', 'callBeforeFormFilled', 'callAfterFormFilled', 'isWizard', 'record', 'getLabel', '$label', '$modalDescription', 'hasCustomModalHeading', 'getModalHeading', 'getModalDescription', '$url', '$extraModalFooterActions', '$schema', '$isConfirmationRequired', '$color', '$defaultColor', '$hasModal', '$isLivewireClickHandlerEnabled', '$modalSubmitAction', 'getActionFunction', 'getModel'],
+        // The label of a layout around fields and a field's helper text, for
+        // descriptions, and where each is kept, to leave out one that a
+        // closure works out from the record.
+        FormField::class => ['$hint', '$hintIcon', '$helperTextSchema', 'helperText'],
+        Section::class => ['$heading'],
+        HasLabel::class => ['$label'],
+        Component::class => ['$childComponents', 'evaluate', 'getStatePath', 'getContainer', 'getChildSchema', 'getChildSchemas', 'getDefaultChildComponents', 'getDefaultState', 'isHidden', '$isHidden', '$isVisible', '$hiddenJs', '$visibleJs', '$afterStateHydrated', 'saveRelationshipsUsing', 'saveRelationshipsBeforeChildrenUsing'],
         // What a form does to a file nobody sends, so a run can leave it be.
         BaseFileUpload::class => ['configureUsing', 'fetchFileInformation', 'reorderUploadedFilesUsing'],
         Fieldset::class => ['getLabel'],
@@ -190,8 +198,10 @@ class FilamentActionRunner
         Panel::class => ['getModelResource'],
         ActionCalled::class => [],
         ActionStatus::class => [],
-        // Caught by name: a class that no longer exists never matches, and a
-        // halt would then answer as a server error after its writes.
+        // Caught by name: a class that no longer exists never matches. A halt
+        // would then answer as a server error after its writes, and an action
+        // the page has not would read as one whose form failed.
+        ActionNotResolvableException::class => [],
         Halt::class => [],
         Cancel::class => [],
     ];

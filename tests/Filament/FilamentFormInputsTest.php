@@ -330,21 +330,24 @@ describe('a table row\'s form that asks for the record', function (): void {
             ->and($this->paid)->toBe([['fare' => '9']]);
     });
 
-    it('is served with a field only some rows show, whose answer the others never get', function (): void {
-        ExpenseResource::$recordActions = fn (): array => [
-            Action::make('pay')
-                ->schema([TextInput::make('answer'), TextInput::make('fare')->visible(fn (Expense $record): bool => $record->title === 'Taxi')])
-                ->action(function (array $data): void {
-                    $this->paid[] = $data;
-                }),
-        ];
-        $pay = fn (string $title): ToolResult => $this->callMcpTool('filament_pay_expense', ['id' => Expense::query()->create(['title' => $title])->id, 'fare' => '9'], expenseAgent());
+    it('is served with a field only some rows show, and treats it as an edit page\'s action does', function (string $entry, string $tool): void {
+        $pay = Action::make(explode(':', $entry)[1])
+            ->schema([TextInput::make('answer'), TextInput::make('fare')->visible(fn (Expense $record): bool => $record->title === 'Taxi')])
+            ->action(function (array $data): void {
+                $this->paid[] = $data;
+            });
+        ExpenseResource::$recordActions = ExpenseResource::$actions = fn (): array => [clone $pay];
+        config()->set('mcp-bridge.sources.filament.actions', [ExpenseResource::class => [$entry => ['scopes' => ['expenses:write'], 'abilities' => ['change-expenses']]]]);
+        $run = fn (string $title): ToolResult => $this->callMcpTool($tool, ['id' => Expense::query()->create(['title' => $title])->id, 'fare' => '9'], expenseAgent());
 
-        expect($this->mcpTool('filament_pay_expense')->input->get('fare')?->description)->toContain('Asked for only under some conditions.')
-            ->and($pay('Taxi')->isError)->toBeFalse()
-            ->and($pay('Hotel')->isError)->toBeFalse()
+        expect($this->mcpTool($tool)->input->get('fare')?->description)->toContain('Asked for only under some conditions.')
+            ->and($run('Taxi')->isError)->toBeFalse()
+            ->and($run('Hotel')->isError)->toBeFalse()
             ->and($this->paid)->toBe([['answer' => null, 'fare' => '9'], ['answer' => null]]);
-    });
+    })->with([
+        'a row' => ['table:pay', 'filament_pay_expense'],
+        'the edit page' => ['edit:refund', 'filament_refund_expense'],
+    ]);
 
     it('is refused for a secret or a file the row\'s form asks for', function (Closure $field, string $message): void {
         ExpenseResource::$recordActions = fn (): array => [Action::make('pay')->schema(fn (Expense $record): array => [$field()])->action(fn () => null)];
