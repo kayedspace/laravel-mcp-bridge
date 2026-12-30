@@ -19,6 +19,7 @@ An agent reads what a record's relation managers show, and finds by name the rec
 - **Breaking: a table's record action reaches the rows its filters and tabs show.** It takes the `filter` and `tab` its list takes, so an agent can act on a row the table's default filters hide, such as a void order, and a `RestoreAction` can restore a deleted record. A call that sends neither reaches the rows it did before. Look through the record actions you serve on tables whose filters show more than the resource's pages do.
 - **Breaking: the tools of a nested resource take the key of its parent**, such as `project_id`, as a required input. Its `list`, which never worked, now does, and its `get` finds a record only under the parent named. Under `expose = all` its creates, edits, other actions and lists of related records are served as well, where each used to be refused, and every tool of it needs an answer from each parent: a `viewAny` in the parent's policy, or with `authority = resource` the parent resource's own check. Run `php artisan mcp-bridge:tools` to see what was added.
 - **An action that sends a danger notification no longer answers `status: success`.** It answers `status: uncertain` with the code `MCP_BRIDGE_UNCERTAIN`, and the audit trail records it as `failed`, so a count of failures may rise. A listener or a test that reads `success` for such an action needs the new status.
+- **The activity page shows more.** The calls of soft-deleted people are on it, to whoever the `manageMcpTokens` gate allows.
 - An action of a relation manager is refused on a page whose `getRelationManagers()` leaves that manager out for the person or the record, as the page would not show it.
 - Rebuild the manifest with `php artisan mcp-bridge:cache` (or `optimize`). A manifest an earlier release cached is ignored until then, so each process compiles its own. No migration is added.
 
@@ -43,6 +44,7 @@ An agent reads what a record's relation managers show, and finds by name the rec
 
 ### Fixed
 
+- The activity page left out what the agents of a soft-deleted person did. It shows their calls and finds them in its person filter; every other global scope still holds, so another tenant's activity stays off the page.
 - The confirmation of a create or an edit page's form did not name the zone its times are read in, as an action's does.
 - A Filament action or page form that caught its exception, sent `Notification::make()->danger()` and returned was answered with `status: success`. The answer now says that the action reported a problem, and to read the notifications and check the record before trying again. It is not an error, since a client retries one and part of the work may be saved, and a retry with the same idempotency key is given this answer rather than run again.
 - A file field named in `withhold_input` still had its whole form refused, with "asks for a file in [receipt]". The form is served without it, and the record keeps the file it has: a call writes neither the column nor the field's relationship, even when the file is missing from the disk, which in the panel empties the field. A form with no record that requires the file stays refused.

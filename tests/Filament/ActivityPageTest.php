@@ -11,6 +11,7 @@ use KayedSpace\McpBridge\Enums\Outcome;
 use KayedSpace\McpBridge\Filament\Pages\McpActivity;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Tests\Fixtures\AgentUser;
+use KayedSpace\McpBridge\Tests\Fixtures\ArchivedAgentUser;
 use KayedSpace\McpBridge\Tests\Fixtures\TestUser;
 use KayedSpace\McpBridge\Tests\Fixtures\UuidAgentUser;
 use Livewire\Livewire;
@@ -94,6 +95,29 @@ it('narrows the calls to one person, found among the people the owner query retu
     $page->filterTable('actor_id', '2')
         ->assertCanSeeTableRecords([$hers])
         ->assertCanNotSeeTableRecords([$theirs]);
+});
+
+it('keeps what the agents of a deleted person did, and never another tenant\'s', function (): void {
+    createAuditTable();
+    Schema::table('users', fn ($table) => $table->softDeletes());
+    config()->set('auth.providers.users.model', ArchivedAgentUser::class);
+    $person = fn (int $id): ArchivedAgentUser => ArchivedAgentUser::query()->create(['id' => $id, 'name' => "Person {$id}", 'email' => "person{$id}@example.com", 'password' => 'x']);
+    [$admin, $left, $elsewhere] = [$person(1), $person(2), $person(3)];
+    $theirs = actorOf(ArchivedAgentUser::class, '2', 'delete_order');
+    $otherTenant = actorOf(ArchivedAgentUser::class, '3', 'delete_invoice');
+    $left->delete();
+    $elsewhere->delete();
+    ArchivedAgentUser::addGlobalScope('tenant', fn (Builder $query) => $query->where('id', '!=', 3));
+
+    $page = Livewire::actingAs($admin)
+        ->test(McpActivity::class)
+        ->assertCanSeeTableRecords([$theirs])
+        ->assertCanNotSeeTableRecords([$otherTenant])
+        ->assertSee('person2@example.com');
+
+    // Found by the filter as well, which searches the people the page shows.
+    expect($page->instance()->getTable()->getFilter('actor_id')?->getSearchResultsUsingCallback()?->__invoke('person'))
+        ->toBe(['1' => 'person1@example.com', '2' => 'person2@example.com']);
 });
 
 it('matches people keyed by uuid against the string the trail holds', function (): void {
