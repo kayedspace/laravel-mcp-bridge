@@ -15,7 +15,7 @@ Every change runs PHP 8.3, 8.4 and 8.5 against Laravel 12 and 13, once with the 
 | `laravel/framework` | 13.46.0 | 12.77.0 |
 | `laravel/mcp` | 1.2.1 | 1.2.1 |
 | `filament/filament` | 5.12.1 | 5.12.1 |
-| `livewire/livewire` | 4.4.9 | 4.4.9 |
+| `livewire/livewire` | 4.4.14 | 4.4.14 |
 | `laravel/passport` | 13.7.1 | 13.7.1 |
 
 The development dependencies need Laravel 12.77, so the declared floor of 12.41.1 is not itself run. The [Filament source](/sources/filament#filament-versions) relies on members of Filament and Livewire that their tests pin, and is tested from Filament 5.12.1.
