@@ -224,10 +224,17 @@ Deletes audit entries older than the window. `--older-than` takes whole days, as
 ## mcp-bridge:prune-tokens
 
 ```bash
-php artisan mcp-bridge:prune-tokens [--days=30]
+php artisan mcp-bridge:prune-tokens [--days=30] [--unused-clients=] [--pretend]
 ```
 
 Deletes tokens that were revoked or expired more than `--days` ago. They are kept for a while after they stop working, because an audit entry that names a token nobody can look up explains less.
+
+`--unused-clients` also deletes the OAuth clients that registered themselves at least that many days ago and were never used, which `passport:purge` leaves. It takes a whole number of days, 1 or more, needs Laravel Passport, and does nothing unless you give it. A client is deleted when it has no owner, no secret, no access token and no authorization code, and signs people in with the authorization code grant.
+
+`--pretend` deletes nothing. It counts the tokens and names each client, so run `php artisan mcp-bridge:prune-tokens --unused-clients=30 --pretend` first and read the list:
+
+- **A client you made with `passport:client --public`** and have not used yet looks the same as one that registered itself. Give it an owner, or use it once before it reaches that age.
+- **A client whose tokens and codes `passport:purge` has all deleted** looks never used. Its people have to sign in again in any case, but an agent that remembers the deleted client has to register again first, and some need their connection removed and added for that. Choose more days than your refresh tokens last, so only a client nobody can still be connected with is deleted.
 
 ## mcp-bridge:prune-uploads
 

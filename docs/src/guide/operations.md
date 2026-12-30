@@ -66,10 +66,13 @@ Schedule::command('mcp-bridge:prune-tokens')->daily();
 Schedule::command('mcp-bridge:prune-uploads')->hourly();
 ```
 
+An application with [OAuth](/guide/users-agents#oauth-with-passport) also collects the clients that registered themselves and never signed anyone in. Add `--unused-clients=90` to `mcp-bridge:prune-tokens` to delete them, after reading [what else looks like one](/reference/commands#mcp-bridge-prune-tokens).
+
 | Command | Deletes | Default window |
 | --- | --- | --- |
 | `mcp-bridge:prune-audit` | Audit entries | `audit.retention_days` (90) or `--older-than` in days |
 | `mcp-bridge:prune-tokens` | Tokens revoked or expired before the window | `--days=30` |
+| `mcp-bridge:prune-tokens --unused-clients=90` | Also the OAuth clients registered before that and never used | None: off unless given |
 | `mcp-bridge:prune-uploads` | Staged files and rows older than the window | `uploads.ttl` (24h) or `--older-than` |
 
 ## The kill switch

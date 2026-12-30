@@ -99,6 +99,11 @@ Schedule::command('mcp-bridge:prune-tokens')->daily();    // revoked or expired,
 Schedule::command('mcp-bridge:prune-uploads')->hourly();  // staged files past uploads.ttl
 ```
 
+With OAuth, `mcp-bridge:prune-tokens --unused-clients=90` also deletes the
+clients that registered themselves and were never used. Run it once with
+`--pretend` and read the list: a client made with `passport:client --public`
+and not used yet looks the same.
+
 ## Reading a symptom
 
 | A client gets | Look at |

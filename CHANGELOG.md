@@ -31,6 +31,7 @@ An agent reads what a record's relation managers show, and finds by name the rec
 
 - `sources.filament.confirm_changes`, also in a panel's own entry: every create, edit and action of the Filament source asks for a confirmation, and no read does. An entry or `#[McpAction]` that says `confirm` either way still wins. Off by default.
 - `McpBridgePlugin::make()->issueForOthers(false)`: administrators see and revoke everyone's tokens and cannot issue one that acts as someone else. On by default, as before.
+- `mcp-bridge:prune-tokens --unused-clients=<days>` also deletes the OAuth clients that registered themselves and were never used, and `--pretend` lists them first. Off unless given.
 - `servers.<key>.page_size`: how many tools one page of a server's list has, from 1 to 50. Unset, it is `laravel/mcp`'s 15, as before.
 - `mcp-bridge:doctor`, and `php artisan doctor`, fail when audit rows would be lost: the `database` driver writes them after the response, which needs Laravel's `InvokeDeferredCallbacks` middleware, and an application upgraded from Laravel 10 with its own `app/Http/Kernel.php` usually lacks it. The check names what to add.
 
