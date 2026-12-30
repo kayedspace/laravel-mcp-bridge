@@ -188,7 +188,7 @@ public function publish(int $course): JsonResponse { /* ... */ }
 - The headers in `execution.forward_headers` (`Accept-Language` and `User-Agent` by default) are copied from the outer request. Nothing else is: the outer request is the MCP call, and most of what it carries describes that call.
 - The request carries `X-Request-Id`, `X-Mcp-Tool` and, when the client named itself, `X-Mcp-Client`. In your controller, `$request->isMcp()`, `$request->mcpTool()` and `$request->mcpClient()` read them; see [request macros](/reference/php-api#request-macros).
 - A route must answer JSON. HTML produces `MCP_BRIDGE_NON_JSON`, and a redirect is reported as a failure naming where it went.
-- The JSON your exception handler renders for a validation error, a missing model, an authorisation failure, an HTTP exception or maintenance mode is mapped to a [tool error](/concepts/output-and-errors). A missing model's class name is removed from the message.
+- The JSON your exception handler renders for a validation error, a missing model, an authorisation failure, an HTTP exception or maintenance mode is mapped to a [tool error](/concepts/output-and-errors). The class name of a missing model, or of an enum that has no case for a path value, is removed from the message.
 - Terminating middleware does not run for the sub-request, because Laravel's own would flush what the outer request deferred. What a route defers with `defer()` still runs, at the end of the request that carried the tool call.
 - Your code can [tell an agent call from a REST call](/reference/php-api#the-facade) without forking a controller.
 
