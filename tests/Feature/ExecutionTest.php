@@ -27,6 +27,7 @@ use KayedSpace\McpBridge\McpBridgeManager;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Output\ErrorMapper;
 use KayedSpace\McpBridge\Output\OutputShaper;
+use KayedSpace\McpBridge\Security\TokenGuard;
 use KayedSpace\McpBridge\Tests\Fixtures\Course;
 use KayedSpace\McpBridge\Tests\Fixtures\Middleware\EntersTenant;
 use KayedSpace\McpBridge\Tests\Fixtures\Middleware\RecordsContext;
@@ -349,6 +350,20 @@ describe('security.route_guards', function () {
             ->and(auth()->guard('admin')->hasUser())->toBeFalse()
             ->and(config('auth.defaults.guard'))->toBe($default);
     });
+
+    it('leaves nobody signed in on the package\'s own guard, as a listed one or the default', function (array $config) {
+        config([...$config, 'auth.guards.mcp-bridge' => ['driver' => 'mcp-bridge', 'provider' => 'users']]);
+        app('router')->get('api/v1/whoami', fn () => ['data' => ['id' => auth('mcp-bridge')->id()]]);
+        $guard = auth()->guard('mcp-bridge');
+
+        expect($guard)->toBeInstanceOf(TokenGuard::class)
+            ->and(callRoute('api/v1/whoami')->payload['data']['id'])->toBe(1)
+            ->and($guard->hasUser())->toBeFalse()
+            ->and($guard->user())->toBeNull();
+    })->with([
+        'listed' => [['mcp-bridge.security.guards' => ['mcp-bridge']]],
+        'the default' => [['mcp-bridge.security.guards' => [], 'auth.defaults.guard' => 'mcp-bridge']],
+    ]);
 
     it('puts back whoever a listed guard held before the call', function () {
         config(['mcp-bridge.security.guards' => ['admin']]);

@@ -99,6 +99,19 @@ class TokenGuard implements Guard
         return $this;
     }
 
+    /**
+     * Not in Laravel's contract, and every guard of Laravel's has it: a call
+     * that signed its actor in here signs them out again with this, and
+     * whoever asks next is told by the request's own token.
+     */
+    public function forgetUser(): static
+    {
+        $this->user = null;
+        $this->resolved = false;
+
+        return $this;
+    }
+
     protected function resolve(): ?Authenticatable
     {
         $plain = $this->presented();
