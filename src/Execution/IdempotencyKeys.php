@@ -78,11 +78,13 @@ class IdempotencyKeys
             // interrupts a tool at its timeout, so a claim that lapsed there
             // let a retry of a slow payment make it twice. The timeout is
             // kept in it instead, to tell a retry what to think of a call
-            // that should have answered by now.
+            // that should have answered by now. At least a day, whatever
+            // `idempotency.ttl` says of an answer: a short one would end the
+            // claim of a call that is still at work.
             $timeout = max($call->definition->limits->timeout, 1);
             $claim = ['expected_by' => Date::now()->addSeconds($timeout)->getTimestamp()];
 
-            if ($this->cache->add($key, $claim, max($timeout, $this->ttl()))) {
+            if ($this->cache->add($key, $claim, max($timeout, $this->ttl(), 86400))) {
                 return null;
             }
 

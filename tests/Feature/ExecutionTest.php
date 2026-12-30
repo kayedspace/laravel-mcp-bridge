@@ -809,6 +809,24 @@ describe('idempotency keys', function () {
         expect($keys->claim($key, $call)?->meta['replayed'] ?? false)->toBeTrue();
     });
 
+    it('holds a key for the call that has it, however short an answer is kept', function () {
+        config(['mcp-bridge.execution.idempotency.ttl' => '1m']);
+        $call = new ToolCall(
+            definition: toolNamed('create_course'),
+            arguments: ['title' => 'Immunology', 'status' => 'draft'],
+            actor: new TestUser,
+            requestId: 'r',
+            idempotencyKey: 'slow',
+        );
+        $keys = app(IdempotencyKeys::class);
+        $key = (string) $keys->key($call);
+        $keys->claim($key, $call);
+
+        $this->travel(2)->hours();
+
+        expect($keys->claim($key, $call)?->errorCode)->toBe('MCP_BRIDGE_IN_FLIGHT');
+    });
+
     it('records a retry of a call still running as refused, and a replay as allowed', function () {
         $call = new ToolCall(
             definition: toolNamed('create_course'),
