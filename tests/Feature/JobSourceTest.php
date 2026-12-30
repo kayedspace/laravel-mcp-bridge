@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use KayedSpace\McpBridge\Contracts\GrantsMcpScopes;
+use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Exceptions\JobNoLongerAuthorized;
 use KayedSpace\McpBridge\Execution\JobExecutor;
 use KayedSpace\McpBridge\Execution\JobStatuses;
@@ -20,6 +21,7 @@ use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Models\McpToken;
 use KayedSpace\McpBridge\Security\KillSwitch;
 use KayedSpace\McpBridge\Server\JobStatusTool;
+use KayedSpace\McpBridge\Server\ServerKeyResolver;
 use KayedSpace\McpBridge\Tests\Fixtures\AgentUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Course;
 use KayedSpace\McpBridge\Tests\Fixtures\Jobs\ImportWithCallback;
@@ -29,9 +31,12 @@ use KayedSpace\McpBridge\Tests\Fixtures\Jobs\RemindMember;
 use KayedSpace\McpBridge\Tests\Fixtures\Jobs\SendDigestNow;
 use KayedSpace\McpBridge\Tests\Fixtures\PassportAgentUser;
 use KayedSpace\McpBridge\Tests\Fixtures\SanctumAgentUser;
+use KayedSpace\McpBridge\Tests\Fixtures\Tenancy\Tenancy;
+use KayedSpace\McpBridge\Tests\Fixtures\Tenancy\TenantResolver;
 use KayedSpace\McpBridge\Tests\Fixtures\TestUser;
 use KayedSpace\McpBridge\Tests\Fixtures\TokenUser;
 use Laravel\Mcp\Request as McpRequest;
+use Laravel\Mcp\ResponseFactory;
 use Laravel\Passport\AccessToken as PassportAccessToken;
 
 function compileJobs(): CompileResult
@@ -418,6 +423,9 @@ describe('authority at run time', function (): void {
 });
 
 describe('what became of it', function (): void {
+    // The server the job tools of these fixtures are on, and so their status.
+    beforeEach(fn () => ServerKeyResolver::serving('ops'));
+
     beforeEach(function (): void {
         Schema::create('courses', function ($table): void {
             $table->id();
@@ -474,6 +482,24 @@ describe('what became of it', function (): void {
         expect($response->isError())->toBeTrue()
             ->and(app(JobStatusTool::class)->handle(new McpRequest(['id' => 'no-such-id']))->isError())->toBeTrue();
     });
+
+    it('answers nobody on another server or in another tenant, where the same id can be another person', function (Closure $move): void {
+        Tenancy::$current = 'north';
+        app()->bind(ResolvesTenant::class, TenantResolver::class);
+        $actor = new TokenUser(['ops:write'], 7);
+        $id = app(JobStatuses::class)->queued(callTool(toolNamed('recalculate_course', compileJobs()), actor: $actor), RecalculateCourse::class);
+        auth()->guard()->setUser($actor);
+        $ask = fn (): bool => app(JobStatusTool::class)->handle(new McpRequest(['id' => $id])) instanceof ResponseFactory;
+
+        expect($ask())->toBeTrue();
+
+        $move();
+
+        expect($ask())->toBeFalse();
+    })->with([
+        'another tenant' => [fn () => Tenancy::$current = 'south'],
+        'another server' => [fn () => ServerKeyResolver::serving('default')],
+    ]);
 
     it('is hidden and refused while it is switched off, or to an account the accessMcp gate turns away', function (Closure $close, string $said): void {
         createKillsTable();
