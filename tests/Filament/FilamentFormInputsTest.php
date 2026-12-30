@@ -820,6 +820,94 @@ describe('an answer to one field of a form', function (): void {
             ->and($this->expense->refresh()->meta)->toEqual([...$this->saved['meta'], 'paid' => false]);
     });
 
+    /** A list whose items hold what an agent cannot fill, as a Repeater's items and as a Builder's blocks. */
+    dataset('lists', [
+        'a repeater' => [
+            fn (array $item): array => [Repeater::make('lines')->schema($item)],
+            fn (array $items): array => $items,
+        ],
+        'a repeater in a repeater' => [
+            fn (array $item): array => [Repeater::make('lines')->schema([Repeater::make('parts')->schema($item)])],
+            fn (array $items): array => [['parts' => $items]],
+        ],
+        'a builder' => [
+            fn (array $item): array => [Builder::make('lines')->blocks([Block::make('fare')->schema($item)])],
+            fn (array $items): array => array_map(fn (array $item): array => ['type' => 'fare', 'data' => $item], $items),
+        ],
+    ]);
+
+    it('refuses what an agent cannot fill in a list\'s items, and takes it back as it was read', function (Closure $list, Closure $as): void {
+        $item = fn (): array => [
+            Hidden::make('key'),
+            TextInput::make('count')->afterStateUpdated(fn (Set $set, int|string|null $state) => $set('total', (int) $state * 5)),
+            TextInput::make('total')->disabled()->dehydrated(),
+        ];
+        serveExpenseForm(fn (): array => $list($item()));
+        $saved = $as([['key' => 'k1', 'count' => 1, 'total' => 5]]);
+        $this->expense->update(['lines' => $saved]);
+        $send = fn (array $items): ToolResult => ($this->send)('filament_save_expense', false, ['lines' => $as($items)]);
+
+        foreach ([['key' => 'mine'], ['total' => 99], ['colour' => 'red'], ['a.b' => 1]] as $extra) {
+            $errors = $send([['count' => 1, ...$extra]])->structured['errors'] ?? [];
+
+            expect(array_keys($errors)[0] ?? '')->toStartWith('lines.0.')->toEndWith(str_replace('.', '\\.', (string) key($extra)))
+                ->and($this->expense->refresh()->lines)->toEqual($saved);
+        }
+
+        // Read, changed and sent back whole: the form works the total out again.
+        $result = $send([['key' => 'k1', 'count' => 3, 'total' => 5], ['count' => 2]]);
+
+        expect($result->isError)->toBeFalse($result->text)
+            ->and($this->expense->refresh()->lines)->toEqual($as([['key' => 'k1', 'count' => 3, 'total' => 15], ['key' => null, 'count' => 2, 'total' => 10]]));
+    })->with('lists');
+
+    it('names in a list what its items hold and an agent cannot fill', function (): void {
+        serveExpenseForm(fn (): array => [Repeater::make('lines')->schema([
+            Hidden::make('key'),
+            TextInput::make('name'),
+            TextInput::make('total')->disabled()->dehydrated(),
+            TextInput::make('code')->disabled(fn (?Expense $record): bool => $record !== null),
+        ])]);
+        $input = $this->mcpTool('filament_save_expense')->input;
+
+        expect($input->get('lines.*.total')?->hidden)->toBeTrue()
+            ->and($input->get('lines.*.name')?->hidden)->toBeFalse()
+            ->and(described($input->get('lines.*.code')))->toContain('it can be disabled')
+            ->and(described($input->get('lines')))->toContain('an item that was read goes back with the [key, total] it had, and a new one has none');
+    });
+
+    it('reaches a field that another one\'s hook brings into the form', function (): void {
+        serveExpenseForm(fn (): array => [
+            Section::make()->statePath('meta')->schema(fn (Get $get): array => $get('answer') === 'seated' ? [TextInput::make('seat')] : [TextInput::make('note')]),
+            TextInput::make('title')->afterStateUpdated(fn (Set $set, ?string $state) => $set('answer', $state === 'Flight' ? 'seated' : null)),
+            Hidden::make('answer'),
+        ]);
+
+        $result = ($this->send)('filament_save_expense', false, ['title' => 'Flight', 'meta' => ['seat' => '4A']]);
+
+        expect($result->isError)->toBeFalse($result->text)
+            ->and($this->expense->refresh()->meta)->toEqual(['seat' => '4A']);
+    });
+
+    it('is taken beside a file in its group, which is refused by name and left as it was', function (): void {
+        ExpenseResource::$form = fn (): array => [];
+        ExpenseResource::$actions = fn (): array => [
+            Action::make('adjust')
+                ->schema(fn (?Expense $record): array => [Group::make([TextInput::make('note'), ...($record?->exists ? [FileUpload::make('photo')->disk('receipts')] : [])])->statePath('meta')])
+                ->fillForm(fn (Expense $record): array => $record->attributesToArray())
+                ->action(fn (array $data, Expense $record) => $record->update($data)),
+        ];
+        Storage::fake('receipts');
+        $this->expense->update(['meta' => ['note' => 'Late', 'photo' => 'p.pdf']]);
+
+        $refused = ($this->send)('filament_adjust_expense', true, ['meta' => ['photo' => 'other.pdf']]);
+        $taken = ($this->send)('filament_adjust_expense', true, ['meta' => ['note' => 'Paid']]);
+
+        expect(array_keys($refused->structured['errors'] ?? []))->toBe(['data.meta.photo'])
+            ->and($taken->isError)->toBeFalse($taken->text)
+            ->and($this->expense->refresh()->meta)->toEqual(['note' => 'Paid', 'photo' => 'p.pdf']);
+    });
+
     it('never reaches a withheld field through a name with a dot in it', function (): void {
         config()->set('mcp-bridge.sources.filament.actions.'.ExpenseResource::class.'.edit:save.withhold_input', ['meta.font.size']);
 

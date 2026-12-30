@@ -1219,16 +1219,7 @@ class FilamentActionReader
                 $described[0] = $described[0]->with(required: true);
             }
 
-            $disabled = $this->disabled($component);
-
-            if ($disabled === null) {
-                $described[0] = $described[0]->with(unexpressible: [...$described[0]->unexpressible, 'it can be disabled, depending on the record or the other answers']);
-            } elseif ($disabled) {
-                // Nobody changes it in the panel, whether or not it is saved.
-                $described = array_map(fn (Field $field): Field => $field->hidden('filament:disabled'), $described);
-            }
-
-            $fields = [...$fields, ...$described];
+            $fields = [...$fields, ...$this->whenDisabled($described, $this->disabled($component))];
 
             if (($group = $this->group($component)) !== null) {
                 $id = spl_object_id($group);
@@ -1384,6 +1375,25 @@ class FilamentActionReader
     }
 
     /**
+     * A field as described, with its items, kept from the agent when the
+     * form disables it, since nobody changes it in the panel, whether or
+     * not it is saved. Null when that depends on the record, which is said.
+     *
+     * @param  non-empty-list<Field>  $described
+     * @return non-empty-list<Field>
+     */
+    protected function whenDisabled(array $described, ?bool $disabled): array
+    {
+        if ($disabled === null) {
+            $described[0] = $described[0]->with(unexpressible: [...$described[0]->unexpressible, 'it can be disabled, depending on the record or the other answers']);
+        }
+
+        return $disabled === true
+            ? array_map(fn (Field $field): Field => $field->hidden('filament:disabled'), $described)
+            : $described;
+    }
+
+    /**
      * Whether the form disables a field, itself or with a layout around it,
      * for every record: null when a closure decides it for the record or
      * the other answers.
@@ -1464,7 +1474,7 @@ class FilamentActionReader
 
     /**
      * @param  array<mixed>  $rules
-     * @return list<Field>
+     * @return non-empty-list<Field>
      */
     protected function field(string $path, FormField $component, array $rules, bool $perRecord = false, ?RuleMapper $mapper = null): array
     {
@@ -1527,10 +1537,28 @@ class FilamentActionReader
         }
 
         if ($component instanceof Repeater) {
+            $own = [];
+
             foreach ($this->runner->children($component) as $child) {
-                if ($child instanceof FormField && ! $child instanceof Hidden) {
-                    $members = [...$members, ...$this->field("{$path}.*.{$child->getName()}", $child, [], $perRecord)];
+                if (! $child instanceof FormField) {
+                    continue;
                 }
+
+                // Read as set: an item's field belongs to no form yet.
+                $disabled = $this->setting($child, 'isDisabled');
+
+                if ($child instanceof Hidden || ($disabled === true && $this->setting($child, 'isDehydrated') === true)) {
+                    $own[] = $child->getName();
+                }
+
+                if (! $child instanceof Hidden) {
+                    $members = [...$members, ...$this->whenDisabled($this->field("{$path}.*.{$child->getName()}", $child, [], $perRecord), $disabled instanceof Closure ? null : $disabled === true)];
+                }
+            }
+
+            // The list is replaced whole, and with it what no agent fills.
+            if ($own !== []) {
+                $field = $field->with(unexpressible: [...$field->unexpressible, 'an item that was read goes back with the ['.implode(', ', $own).'] it had, and a new one has none']);
             }
         }
 

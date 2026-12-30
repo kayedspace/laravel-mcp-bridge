@@ -606,7 +606,8 @@ A call changes the fields it sends and no other, as a person does who opens the 
 - **A value is what the form shows**, not what the database keeps. A price kept in cents and shown in pounds with `formatStateUsing()` is sent in pounds, and one that is not sent is saved as it was.
 - **A list is replaced whole**, `[]` for none: a multiple select, a `CheckboxList`, a `TagsInput`, a `KeyValue`, a `Repeater` or a `Builder`. Each item starts with the defaults its fields have when a person adds one.
 - **A `Repeater` with `relationship()`** makes the rows it is sent when the record has none yet. Once it has some, sending the list is refused by name, since its items carry no key and replacing them would delete the rows and make new ones. Change those rows with the actions of a relation manager.
-- **A name the form does not have**, in a group as at the top, a `Hidden` field, and a field that is disabled for this record and these answers are refused by name.
+- **A name the form does not have**, a `Hidden` field, and a field that is disabled for this record and these answers are refused by name, at the top, in a group and in a list's items.
+- **An item of a list goes back as it was read.** The value a saved item has for a `Hidden` or a disabled field is taken back with it, since replacing the list would lose it, and the description of the list names those fields. Any other value for one is refused. A total that a hook of the item works out is worked out again.
 
 #### Limits a closure sets
 
