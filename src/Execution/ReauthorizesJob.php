@@ -13,7 +13,9 @@ use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Facades\Date;
 use KayedSpace\McpBridge\Exceptions\JobNoLongerAuthorized;
 use KayedSpace\McpBridge\Models\McpToken;
+use KayedSpace\McpBridge\Security\KillSwitch;
 use KayedSpace\McpBridge\Security\ScopeGate;
+use KayedSpace\McpBridge\Security\TokenScopes;
 
 /**
  * Job middleware that asks again, when the job runs, whether the agent that
@@ -22,6 +24,8 @@ use KayedSpace\McpBridge\Security\ScopeGate;
  * A token is how an agent is switched off. Revoking one has to stop work the
  * agent has already queued, or the revocation only covers what it has not
  * got around to yet, which is the opposite of how anyone reads "revoked".
+ * The kill switch, the `accessMcp` gate and a person's level are the other
+ * ways, so what would turn the call away now stops the job too.
  *
  * Re-deriving the answer from the live Gate rather than carrying a signed
  * claim in the payload. A signature only proves the payload was not edited,
@@ -37,6 +41,8 @@ final readonly class ReauthorizesJob
      * @param  class-string<Authenticatable>  $actorType
      * @param  list<string>  $abilities
      * @param  string|null  $tokenType  the morph class of the token that queued it; null for a session user
+     * @param  string|null  $server  the server the tool is served from; null when queued by v0.2.59 or earlier
+     * @param  list<string>  $scopes
      */
     public function __construct(
         public string $tool,
@@ -45,10 +51,20 @@ final readonly class ReauthorizesJob
         public array $abilities,
         public ?string $tokenType = null,
         public int|string|null $tokenId = null,
+        public ?string $server = null,
+        public array $scopes = [],
     ) {}
 
     public function handle(object $job, Closure $next): void
     {
+        // Read with isset: a job an earlier release queued unserialises
+        // without what that release did not carry, and is judged by the rest.
+        $server = isset($this->server) ? $this->server : null;
+
+        if (app(KillSwitch::class)->isOff($this->tool, 'job', (string) $server)) {
+            throw JobNoLongerAuthorized::switchedOff($this->tool);
+        }
+
         $actor = $this->actor();
 
         if ($actor === null) {
@@ -58,10 +74,12 @@ final readonly class ReauthorizesJob
             throw JobNoLongerAuthorized::actorGone($this->tool, $this->actorId);
         }
 
-        // Read with isset: a job queued before the token was carried
-        // unserialises with these never set, and is judged as it always was.
         if (isset($this->tokenType, $this->tokenId) && ! $this->tokenLive($this->tokenType, $this->tokenId)) {
             throw JobNoLongerAuthorized::tokenRevoked($this->tool);
+        }
+
+        if ($server !== null) {
+            $this->askThePerson($actor, $server);
         }
 
         foreach ($this->abilities as $ability) {
@@ -71,6 +89,24 @@ final readonly class ReauthorizesJob
         }
 
         $next($job);
+    }
+
+    /**
+     * What a call asks of the person rather than of the token. The token's
+     * own scopes never change, and the worker has only its id: whether it
+     * is still live is asked above.
+     */
+    protected function askThePerson(Authenticatable $actor, string $server): void
+    {
+        if ($this->gate()->has(ScopeGate::ACCESS) && $this->gate()->forUser($actor)->denies(ScopeGate::ACCESS, [$server])) {
+            throw JobNoLongerAuthorized::accessLost($this->tool, $server);
+        }
+
+        $scope = app(TokenScopes::class)->lostBy($actor, $this->scopes, $server);
+
+        if ($scope !== null) {
+            throw JobNoLongerAuthorized::scopeLost($this->tool, $scope);
+        }
     }
 
     protected function actor(): ?Authenticatable

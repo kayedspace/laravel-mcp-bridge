@@ -43,10 +43,9 @@ class ScopeGate implements AuthorizesTools
 
     public function visible(ToolDefinition $definition, ?Authenticatable $actor): bool
     {
-        return ! $this->kill->isKilled($definition)
-            && ! $this->deniedAccess($definition, $actor)
-            && $this->missingScope($definition, $actor) === null
-            && $this->deniedAbility($definition, $actor) === null
+        return $this->turnedAway($definition->name, $definition->source, $definition->server, $actor) === null
+            && $this->missingScope($definition, $actor, listing: true) === null
+            && $this->deniedAbility($definition, $actor, listing: true) === null
             && ! $this->barredFromPanel($definition, $actor);
     }
 
@@ -55,20 +54,10 @@ class ScopeGate implements AuthorizesTools
         $definition = $call->definition;
         $actor = $call->actor;
 
-        // A client that cached a tool list a minute ago must not be able to
-        // call something that has since been switched off.
-        if ($this->kill->isKilled($definition)) {
-            return ToolResult::error(
-                'MCP_BRIDGE_DISABLED',
-                "The tool [{$definition->name}] is switched off. Do not retry.",
-            );
-        }
+        $turnedAway = $this->turnedAway($definition->name, $definition->source, $definition->server, $actor);
 
-        if ($this->deniedAccess($definition, $actor)) {
-            return ToolResult::error(
-                'MCP_BRIDGE_ACCESS',
-                'This account does not have access to these tools. Do not retry.',
-            );
+        if ($turnedAway !== null) {
+            return $turnedAway;
         }
 
         $scope = $this->missingScope($definition, $actor);
@@ -101,6 +90,26 @@ class ScopeGate implements AuthorizesTools
         }
 
         return $this->confirmation($call);
+    }
+
+    /**
+     * What is asked before anything about the tool itself, and so of one
+     * with no definition too: whether it is switched off, and whether the
+     * application lets this account use the server at all.
+     */
+    public function turnedAway(string $tool, string $source, string $server, ?Authenticatable $actor): ?ToolResult
+    {
+        // A client that cached a tool list a minute ago must not be able to
+        // call something that has since been switched off.
+        if ($this->kill->isOff($tool, $source, $server)) {
+            return ToolResult::error('MCP_BRIDGE_DISABLED', "The tool [{$tool}] is switched off. Do not retry.");
+        }
+
+        if ($this->gate->has(self::ACCESS) && $this->gate->forUser($actor)->denies(self::ACCESS, [$server])) {
+            return ToolResult::error('MCP_BRIDGE_ACCESS', 'This account does not have access to these tools. Do not retry.');
+        }
+
+        return null;
     }
 
     /**
@@ -165,12 +174,6 @@ class ScopeGate implements AuthorizesTools
             .$handle;
     }
 
-    protected function deniedAccess(ToolDefinition $definition, ?Authenticatable $actor): bool
-    {
-        return $this->gate->has(self::ACCESS)
-            && $this->gate->forUser($actor)->denies(self::ACCESS, [$definition->server]);
-    }
-
     /**
      * A Filament tool is listed only for someone its panel lets in. Asked
      * of the Gate like an ability, but of every Filament tool and never
@@ -187,20 +190,22 @@ class ScopeGate implements AuthorizesTools
             && ! $this->gate->forUser($actor)->allows(FilamentExecutor::ENTER, [$target->resource, $target->panel]);
     }
 
-    protected function missingScope(ToolDefinition $definition, ?Authenticatable $actor): ?string
+    protected function missingScope(ToolDefinition $definition, ?Authenticatable $actor, bool $listing = false): ?string
     {
-        return $this->scopes->refusalFor($definition->authority->scopes, $actor, 'tool', $definition->server);
+        return $this->scopes->refusalFor($definition->authority->scopes, $actor, 'tool', $definition->server, $listing);
     }
 
-    protected function deniedAbility(ToolDefinition $definition, ?Authenticatable $actor): ?string
+    protected function deniedAbility(ToolDefinition $definition, ?Authenticatable $actor, bool $listing = false): ?string
     {
         $target = $definition->target;
-        $panel = $target instanceof FilamentTarget || $target instanceof FilamentActionTarget || $target instanceof FilamentRelationTarget ? [$target->panel] : [];
+        $panel = $target instanceof FilamentTarget || $target instanceof FilamentActionTarget || $target instanceof FilamentRelationTarget ? [$target->panel, $listing] : [];
 
         foreach ($definition->authority->abilities as $ability) {
             // A resource asked to answer for itself is asked inside the
             // panel this tool is served through, which the ability as
-            // written cannot name: only class names follow its comma.
+            // written cannot name: only class names follow its comma. A list
+            // may find that panel's door as the tool before found it, and a
+            // call never does.
             // An ability somebody wrote about another resource is asked
             // where that resource is, as it always was.
             [$name, $about] = [...explode(',', $ability, 2), null];
@@ -219,7 +224,7 @@ class ScopeGate implements AuthorizesTools
      * asks the Order policy's viewAny. No route binds a model to a tool, so
      * only class names may follow the comma, and anything else denies.
      *
-     * @param  list<string>  $context  what the gate itself adds after them, never read from the ability
+     * @param  list<string|bool>  $context  what the gate itself adds after them, never read from the ability
      */
     public static function allows(Gate $gate, ?Authenticatable $actor, string $ability, array $context = []): bool
     {

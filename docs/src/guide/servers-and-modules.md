@@ -87,6 +87,21 @@ A prompt is written, not found: it is for a job an agent does repeatedly, and no
 
 An entry that is not a prompt class, or no longer exists after a rename, is dropped rather than taken on trust, because a configuration typo should not be able to take the whole surface down. Prompt names are chosen by `laravel/mcp`, not by this package.
 
+### The size of a page
+
+A client reads a long list a page at a time, and `laravel/mcp` puts 15 tools on one. Each page asks every tool of the server whether this person may see it, so 178 tools in 12 pages are asked 12 times over. `servers.<key>.page_size` sets the size, up to the 50 that `laravel/mcp` allows, and those tools then take 4 pages:
+
+```php
+'servers' => [
+    'ops' => [
+        // ...
+        'page_size' => 50,
+    ],
+],
+```
+
+It matters on a server that lists its tools: one with [tool search](#tool-search) on, which starts past 40 tools, sends two whatever the size.
+
 ### Tool search
 
 Past a certain number of tools on one server, listing every one stops helping: the client spends its context on a catalogue instead of the work, and an agent picks worse from forty descriptions than from the five it searched for. When a server holds more than `tool_search_threshold` tools (default `40`), the flat list is replaced by `laravel/mcp`'s search and execute pair, `search_tools` and `execute_tools`, so the catalogue is queried rather than recited. `0` turns it off. The [built-in tools](/sources/#built-in-tools) count towards the threshold.

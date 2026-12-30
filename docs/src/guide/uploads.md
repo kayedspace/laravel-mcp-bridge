@@ -59,5 +59,5 @@ Schedule it; see [operating in production](/guide/operations#scheduling).
 ::: warning `upload_file` is not a manifest tool
 It is added to the server directly, outside the compiled manifest, so it has no definition to run through `ToolRunner` and declares no scope or ability of its own. It writes its own audit entry, carrying the file's name and size and never its bytes: a trail that copied every byte an agent sent would be a second place the files are stored rather than a record of them.
 
-Staging a file on its own grants nothing. The upload is useful only to a tool that accepts a file, and that tool is scope-checked and policy-checked as usual, so the receiving tool is where the authority is enforced. What bounds the uploader itself is the server's middleware, the size limit and the expiry. If that is not enough for your application, set `uploads.enabled` to `false`.
+Staging a file on its own grants nothing. The upload is useful only to a tool that accepts a file, and that tool is scope-checked and policy-checked as usual, so the receiving tool is where the authority is enforced. What bounds the uploader itself is the server's middleware, the `accessMcp` gate, the kill switch, the size limit and the expiry. If that is not enough for your application, set `uploads.enabled` to `false`.
 :::

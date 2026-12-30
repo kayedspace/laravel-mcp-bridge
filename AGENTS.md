@@ -75,14 +75,20 @@ exposure is opt-in and authority is explicit:
   behind it (a model policy method, or with `authority = resource` the
   resource's own check), and is refused without either. A list of a record's
   related records needs that answer for both ends: who may read orders has
-  not been given leave to read what is written about them.
+  not been given leave to read what is written about them. So does any tool
+  of a nested resource, for every parent.
+- A tool of a nested Filament resource takes the key of each parent as a
+  required input, and a call without a parent this person may see is not
+  found. It never answers with the records of every parent.
 - Scopes and abilities are checked when listing **and** again when calling,
   because hiding a tool is not enforcement.
 - A guard that cannot report token abilities fails closed.
 - A Filament form field that is a secret (`password()`, or named by
   `security.redact` or `security.withhold`) is never an input unless its entry
   names it in `accept_secrets`, because whatever an agent types passes through
-  the company that runs it. It is refused at compile and again on every call.
+  the company that runs it. It is refused at compile and again on every call,
+  and what an agent sent for one the entry accepts, or the form refuses, is
+  masked in the audit trail.
 - A Filament column or entry a `hidden()` or `visible()` closure decides is a
   field, asked on every call as the actor, of the record and on the page
   Filament would ask it on. What the closure hides, or fails to answer, is
@@ -121,9 +127,9 @@ is declared on it, with the attributes a resource takes.
 
 Exempt, on purpose: remote and OpenAPI settings (no PHP code to carry an
 attribute), a Filament panel's own entry under `sources.filament.panel`
-(`expose`, `authority`, `scopes`, `rate_limit`, `prefix`, `group` and
-`tenancy` are the source's defaults said for one panel, and a tool's
-attribute or entry still beats them), a Filament resource's `panel` (the
+(`expose`, `authority`, `scopes`, `rate_limit`, `confirm_changes`,
+`prefix`, `group` and `tenancy` are the source's defaults said for one
+panel, and a tool's attribute or entry still beats them), a Filament resource's `panel` (the
 panel is where the resource is found) and `preview`, `allow_denied`, `accept_secrets`,
 `discovery.include`, `discovery.exclude` and `sources.command.deny`
 (allowlists and escape hatches are not liftable from the code they keep

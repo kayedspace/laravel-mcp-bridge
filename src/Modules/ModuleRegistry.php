@@ -155,7 +155,8 @@ class ModuleRegistry
 
     /**
      * `only` is an allowlist: `*` is every module the locators found, and
-     * an empty list is none. `except` removes from whatever `only` allowed.
+     * an empty list is none. `except` removes from whatever `only` allowed,
+     * `*` all of it.
      */
     protected function allowed(Module $module): bool
     {
@@ -170,7 +171,7 @@ class ModuleRegistry
             return false;
         }
 
-        return ! in_array($module->name, $except, true);
+        return array_intersect(['*', $module->name], $except) === [];
     }
 
     /**

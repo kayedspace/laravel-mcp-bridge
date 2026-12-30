@@ -24,7 +24,7 @@ Route tools land on `default` (`/mcp`, behind `auth:mcp-bridge`) and every other
 
 ## Built-in tools
 
-A few tools come from no source. The server adds them itself when they are needed, outside the compiled manifest.
+A few tools come from no source. The server adds them itself when they are needed, outside the compiled manifest. `upload_file` and `job_status` are listed and answered only while the [kill switch](/guide/operations#the-kill-switch) and the [`accessMcp` gate](/guide/security#who-may-use-mcp-at-all) allow it, as every other tool is.
 
 | Tool | Appears on | What it does |
 | --- | --- | --- |

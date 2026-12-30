@@ -76,7 +76,7 @@ Where reading and writing need to be told apart, put the read scope on the model
 | `create` | The exposed attributes, typed from their casts. A backed enum cast becomes an enum of its values. |
 | `update` | The key, plus the exposed attributes. |
 
-The exposed attributes are the model's `$fillable` columns without a dot, less every column in `$hidden` and every column `security.redact` matches. The match is the one redaction uses: a column whose name contains a listed entry, ignoring case, so `api_token` goes with `token`. A column named exactly in `security.withhold` is left out of filters and sorts too, and stays writable.
+The exposed attributes are the model's `$fillable` columns without a dot, less every column in `$hidden` and every column `security.redact` matches. The match is the one redaction uses: a column whose name contains a listed entry, ignoring case, so `api_token` goes with `token`. A column named exactly in `security.withhold`, or left out of a model's `$visible`, is left out of filters and sorts too, and stays writable. The timestamps are offered as sorts only where the model shows them.
 
 Only mass-assignable attributes are exposed. A model that guards an attribute from mass assignment is saying it is not for arbitrary callers, and an agent is the most arbitrary caller there is. An attribute the schema did not offer is never written.
 
@@ -132,6 +132,8 @@ Declared `#[AllowFilter]`, `#[AllowSort]` and `#[Paginate]` on the model layer o
 | `create` | The new record. |
 | `update` | The updated record. |
 | `delete` | `{ "deleted": true, "id": ... }`. |
+
+A write the application stops, with an observer or a listener that returns `false` from a model event such as `deleting`, answers `MCP_BRIDGE_CANCELLED` and says that the record was not changed.
 
 No API Resource runs. A model tool answers with the record's `toArray()`, so `$hidden`, `$visible`, `$appends` and the casts apply to the record and to every relation loaded onto it, each related model keeping its own `$hidden`, and nothing else transforms it. This is the one place a tool's answer can differ from what a REST route returning a `JsonResource` would give; if a column must never reach an agent, hide it on the model or expose the route instead.
 

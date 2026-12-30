@@ -163,6 +163,8 @@ afterEach(function (): void {
     }
 
     MembersRelationManager::$twice = false;
+    MembersRelationManager::skipAuthorization(false);
+    Person::$hides = [];
     MembersRelationManager::$linkedResource = null;
     NotesRelationManager::$linkedResource = null;
     ManageOrderNotes::$linkedResource = null;
@@ -477,6 +479,22 @@ describe('expose = all', function (): void {
         expect($this->mcpTools()->names())->toContain('filament_list_project_related_members');
     });
 
+    it('refuses a relation manager that skips authorization, whatever its related resource would answer', function (): void {
+        config()->set('mcp-bridge.sources.filament.authority', 'resource');
+        foreach ([Project::class, Person::class] as $model) {
+            Gate::policy($model, OrderPolicy::class);
+        }
+        MembersRelationManager::$linkedResource = PersonResource::class;
+
+        expect($this->mcpTool('filament_list_project_related_members')->target->toArray()['page'])->toBe('view');
+
+        MembersRelationManager::skipAuthorization();
+        $this->refreshMcpTools();
+
+        // The page that manages the same people asks their policy itself.
+        expect($this->mcpTool('filament_list_project_related_members')->target->toArray()['page'])->toBe('people');
+    });
+
     it('leaves out a list its entry excludes, and those of a resource, or to a resource, switched off', function (array $resources, array $relations): void {
         NotesRelationManager::$linkedResource = OrderNoteResource::class;
         ManageOrderNotes::$linkedResource = OrderNoteResource::class;
@@ -590,7 +608,8 @@ describe('attaching and associating', function (): void {
 
         $released = $this->confirmMcpTool('filament_dissociate_project_tasks', ['id' => $project->id, 'task_id' => 1], $agent);
 
-        expect($released->isError)->toBeFalse()
+        expect($this->mcpTool('filament_dissociate_project_tasks')->description)->toContain('Removes the link, not the record.')->not->toContain('Deletes')
+            ->and($released->isError)->toBeFalse()
             ->and(Task::query()->find(1)?->project_id)->toBeNull();
     });
 
@@ -630,8 +649,9 @@ describe('attaching and associating', function (): void {
             ->and(Task::query()->pluck('project_id', 'title')->all())->toBe(['Open' => $project->id, 'Closed' => $project->id, 'Paint' => null]);
     });
 
-    it('offers no search that would tell a withheld title, nor names one when it refuses', function (array $relations, array $resources, array $everywhere = [], ?string $related = null): void {
+    it('offers no search that would tell a withheld title, nor names one when it refuses', function (array $relations, array $resources, array $everywhere = [], ?string $related = null, array $hidden = []): void {
         MembersRelationManager::$linkedResource = $related;
+        Person::$hides = $hidden;
         config()->set('mcp-bridge.security.withhold', $everywhere);
         $project = project('Ours');
         project('Theirs', ['Ada' => 'lead']);
@@ -651,6 +671,7 @@ describe('attaching and associating', function (): void {
         'by the owner, through the relationship' => [[], [ProjectResource::class => [...PROJECT_AUTHORITY, 'withhold' => ['members.name']]]],
         'by the related resource' => [[], [PersonResource::class => [...PROJECT_AUTHORITY, 'withhold' => ['name']]], [], PersonResource::class],
         'everywhere' => [[], [], ['name']],
+        'by the model' => [[], [], [], null, ['name']],
     ]);
 
     it('leaves a form its own field named search', function (): void {

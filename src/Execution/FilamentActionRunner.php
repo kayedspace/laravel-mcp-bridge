@@ -14,12 +14,18 @@ use Filament\Actions\Events\ActionCalled;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\BaseFileUpload;
 use Filament\Forms\Components\CheckboxList;
+use Filament\Forms\Components\Concerns\CanBeLengthConstrained;
+use Filament\Forms\Components\Concerns\CanBeValidated;
+use Filament\Forms\Components\Concerns\CanLimitItemsCount;
+use Filament\Forms\Components\Concerns\HasEnum;
+use Filament\Forms\Components\Concerns\HasOptions;
 use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\Field as FormField;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Slider;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\ToggleButtons;
 use Filament\Infolists\Components\RepeatableEntry;
@@ -55,7 +61,7 @@ use Filament\Tables\Filters\BaseFilter;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Auth\Access\AuthorizationException;
-use Illuminate\Contracts\Container\Container;
+use Illuminate\Container\Container;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Contracts\Support\Htmlable;
@@ -64,7 +70,9 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Routing\Route;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -138,6 +146,8 @@ class FilamentActionRunner
         HasRelationManagers::class => ['getRelationManagers'],
         RelationManagerConfiguration::class => ['$relationManager', 'getProperties'],
         RelationGroup::class => ['getManagers', 'ownerRecord', 'pageClass'],
+        // A nested resource's page, which finds its parent as it is mounted.
+        Page::class => ['$parentRecord', 'mountParentRecord', 'getParentRecord'],
         // Its table is narrowed and ordered as a list page's is.
         InteractsWithRelationshipTable::class => ['$tableFilters', '$tableSearch', '$tableSort', '$activeTab', 'getCachedTabs', 'getFilteredSortedTableQuery'],
         // A page that manages a record's related records, and its table.
@@ -148,17 +158,26 @@ class FilamentActionRunner
         ActionGroup::class => ['getFlatActions'],
         Action::class => ['mount', 'isDisabled', 'isAuthorized', 'getStatus', 'callBeforeFormFilled', 'callAfterFormFilled', 'isWizard', 'getLabel', 'hasCustomModalHeading', 'getModalHeading', 'getModalDescription', '$url', '$extraModalFooterActions', '$schema', '$isConfirmationRequired', '$color', '$defaultColor', '$hasModal', '$isLivewireClickHandlerEnabled', '$modalSubmitAction', 'getActionFunction', 'getModel'],
         // The label of a layout around fields and a field's helper text, for descriptions.
-        Component::class => ['getStatePath', 'getContainer', 'getChildSchema', 'getDefaultChildComponents', 'isHidden', '$isHidden', '$isVisible', '$hiddenJs', '$visibleJs'],
+        Component::class => ['getStatePath', 'getContainer', 'getChildSchema', 'getChildSchemas', 'getDefaultChildComponents', 'getDefaultState', 'isHidden', '$isHidden', '$isVisible', '$hiddenJs', '$visibleJs', '$afterStateHydrated', 'saveRelationshipsUsing', 'saveRelationshipsBeforeChildrenUsing'],
+        // What a form does to a file nobody sends, so a run can leave it be.
+        BaseFileUpload::class => ['configureUsing', 'fetchFileInformation', 'reorderUploadedFilesUsing'],
         Fieldset::class => ['getLabel'],
         Text::class => ['getContent'],
         Select::class => ['$isMultiple', '$relationship', '$options', '$getSearchResultsUsing', 'getEnabledOptions', 'getSearchResults', 'getOptionsLimit'],
         // What marks a field as a password, so the reader refuses it as an input.
-        TextInput::class => ['$isPassword'],
+        TextInput::class => ['$isPassword', '$minValue', '$maxValue', '$isNumeric', '$isInteger'],
+        // The limits the reader leaves to the call when a closure sets them.
+        CanBeValidated::class => ['$isRequired', '$regexPattern', '$inValidationRuleValues', '$rules', 'isRequired'],
+        CanBeLengthConstrained::class => ['$length', '$minLength', '$maxLength'],
+        CanLimitItemsCount::class => ['$minItems', '$maxItems'],
+        HasEnum::class => ['$enum'],
+        HasOptions::class => ['$options'],
+        Slider::class => ['$minValue', '$maxValue', '$rangePadding'],
         Schema::class => ['fill', 'getRawState', 'getComponents', 'getValidationRules', 'getFlatFields', 'getStatePath', 'isDirectlyHidden', 'operation', 'record'],
         // Each item's form, for the choices a field of a list's items offers.
         Repeater::class => ['getItems'],
-        // The format and zone a date or time input is read in, for its description.
-        DateTimePicker::class => ['$timezone', '$hasTime', 'getTimezone', 'getInternalFormat', 'hasTime'],
+        // The format, zone and range a date or time input is read in, for its description.
+        DateTimePicker::class => ['$timezone', '$hasTime', '$minDate', '$maxDate', 'getTimezone', 'getInternalFormat', 'hasTime'],
         // The resource a related page's records, and a relationship filter's, belong to.
         Panel::class => ['getModelResource'],
         ActionCalled::class => [],
@@ -170,7 +189,7 @@ class FilamentActionRunner
     ];
 
     /** The Livewire functions a run calls, beside the members above. */
-    public const FUNCTIONS = ['Livewire\trigger'];
+    public const FUNCTIONS = ['Livewire\trigger', 'Filament\Support\original_request'];
 
     public function __construct(
         protected LivewireManager $livewire,
@@ -440,20 +459,59 @@ class FilamentActionRunner
         return $secrets;
     }
 
+    /**
+     * The components written inside one, a Repeater's item and a Builder's
+     * blocks included, whatever items it holds.
+     *
+     * @return array<mixed>
+     */
+    public function children(Component $component): array
+    {
+        try {
+            $children = $component->getDefaultChildComponents();
+        } catch (Throwable) {
+            // Built by a closure that needs a record; nothing to read.
+            return [];
+        }
+
+        return $children instanceof Schema ? $children->getComponents(withHidden: true) : $children;
+    }
+
+    /** A file field, or one anywhere inside, a list with no item yet to show it included. */
+    public function holdsFile(Component $component): bool
+    {
+        if ($component instanceof BaseFileUpload) {
+            return true;
+        }
+
+        foreach ($this->children($component) as $child) {
+            if ($child instanceof Component && $this->holdsFile($child)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether `withhold_input` keeps the field at a path out of the answers:
+     * named itself, inside one named, or a list with one named in its items.
+     *
+     * @param  list<string>  $withheld  paths without list stars
+     */
+    public function keptOut(array $withheld, string $path): bool
+    {
+        return $this->covers($withheld, $path)
+            || array_filter($withheld, fn (string $name): bool => str_starts_with($name, "{$path}.")) !== [];
+    }
+
     /** @return array<string, string> */
     protected function secretsUnder(Component $component, string $path): array
     {
         $reason = $this->secret($component, $path);
         $secrets = $reason === null ? [] : [$path => $reason];
 
-        try {
-            $children = $component->getDefaultChildComponents();
-        } catch (Throwable) {
-            // Children built by a closure that needs a record; nothing to read.
-            $children = [];
-        }
-
-        foreach ($children instanceof Schema ? $children->getComponents(withHidden: true) : $children as $child) {
+        foreach ($this->children($component) as $child) {
             if ($child instanceof Component) {
                 $secrets = [...$secrets, ...$this->secretsUnder($child, $child instanceof FormField ? "{$path}.{$child->getName()}" : $path)];
             }
@@ -498,9 +556,8 @@ class FilamentActionRunner
     /** @return array<array-key, mixed> the target's own entry under `actions` */
     protected function settings(FilamentActionTarget $target): array
     {
-        $entry = implode(':', array_filter([$target->page, $target->relation, $target->action], fn (?string $part): bool => $part !== null));
         $configured = $this->container->make('config')->get('mcp-bridge.sources.filament.actions');
-        $settings = is_array($configured) && is_array($configured[$target->resource] ?? null) ? ($configured[$target->resource][$entry] ?? null) : null;
+        $settings = is_array($configured) && is_array($configured[$target->resource] ?? null) ? ($configured[$target->resource][$target->entry()] ?? null) : null;
 
         return is_array($settings) ? $settings : [];
     }
@@ -578,67 +635,173 @@ class FilamentActionRunner
         }
 
         $previousRedirector = $this->container->make('redirect');
+        $undo = $this->keepStoredPaths();
 
         try {
             // Nothing to find first: the page's own mount asks whether the
             // person may create, or see the list.
             if ($target->page === 'create') {
-                return $preview ? SourceResult::ok([]) : $this->onForm($page, null, $call);
+                return $this->onForm($page, null, $call, $preview);
             }
 
             if ($target->page === 'index') {
-                return $this->onPage($target, $page, null, null, $call, $preview);
+                return $this->onPage($target, $page, null, $call, $preview);
             }
 
             $key = $call->argument(FilamentExecutor::keyName($resource));
 
+            if (! is_int($key) && ! is_string($key)) {
+                return self::notFound();
+            }
+
+            if ($target->page === 'table') {
+                return $this->onTable($target, $resource, $page, $key, $call, $preview);
+            }
+
             // Through the resource's own query first, as `get` does, so a
             // record it does not show is not found, with the answer a missing
             // one gets, before any page or action is asked about it.
-            if ((! is_int($key) && ! is_string($key)) || ! ($record = self::record($resource, $key)) instanceof Model) {
+            if (self::record($resource, $key) === null) {
                 return self::notFound();
             }
 
             return match (true) {
                 is_subclass_of($page, ManageRelatedRecords::class) => $this->onRelatedPage($target, $page, $key, $call, $preview),
                 $target->relation !== null => $this->onRelation($target, $resource, $page, $key, $call, $preview),
-                $target->page === 'edit' && $target->action === 'save' => $preview ? SourceResult::ok([]) : $this->onForm($page, $key, $call),
-                default => $this->onPage($target, $page, $record, $key, $call, $preview),
+                $target->page === 'edit' && $target->action === 'save' => $this->onForm($page, $key, $call, $preview),
+                default => $this->onPage($target, $page, $key, $call, $preview),
             };
         } finally {
             // Livewire swaps the redirector for the component it boots and
             // puts it back when it dehydrates one, which a page that is
             // never rendered never is.
             $this->container->instance('redirect', $previousRedirector);
+            $undo();
         }
     }
 
-    /** @param class-string<Page> $class */
-    protected function onPage(FilamentActionTarget $target, string $class, ?Model $record, int|string|null $key, ToolCall $call, bool $preview): SourceResult
+    /**
+     * A stored path Filament cannot find on the disk is dropped as a form
+     * fills, and the save that follows writes null over it. A person sees
+     * the empty field; an agent never sees a file at all, so for its run
+     * each file field keeps the path it was given. Set last, over what the
+     * field's own class sets, and undone with the closure given back.
+     */
+    protected function keepStoredPaths(): Closure
     {
-        $table = $target->page === 'table';
-        $page = $this->mount($class, $table || $key === null ? [] : ['record' => $key]);
+        $undo = BaseFileUpload::configureUsing(function (BaseFileUpload $file): void {
+            $hydrate = (new ReflectionProperty($file, 'afterStateHydrated'))->getValue($file);
 
-        if ($page instanceof SourceResult) {
-            return $page;
+            $file->afterStateHydrated(function (BaseFileUpload $component) use ($hydrate): void {
+                $component->fetchFileInformation(false);
+                $component->evaluate($hydrate);
+            });
+        }, isImportant: true);
+
+        return $undo instanceof Closure ? $undo : fn (): null => null;
+    }
+
+    /** @param class-string<Page> $class */
+    protected function onPage(FilamentActionTarget $target, string $class, int|string|null $key, ToolCall $call, bool $preview): SourceResult
+    {
+        $page = $this->mount($class, $key === null ? [] : ['record' => $key]);
+
+        return $page instanceof SourceResult
+            ? $page
+            : $this->runAction($page, $target->action, [], $call, $key === null, $preview);
+    }
+
+    /**
+     * A record action of the list page's table, on the row the call names.
+     *
+     * @param  class-string<resource>  $resource
+     * @param  class-string<Page>  $class
+     */
+    protected function onTable(FilamentActionTarget $target, string $resource, string $class, int|string $key, ToolCall $call, bool $preview): SourceResult
+    {
+        $page = $this->mount($class, []);
+        $record = $page instanceof SourceResult ? $page : $this->tableRow($page, $resource, $key, $call);
+
+        if ($page instanceof SourceResult || $record instanceof SourceResult) {
+            return $record;
         }
 
-        $context = [];
+        $recordKey = $record->getKey();
 
-        if ($table && $record !== null) {
-            $recordKey = $record->getKey();
+        return $this->runAction($page, $target->action, [
+            'table' => true,
+            'recordKey' => is_int($recordKey) || is_string($recordKey) ? (string) $recordKey : '',
+        ], $call, false, $preview);
+    }
 
-            // The table finds the record through its own query, filters
-            // included, and an action on a record the table does not show
-            // is one the person could not have clicked.
-            if (! $page instanceof HasTable || (! is_int($recordKey) && ! is_string($recordKey)) || $page->getTableRecord((string) $recordKey) === null) {
-                return self::notFound();
-            }
+    /**
+     * The record a call names on the resource's list page, mounted for the
+     * actor: what a record action of its table acts on, for a confirmation
+     * to name.
+     *
+     * @param  class-string<resource>  $resource
+     */
+    public function tableRecord(string $resource, int|string $key, ToolCall $call): Model|SourceResult
+    {
+        return $this->onTablePage($resource, fn (Page $page): Model|SourceResult => $this->tableRow($page, $resource, $key, $call));
+    }
 
-            $context = ['table' => true, 'recordKey' => (string) $recordKey];
+    /**
+     * The row of a list page's table that a call names, with the tab and the
+     * filters the call sets, as a person sets them before they click.
+     *
+     * The table has to find it, through its own query, because an action on
+     * a record it does not show is one the person could not have clicked. So
+     * does the resource, as for any record, except that a call which narrows
+     * the table may name what it then lists: a table can show what no page
+     * of the resource opens, such as a deleted record, to be restored there.
+     *
+     * @param  class-string<resource>  $resource
+     */
+    protected function tableRow(Page $page, string $resource, int|string $key, ToolCall $call): Model|SourceResult
+    {
+        if (! $page instanceof HasTable) {
+            return self::notFound();
         }
 
-        return $this->runAction($page, $target->action, $context, $call, $record === null, $preview);
+        $narrows = $page instanceof ListRecords && $this->narrows($call);
+        $errors = $narrows ? $this->narrowRows($page, $call) : [];
+
+        if ($errors !== []) {
+            return self::refusedInputs($errors);
+        }
+
+        $record = self::record($resource, $key) ?? ($narrows ? $this->listedRecord($page, $resource, $key) : null);
+        $recordKey = $record?->getKey();
+
+        return $record === null || (! is_int($recordKey) && ! is_string($recordKey)) || $page->getTableRecord((string) $recordKey) === null
+            ? self::notFound()
+            : $record;
+    }
+
+    /**
+     * A record among those the list shows as it is narrowed, by the key the
+     * resource finds one by. Null too for a key the model's binding refuses.
+     *
+     * @param  class-string<resource>  $resource
+     */
+    protected function listedRecord(ListRecords $page, string $resource, int|string $key): ?Model
+    {
+        $query = $page->getFilteredSortedTableQuery();
+
+        if (! $query instanceof Builder) {
+            return null;
+        }
+
+        $model = $query->getModel();
+
+        try {
+            $named = $model->resolveRouteBindingQuery($model->newQueryWithoutScopes(), $key, FilamentExecutor::keyName($resource));
+        } catch (ModelNotFoundException) {
+            return null;
+        }
+
+        return $query->whereIn($model->getQualifiedKeyName(), $named->select($model->getQualifiedKeyName()))->first();
     }
 
     /**
@@ -803,6 +966,14 @@ class FilamentActionRunner
                     return self::notFound();
                 }
 
+                if ($livewire instanceof RelationManager || $livewire instanceof ManageRelatedRecords) {
+                    $errors = $this->narrowRows($livewire, $call);
+
+                    if ($errors !== []) {
+                        return self::refusedInputs($errors);
+                    }
+                }
+
                 if ($livewire->getTableRecord((string) $related) === null) {
                     return self::notFound();
                 }
@@ -844,9 +1015,28 @@ class FilamentActionRunner
             return $data;
         }
 
-        return $this->withheldSent($schema, $prefix, $data, $call, $perRecord ? 'data.' : '')
-            ?? $this->secretsSent($schema, $prefix, $data, $call, $perRecord ? 'data.' : '')
+        return $this->refusedAnswers($schema, $prefix, $data, $call, $perRecord ? 'data.' : '')
             ?? $this->call($livewire, $action, $schema, $prefix, $data, $call, $preview);
+    }
+
+    /**
+     * An answer no agent may give, refused with the form's secrets named for
+     * the audit trail: what was sent for one is not written down either.
+     *
+     * @param  array<string, mixed>  $sent
+     */
+    protected function refusedAnswers(?Schema $schema, string $prefix, array $sent, ToolCall $call, string $keyedAs): ?SourceResult
+    {
+        $refused = $this->withheldSent($schema, $prefix, $sent, $call, $keyedAs)
+            ?? $this->secretsSent($schema, $prefix, $sent, $call, $keyedAs);
+
+        if ($refused === null || $schema === null) {
+            return $refused;
+        }
+
+        return SourceResult::failed($refused->status, $refused->payload, meta: [
+            'audit_mask' => array_map(fn (string $path): string => $keyedAs.$path, array_keys($this->secrets($schema, $prefix))),
+        ]);
     }
 
     /**
@@ -865,12 +1055,19 @@ class FilamentActionRunner
         $sent = $keyedAs === '' ? $call->arguments : $sent;
         $lists = [];
 
+        $withheld = $call->definition->target instanceof FilamentActionTarget ? $this->withheldInput($call->definition->target) : [];
+
         foreach ($schema?->getFlatFields(withHidden: true) ?? [] as $component) {
             $path = (string) $component->getStatePath();
-            $lists[] = str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path;
+            $lists[] = $path = str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path;
+
+            // A list whose items turn out to hold a file for this record.
+            if (! $this->keptOut($withheld, $path) && Arr::has($sent, $path) && $this->holdsFile($component)) {
+                $errors[$keyedAs.$path] = ["[{$path}] holds a file, which reaches a Filament form only through a browser upload; leave [{$path}] out."];
+            }
         }
 
-        foreach ($call->definition->target instanceof FilamentActionTarget ? $this->withheldInput($call->definition->target) : [] as $path) {
+        foreach ($withheld as $path) {
             // A field of the form that holds the named one is a list of items.
             $list = array_values(array_filter($lists, fn (string $field): bool => str_starts_with($path, "{$field}.") && Arr::has($sent, $field)))[0] ?? null;
 
@@ -881,7 +1078,7 @@ class FilamentActionRunner
             }
         }
 
-        return $errors === [] ? null : SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => $errors]);
+        return $errors === [] ? null : self::refusedInputs($errors);
     }
 
     /**
@@ -967,7 +1164,7 @@ class FilamentActionRunner
             }
         }
 
-        return $errors === [] ? null : SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => $errors]);
+        return $errors === [] ? null : self::refusedInputs($errors);
     }
 
     /**
@@ -983,11 +1180,14 @@ class FilamentActionRunner
         $sent = $call->argument('data');
         $sent = is_array($sent) ? $sent : [];
         $fields = [];
+        // A file kept out by name is refused by it, and leaves its group be.
+        $withheld = $call->definition->target instanceof FilamentActionTarget ? $this->withheldInput($call->definition->target) : [];
 
         foreach ($schema?->getFlatFields(withHidden: true) ?? [] as $component) {
             $path = (string) $component->getStatePath();
-            $top = explode('.', str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path, 2)[0];
-            $fields[$top] = ($fields[$top] ?? true) && ! $component instanceof Hidden && ! $component instanceof BaseFileUpload;
+            $path = str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path;
+            $top = explode('.', $path, 2)[0];
+            $fields[$top] = ($fields[$top] ?? true) && ! $component instanceof Hidden && (! $this->holdsFile($component) || $this->keptOut($withheld, $path));
         }
 
         $configured = $this->container->make('config')->get('mcp-bridge.security.fill_from_auth', []);
@@ -1010,7 +1210,7 @@ class FilamentActionRunner
         }
 
         if ($errors !== []) {
-            return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => $errors]);
+            return self::refusedInputs($errors);
         }
 
         foreach ($fromAuth as $name) {
@@ -1028,11 +1228,13 @@ class FilamentActionRunner
      * or Save button does. An edit fills the agent's answers over the
      * record's, so a call names only what it changes. Filament catches a
      * halt inside create() and save() itself, so success is the saved event
-     * for this page and nothing else.
+     * for this page and nothing else. A preview is filled and not submitted:
+     * a page has no modal whose words it could state, only the zones its
+     * times are read in.
      *
      * @param  class-string<Page>  $class
      */
-    protected function onForm(string $class, int|string|null $key, ToolCall $call): SourceResult
+    protected function onForm(string $class, int|string|null $key, ToolCall $call, bool $preview = false): SourceResult
     {
         $page = $this->mount($class, $key === null ? [] : ['record' => $key]);
 
@@ -1062,7 +1264,7 @@ class FilamentActionRunner
             $schema = $schema instanceof Schema ? $schema : null;
             $data = $this->data($call, $key === null);
 
-            if (($refused = $this->withheldSent($schema, 'data.', $data, $call, '') ?? $this->secretsSent($schema, 'data.', $data, $call, '')) !== null) {
+            if (($refused = $this->refusedAnswers($schema, 'data.', $data, $call, '')) !== null) {
                 return $refused;
             }
 
@@ -1075,6 +1277,11 @@ class FilamentActionRunner
             }
 
             $zones = $this->zones($schema, 'data.', '');
+
+            if ($preview) {
+                return SourceResult::ok($zones === [] ? [] : ['time_zones' => $zones]);
+            }
+
             $page instanceof CreateRecord ? $page->create() : $page->save();
         } catch (Halt|Cancel) {
             return $this->stopped($notifications);
@@ -1092,16 +1299,38 @@ class FilamentActionRunner
             return $this->stopped($notifications);
         }
 
+        return $this->ran($page, $page instanceof CreateRecord ? 'create' : 'save', $page->getRecord()?->getKey(), $notifications, $zones);
+    }
+
+    /**
+     * What an action or a page form that ran to its end answers. One that
+     * sent a danger notification caught a failure of its own and returned,
+     * so it is never told as a success, whatever else it said beside it.
+     *
+     * @param  array<string, string>  $zones
+     */
+    protected function ran(Page|RelationManager $page, ?string $action, mixed $record, ?NotificationMailbox $mailbox, array $zones): SourceResult
+    {
+        $notifications = $this->notifications($mailbox);
+        $uncertain = in_array('danger', array_column($notifications, 'status'), true);
+        $message = 'The action ran, but it reported a problem. Some of its work may already be saved. Read the notifications and check the record before you try again, because running it twice could repeat the change.';
+
+        // Reported, never followed: a redirect is where the panel would
+        // have sent a person next.
         $redirect = $this->store->get($page, 'redirect');
 
-        return SourceResult::ok(['data' => array_filter([
-            'action' => $page instanceof CreateRecord ? 'create' : 'save',
-            'status' => 'success',
-            'record' => $page->getRecord()?->getKey(),
-            'notifications' => $this->notifications($notifications),
+        $answer = ['data' => array_filter([
+            'action' => $action,
+            'status' => $uncertain ? 'uncertain' : 'success',
+            // Beside the text too: a client may show the agent only one of them.
+            'message' => $uncertain ? $message : null,
+            'record' => $record,
+            'notifications' => $notifications,
             'redirect' => is_string($redirect) ? $redirect : null,
             'time_zones' => $zones,
-        ], fn (mixed $value): bool => $value !== null && $value !== [])]);
+        ], fn (mixed $value): bool => $value !== null && $value !== [])];
+
+        return $uncertain ? SourceResult::uncertain($answer, $message) : SourceResult::ok($answer);
     }
 
     /**
@@ -1220,20 +1449,9 @@ class FilamentActionRunner
             ], null, ['code' => 'MCP_BRIDGE_FILAMENT_FAILED']);
         }
 
-        // Reported, never followed: a redirect is where the panel would
-        // have sent a person next.
-        $redirect = $this->store->get($page, 'redirect');
-
         // A record the action made, such as a create's, is named so the
         // agent can read it next.
-        return SourceResult::ok(['data' => array_filter([
-            'action' => $action->getName(),
-            'status' => 'success',
-            'record' => $made instanceof Model && $made->wasRecentlyCreated ? $made->getKey() : null,
-            'notifications' => $this->notifications($notifications),
-            'redirect' => is_string($redirect) ? $redirect : null,
-            'time_zones' => $zones,
-        ], fn (mixed $value): bool => $value !== null && $value !== [])]);
+        return $this->ran($page, $action->getName(), $made instanceof Model && $made->wasRecentlyCreated ? $made->getKey() : null, $notifications, $zones);
     }
 
     /**
@@ -1377,9 +1595,56 @@ class FilamentActionRunner
      * later one therefore resets it before the later answer is given, not
      * after.
      *
+     * A file is nobody's answer: whatever a hook makes of it meanwhile, it
+     * goes into the save as the form first held it.
+     *
      * @param  array<string, mixed>  $data
      */
     protected function fill(Page|RelationManager $livewire, Schema $schema, string $prefix, array $data, ToolCall $call): void
+    {
+        $files = [];
+
+        foreach ($schema->getFlatFields(withHidden: true) as $component) {
+            if ($this->holdsFile($component)) {
+                $files[(string) $component->getStatePath()] = $component->getRawState();
+            }
+        }
+
+        $this->answer($livewire, $schema, $prefix, $data, $call);
+
+        // The list around a file first, whose items the next ones are in.
+        foreach ($files as $path => $state) {
+            $component = $livewire;
+            data_set($component, $path, $state);
+        }
+
+        $this->leaveFiles($schema);
+    }
+
+    /**
+     * Keeps each file field, and each list holding one, from saving anything
+     * of its own: a media library field writes through its relationship, not
+     * the form's data, and drops every file its state does not name.
+     */
+    protected function leaveFiles(Schema $schema): void
+    {
+        foreach ($schema->getComponents(withActions: false, withHidden: true) as $component) {
+            if ($component instanceof FormField && $this->holdsFile($component)) {
+                $component->saveRelationshipsUsing(null)->saveRelationshipsBeforeChildrenUsing(null);
+            }
+
+            if ($component instanceof BaseFileUpload) {
+                $component->reorderUploadedFilesUsing(null);
+            }
+
+            foreach ($component instanceof Component ? $component->getChildSchemas(withHidden: true) : [] as $child) {
+                $this->leaveFiles($child);
+            }
+        }
+    }
+
+    /** @param array<string, mixed> $data */
+    protected function answer(Page|RelationManager $livewire, Schema $schema, string $prefix, array $data, ToolCall $call): void
     {
         if ($data === []) {
             return;
@@ -1448,7 +1713,7 @@ class FilamentActionRunner
             $errors[$name] = $messages;
         }
 
-        return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => $errors]);
+        return self::refusedInputs($errors);
     }
 
     /**
@@ -1570,7 +1835,112 @@ class FilamentActionRunner
             };
         }
 
+        // A nested resource's page with no parent would show every parent's records.
+        if ($page::getResource()::getParentResourceRegistration() !== null && $page->getParentRecord() === null) {
+            return self::notFound();
+        }
+
         return $page;
+    }
+
+    /**
+     * Runs the work with the parents a call names where Filament looks for
+     * them: the pages of a nested resource, and the links they make, read
+     * their parents' keys from the route of the request. A route of its own,
+     * because the parameters of the one that brought the call are the
+     * application's, and may go by the same names.
+     *
+     * @template TReturn
+     *
+     * @param  class-string<resource>  $resource
+     * @param  Closure(): TReturn  $work
+     * @return TReturn
+     */
+    public function underParents(string $resource, ToolCall $call, Closure $work): mixed
+    {
+        $parents = self::parents($resource);
+
+        if ($parents === []) {
+            return $work();
+        }
+
+        $request = Request::createFrom($this->container->make('request'));
+        $route = (new Route('GET', '/', fn (): null => null))->bind($request);
+
+        foreach ($parents as $parent) {
+            $key = $call->argument($parent['input']);
+            $route->setParameter($parent['parameter'], is_int($key) || is_string($key) ? (string) $key : null);
+        }
+
+        $request->setRouteResolver(fn (): Route => $route);
+        $this->container->instance('originalRequest', $request);
+
+        try {
+            return $work();
+        } finally {
+            $this->container->forgetInstance('originalRequest');
+        }
+    }
+
+    /**
+     * The resources a nested resource is found under, outermost first, each
+     * with the parameter its pages have it by in their URL and the input a
+     * call names it by: `project` and `project_id`, for the project of a task.
+     *
+     * @param  class-string<resource>  $resource
+     * @return list<array{input: string, parameter: string, resource: class-string<resource>, child: class-string<resource>}>
+     */
+    public static function parents(string $resource): array
+    {
+        $registration = $resource::getParentResourceRegistration();
+        $parent = $registration?->getParentResource() ?? '';
+
+        if ($registration === null || ! is_subclass_of($parent, Resource::class)) {
+            return [];
+        }
+
+        $parameter = $registration->getParentRouteParameterName();
+
+        return [...self::parents($parent), [
+            'input' => $parameter.'_'.FilamentExecutor::keyName($parent),
+            'parameter' => $parameter,
+            'resource' => $parent,
+            'child' => $resource,
+        ]];
+    }
+
+    /**
+     * A record with nothing set of the resource a nested one is found under,
+     * for a page that is read and not mounted: what reads the parent as the
+     * page is built finds one, as an edit page finds a record. Null for a
+     * resource nested under none.
+     *
+     * @param  class-string<resource>  $resource
+     */
+    public static function blankParent(string $resource): ?Model
+    {
+        $parent = Arr::last(self::parents($resource))['resource'] ?? null;
+
+        return $parent === null ? null : new ($parent::getModel());
+    }
+
+    /**
+     * A page of the resource, or a relation manager on one, not mounted, to
+     * read what it is made of.
+     *
+     * @param  class-string  $class
+     */
+    public function unmounted(string $class): mixed
+    {
+        $livewire = $this->livewire->new($class);
+
+        $resource = $livewire instanceof Page ? $livewire::getResource() : '';
+
+        if ($livewire instanceof Page && is_subclass_of($resource, Resource::class)) {
+            $livewire->parentRecord = self::blankParent($resource);
+        }
+
+        return $livewire;
     }
 
     /**
@@ -1709,9 +2079,6 @@ class FilamentActionRunner
      * the list page, whose table shows the record as a row and opens its
      * infolist in a modal.
      *
-     * A nested resource's pages find their parent in the URL, which a tool
-     * call has none of, so its page is asked without being mounted.
-     *
      * @param  class-string<resource>  $resource
      */
     public function recordPage(string $resource, Model $record, bool $infolist): ListRecords|ViewRecord|SourceResult
@@ -1723,22 +2090,14 @@ class FilamentActionRunner
             return new ListRecords;
         }
 
-        if ($resource::getParentResourceRegistration() !== null) {
-            $page = $this->livewire->new($class);
+        $previousRedirector = $this->container->make('redirect');
 
-            if ($page instanceof ViewRecord) {
-                $page->record = $record;
-            }
-        } else {
-            $previousRedirector = $this->container->make('redirect');
-
-            try {
-                $page = $this->mount($class, is_subclass_of($class, ViewRecord::class) ? ['record' => $record->getAttribute(FilamentExecutor::keyName($resource))] : []);
-            } catch (AuthorizationException) {
-                return SourceResult::failed(403, ['message' => 'This user may not open this page of the resource. Do not retry.']);
-            } finally {
-                $this->container->instance('redirect', $previousRedirector);
-            }
+        try {
+            $page = $this->mount($class, is_subclass_of($class, ViewRecord::class) ? ['record' => $record->getAttribute(FilamentExecutor::keyName($resource))] : []);
+        } catch (AuthorizationException) {
+            return SourceResult::failed(403, ['message' => 'This user may not open this page of the resource. Do not retry.']);
+        } finally {
+            $this->container->instance('redirect', $previousRedirector);
         }
 
         return $page instanceof ListRecords || $page instanceof ViewRecord || $page instanceof SourceResult
@@ -1792,7 +2151,6 @@ class FilamentActionRunner
         $errors = [];
         $search = $call->argument('search');
         $sort = $call->argument('sort');
-        $tab = $call->argument('tab');
 
         if (is_string($search) && $search !== '') {
             $table->isSearchable()
@@ -1811,10 +2169,58 @@ class FilamentActionRunner
                 : $errors['sort'] = ["This table cannot be ordered by [{$column}] for this user."];
         }
 
+        $errors = [...$errors, ...$this->narrowRows($page, $call)];
+
+        // As a sort is: only what the schema offered, and only what this
+        // person's table shows, toggled on or not. Asked once the filters are
+        // set, which a column's visibility may read.
+        $asked = $call->argument('fields');
+        $offered = $call->definition->input->get('fields.*')->enum ?? [];
+        $columns = [...array_slice($offered, 0, 1), ...array_intersect($this->fields->columns($table), $offered)];
+        $refused = array_filter(is_array($asked) ? $asked : [], fn (mixed $name): bool => ! in_array($name, $columns, true));
+
+        if ($refused !== []) {
+            $errors['fields'] = ['This table shows this user no ['.implode(', ', array_filter($refused, is_scalar(...))).'] column.'];
+        }
+
+        return $errors === [] ? null : self::refusedInputs($errors);
+    }
+
+    /** @param array<array-key, mixed> $errors */
+    protected static function refusedInputs(array $errors): SourceResult
+    {
+        return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => $errors]);
+    }
+
+    /** Whether the call sets a tab or a filter of the table, and not a field of the action's form by that name. */
+    protected function narrows(ToolCall $call): bool
+    {
+        foreach ($call->definition->input->fields as $path => $field) {
+            if (array_intersect($field->origin, ['filament:filter', 'filament:tab']) !== [] && ! str_contains($path, '*') && Arr::has($call->arguments, $path)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Sets the tab and the filters a call asked for, which decide the rows
+     * the table has, for a list of them and for an action on one alike.
+     *
+     * @return array<string, list<string>> what this person's table does not have, by input
+     */
+    protected function narrowRows(ListRecords|RelationManager|ManageRelatedRecords $page, ToolCall $call): array
+    {
+        $table = $page->getTable();
+        $errors = [];
+        $offered = $call->definition->input->get('tab');
+        $tab = in_array('filament:tab', $offered->origin ?? [], true) ? $call->argument('tab') : null;
+
         if ((is_string($tab) && $tab !== '') || is_int($tab)) {
             $shown = $page->getCachedTabs()[$tab] ?? null;
 
-            in_array((string) $tab, $call->definition->input->get('tab')->enum ?? [], true) && $shown instanceof Component && ! $shown->isHidden()
+            in_array((string) $tab, $offered->enum ?? [], true) && $shown instanceof Component && ! $shown->isHidden()
                 ? $page->activeTab = (string) $tab
                 : $errors['tab'] = ["This list has no [{$tab}] tab for this user."];
         }
@@ -1847,19 +2253,7 @@ class FilamentActionRunner
 
         $page->tableFilters = $filters;
 
-        // As a sort is: only what the schema offered, and only what this
-        // person's table shows, toggled on or not. Asked once the filters are
-        // set, which a column's visibility may read.
-        $asked = $call->argument('fields');
-        $offered = $call->definition->input->get('fields.*')->enum ?? [];
-        $columns = [...array_slice($offered, 0, 1), ...array_intersect($this->fields->columns($table), $offered)];
-        $refused = array_filter(is_array($asked) ? $asked : [], fn (mixed $name): bool => ! in_array($name, $columns, true));
-
-        if ($refused !== []) {
-            $errors['fields'] = ['This table shows this user no ['.implode(', ', array_filter($refused, is_scalar(...))).'] column.'];
-        }
-
-        return $errors === [] ? null : SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => $errors]);
+        return $errors;
     }
 
     /**
@@ -1880,17 +2274,49 @@ class FilamentActionRunner
     /**
      * The record by its key, through the resource's own query, or null. A
      * key the model's binding refuses, such as a malformed UUID, is a record
-     * that does not exist too.
+     * that does not exist too, and so is one of a parent the call does not
+     * name.
      *
      * @param  class-string<resource>  $resource
+     * @param  (Closure(Builder<Model>): Builder<Model>)|null  $modifyQuery
      */
     public static function record(string $resource, mixed $key, ?Closure $modifyQuery = null): ?Model
     {
+        if (! is_int($key) && ! is_string($key)) {
+            return null;
+        }
+
         try {
-            return is_int($key) || is_string($key) ? $resource::resolveRecordRouteBinding($key, $modifyQuery) : null;
+            $parent = self::parentRecord($resource);
+
+            return $resource::resolveRecordRouteBinding($key, function (Builder $query) use ($resource, $parent, $modifyQuery): Builder {
+                $query = $parent === null ? $query : $resource::scopeEloquentQueryToParent($query, $parent);
+
+                return $modifyQuery === null ? $query : $modifyQuery($query);
+            });
         } catch (ModelNotFoundException) {
             return null;
         }
+    }
+
+    /**
+     * The record a nested resource's are found under in this call, as each of
+     * its pages finds it: through the parent's own resource, and under that
+     * one's parent in turn. Null for a resource nested under none.
+     *
+     * @param  class-string<resource>  $resource
+     */
+    protected static function parentRecord(string $resource): ?Model
+    {
+        if ($resource::getParentResourceRegistration() === null) {
+            return null;
+        }
+
+        $page = Arr::first(array_filter(array_map(fn (string $name): ?string => self::pageClass($resource, $name), array_keys($resource::getPages()))));
+        $page = $page === null ? null : new $page;
+        $page?->mountParentRecord();
+
+        return $page?->getParentRecord() ?? throw new ModelNotFoundException;
     }
 
     /** The answer a record the resource does not show gets, the same as one that does not exist. */

@@ -6,6 +6,7 @@ namespace KayedSpace\McpBridge\Discovery;
 
 use BackedEnum;
 use Closure;
+use DateTimeInterface;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\AssociateAction;
@@ -17,7 +18,6 @@ use Filament\Actions\DissociateAction;
 use Filament\Actions\EditAction;
 use Filament\Actions\ForceDeleteAction;
 use Filament\Actions\ViewAction;
-use Filament\Forms\Components\BaseFileUpload;
 use Filament\Forms\Components\Builder;
 use Filament\Forms\Components\Checkbox;
 use Filament\Forms\Components\CheckboxList;
@@ -60,8 +60,11 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rules\Exists;
+use Illuminate\Validation\Rules\Unique;
 use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\ToolCall;
+use KayedSpace\McpBridge\Data\ToolCandidate;
 use KayedSpace\McpBridge\Data\Wire;
 use KayedSpace\McpBridge\Enums\FieldType;
 use KayedSpace\McpBridge\Enums\WireIn;
@@ -69,10 +72,11 @@ use KayedSpace\McpBridge\Execution\FilamentActionRunner;
 use KayedSpace\McpBridge\Execution\FilamentExecutor;
 use KayedSpace\McpBridge\Execution\IdempotencyKeys;
 use KayedSpace\McpBridge\Schema\RuleMapper;
-use Livewire\LivewireManager;
+use ReflectionClass;
 use ReflectionFunction;
 use ReflectionMethod;
 use ReflectionNamedType;
+use ReflectionParameter;
 use ReflectionProperty;
 use Throwable;
 use UnitEnum;
@@ -96,13 +100,27 @@ use UnitEnum;
 class FilamentActionReader
 {
     /** The prebuilt actions that remove a record or its link, whatever colour they are painted. */
-    protected const DESTRUCTIVE = [DeleteAction::class, ForceDeleteAction::class, DetachAction::class, DissociateAction::class];
+    protected const DESTRUCTIVE = [
+        DeleteAction::class => ToolCandidate::DELETES,
+        ForceDeleteAction::class => ToolCandidate::DELETES,
+        DetachAction::class => 'Removes the link, not the record.',
+        DissociateAction::class => 'Removes the link, not the record.',
+    ];
+
+    /**
+     * The settings Filament turns into a field's validation rules, beside
+     * `isRequired`. Read before Filament is asked for the rules, since its
+     * answer no longer says which of them a closure gave.
+     */
+    protected const LIMITS = [
+        'regexPattern', 'inValidationRuleValues', 'enum', 'length', 'maxLength', 'minLength', 'minItems', 'maxItems',
+        'minValue', 'maxValue', 'rangePadding', 'step', 'isNumeric', 'isInteger', 'minDate', 'maxDate',
+    ];
 
     /** The state path Filament gives the first mounted action's form. */
     protected const PREFIX = 'mountedActions.0.data.';
 
     public function __construct(
-        protected LivewireManager $livewire,
         protected RuleMapper $rules,
         protected FilamentActionRunner $runner,
     ) {}
@@ -116,21 +134,15 @@ class FilamentActionReader
      *                                            field `withhold_input` names that a form with no record requires.
      * @param  list<string>  $withheld  the fields `withhold_input` keeps out of the input, by path
      * @param  (Closure(list<string>): bool)|null  $searchable  whether a related record may be searched for by these columns, and named by them
-     * @return array{problems: list<string>, fields: list<FieldArray>, destructive: bool, label: string|null, description: string|null, record: bool, related: array{name: string, type: string}|null, perRecord: bool, secrets: array<string, string>, options: list<string>, unfillable: list<string>}
+     * @return array{problems: list<string>, fields: list<FieldArray>, destructive: bool, consequence: string|null, label: string|null, description: string|null, record: bool, related: array{name: string, type: string}|null, perRecord: bool, secrets: array<string, string>, options: list<string>, unfillable: list<string>}
      */
     public function read(string $resource, string $page, string $name, ?string $relation = null, array $withheld = [], ?Closure $searchable = null): array
     {
-        $read = ['problems' => [], 'fields' => [], 'destructive' => true, 'label' => null, 'description' => null, 'record' => ! in_array($page, ['index', 'create'], true), 'related' => null, 'perRecord' => false, 'secrets' => [], 'options' => [], 'unfillable' => []];
+        $read = ['problems' => [], 'fields' => [], 'destructive' => true, 'consequence' => null, 'label' => null, 'description' => null, 'record' => ! in_array($page, ['index', 'create'], true), 'related' => null, 'perRecord' => false, 'secrets' => [], 'options' => [], 'unfillable' => []];
         $missing = $this->runner->missing();
 
         if ($missing !== null) {
             return [...$read, 'problems' => [FilamentActionRunner::versions()." lacks [{$missing}], which running an action relies on"]];
-        }
-
-        // A nested resource's pages find their record under a parent record
-        // the URL names, and a tool call names none.
-        if ($resource::getParentResourceRegistration() !== null) {
-            return [...$read, 'problems' => ['is nested under another resource, whose record a tool call cannot name']];
         }
 
         $class = FilamentActionRunner::pageClass($resource, $page);
@@ -210,7 +222,7 @@ class FilamentActionReader
             }
 
             try {
-                $livewire = $this->livewire->new($class);
+                $livewire = $this->runner->unmounted($class);
 
                 if ($livewire instanceof CreateRecord) {
                     $entries[] = 'create:create';
@@ -311,11 +323,11 @@ class FilamentActionReader
      * @param  class-string<resource>  $resource
      * @param  class-string<Page>  $class
      * @param  list<string>  $withheld
-     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
+     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, consequence?: string|null, label?: string|null, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
      */
     protected function pageForm(string $resource, string $class, string $page, array $withheld = []): array
     {
-        $livewire = $this->livewire->new($class);
+        $livewire = $this->runner->unmounted($class);
         $traits = is_object($livewire) ? class_uses_recursive($livewire) : [];
 
         if (in_array(CreateWizard::class, $traits, true) || in_array(EditWizard::class, $traits, true)) {
@@ -329,7 +341,7 @@ class FilamentActionReader
 
         $schema = $livewire instanceof CreateRecord || $livewire instanceof EditRecord ? $livewire->getSchema('form') : null;
         $problems = [];
-        $fields = $schema instanceof Schema ? $this->fields($schema, $problems, 'data.') : [];
+        $fields = $schema instanceof Schema ? $this->fields($schema, $problems, 'data.', withheld: $withheld) : [];
         [$fields, $unfillable] = $this->withholdInput($fields, $withheld, $page === 'create');
 
         if ($page === 'edit') {
@@ -356,7 +368,7 @@ class FilamentActionReader
      * @param  class-string<Page>  $ownerPage
      * @param  list<string>  $withheld
      * @param  (Closure(list<string>): bool)|null  $searchable
-     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, related?: array{name: string, type: string}|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
+     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, consequence?: string|null, label?: string|null, description?: string|null, related?: array{name: string, type: string}|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
      */
     protected function relationAction(string $resource, string $ownerPage, string $relation, string $name, array $withheld = [], ?Closure $searchable = null): array
     {
@@ -391,11 +403,11 @@ class FilamentActionReader
      * @param  class-string<ManageRelatedRecords>  $class
      * @param  list<string>  $withheld
      * @param  (Closure(list<string>): bool)|null  $searchable
-     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, related?: array{name: string, type: string}|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
+     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, consequence?: string|null, label?: string|null, description?: string|null, related?: array{name: string, type: string}|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
      */
     protected function relatedPageAction(string $resource, string $class, string $name, bool $table, array $withheld = [], ?Closure $searchable = null): array
     {
-        $livewire = $this->livewire->new($class);
+        $livewire = $this->runner->unmounted($class);
 
         if (! $livewire instanceof ManageRelatedRecords) {
             return ['problems' => ["[{$class}] is not a page that manages related records"]];
@@ -420,8 +432,8 @@ class FilamentActionReader
      * A record action of a relationship's table, which takes the related
      * record's key, named for the relationship.
      *
-     * @param  array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}  $read
-     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, related?: array{name: string, type: string}|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
+     * @param  array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, consequence?: string|null, label?: string|null, description?: string|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}  $read
+     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, consequence?: string|null, label?: string|null, description?: string|null, related?: array{name: string, type: string}|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
      */
     protected function withRelated(array $read, RelationManager|ManageRelatedRecords $livewire, string $relation): array
     {
@@ -456,18 +468,18 @@ class FilamentActionReader
      * request costs that input, never the list.
      *
      * @param  class-string<resource>  $resource
-     * @return array{search: list<string>, sorts: list<string>, tabs: list<string>, filters: list<FieldArray>, attributes: array<string, list<string>>, models: array<string, class-string<Model>>, omitted: array<string, string>}
+     * @return array{search: list<string>, sorts: list<string>, tabs: list<string>, filters: list<FieldArray>, attributes: array<string, list<string>>, compares: array<string, list<string>>, models: array<string, class-string<Model>>, omitted: array<string, string>}
      */
     public function table(string $resource): array
     {
-        $read = ['search' => [], 'sorts' => [], 'tabs' => [], 'filters' => [], 'attributes' => [], 'models' => [], 'omitted' => []];
+        $read = ['search' => [], 'sorts' => [], 'tabs' => [], 'filters' => [], 'attributes' => [], 'compares' => ['search' => []], 'models' => [], 'omitted' => []];
         $class = FilamentActionRunner::pageClass($resource, 'table');
 
         if ($class === null || $this->runner->missing() !== null) {
             return $read;
         }
 
-        $page = $this->livewire->new($class);
+        $page = $this->runner->unmounted($class);
 
         if (! $page instanceof ListRecords) {
             return $read;
@@ -493,10 +505,6 @@ class FilamentActionReader
             return FilamentActionRunner::versions()." lacks [{$missing}], which reading related records relies on";
         }
 
-        if ($resource::getParentResourceRegistration() !== null) {
-            return 'is nested under another resource, whose record a tool call cannot name';
-        }
-
         $class = FilamentActionRunner::pageClass($resource, $page);
         $model = $resource::getModel();
 
@@ -505,7 +513,7 @@ class FilamentActionReader
                 return "names [{$page}:{$relation}], but a page that manages related records shows one relationship, named [{$page}:table]";
             }
 
-            $livewire = $this->livewire->new($class);
+            $livewire = $this->runner->unmounted($class);
 
             if (! $livewire instanceof ManageRelatedRecords) {
                 return "[{$class}] is not a page that manages related records";
@@ -533,17 +541,18 @@ class FilamentActionReader
      * What a table lets a person narrow and order it by, whichever page
      * shows it.
      *
-     * @return array{search: list<string>, sorts: list<string>, tabs: list<string>, filters: list<FieldArray>, attributes: array<string, list<string>>, models: array<string, class-string<Model>>, omitted: array<string, string>}
+     * @return array{search: list<string>, sorts: list<string>, tabs: list<string>, filters: list<FieldArray>, attributes: array<string, list<string>>, compares: array<string, list<string>>, models: array<string, class-string<Model>>, omitted: array<string, string>}
      */
     public function readTable(ListRecords|RelationManager|ManageRelatedRecords $page): array
     {
-        $read = ['search' => [], 'sorts' => [], 'tabs' => [], 'filters' => [], 'attributes' => [], 'models' => [], 'omitted' => []];
+        $read = ['search' => [], 'sorts' => [], 'tabs' => [], 'filters' => [], 'attributes' => [], 'compares' => ['search' => []], 'models' => [], 'omitted' => []];
         $table = $page->getTable();
 
         try {
             foreach ($table->getColumns() as $name => $column) {
                 if ($column->isGloballySearchable()) {
                     array_push($read['search'], $name, ...$this->compared($column, $name, 'searchColumns'));
+                    array_push($read['compares']['search'], ...$this->compares($column, $name, 'searchColumns', 'searchQuery'));
                 }
 
                 // Filament ignores a sort on a column the person has not
@@ -553,17 +562,17 @@ class FilamentActionReader
                 } elseif ($column->isSortable()) {
                     $read['sorts'][] = $name;
                     $read['attributes']["sort.{$name}"] = $this->compared($column, $name, 'sortColumns');
+                    $read['compares']["sort.{$name}"] = $this->compares($column, $name, 'sortColumns', 'sortQuery');
                 }
             }
 
             // A closure among the extra columns searches what only it knows,
             // so it is named `*`, which no withheld field can be told apart from.
+            $extra = $table->getExtraSearchableColumns();
             $read['search'] = $table->isSearchable()
-                ? array_values(array_unique([...$read['search'], ...array_map(
-                    fn (mixed $column): string => is_string($column) ? $column : '*',
-                    $table->getExtraSearchableColumns(),
-                )]))
+                ? array_values(array_unique([...$read['search'], ...array_map(fn (mixed $column): string => is_string($column) ? $column : '*', $extra)]))
                 : [];
+            array_push($read['compares']['search'], ...array_filter($extra, is_string(...)));
         } catch (Throwable $exception) {
             [$read['search'], $read['sorts']] = [[], []];
             $read['omitted']['sort'] = 'the columns cannot be read without a request: '.$exception->getMessage();
@@ -592,6 +601,8 @@ class FilamentActionReader
 
                 if ($filter instanceof SelectFilter) {
                     $read['attributes'][$name] = [$filter->getAttribute()];
+                    $known = $this->setting($filter, 'modifyQueryUsing') === null;
+                    $read['compares']["filter.{$name}"] = $known ? $read['attributes'][$name] : [];
 
                     // A relationship's filter answers its key a row at a
                     // time: kept back with the relation or its foreign key.
@@ -602,12 +613,14 @@ class FilamentActionReader
                             $read['models'][$name] = $relation->getRelated()::class;
                         }
 
-                        $read['attributes'][$name] = [
-                            ...$read['attributes'][$name],
+                        $title = $filter->getRelationshipTitleAttribute();
+                        $through = [
                             $relationship,
-                            "{$relationship}.{$filter->getRelationshipTitleAttribute()}",
+                            ...(blank($title) ? [] : ["{$relationship}.{$title}"]),
                             ...($relation instanceof BelongsTo ? [$relation->getForeignKeyName()] : []),
                         ];
+                        $read['attributes'][$name] = [...$read['attributes'][$name], ...$through];
+                        $read['compares']["filter.{$name}"] = $known ? $through : [];
                     }
                 }
             } catch (Throwable $exception) {
@@ -650,6 +663,27 @@ class FilamentActionReader
         }
 
         return $compared;
+    }
+
+    /**
+     * What a sort or a search on one column compares, as paths from the
+     * table's model and nothing else: not the column's own name when it was
+     * told other columns, and nothing when a closure of the table's decides.
+     *
+     * @return list<string>
+     */
+    protected function compares(Column $column, string $name, string $setting, string $query): array
+    {
+        if ($this->setting($column, $query) !== null) {
+            return [];
+        }
+
+        $told = $this->setting($column, $setting);
+        $path = str_contains($name, '.') ? Str::beforeLast($name, '.').'.' : '';
+
+        return is_array($told)
+            ? array_values(array_map(fn (string $other): string => $path.$other, array_filter($told, is_string(...))))
+            : [$name];
     }
 
     /**
@@ -699,14 +733,14 @@ class FilamentActionReader
      * @param  class-string<resource>  $resource
      * @param  class-string<Page>  $class
      * @param  list<string>  $withheld
-     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
+     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, consequence?: string|null, label?: string|null, description?: string|null, perRecord?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
      */
     protected function action(string $resource, string $class, string $page, string $name, array $withheld = []): array
     {
         // A page of its own per action: a page caches the form of the
         // action it resolved, and a second action read from the same page
         // would be handed the first one's.
-        $livewire = $this->livewire->new($class);
+        $livewire = $this->runner->unmounted($class);
 
         if (! $livewire instanceof Page) {
             return ['problems' => ["[{$class}] is not a resource page"]];
@@ -730,7 +764,7 @@ class FilamentActionReader
      * @param  class-string<resource>  $resource
      * @param  list<string>  $withheld
      * @param  (Closure(list<string>): bool)|null  $searchable
-     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, label?: string|null, description?: string|null, perRecord?: bool, header?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
+     * @return array{problems: list<string>, fields?: list<FieldArray>, destructive?: bool, consequence?: string|null, label?: string|null, description?: string|null, perRecord?: bool, header?: bool, secrets?: array<string, string>, options?: list<string>, unfillable?: list<string>}
      */
     protected function mounted(Page|RelationManager $livewire, string $resource, string $name, bool $table, bool $header = false, array $withheld = [], ?Closure $searchable = null): array
     {
@@ -778,7 +812,7 @@ class FilamentActionReader
             // the fields it usually has, and one that cannot be built that
             // way is refused with what stopped it.
             $schema = (new ReflectionMethod($livewire, 'getMountedActionSchema'))->invokeArgs($livewire, ['mountedAction' => $action]);
-            $fields = $schema instanceof Schema ? $this->fields($schema, $problems, perRecord: $perRecord) : [];
+            $fields = $schema instanceof Schema ? $this->fields($schema, $problems, perRecord: $perRecord, withheld: $withheld) : [];
             $secrets = $schema instanceof Schema ? $this->asSecrets($this->runner->secrets($schema, self::PREFIX), $withheld) : [];
 
             if ($schema instanceof Schema && $searchable !== null) {
@@ -801,6 +835,7 @@ class FilamentActionReader
             'problems' => [...$problems, ...$this->reserved($fields, $resource)],
             'fields' => array_map(fn (Field $field): array => $field->toArray(), $fields),
             'destructive' => $this->destructive($action),
+            'consequence' => $this->consequence($action),
             'label' => $this->text(fn (): mixed => $action->getLabel()),
             'description' => $this->text(fn (): mixed => $action->getModalDescription()),
             'perRecord' => $perRecord,
@@ -988,14 +1023,19 @@ class FilamentActionReader
     protected function reserved(array $fields, string $resource): array
     {
         $key = FilamentExecutor::keyName($resource);
+        $parents = array_column(FilamentActionRunner::parents($resource), 'input');
         $problems = [];
         $searching = array_filter($fields, fn (Field $field): bool => in_array('filament:search', $field->origin, true)) !== [];
 
         foreach ($fields as $field) {
             $top = explode('.', $field->path, 2)[0];
 
-            if (in_array($top, [$key, 'confirm', IdempotencyKeys::INPUT, ToolCall::OPTIONS_FOR, ...($searching ? [ToolCall::SEARCH] : [])], true)) {
-                $problems[] = "its form has a field named [{$top}], which is the name this tool already gives ".($top === $key ? 'the record key' : 'one of its own inputs');
+            if (in_array($top, [$key, ...$parents, 'confirm', IdempotencyKeys::INPUT, ToolCall::OPTIONS_FOR, ...($searching ? [ToolCall::SEARCH] : [])], true)) {
+                $problems[] = "its form has a field named [{$top}], which is the name this tool already gives ".match (true) {
+                    $top === $key => 'the record key',
+                    in_array($top, $parents, true) => 'the key of the record it is nested under',
+                    default => 'one of its own inputs',
+                };
             }
         }
 
@@ -1088,21 +1128,23 @@ class FilamentActionReader
      * sends it.
      *
      * @param  list<string>  $problems
+     * @param  list<string>  $withheld  the fields an agent never fills, by path
      * @return list<Field>
      */
-    protected function fields(Schema $schema, array &$problems, string $prefix = self::PREFIX, bool $perRecord = false): array
+    protected function fields(Schema $schema, array &$problems, string $prefix = self::PREFIX, bool $perRecord = false, array $withheld = []): array
     {
-        $rules = [];
-
-        foreach ($schema->getValidationRules() as $path => $pathRules) {
-            $rules[str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path] = $pathRules;
-        }
-
         $components = [];
 
         foreach ($schema->getFlatFields(withHidden: true) as $component) {
             $path = (string) $component->getStatePath();
             $components[str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path] = $component;
+        }
+
+        [$read, $undecided] = $this->rules($schema, $components);
+        $rules = [];
+
+        foreach ($read as $path => $pathRules) {
+            $rules[str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path] = $pathRules;
         }
 
         $fields = [];
@@ -1113,8 +1155,11 @@ class FilamentActionReader
             $components,
         )), $prefix);
 
+        $kept = array_map(Field::unstarred(...), $withheld);
+
         foreach ($components as $path => $component) {
-            if ($this->upload($component)) {
+            // One an agent never fills is left as the record has it.
+            if ($this->runner->holdsFile($component) && ! $this->runner->keptOut($kept, $path)) {
                 $problems[] = "its form asks for a file in [{$path}], and a file reaches a Filament form only through a browser upload";
 
                 continue;
@@ -1126,7 +1171,23 @@ class FilamentActionReader
                 continue;
             }
 
-            $fields = [...$fields, ...$this->field($path, $component, $rules[$path] ?? [], $perRecord, $mapper)];
+            $described = $this->field($path, $component, $rules[$path] ?? [], $perRecord, $mapper);
+            $undecidedHere = $undecided[$path] ?? [];
+
+            if ($undecidedHere !== []) {
+                $described[0] = $described[0]->with(
+                    // Nobody is told of a field an agent never fills, but a
+                    // form that may require it is one nobody could submit.
+                    required: isset($undecidedHere['required']) && $this->withholds($withheld, $path) && ! $this->conditional($component) ? $this->mayBeRequired($component) : null,
+                    unexpressible: array_values(array_unique([...$described[0]->unexpressible, ...array_values($undecidedHere)])),
+                );
+            }
+
+            if ($component instanceof Repeater && $this->runner->keptOut($kept, $path) && $this->opensUnanswered($component)) {
+                $described[0] = $described[0]->with(required: true);
+            }
+
+            $fields = [...$fields, ...$described];
 
             if (($group = $this->group($component)) !== null) {
                 $id = spl_object_id($group);
@@ -1146,6 +1207,174 @@ class FilamentActionReader
         }
 
         return $fields;
+    }
+
+    /**
+     * The form's validation rules as far as they are written down, and what
+     * each field leaves to the call. Asked here, with nobody signed in and a
+     * blank record, a closure would answer for that record alone, and the
+     * schema would hold every other to it. So each one is taken out of the
+     * fields, which only this build reads, while Filament is asked for the
+     * rules, and Filament asks it again of the real record on every call.
+     *
+     * @param  array<string, FormField>  $components  by path
+     * @return array{0: array<string, array<mixed>>, 1: array<string, array<string, string>>}
+     */
+    protected function rules(Schema $schema, array $components): array
+    {
+        $undecided = [];
+        $restore = [];
+        $unbounded = [];
+
+        foreach ($components as $path => $component) {
+            $defaults = (new ReflectionClass($component))->getDefaultProperties();
+            $swap = function (string $setting, mixed $value) use ($component, &$restore): void {
+                $property = new ReflectionProperty($component, $setting);
+                $restore[] = [$property, $component, $property->getValue($component)];
+                $property->setValue($component, $value);
+            };
+
+            if ($this->undecided($this->setting($component, 'isRequired'))) {
+                $undecided[$path]['required'] = 'it can be required, depending on the record or the other answers';
+                $swap('isRequired', false);
+            }
+
+            // Its choices are asked for with options_for.
+            if ($this->undecided($this->setting($component, 'options'))) {
+                $swap('options', []);
+            }
+
+            foreach (self::LIMITS as $limit) {
+                $setting = $this->setting($component, $limit);
+
+                // A date object is most often today, which is the build's.
+                if ($setting instanceof DateTimeInterface) {
+                    $undecided[$path]['checks'] = 'further checks run when it is sent';
+                } elseif ($this->undecided($setting)) {
+                    $undecided[$path]['limits'] = 'its limits depend on the record or the other answers';
+                } else {
+                    continue;
+                }
+
+                $swap($limit, $defaults[$limit] ?? null);
+
+                // A slider's own range stands in for the one left out.
+                if (is_int($defaults[$limit] ?? null)) {
+                    $unbounded[] = $component->getStatePath();
+                }
+            }
+
+            $rules = $this->setting($component, 'rules');
+            $kept = [];
+
+            foreach (is_array($rules) ? $rules : [] as $entry) {
+                [$rule, $condition] = is_array($entry) ? array_values($entry) + [null, true] : [$entry, true];
+
+                if (! $this->undecided($rule) && ! $this->undecided($condition)) {
+                    $kept[] = $entry;
+
+                    continue;
+                }
+
+                $made = $this->undecided($condition) ? null : $this->uniqueness($component, $rule);
+
+                if ($made === null) {
+                    $undecided[$path]['checks'] = 'further checks run when it is sent';
+                } else {
+                    $kept[] = [$made, $condition];
+                }
+            }
+
+            if ($kept !== $rules) {
+                $swap('rules', $kept);
+            }
+        }
+
+        try {
+            $read = $schema->getValidationRules();
+        } finally {
+            foreach (array_reverse($restore) as [$property, $component, $value]) {
+                $property->setValue($component, $value);
+            }
+        }
+
+        foreach ($unbounded as $path) {
+            $read[$path] = array_filter($read[$path] ?? [], fn (mixed $rule): bool => ! is_string($rule) || preg_match('/^(min|max):/', $rule) !== 1);
+        }
+
+        return [$read, $undecided];
+    }
+
+    /**
+     * Whether a setting waits for the call: a closure the application wrote,
+     * or one of Filament's own that carries one, as `startsWith(fn () => ...)`
+     * leaves behind. One that asks only which page it is on is decided by
+     * the page the tool is of, the same for every record.
+     */
+    protected function undecided(mixed $setting): bool
+    {
+        if (! $setting instanceof Closure) {
+            return false;
+        }
+
+        $closure = new ReflectionFunction($setting);
+
+        if (! str_starts_with((string) $closure->getClosureScopeClass()?->getName(), 'Filament\\')) {
+            return array_map(fn (ReflectionParameter $parameter): string => $parameter->getName(), $closure->getParameters()) !== ['operation'];
+        }
+
+        return array_filter($closure->getClosureUsedVariables(), $this->undecided(...)) !== [];
+    }
+
+    /**
+     * The unique or exists rule a closure makes, or null for any other. What
+     * those two ask of an answer is the same for every record, whichever
+     * rows the closure narrows them to, so that much can be said of it.
+     */
+    protected function uniqueness(FormField $component, mixed $rule): Unique|Exists|null
+    {
+        try {
+            $made = $component->evaluate($rule);
+        } catch (Throwable) {
+            return null;
+        }
+
+        return $made instanceof Unique || $made instanceof Exists ? $made : null;
+    }
+
+    /** Whether a field with no record behind it is required, as far as asking tells. */
+    protected function mayBeRequired(FormField $component): bool
+    {
+        try {
+            return $component->isRequired();
+        } catch (Throwable) {
+            return true;
+        }
+    }
+
+    /**
+     * Whether a list starts with an item that requires an answer, which on a
+     * form with no record nobody gives when the list is withheld. Filament
+     * starts one with an empty item unless told otherwise.
+     */
+    protected function opensUnanswered(Repeater $list): bool
+    {
+        try {
+            $items = $list->getDefaultState();
+        } catch (Throwable) {
+            return false;
+        }
+
+        foreach (is_array($items) ? $items : [] as $item) {
+            foreach ($this->runner->children($list) as $field) {
+                if ($field instanceof FormField && ! $this->conditional($field) && $this->mayBeRequired($field)
+                    && blank(is_array($item) ? ($item[$field->getName()] ?? null) : $item) && $this->setting($field, 'defaultState') === null) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /** The nearest labelled Fieldset around a field. */
@@ -1237,7 +1466,7 @@ class FilamentActionReader
         }
 
         if ($component instanceof Repeater) {
-            foreach ($this->children($component) as $child) {
+            foreach ($this->runner->children($component) as $child) {
                 if ($child instanceof FormField && ! $child instanceof Hidden) {
                     $members = [...$members, ...$this->field("{$path}.*.{$child->getName()}", $child, [], $perRecord)];
                 }
@@ -1343,34 +1572,6 @@ class FilamentActionReader
         return $keys;
     }
 
-    /** A file field anywhere under this one, including in a Repeater's item, which has no item yet to show it. */
-    protected function upload(Component $component): bool
-    {
-        if ($component instanceof BaseFileUpload) {
-            return true;
-        }
-
-        foreach ($this->children($component) as $child) {
-            if ($child instanceof Component && $this->upload($child)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /** @return array<mixed> */
-    protected function children(Component $component): array
-    {
-        try {
-            $children = $component->getDefaultChildComponents();
-        } catch (Throwable) {
-            return [];
-        }
-
-        return $children instanceof Schema ? $children->getComponents(withHidden: true) : $children;
-    }
-
     /** @param list<string> $paths */
     protected function insideAnother(string $path, array $paths): bool
     {
@@ -1395,10 +1596,8 @@ class FilamentActionReader
      */
     protected function destructive(Action $action): bool
     {
-        foreach (self::DESTRUCTIVE as $class) {
-            if ($action instanceof $class) {
-                return true;
-            }
+        if ($this->consequence($action) !== null) {
+            return true;
         }
 
         $confirmation = $this->setting($action, 'isConfirmationRequired');
@@ -1408,6 +1607,17 @@ class FilamentActionReader
             || $confirmation === true
             || $color instanceof Closure
             || $color === 'danger';
+    }
+
+    protected function consequence(Action $action): ?string
+    {
+        foreach (self::DESTRUCTIVE as $class => $consequence) {
+            if ($action instanceof $class) {
+                return $consequence;
+            }
+        }
+
+        return null;
     }
 
     /** A label or description as plain text, or null when it cannot be read without a request. */

@@ -101,8 +101,8 @@ class Instructions
     protected function confirmation(array $definitions): ?string
     {
         foreach ($definitions as $definition) {
-            if ($definition->safety->destructive) {
-                return 'A destructive tool answers first with a preview and a confirmation handle, not by doing the work. '
+            if ($definition->authority->confirm) {
+                return 'A tool that asks for a confirmation answers first with a preview and a confirmation handle, not by doing the work. '
                     .'Show the preview to the user; to proceed, send the same call again with confirm set to the handle. '
                     .'A handle is single use and short-lived.';
             }

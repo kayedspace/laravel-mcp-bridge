@@ -10,7 +10,7 @@ Every call an agent makes is recorded, whatever became of it. There are two ways
 | --- | --- |
 | `allowed` | The gate passed and the source ran it successfully. |
 | `refused` | The gate stopped it: scope, ability, rate limit, kill switch. A confirmation handshake is recorded here too, as the start of a destructive call rather than a non-event, and so is a call an `execution.middleware` class answered before the source ran. |
-| `failed` | The gate passed and the call went wrong: the source answered with a failure, or an exception was thrown by a middleware, the source or the shaping. |
+| `failed` | The gate passed and the call went wrong: the source answered with a failure, an exception was thrown by a middleware, the source or the shaping, or a Filament action ran and sent a danger notification (`MCP_BRIDGE_UNCERTAIN`). |
 
 "This agent tried and was not allowed" is the entry that matters most, which is why refusals are written down. That includes a call to a tool the caller cannot see, directly or through `execute_tools`: it is a `refused` entry with `MCP_BRIDGE_UNKNOWN_TOOL`. For a tool that exists but is hidden from the caller, the entry names the tool and [`ToolCalled`](#the-event) fires as for any refusal. For a name no tool has, the entry holds the name as sent, cut to 255 characters, under the source `unknown`, and no event fires, since the event carries a tool definition and there is none.
 
@@ -70,6 +70,8 @@ The table is indexed for the questions the trail is for:
 | `created_at` | What happened in this window, and what `mcp-bridge:prune-audit` deletes. |
 
 **Secrets are masked by key.** See [redaction](#redaction).
+
+**A row is written after the response.** The `database` driver defers it with Laravel's `defer()`, so a call never waits for its row; a stdio server, which has no response to wait for, writes it at once. In an HTTP request the `InvokeDeferredCallbacks` middleware runs what was deferred. An application with its own `app/Http/Kernel.php` may lack it, and `mcp-bridge:doctor` fails until [it is added](/guide/getting-started#install).
 
 **A failed audit write does not fail the call.** If the audit table is missing, the failure is logged and swallowed. This is a deliberate choice and the uncomfortable one: the tool call has already happened by the time the audit runs, so refusing now would record nothing and still have done the work, and an agent's call failing because of a reporting problem would turn it into an outage. `mcp-bridge:doctor` checks that the table exists.
 
@@ -144,9 +146,9 @@ Redaction is by key name only. A secret an agent passes under an innocuous name 
 ],
 ```
 
-- **In what the agent receives**, from every tool and from a confirmation's preview, a key equal to an entry is removed at any depth and from the paging, and so is a dotted key whose last segment is, which is how a Filament field names a related record's attribute (`customer.address`).
+- **In what the agent receives**, from every tool and from a confirmation's preview, a key equal to an entry is removed at any depth and from the paging. A dotted entry removes a key where the answer nests it so: `customer.address` takes the `address` inside `customer`, at any depth, and leaves every other `address`. The items of a list need no mention, so `lines.price` and `lines.*.price` both name each line's price; under a map, `*` stands for any one key. `data.address` names the record's own address alone, since every answer's records are under `data`. A Filament field, which says such a path in one key (`customer.address`), is matched the same way.
 - **In the model source's schema**, a column it names is neither filterable nor sortable, because a filter or a sort on it answers what its value is. It stays writable: writing a value shows the agent nothing.
-- **In the audit trail**, nothing changes. The trail records what was sent, and a withheld field is not a secret; list a secret under `redact`.
+- **In the audit trail**, nothing changes. The trail records what was sent, and a withheld field is not a secret; list a secret under `redact`. A field of a Filament form is the exception: one named here is a [secret field](/sources/filament#secret-fields) of the form, masked like the rest of them.
 
 Use it instead of `redact` for a field that is not a secret: `redact` matches any key that contains an entry, so redacting `address` also takes `billing_address` and `ip_address`. A Filament resource withholds its own fields under [`sources.filament.resources.<resource>.withhold`](/sources/filament#example), which keeps them from being read at all.
 
@@ -181,7 +183,7 @@ public function store(StoreAssessmentRequest $request) { /* ... */ }
 - **In what the agent receives**, nothing changes: the tool's answer, and every other tool's, still carries the key in full.
 - **Paths are exact.** `answers` is the argument `answers`, not `answers_count`. `*` stands for any one key, a list's index or a map's key, so `answers.*.note` masks the note of every answer, keyed by number or by name. A list's items may also be written without it, `answers.note`, as every field path may.
 - **The three places add up**, as a route's [other lists](/sources/route#three-places-to-declare-a-route) do, and none takes away what another names. The entry and `McpBridge::routes()` are read when the tool is called, so a path added there holds before the manifest is cached again.
-- **A route setting.** `audit_mask` is a route entry, and Filament's configuration has no such key in this release: a Filament tool's arguments are recorded as sent, less what `redact` masks. The attribute masks any tool it is declared on.
+- **A route setting.** `audit_mask` is a route entry, and Filament's configuration has no such key in this release: a Filament tool's arguments are recorded as sent, less what `redact` masks and its form's [secret fields](/sources/filament#secret-fields). The attribute masks any tool it is declared on.
 
 A refused call is recorded with the same arguments masked. Like `redact`, masking does not reach the [`ToolCalled` event](#the-event), which carries the raw arguments.
 

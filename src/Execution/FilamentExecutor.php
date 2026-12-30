@@ -12,6 +12,7 @@ use Filament\Models\Contracts\HasTenants;
 use Filament\Panel;
 use Filament\Resources\Pages\ListRecords;
 use Filament\Resources\Pages\ManageRelatedRecords;
+use Filament\Resources\Pages\ViewRecord;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Resources\Resource;
 use Filament\Tables\Table;
@@ -79,13 +80,15 @@ class FilamentExecutor implements ExecutesTools
     public const ENTER = 'mcp-bridge.enterPanel';
 
     /**
-     * What each panel answered each person while tools are listed, so a
-     * list of a hundred tools asks canAccessPanel() once per panel. Keyed by
-     * the person's own object, so nothing outlives the request that asked,
-     * and never read by a call. Static, because the Gate builds an executor
-     * for each question it asks.
+     * What each panel answered each person while tools are listed: the
+     * tenant they are let into, null for a panel with none, false for
+     * someone kept out. So a list of a hundred tools asks canAccessPanel()
+     * and looks the tenant up once per panel. Keyed by the person's own
+     * object, so nothing outlives the request that asked, and never read by
+     * a call. Static, because the Gate builds an executor for each question
+     * it asks.
      *
-     * @var WeakMap<Authenticatable, array<string, bool>>|null
+     * @var WeakMap<Authenticatable, array<string, Model|false|null>>|null
      */
     protected static ?WeakMap $doors = null;
 
@@ -218,9 +221,9 @@ class FilamentExecutor implements ExecutesTools
      * in, asked of the resource itself inside its panel, as the panel asks
      * before it shows the resource in its navigation or opens any page of it.
      */
-    public function allowsAccess(Authenticatable $user, string $resource, ?string $panel = null): bool
+    public function allowsAccess(Authenticatable $user, string $resource, ?string $panel = null, bool $listing = false): bool
     {
-        return $this->asks($user, $resource, fn (string $resource): bool => $resource::canAccess(), $panel);
+        return $this->asks($user, $resource, fn (string $resource): bool => $resource::canAccess(), $panel, $listing);
     }
 
     /**
@@ -234,7 +237,7 @@ class FilamentExecutor implements ExecutesTools
 
             return $entered !== null
                 && is_subclass_of($resource, Resource::class)
-                && $this->mayEnter($user, $entered, $this->auth->guard($entered->getAuthGuard()), $resource, remembered: true);
+                && $this->mayEnter($user, $entered, $this->auth->guard($entered->getAuthGuard()), $resource, listing: true);
         } catch (Throwable $exception) {
             $this->exceptions->report($exception);
 
@@ -243,9 +246,9 @@ class FilamentExecutor implements ExecutesTools
     }
 
     /** The Gate ability behind CREATE: ACCESS, and the resource's own canCreate(). */
-    public function allowsCreate(Authenticatable $user, string $resource, ?string $panel = null): bool
+    public function allowsCreate(Authenticatable $user, string $resource, ?string $panel = null, bool $listing = false): bool
     {
-        return $this->asks($user, $resource, fn (string $resource): bool => $resource::canAccess() && $resource::canCreate(), $panel);
+        return $this->asks($user, $resource, fn (string $resource): bool => $resource::canAccess() && $resource::canCreate(), $panel, $listing);
     }
 
     /**
@@ -260,7 +263,7 @@ class FilamentExecutor implements ExecutesTools
      *
      * @param  Closure(class-string<resource>): bool  $question
      */
-    protected function asks(Authenticatable $user, string $resource, Closure $question, ?string $through = null): bool
+    protected function asks(Authenticatable $user, string $resource, Closure $question, ?string $through, bool $listing): bool
     {
         $panel = $through === null ? $this->panelFor($resource) : ($this->panelsFor($resource)[$through] ?? null);
 
@@ -269,7 +272,7 @@ class FilamentExecutor implements ExecutesTools
         }
 
         try {
-            return $this->entered($user, $panel, $resource, fn (): bool => $question($resource)) === true;
+            return $this->entered($user, $panel, $resource, fn (): bool => $question($resource), $listing) === true;
         } catch (Throwable $exception) {
             $this->exceptions->report($exception);
 
@@ -323,14 +326,23 @@ class FilamentExecutor implements ExecutesTools
             // in, for this person and record, is stated whenever there is one.
             $words = $this->config->boolean('mcp-bridge.sources.filament.modal_in_confirmation', false);
             $clock = array_filter($call->definition->input->fields, fn (Field $field): bool => in_array('filament:zone', $field->origin, true)) !== [];
+            // An answer only the form can refuse: one to a form built per
+            // record, or to a field kept from agents. Refused here, nobody is
+            // asked to agree to it and no secret among them is written down.
+            $refusable = array_filter(
+                $call->definition->input->fields,
+                fn (Field $field): bool => ($field->hidden || in_array('filament:data', $field->origin, true))
+                    && array_key_exists(explode('.', $field->path, 2)[0], $call->arguments),
+            ) !== [];
 
-            if (! $target instanceof FilamentActionTarget || ! $subject->successful() || (! $words && ! $clock)) {
+            if (! $target instanceof FilamentActionTarget || ! $subject->successful() || (! $words && ! $clock && ! $refusable)) {
                 return $subject;
             }
 
             // The action mounted as its modal opens, for what the modal says.
-            // Mounted only to name zones, a form that fails to open leaves the
-            // confirmation as it was; the call meets the failure itself.
+            // Mounted for the zones or the answers alone, a form that fails to
+            // open leaves the confirmation as it was; the call meets the
+            // failure itself.
             try {
                 $modal = $this->actions->run($target, $resource, $call, preview: true);
             } catch (Throwable $exception) {
@@ -338,7 +350,7 @@ class FilamentExecutor implements ExecutesTools
             }
 
             if (! $modal->successful() || ! is_array($subject->payload) || ! is_array($modal->payload)) {
-                return $words ? $modal : $subject;
+                return $words || isset($modal->meta['audit_mask']) ? $modal : $subject;
             }
 
             return SourceResult::ok([...$subject->payload, ...($words ? $modal->payload : array_intersect_key($modal->payload, ['time_zones' => true]))]);
@@ -370,14 +382,19 @@ class FilamentExecutor implements ExecutesTools
         }
 
         try {
-            return $this->entered($call->actor, $panel, $resource, function () use ($target, $resource, $work): SourceResult {
+            return $this->entered($call->actor, $panel, $resource, function () use ($call, $target, $resource, $work): SourceResult {
                 // What every page of the resource asks on mount, before its
-                // own check. It is canViewAny() unless the resource says otherwise.
-                if (! $resource::canAccess()) {
-                    throw new AuthorizationException;
+                // own check, of each resource it is nested under as well. It
+                // is canViewAny() unless the resource says otherwise. Asked
+                // before any parent is looked for, so nobody it keeps out
+                // learns which of them exist.
+                foreach ([...array_column(FilamentActionRunner::parents($resource), 'resource'), $resource] as $asked) {
+                    if (! $asked::canAccess()) {
+                        throw new AuthorizationException;
+                    }
                 }
 
-                return $work($target, $resource);
+                return $this->actions->underParents($resource, $call, fn (): SourceResult => $work($target, $resource));
             }) ?? SourceResult::failed(403, ['message' => 'This user may not use this panel. Do not retry.']);
         } catch (AuthorizationException $exception) {
             return SourceResult::failed(403, [
@@ -400,9 +417,10 @@ class FilamentExecutor implements ExecutesTools
      *
      * @param  class-string<resource>  $resource
      * @param  Closure(): TReturn  $work
+     * @param  bool  $listing  whether the panel's door and the tenant may be what this list already found
      * @return TReturn|null
      */
-    protected function entered(Authenticatable $actor, Panel $panel, string $resource, Closure $work): mixed
+    protected function entered(Authenticatable $actor, Panel $panel, string $resource, Closure $work, bool $listing = false): mixed
     {
         $guard = $this->auth->guard($panel->getAuthGuard());
         $previousPanel = Filament::getCurrentPanel();
@@ -410,11 +428,11 @@ class FilamentExecutor implements ExecutesTools
         $previousUser = $guard->hasUser() ? $guard->user() : null;
 
         try {
-            if (! $this->mayEnter($actor, $panel, $guard, $resource)) {
+            if (! $this->mayEnter($actor, $panel, $guard, $resource, $listing)) {
                 return null;
             }
 
-            $tenant = $this->tenant($actor, $panel);
+            $tenant = $listing && $actor instanceof FilamentUser ? $this->door($actor, $panel) : $this->tenant($actor, $panel);
 
             if ($tenant === false) {
                 return null;
@@ -541,7 +559,7 @@ class FilamentExecutor implements ExecutesTools
      *
      * @param  class-string<resource>  $resource
      */
-    protected function mayEnter(Authenticatable $actor, Panel $panel, Guard $guard, string $resource, bool $remembered = false): bool
+    protected function mayEnter(Authenticatable $actor, Panel $panel, Guard $guard, string $resource, bool $listing = false): bool
     {
         $provider = method_exists($guard, 'getProvider') ? $guard->getProvider() : null;
 
@@ -557,18 +575,26 @@ class FilamentExecutor implements ExecutesTools
             return $this->app->environment('local');
         }
 
-        if (! $remembered) {
-            return $actor->canAccessPanel($panel);
-        }
+        // With the tenant too, which a list asks of every tool as a call
+        // does of its own.
+        return $listing ? $this->door($actor, $panel) !== false : $actor->canAccessPanel($panel);
+    }
 
+    /**
+     * What the panel answers this person, asked once while their tools are
+     * listed. Remembered under the tenant the request belongs to, so an
+     * answer never outlives it.
+     */
+    protected function door(Authenticatable&FilamentUser $actor, Panel $panel): Model|false|null
+    {
         self::$doors ??= new WeakMap;
         $doors = self::$doors[$actor] ?? [];
-        // With the tenant too, which a list asks of every tool as a call
-        // does of its own. Remembered under the tenant the request
-        // belongs to, so an answer never outlives it.
         $door = $panel->getId().($panel->hasTenancy() && $this->resolvesTenant() ? '@'.$this->app->make(ResolvesTenant::class)->current() : '');
-        $doors[$door] ??= $actor->canAccessPanel($panel) && $this->tenant($actor, $panel) !== false;
-        self::$doors[$actor] = $doors;
+
+        if (! array_key_exists($door, $doors)) {
+            $doors[$door] = $actor->canAccessPanel($panel) ? $this->tenant($actor, $panel) : false;
+            self::$doors[$actor] = $doors;
+        }
 
         return $doors[$door];
     }
@@ -709,22 +735,22 @@ class FilamentExecutor implements ExecutesTools
 
         $resource::authorizeView($record);
 
-        $shown = $this->shown($resource, $record, $fields);
+        $row = $this->shownRow($resource, $record, $fields, [self::keyName($resource) => true]);
 
-        return $shown instanceof SourceResult
-            ? $shown
-            : SourceResult::ok(['data' => $this->row($record, $fields, [self::keyName($resource) => true] + $shown)]);
+        return $row instanceof SourceResult ? $row : SourceResult::ok(['data' => $row]);
     }
 
     /**
-     * Which of the fields the panel shows this person on this record, and
-     * for one inside a repeatable entry, on which of its items.
+     * The fields of a record as the panel shows them to this person: the
+     * ones it shows, and for one inside a repeatable entry the items it
+     * shows, read from the record its page holds.
      *
      * @param  class-string<resource>  $resource
      * @param  list<string>  $fields
-     * @return array<string, bool|array<array-key, mixed>>|SourceResult
+     * @param  array<string, true>  $always  the fields shown whatever the page says
+     * @return array<string, mixed>|SourceResult
      */
-    protected function shown(string $resource, Model $record, array $fields): array|SourceResult
+    protected function shownRow(string $resource, Model $record, array $fields, array $always = []): array|SourceResult
     {
         $infolist = $this->fields->hasInfolist($resource);
 
@@ -736,24 +762,36 @@ class FilamentExecutor implements ExecutesTools
             // sent, and the record is still the person's to read.
             $this->exceptions->report($exception);
 
-            return $this->fields->shownToAll($resource, $fields);
+            return $this->row($record, $fields, $always + $this->fields->shownToAll($resource, $fields));
         }
 
         if ($page instanceof SourceResult) {
             return $page;
         }
 
+        if ($page instanceof ViewRecord) {
+            // What the page worked out as it found the record, such as a
+            // count, is on its own copy alone. What the model keeps out of
+            // output stays out, whatever the page makes visible on it.
+            $held = $page->getRecord()->makeHidden($record->getHidden());
+
+            if ($record->getVisible() !== []) {
+                $held->setVisible($record->getVisible());
+            }
+
+            $record = $held->loadMissing($this->relations($held, $fields));
+        }
+
+        $shown = [];
+
         if ($infolist) {
-            return $this->fields->shownEntries($this->fields->infolist($resource, $page, $record), $fields);
+            $shown = $this->fields->shownEntries($this->fields->infolist($resource, $page, $record), $fields);
+        } elseif ($page instanceof ListRecords) {
+            $table = $this->fields->table($resource, $page);
+            $shown = array_fill_keys($this->fields->columnsOn($table, $record, array_values(array_intersect($this->fields->columns($table), $fields))), true);
         }
 
-        if (! $page instanceof ListRecords) {
-            return [];
-        }
-
-        $table = $this->fields->table($resource, $page);
-
-        return array_fill_keys($this->fields->columnsOn($table, $record, array_values(array_intersect($this->fields->columns($table), $fields))), true);
+        return $this->row($record, $fields, $always + $shown);
     }
 
     /**
@@ -770,10 +808,13 @@ class FilamentExecutor implements ExecutesTools
         // record is a related one the resource's title does not name.
         if ($keyField !== null && in_array('filament:key', $keyField->origin, true) && ! ($target instanceof FilamentActionTarget && $target->relation !== null)) {
             $key = $call->argument($keyName);
-            $record = FilamentActionRunner::record($resource, $key);
+            $row = $target instanceof FilamentActionTarget && $target->page === 'table';
+            $record = $row && (is_int($key) || is_string($key))
+                ? $this->actions->tableRecord($resource, $key, $call)
+                : FilamentActionRunner::record($resource, $key);
 
             if (! $record instanceof Model) {
-                return FilamentActionRunner::notFound();
+                return $record ?? FilamentActionRunner::notFound();
             }
 
             // Where the call itself finds the record: an action's page, and
@@ -783,7 +824,9 @@ class FilamentExecutor implements ExecutesTools
                 ? $target->page
                 : (isset($pages['view']) || isset($pages['edit']) ? 'view' : 'table');
 
-            if ($page === 'table') {
+            if ($row) {
+                // Found as the table's row, which is all the call asks.
+            } elseif ($page === 'table') {
                 $query = $this->actions->tableQuery($resource);
 
                 if ($query instanceof SourceResult) {
@@ -809,9 +852,12 @@ class FilamentExecutor implements ExecutesTools
         $titleAttribute = $resource::getRecordTitleAttribute();
 
         // Keyed by the attribute it comes from, so a withheld or redacted
-        // title leaves the preview the way the field itself would. Without
-        // one, Filament's title is the model's label, which names no record.
-        if ($record !== null && $titleAttribute !== null && ! in_array($titleAttribute, $this->withheld($resource, $target), true)) {
+        // title leaves the preview the way the field itself would, and one
+        // the model hides is left out as it is of an answer. Without one,
+        // Filament's title is the model's label, which names no record.
+        if ($record !== null && $titleAttribute !== null
+            && ! self::hides($record, $titleAttribute)
+            && ! in_array($titleAttribute, $this->withheld($resource, $target), true)) {
             $title = $resource::getRecordTitle($record);
             $subject[$titleAttribute] = trim(strip_tags($title instanceof Htmlable ? $title->toHtml() : (string) $title));
         }
@@ -830,12 +876,12 @@ class FilamentExecutor implements ExecutesTools
 
         if ($record !== null && $fromRecord !== []) {
             $record->loadMissing($this->relations($record, $fromRecord));
-            $shown = $this->shown($resource, $record, $fromRecord);
+            $row = $this->shownRow($resource, $record, $fromRecord);
 
             // What the page would not show this person, the preview leaves
             // out, and so with all of it when they may not open the page.
-            if (is_array($shown)) {
-                $subject = [...$subject, ...$this->row($record, $fromRecord, $shown)];
+            if (is_array($row)) {
+                $subject = [...$subject, ...$row];
             }
         }
 
@@ -939,6 +985,14 @@ class FilamentExecutor implements ExecutesTools
         };
     }
 
+    /** Whether the model's `$hidden` or `$visible` keeps the attribute out of what it gives out. */
+    public static function hides(Model $model, string $attribute): bool
+    {
+        $visible = $model->getVisible();
+
+        return in_array($attribute, $model->getHidden(), true) || ($visible !== [] && ! in_array($attribute, $visible, true));
+    }
+
     /**
      * One dotted field, walked the way Filament walks a column name: through
      * relations, across every record of a to-many one, and into an array
@@ -957,9 +1011,7 @@ class FilamentExecutor implements ExecutesTools
             }
 
             if ($value instanceof Model) {
-                $visible = $value->getVisible();
-
-                if (in_array($segment, $value->getHidden(), true) || ($visible !== [] && ! in_array($segment, $visible, true))) {
+                if (self::hides($value, $segment)) {
                     return null;
                 }
 

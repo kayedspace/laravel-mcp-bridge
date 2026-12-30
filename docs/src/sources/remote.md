@@ -47,7 +47,7 @@ If `billing` advertises `list_invoices` and `void_invoice`, this compiles to `bi
 | `headers` | Extra headers, as a name to value map. |
 | `timeout` | Request timeout in seconds. |
 | `scopes`, `abilities` | The authority an actor of this application needs. Required. |
-| `only`, `except` | Names of the remote's tools to re-export or to skip. `only` is an allowlist: `*`, or leaving it out, re-exports everything, and an empty list re-exports nothing. `except` removes from that. |
+| `only`, `except` | Names of the remote's tools to re-export or to skip. `only` is an allowlist: `*`, or leaving it out, re-exports everything, and an empty list re-exports nothing. `except` removes from that, and `*` in it removes everything. |
 | `prefix` | Prepended to every name, snake-cased. Defaults to the server key. An empty string means no prefix. |
 
 Names are prefixed by default because two remotes each having a `list_invoices` is the normal case, not the exception.

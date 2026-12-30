@@ -2,13 +2,18 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
+use KayedSpace\McpBridge\Attributes\AllowFilter;
+use KayedSpace\McpBridge\Attributes\AllowSort;
 use KayedSpace\McpBridge\Data\SourceResult;
 use KayedSpace\McpBridge\Execution\ModelExecutor;
 use KayedSpace\McpBridge\Execution\ToolRunner;
 use KayedSpace\McpBridge\Manifest\CompileResult;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
+use KayedSpace\McpBridge\Schema\ModelSchema;
 use KayedSpace\McpBridge\Server\GeneratedTool;
 use KayedSpace\McpBridge\Tests\Fixtures\Cohort;
 use KayedSpace\McpBridge\Tests\Fixtures\Course;
@@ -19,6 +24,7 @@ use KayedSpace\McpBridge\Tests\Fixtures\Policies\CoursePolicy;
 use KayedSpace\McpBridge\Tests\Fixtures\Policies\MemberPolicy;
 use KayedSpace\McpBridge\Tests\Fixtures\Programme;
 use KayedSpace\McpBridge\Tests\Fixtures\TokenUser;
+use KayedSpace\McpBridge\Tests\Fixtures\Waitlist;
 
 function compileModels(array $operations = ['list', 'get', 'create', 'update', 'delete']): CompileResult
 {
@@ -81,6 +87,18 @@ describe('discovery', function (): void {
 
     it('only honours the operations the application configured', function (): void {
         expect(compileModels(['list'])->names())->toBe(['model_list_cohorts', 'model_list_courses', 'model_list_members', 'model_list_programmes']);
+    });
+
+    it('opens nothing for a model that names an operation there is none of, and says so', function (): void {
+        Gate::policy(Waitlist::class, CoursePolicy::class);
+
+        $result = compileModels();
+
+        // It asked for fewer tools than the configuration allows, not for all of them.
+        expect(array_filter($result->names(), fn (string $name): bool => str_contains($name, 'waitlist')))->toBe([])
+            ->and($result->refusals['model:'.Waitlist::class.':view'][0]->message)
+            ->toContain('[view]')
+            ->toContain('list, get, create, update, delete');
     });
 
     it('produces no tool from an empty operations list', function (): void {
@@ -153,6 +171,24 @@ it('keeps hidden and redacted attributes out of filters, sorts and writes', func
         ->and($create->get('email'))->not->toBeNull()
         ->and($create->get('password'))->toBeNull()
         ->and($create->get('api_token'))->toBeNull();
+});
+
+it('keeps what a model leaves out of $visible out of filters and sorts, and leaves it writable', function (): void {
+    $employee = new class extends Model
+    {
+        protected $table = 'employees';
+
+        protected $fillable = ['name', 'salary'];
+
+        protected $visible = ['id', 'name', 'created_at'];
+    };
+
+    $list = app(ModelSchema::class)->definitionFor($employee::class);
+    $create = app(ModelSchema::class)->forOperation($employee::class, 'create');
+
+    expect(array_map(fn (AllowFilter $filter): string => $filter->name, $list->filters))->toBe(['name'])
+        ->and(array_map(fn (AllowSort $sort): string => $sort->name, $list->sorts))->toBe(['id', 'name', 'created_at'])
+        ->and($create->get('salary'))->not->toBeNull();
 });
 
 it('prefixes model tools so they sit beside the routes in front of the same model', function (): void {
@@ -289,6 +325,29 @@ describe('fields the application fills', function (): void {
             ->and($properties)->not->toHaveKey('user_id');
     });
 });
+
+it('says a write the application cancelled was not done', function (string $event, string $tool, array $arguments, string $said): void {
+    Gate::policy(Course::class, get_class(new class extends CoursePolicy
+    {
+        public function delete(): bool
+        {
+            return true;
+        }
+    }));
+    Course::query()->create(['title' => 'Anatomy', 'status' => 'draft']);
+    Event::listen("eloquent.{$event}: ".Course::class, fn (): bool => false);
+
+    $result = runModel($tool, $arguments);
+
+    expect($result->status)->toBe(409)
+        ->and($result->meta['code'] ?? null)->toBe('MCP_BRIDGE_CANCELLED')
+        ->and($result->payload['message'] ?? null)->toContain($said)
+        ->and(Course::query()->pluck('title')->all())->toBe(['Anatomy']);
+})->with([
+    'a create' => ['creating', 'model_create_course', ['title' => 'Neurology'], 'was not created'],
+    'an update' => ['updating', 'model_update_course', ['id' => 1, 'title' => 'Neurology'], 'was not updated'],
+    'a delete' => ['deleting', 'model_delete_course', ['id' => 1], 'was not deleted'],
+]);
 
 it('fills the owner from the actor rather than leaving the column unset', function (): void {
     // Hiding user_id from the agent only works if something then sets it. A

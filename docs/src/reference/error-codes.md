@@ -40,7 +40,7 @@ Returned once the gate has agreed, before the source runs.
 
 | Code | Meaning |
 | --- | --- |
-| `MCP_BRIDGE_IN_FLIGHT` | A call carrying this `idempotency_key` and these arguments is still running. The claim lasts at most the tool's timeout, so wait and retry with the same key, or send a new one. See [retries and idempotency keys](/concepts/output-and-errors#retries-and-idempotency-keys). |
+| `MCP_BRIDGE_IN_FLIGHT` | A call carrying this `idempotency_key` and these arguments has not answered yet. Within the tool's timeout, wait and retry with the same key. Past it, the message says that the first call may have stopped part way: check whether its work was done, and send a new key if it was not. See [retries and idempotency keys](/concepts/output-and-errors#retries-and-idempotency-keys). |
 
 ## Failures while running
 
@@ -51,14 +51,16 @@ Returned after a source ran, mapped by `ErrorMapper`.
 | `MCP_BRIDGE_VALIDATION` | Validation failed (422). The message lists `field: message` lines and the structured content carries `errors`. |
 | `MCP_BRIDGE_UNAUTHENTICATED` | The route answered 401. |
 | `MCP_BRIDGE_UNAVAILABLE` | The route answered 503, which is maintenance mode holding the sub-request as it holds any request. Retry later. |
-| `MCP_BRIDGE_NOT_FOUND` | A missing record (404). A tool that takes a record's key (a route parameter or a model key) adds a hint to use the matching list tool. |
+| `MCP_BRIDGE_NOT_FOUND` | A missing record (404), or a path value that would lead a route tool to a route other than its own. A tool that takes a record's key (a route parameter or a model key) adds a hint to use the matching list tool. |
 | `MCP_BRIDGE_BAD_REQUEST` | The route answered 400 and the message is passed through. A rejected filter, sort, include or field, from Spatie or from `ApiQuery`, arrives here, and the message names the allowed values. |
 | `MCP_BRIDGE_NON_JSON` | A route or an OpenAPI operation answered with something that is not JSON. |
 | `MCP_BRIDGE_SERVER_ERROR` | A 5xx, or an unclassified failure. Never carries internals unless `security.expose_error_details` is on. Also an exception thrown by a call middleware, the source or the shaping (recorded as `failed`, and the idempotency key released), a class in `execution.middleware` that does not exist (named in the message), a source that is not registered, or a job that cannot carry the re-authorisation check. |
 | `MCP_BRIDGE_COMMAND_FAILED` | A command could not run, or exited non-zero. Carries the exit code and the output tail. |
 | `MCP_BRIDGE_JOB_FAILED` | A job could not be dispatched. |
+| `MCP_BRIDGE_CANCELLED` | A model tool's create, update or delete was not done, because an observer or a listener of the model's events returned `false` (409). "Do not retry the same call." |
 | `MCP_BRIDGE_FILAMENT_STOPPED` | A Filament action halted or cancelled before it finished (409). Anything it wrote before stopping stays written unless it runs in a database transaction. Carries the notifications it sent. See [Filament actions](/sources/filament#actions). |
 | `MCP_BRIDGE_FILAMENT_FAILED` | A Filament action ran and reported failure with `failure()` (409). Carries the notifications it sent. |
+| `MCP_BRIDGE_UNCERTAIN` | Not an error: `isError` is `false`. A Filament action or page form ran to its end and sent a danger notification, so part of its work may be saved. The answer says to check the record before trying again. Recorded as `failed`, and the idempotency key keeps this answer. See [what an action answers](/sources/filament#what-it-answers). |
 | `MCP_BRIDGE_REMOTE_ERROR` | A remote tool reported an error. Carries the remote's message. |
 | `MCP_BRIDGE_REMOTE_UNAVAILABLE` | A remote server or an OpenAPI document's API could not be reached (HTTP 502). |
 
@@ -81,7 +83,7 @@ Returned after a source ran, mapped by `ErrorMapper`.
 | `MCP_BRIDGE_LINT_EMPTY` | warning | The application exposes no tools. The hint: "Add #[McpTool] to an action. mcp-bridge:tools --refused lists what was found and why it is not exposed." |
 | `MCP_BRIDGE_LINT_NO_RULES` | warning | A model `create` or `update` tool with no `#[McpInput]` rules, so the database is its only validator. |
 | `MCP_BRIDGE_LINT_HIDDEN_DOC` | note | A documented parameter the agent never sees. |
-| `MCP_BRIDGE_LINT_FIELDS_OMITTED` | note | A Filament tool left out a column or entry that is hidden from everyone, whose visibility JavaScript decides or whose value a closure computes, or an aggregate the table adds to its own query; or a list input it does not offer: a `QueryBuilder` filter, a sort on a withheld or redacted field, or search across one. The tool works without it. See [the fields come from the resource](/sources/filament#the-fields-come-from-the-resource). |
+| `MCP_BRIDGE_LINT_FIELDS_OMITTED` | note | A Filament tool left out a column or entry that is hidden from everyone, whose visibility JavaScript decides or whose value a closure computes, or an aggregate the table adds to its own query; or a list input it does not offer: a `QueryBuilder` filter, a sort on a withheld, redacted or hidden field, or search across one. The tool works without it. See [the fields come from the resource](/sources/filament#the-fields-come-from-the-resource). |
 | `MCP_BRIDGE_LINT_TIMEOUT_ADVISORY` | note | A `#[McpTimeout]` on a source that runs in-process, where it tells the agent what to expect and interrupts nothing. |
 | `MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE` | warning | An attribute on a source that does not read it: `#[McpQueue]` off a job, `#[McpInput]` on a job or command, a query attribute on a job, action or command, `#[McpTool(operations:)]` off a model, `#[McpTool(description:)]` on a model, a `#[McpParam]` naming a field the tool does not have, `#[McpAction]` off a Filament resource, or on a Filament resource an attribute none of its settings reads (`#[McpTimeout]`, `#[McpTool]` with arguments, `#[McpOutput]` with more than `withhold`), or on a relation manager one its [list](/sources/filament#on-the-class-that-shows-them) does not read. It changes nothing where it sits. |
 | `MCP_BRIDGE_NOT_EXPOSED`, `MCP_BRIDGE_IGNORED` | note | Deliberate choices, shown only with `--all`. |
@@ -90,5 +92,6 @@ Returned after a source ran, mapped by `ErrorMapper`.
 
 | Class | When |
 | --- | --- |
-| `Exceptions\JobNoLongerAuthorized` | A queued job's actor was deleted or lost the ability before the worker ran it. The job fails rather than running. |
+| `Exceptions\JobNoLongerAuthorized` | Before the worker ran a queued job, its tool was switched off, or its actor was deleted or lost the token, the access, the scope or the ability the call had. The job fails rather than running. |
+| `Exceptions\UploadRefused` | A file an agent staged is not valid base64 or is larger than `uploads.max_kb`. Its message is what `upload_file` answers; anything else that fails there is reported to your application's log. |
 | `Exceptions\InvalidQueryInput` | `ApiQuery`, running without Spatie, was given a filter, sort, include or field that is not allowed. |

@@ -99,6 +99,11 @@ Schedule::command('mcp-bridge:prune-tokens')->daily();    // revoked or expired,
 Schedule::command('mcp-bridge:prune-uploads')->hourly();  // staged files past uploads.ttl
 ```
 
+With OAuth, `mcp-bridge:prune-tokens --unused-clients=90` also deletes the
+clients that registered themselves and were never used. Run it once with
+`--pretend` and read the list: a client made with `passport:client --public`
+and not used yet looks the same.
+
 ## Reading a symptom
 
 | A client gets | Look at |
@@ -109,7 +114,9 @@ Schedule::command('mcp-bridge:prune-uploads')->hourly();  // staged files past u
 | `500` on the first request | A guard or rate limiter in the middleware is not defined. `doctor` names it. |
 | A tool is missing | `mcp-bridge:tools --refused` says why. Then: a stale manifest, a killed tool, or a token without the scope, in that order of likelihood. |
 | `MCP_BRIDGE_SCOPE` | The token lacks the scope the tool declares. Issue a new token; scopes are not edited in place. |
+| `MCP_BRIDGE_CANCELLED` | An observer or listener returned `false` from a model event, so a model tool's write was not done. |
 | `MCP_BRIDGE_FILAMENT_STOPPED`, `MCP_BRIDGE_FILAMENT_FAILED` | A Filament action halted, cancelled or called `failure()`. The message carries the notifications it sent. |
+| `MCP_BRIDGE_UNCERTAIN` | Not an error: a Filament action ran and sent a danger notification. Part of its work may be saved, so read the record before running it again. |
 | `MCP_BRIDGE_DISABLED` | The kill switch. `mcp-bridge:kill --list`. |
 | `MCP_BRIDGE_RATE_LIMITED` | `throttle:mcp` is 60 a minute and `throttle:mcp-ops` 20, per user; `#[McpRateLimit]` and `sources.command.rate_limit` are per tool per actor. |
 | A removed route still answers | The cached manifest. Rebuild and reload workers. |

@@ -39,6 +39,19 @@ php artisan migrate:refresh --path=vendor/kayedspace/laravel-mcp-bridge/database
 ```
 :::
 
+::: warning An application with its own `app/Http/Kernel.php`
+The audit trail writes each row after the response, with Laravel's `defer()`. Laravel's `InvokeDeferredCallbacks` middleware is what runs deferred work, and an application upgraded from Laravel 10 that kept its own `app/Http/Kernel.php` usually lacks it, so its audit rows are lost. Add it to the global middleware:
+
+```php
+protected $middleware = [
+    \Illuminate\Foundation\Http\Middleware\InvokeDeferredCallbacks::class,
+    // ...
+];
+```
+
+`php artisan mcp-bridge:doctor` fails while it is missing. An application that configures middleware in `bootstrap/app.php` has it already, unless it replaces the global list with `$middleware->use([...])`.
+:::
+
 If you would rather do each step yourself:
 
 ```bash
@@ -203,7 +216,7 @@ php artisan mcp-bridge:lint
 php artisan mcp-bridge:doctor
 ```
 
-`lint` exits non-zero on anything that will not work as declared, so it belongs in CI. `doctor` checks the configuration, guards, limiters, cache store, manifest and tables, and is the first thing to run when a client cannot connect. With Laravel's own [`laravel/doctor`](https://github.com/laravel/doctor) installed, the same checks appear in `php artisan doctor` beside the framework's, so one command covers the box. Outside production it reports a missing cached manifest as fine, because tools compile on demand; in production it fails until the file exists.
+`lint` exits non-zero on anything that will not work as declared, so it belongs in CI. `doctor` checks the configuration, guards, limiters, cache store, manifest, tables and that audit rows are written, and is the first thing to run when a client cannot connect. With Laravel's own [`laravel/doctor`](https://github.com/laravel/doctor) installed, the same checks appear in `php artisan doctor` beside the framework's, so one command covers the box. Outside production it reports a missing cached manifest as fine, because tools compile on demand; in production it fails until the file exists.
 
 In production, cache the manifest in your deploy: `php artisan optimize` runs `mcp-bridge:cache` for you. While `bootstrap/cache/mcp-bridge.php` exists a connected client is served from it, so rebuild whenever a declaration changes. See [operating in production](/guide/operations#keeping-the-manifest-current).
 

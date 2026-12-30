@@ -14,6 +14,8 @@ use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletingScope;
 use KayedSpace\McpBridge\Enums\Outcome;
 use KayedSpace\McpBridge\Filament\Concerns\ReadsOwners;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
@@ -26,7 +28,9 @@ use KayedSpace\McpBridge\Models\McpAuditEntry;
 class McpActivity extends Page implements HasTable
 {
     use InteractsWithTable;
-    use ReadsOwners;
+    use ReadsOwners {
+        owners as protected currentOwners;
+    }
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedQueueList;
 
@@ -85,6 +89,19 @@ class McpActivity extends Page implements HasTable
             ])
             ->emptyStateHeading(__('mcp-bridge::filament.activity.empty.heading'))
             ->emptyStateDescription(__('mcp-bridge::filament.activity.empty.description'));
+    }
+
+    /**
+     * Deleted people as well, because what someone's agents did is asked
+     * most often once they have left. Only the soft delete scope goes, so a
+     * person another scope hides stays hidden. The token pages keep theirs:
+     * nobody issues a token to a person who was deleted.
+     *
+     * @return Builder<Model>
+     */
+    protected function owners(): Builder
+    {
+        return $this->currentOwners()->withoutGlobalScope(SoftDeletingScope::class);
     }
 
     /**

@@ -10,6 +10,7 @@ use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Resources\Resource;
@@ -39,6 +40,9 @@ class OrderResource extends Resource
 
     protected static ?string $recordTitleAttribute = 'title';
 
+    /** Whether the form asks for a time, in a zone of its own. */
+    public static bool $timed = false;
+
     public static function getEloquentQuery(): Builder
     {
         return parent::getEloquentQuery()->where('hidden', false);
@@ -51,6 +55,7 @@ class OrderResource extends Resource
             Select::make('status')->options(['draft' => 'Draft', 'live' => 'Live'])->default('draft'),
             // Named in security.fill_from_auth: the agent never sends it.
             TextInput::make('user_id')->numeric(),
+            ...(static::$timed ? [DateTimePicker::make('created_at')->timezone('Africa/Cairo')] : []),
         ]);
     }
 

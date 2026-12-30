@@ -272,9 +272,10 @@ class ModelSchema
     {
         // A withheld column stays writable, since writing it shows the agent
         // nothing, but a filter or a sort on it would answer what its value is.
+        // The same goes for one the model leaves out of `$visible`.
         return array_values(array_filter(
             $this->exposed($model),
-            fn (string $attribute): bool => ! $this->redactor->isWithheld($attribute),
+            fn (string $attribute): bool => ! $this->redactor->isWithheld($attribute) && $this->shows($model, $attribute),
         ));
     }
 
@@ -284,10 +285,19 @@ class ModelSchema
         $sortable = $this->filterable($model);
 
         if ($model->usesTimestamps()) {
-            $sortable[] = $model->getCreatedAtColumn() ?? 'created_at';
-            $sortable[] = $model->getUpdatedAtColumn() ?? 'updated_at';
+            $timestamps = [$model->getCreatedAtColumn() ?? 'created_at', $model->getUpdatedAtColumn() ?? 'updated_at'];
+
+            $sortable = [...$sortable, ...array_filter($timestamps, fn (string $column): bool => $this->shows($model, $column))];
         }
 
         return array_values(array_unique($sortable));
+    }
+
+    /** Whether `toArray()` would answer with the attribute: Eloquent reads `$visible` as everything else being hidden. */
+    protected function shows(Model $model, string $attribute): bool
+    {
+        $visible = $model->getVisible();
+
+        return ! in_array($attribute, $model->getHidden(), true) && ($visible === [] || in_array($attribute, $visible, true));
     }
 }

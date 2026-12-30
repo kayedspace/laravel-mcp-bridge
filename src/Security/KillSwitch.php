@@ -36,6 +36,12 @@ class KillSwitch
 
     public function isKilled(ToolDefinition $definition): bool
     {
+        return $this->isOff($definition->name, $definition->source, $definition->server);
+    }
+
+    /** By name, for a tool with no definition: one the server adds itself, or a queued job's. */
+    public function isOff(string $tool, string $source, string $server): bool
+    {
         $killed = $this->killed();
 
         if ($killed === []) {
@@ -43,9 +49,9 @@ class KillSwitch
         }
 
         return in_array(self::ALL, $killed, true)
-            || in_array($definition->name, $killed, true)
-            || in_array("source:{$definition->source}", $killed, true)
-            || in_array("server:{$definition->server}", $killed, true);
+            || in_array($tool, $killed, true)
+            || in_array("source:{$source}", $killed, true)
+            || in_array("server:{$server}", $killed, true);
     }
 
     /** @param string $target a tool name, `source:command`, `server:ops`, or `*` */

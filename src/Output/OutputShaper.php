@@ -53,7 +53,7 @@ class OutputShaper
         $related = fn (mixed $rows, bool &$truncated = false): mixed => $this->compact($this->included($payload, $rows, $withheld), $maxItems, $truncated);
 
         $trimmed = $this->fit($this->trim(
-            $this->select($this->redactor->remove($this->unwrap($payload), $withheld), $definition),
+            $this->select($this->redactor->remove($this->unwrap($payload), $withheld, 'data'), $definition),
             $maxItems,
         ), $related);
 
@@ -76,15 +76,20 @@ class OutputShaper
             $structured['meta'] = $meta;
         }
 
-        $summary = $this->summary($definition, $trimmed, $pagination);
+        // A source that ran and could not vouch for the outcome says what to
+        // do about it, which matters more than how much it returned.
+        $code = $result->meta['code'] ?? null;
+        $message = $result->meta['message'] ?? null;
+        $summary = is_string($code) && is_string($message) ? $message : $this->summary($definition, $trimmed, $pagination);
 
         if ($nestedTruncated) {
             $summary .= " Nested lists were limited to {$maxItems} items.";
         }
 
-        return ToolResult::ok(
+        return new ToolResult(
             text: $this->text($summary, $structured),
             structured: $this->config->boolean('mcp-bridge.output.structured', true) ? $structured : null,
+            errorCode: is_string($code) ? $code : null,
             meta: $trimmed['truncated'] || $nestedTruncated ? ['truncated' => true] : [],
         );
     }
@@ -194,7 +199,7 @@ class OutputShaper
         return array_values($this->redactor->remove(array_values(array_filter(
             $included,
             fn (mixed $resource): bool => isset($wanted[$this->reference($resource) ?? '']),
-        )), $withheld));
+        )), $withheld, 'included'));
     }
 
     /**

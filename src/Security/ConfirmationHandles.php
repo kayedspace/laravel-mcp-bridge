@@ -7,7 +7,9 @@ namespace KayedSpace\McpBridge\Security;
 use Illuminate\Config\Repository;
 use Illuminate\Contracts\Cache\Repository as Cache;
 use Illuminate\Contracts\Encryption\StringEncrypter;
+use Illuminate\Contracts\Foundation\Application;
 use KayedSpace\McpBridge\Data\ToolCall;
+use KayedSpace\McpBridge\Security\Concerns\IdentifiesCaller;
 use KayedSpace\McpBridge\Support\Duration;
 use KayedSpace\McpBridge\Support\Fingerprint;
 use Throwable;
@@ -28,19 +30,22 @@ use Throwable;
  */
 class ConfirmationHandles
 {
+    use IdentifiesCaller;
+
     protected const SPENT = 'mcp-bridge:confirmed:';
 
     public function __construct(
         protected StringEncrypter $encrypter,
         protected Repository $config,
         protected Cache $cache,
+        protected Application $app,
     ) {}
 
     public function issue(ToolCall $call): string
     {
         return $this->encrypter->encryptString((string) json_encode([
             'tool' => $call->definition->name,
-            'actor' => $this->actor($call),
+            'caller' => $this->caller($call),
             'arguments' => $this->fingerprint($call),
             'expires' => time() + $this->ttl(),
         ]));
@@ -97,7 +102,7 @@ class ConfirmationHandles
         }
 
         $matches = ($payload['tool'] ?? null) === $call->definition->name
-            && ($payload['actor'] ?? null) === $this->actor($call)
+            && ($payload['caller'] ?? null) === $this->caller($call)
             && ($payload['arguments'] ?? null) === $this->fingerprint($call);
 
         return $matches ? $expires : null;
@@ -120,16 +125,5 @@ class ConfirmationHandles
         unset($arguments['confirm']);
 
         return Fingerprint::of($arguments);
-    }
-
-    /**
-     * The class with the id, because two user models share ids, and a
-     * handle one confirmed must not be spent by the other.
-     */
-    protected function actor(ToolCall $call): string
-    {
-        $identifier = $call->actor->getAuthIdentifier();
-
-        return $call->actor::class.':'.(is_scalar($identifier) ? (string) $identifier : '');
     }
 }

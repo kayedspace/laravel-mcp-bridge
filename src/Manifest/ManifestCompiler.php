@@ -14,6 +14,7 @@ use KayedSpace\McpBridge\Data\Deprecation;
 use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\InputSchema;
 use KayedSpace\McpBridge\Data\Limits;
+use KayedSpace\McpBridge\Data\OpenApiTarget;
 use KayedSpace\McpBridge\Data\Output;
 use KayedSpace\McpBridge\Data\Refusal;
 use KayedSpace\McpBridge\Data\RouteTarget;
@@ -66,6 +67,7 @@ class ManifestCompiler
                     $reasons = [
                         ...$this->limitRefusals($source, $candidate),
                         ...$this->authority->defaultScopeRefusals($candidate),
+                        ...$this->pathRefusals($source, $candidate),
                     ];
                 }
 
@@ -244,13 +246,7 @@ class ManifestCompiler
      */
     protected function input(Source $source, ToolCandidate $candidate, Authority $authority, Safety $safety, Declared $declared): InputSchema
     {
-        // A remote server or an API this application calls knows nothing of
-        // this application's users, so a field hidden there is dropped
-        // rather than filled with an id that belongs to someone else on that
-        // system.
-        $fill = in_array($source->key(), ['remote', 'openapi'], true) ? null : 'auth';
-
-        $schema = $this->applyParams($this->hideAuthFilled($source->schema($candidate), $declared, $fill), $declared, $fill);
+        $schema = $this->fields($source, $candidate, $declared);
 
         // A write can be retried by an agent that never saw the first answer,
         // so it is offered a key to make the retry safe. Not on a read, where
@@ -288,6 +284,53 @@ class ManifestCompiler
                 'Call without it first, show the user what would happen, then call again with it.',
             origin: ['confirmation'],
         ));
+    }
+
+    /** The source's own inputs, with what the application keeps from the agent hidden. */
+    protected function fields(Source $source, ToolCandidate $candidate, Declared $declared): InputSchema
+    {
+        // A remote server or an API this application calls knows nothing of
+        // this application's users, so a field hidden there is dropped
+        // rather than filled with an id that belongs to someone else on that
+        // system.
+        $fill = in_array($source->key(), ['remote', 'openapi'], true) ? null : 'auth';
+
+        return $this->applyParams($this->hideAuthFilled($source->schema($candidate), $declared, $fill), $declared, $fill);
+    }
+
+    /**
+     * A path that needs a value the agent may not send and nobody fills has
+     * no address to call. Refused rather than served, because the agent is
+     * never told of the field, so every call would fail or, sent the hole
+     * itself, act on something that is not there.
+     *
+     * Public because the lint asks the same question.
+     *
+     * @return list<Refusal>
+     */
+    public function pathRefusals(Source $source, ToolCandidate $candidate): array
+    {
+        $path = match (true) {
+            $candidate->target instanceof RouteTarget => $candidate->target->uri,
+            $candidate->target instanceof OpenApiTarget => $candidate->target->path,
+            default => '',
+        };
+
+        if (preg_match_all('/\{([^}?]+)\}/', $path, $required) === 0) {
+            return [];
+        }
+
+        $schema = $this->fields($source, $candidate, $candidate->declared ?? new Declared);
+        $hidden = array_values(array_filter($required[1], function (string $name) use ($schema): bool {
+            $field = $schema->get($name);
+
+            return $field?->hidden === true && $field->filledFrom !== 'auth';
+        }));
+
+        return $hidden === [] ? [] : [Refusal::unbuildable($candidate->id, array_map(
+            fn (string $name): string => "its path needs [{$name}], which is hidden from agents and nothing here fills",
+            $hidden,
+        ))];
     }
 
     /**
@@ -377,7 +420,9 @@ class ManifestCompiler
         $parts = [$summary];
 
         if ($safety->destructive) {
-            $parts[] = 'Deletes data.';
+            // Destructive is also what asks for a confirmation, a command or
+            // a payment, and an agent told it deletes would say so.
+            $parts[] = $candidate->consequence ?? 'May make a change that is hard to undo.';
         } elseif ($safety->readOnly) {
             $parts[] = 'Read-only.';
         }

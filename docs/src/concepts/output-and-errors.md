@@ -93,20 +93,22 @@ An exception thrown inside the call pipeline, by an [`execution.middleware`](/re
 - The audit trail records the call as `failed`.
 - The idempotency key is released, so a retry runs.
 
+An action that ran and reported a problem is **not** an error either. A Filament action that sends a danger notification answers normally, with `status: uncertain`, the code `MCP_BRIDGE_UNCERTAIN` and what to check before trying again, because a client retries an error and part of the work may be saved. See [what an action answers](/sources/filament#what-it-answers).
+
 A confirmation request is **not** an error. It returns normally with the preview text and a handle, as described in the [security model](/guide/security#destructive-calls-and-confirmation).
 
 ## Retries and idempotency keys
 
 A dropped connection is the ordinary case, not the adversarial one. An agent cannot tell a lost response from a call that never arrived, so it retries, and a second enrolment or a second charge is the result. A confirmation handle already protects destructive tools; an idempotency key protects the writes that create something.
 
-Every tool that is not read-only offers an optional `idempotency_key` input while `execution.idempotency.enabled` is on (the default). An agent that sends a key and then retries the same call gets the first call's answer instead of a second execution.
+Every tool that is not read-only offers an optional `idempotency_key` input while `execution.idempotency.enabled` is on (the default). An agent that sends a key and then retries the same call gets the first call's answer instead of a second execution. A key sent to a read-only tool is ignored, so a read always answers with what there is now, to someone who may still see it.
 
-- **What the key is bound to.** The tool, the actor and the exact arguments. One agent's key cannot collide with another's, the same key on a different tool is a different operation, and a key reused with different arguments is a different call rather than a replay.
+- **What the key is bound to.** The tool, the actor, the tenant when [`ResolvesTenant`](/guide/multi-tenancy#binding-tokens-to-a-tenant) is bound, and the exact arguments. One agent's key cannot collide with another's, the same key on a different tool is a different operation, and a key reused with different arguments is a different call rather than a replay.
 - **Replay happens after the gate.** The authority checks run first on every call, replays included. A token that has since lost the scope is refused rather than handed what the token that held it received, and a refusal claims no key, which is what keeps a destructive tool callable with one: the first call is answered with a confirmation handle, and the second gets to run. The cost is that a retry spends a rate-limit slot.
-- **Only a success is remembered.** A call that failed releases its key, so an agent that corrects a validation error and retries with the same key gets the corrected call run, not the old error.
-- **A call still running answers `MCP_BRIDGE_IN_FLIGHT`.** While the first call runs, its key is held for at most the tool's timeout, so a retry is told to wait rather than run the write a second time.
+- **Only an answer that is not an error is remembered.** A call that failed releases its key, so an agent that corrects a validation error and retries with the same key gets the corrected call run, not the old error.
+- **A call still running answers `MCP_BRIDGE_IN_FLIGHT`.** The first call holds its key until it answers, however long that takes, so a retry never runs the write beside it. Within the tool's timeout the retry is told to wait. After it, since nothing interrupts a tool, the first call may still be running or its process may have died with part of the work done, so the retry is told to check the work and to use a new key if it was not done. A key whose call died is held for `execution.idempotency.ttl`.
 - **A replay is marked.** It carries `meta.replayed`, and both calls are audited and fire `ToolCalled`, because an agent that retried is something an operator should be able to see.
-- **How long it lasts.** A successful answer is kept for `execution.idempotency.ttl` (default `24h`), in the cache.
+- **How long it lasts.** The answer is kept for `execution.idempotency.ttl` (default `24h`), in the cache.
 
 Unlike a confirmation handle, this fails open. A cache that cannot answer means a write may run twice; refusing instead would mean an agent cannot write at all, and for an operation whose point is to happen, not happening is not the safer outcome.
 

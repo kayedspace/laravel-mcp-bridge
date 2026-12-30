@@ -274,6 +274,8 @@ class JobExecutor implements ExecutesTools
             abilities: $abilities,
             tokenType: $token?->getMorphClass(),
             tokenId: is_int($tokenId) || is_string($tokenId) ? $tokenId : null,
+            server: $call->definition->server,
+            scopes: $call->definition->authority->scopes,
         );
 
         // Illuminate\Bus\Queueable declares `$middleware`, so a standard job

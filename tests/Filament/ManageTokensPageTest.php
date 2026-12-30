@@ -2,9 +2,11 @@
 
 declare(strict_types=1);
 
+use Filament\Facades\Filament;
 use Filament\Panel;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
 use KayedSpace\McpBridge\Contracts\GrantsMcpScopes;
@@ -17,6 +19,7 @@ use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Models\McpToken;
 use KayedSpace\McpBridge\Tests\Fixtures\AgentUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\TeamTokens;
+use KayedSpace\McpBridge\Tests\Fixtures\StringKeyUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Tenancy\TenantResolver;
 use KayedSpace\McpBridge\Tests\Fixtures\UuidAgentUser;
 use Livewire\Livewire;
@@ -179,6 +182,34 @@ it('searches people keyed by uuid without comparing a word with the key', functi
         ->and($search('42'))->toBe([]);
 })->skip(! $installed, 'filament/filament is not installed');
 
+it('finds people by a string key of any form its column takes, and by no other', function (string $column, string $key, string $other): void {
+    Schema::create('string_key_users', function (Blueprint $table) use ($column): void {
+        $table->{$column}('id')->primary();
+        $table->string('name');
+        $table->string('email');
+        $table->string('password');
+        $table->timestamps();
+    });
+    StringKeyUser::query()->create(['id' => $key, 'name' => 'Huda', 'email' => 'huda@example.com', 'password' => 'x']);
+    $admin = person(1);
+    config()->set('auth.providers.users.model', StringKeyUser::class);
+
+    $page = Livewire::actingAs($admin)->test(ManageMcpTokens::class)->instance();
+    $search = fn (string $text): array => (fn (): array => $this->search($text))->call($page);
+    $owner = fn (string $key): mixed => (fn (): mixed => $this->ownerKeyed($key, $this->owners()))->call($page)?->getKey();
+
+    // PostgreSQL ends the query with an error where the text is not of the column's type.
+    expect(array_map(strval(...), array_keys($search($key))))->toBe([$key])
+        ->and((string) $owner($key))->toBe($key)
+        ->and($search($other))->toBe([])
+        ->and($owner($other))->toBeNull()
+        ->and(array_values($search('huda')))->toBe(['huda@example.com']);
+})->with([
+    'text' => ['string', 'staff-7', 'staff-8'],
+    'a uuid' => ['uuid', '0199d2f0-6f3c-7c1e-8a52-2f3f0c7b9d10', 'staff-7'],
+    'a number kept as text, too long for a script' => ['unsignedBigInteger', '7203685477580712345', 'staff-7'],
+])->skip(! $installed, 'filament/filament is not installed');
+
 it('narrows a level to the scopes the person holds, and refuses a level they hold none of', function (): void {
     app()->instance(GrantsMcpScopes::class, new class implements GrantsMcpScopes
     {
@@ -207,6 +238,31 @@ it('registers only the pages the plugin is given', function (): void {
     McpBridgePlugin::make()->pages([McpTokens::class])->register($panel);
 
     expect($panel->getPages())->toBe([McpTokens::class]);
+})->skip(! $installed, 'filament/filament is not installed');
+
+it('has no way to issue a token for someone else once the plugin says so, on a page of the application\'s own as well', function (string $page): void {
+    $admin = person(1);
+    $theirs = person(2)->createMcpToken('n8n', ['ops:read'])->accessToken;
+    Filament::getDefaultPanel()->plugin(McpBridgePlugin::make()->issueForOthers(false));
+
+    $page = Livewire::actingAs($admin)->test($page)->assertActionDoesNotExist('issue');
+
+    // Named by a request anyway, it is still not there to run.
+    $page->call('mountAction', 'issue')->assertActionNotMounted();
+
+    // Seeing them and taking them back is what the page is for.
+    $page->assertCanSeeTableRecords([$theirs])->callTableAction('revoke', $theirs);
+
+    expect($theirs->fresh()?->isUsable())->toBeFalse();
+})->with(['ManageMcpTokens' => [ManageMcpTokens::class], 'a subclass' => [TeamTokens::class]])->skip(! $installed, 'filament/filament is not installed');
+
+it('still issues a person their own token when it issues none for others', function (): void {
+    Gate::define('viewMcpBridge', fn (): bool => true);
+    Filament::getDefaultPanel()->plugin(McpBridgePlugin::make()->issueForOthers(false));
+
+    Livewire::actingAs(person(2))->test(McpTokens::class)->callAction('issue', data: ['name' => 'Claude', 'scopes' => ['ops:read']]);
+
+    expect(McpToken::query()->sole()->tokenable_id)->toBe(2);
 })->skip(! $installed, 'filament/filament is not installed');
 
 it('leaves out of the view level a scope a change tool also asks for', function (): void {

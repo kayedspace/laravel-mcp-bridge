@@ -13,6 +13,8 @@ use KayedSpace\McpBridge\Data\AuditEntry;
 use KayedSpace\McpBridge\Enums\Outcome;
 use KayedSpace\McpBridge\Execution\JobStatuses;
 use KayedSpace\McpBridge\Security\ActorResolver;
+use KayedSpace\McpBridge\Security\ScopeGate;
+use KayedSpace\McpBridge\Server\Concerns\AsksTheGate;
 use KayedSpace\McpBridge\Server\Concerns\NamesClient;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
@@ -29,6 +31,7 @@ use Laravel\Mcp\Server\Tool;
  */
 class JobStatusTool extends Tool
 {
+    use AsksTheGate;
     use NamesClient;
 
     public function __construct(
@@ -37,7 +40,13 @@ class JobStatusTool extends Tool
         protected StoresAudit $audit,
         protected ServerKeyResolver $keys,
         protected Repository $config,
+        protected ScopeGate $gate,
     ) {}
+
+    protected function source(): string
+    {
+        return 'job';
+    }
 
     public function name(): string
     {
@@ -84,6 +93,12 @@ class JobStatusTool extends Tool
             return Response::error(
                 $this->actors->problem() ?? 'Not authenticated. The connection needs to be re-authorised.',
             );
+        }
+
+        $turnedAway = $this->gate->turnedAway($this->name(), $this->source(), $this->keys->current(), $actor);
+
+        if ($turnedAway !== null) {
+            return Response::error($turnedAway->text);
         }
 
         $id = $request->get('id');
@@ -138,7 +153,7 @@ class JobStatusTool extends Tool
 
         $this->audit->record(new AuditEntry(
             tool: $this->name(),
-            source: 'job',
+            source: $this->source(),
             server: $this->keys->current(),
             actorType: $actor::class,
             actorId: is_scalar($identifier) ? (string) $identifier : null,

@@ -28,6 +28,7 @@ return [
             'prompts' => [],     // laravel/mcp Prompt classes; nothing discovers these
             'tools' => [],       // your own laravel/mcp Tool classes, served beside the generated ones
             'resources' => [],   // your own laravel/mcp Resource classes
+            'page_size' => null, // items on one page of a list, 1 to 50; null is laravel/mcp's 15
             // OAuth through Passport with this server's own sign-in, chosen by the client's
             // resource indicator: ['guard' => 'web', 'login' => 'login'], the guard a person
             // approves a client on (required) and the route name or URL a guest is sent to. A token
@@ -44,6 +45,7 @@ return [
             'middleware' => ['auth:mcp-bridge', 'throttle:mcp-ops'],
             'groups' => ['ops'],
             'sources' => ['command', 'job', 'action', 'model', 'filament', 'remote', 'openapi'], // a source on no server lands on default
+            'page_size' => null, // as on default
             'oauth' => null, // as on default
         ],
     ],
@@ -92,7 +94,7 @@ return [
             'queue' => 'mcp-bridge',  // agent work never shares the application's queues
             'paths' => ['app/Jobs'],
             'timeout' => 30,
-            'reauthorize' => true,    // re-check the Gate when the job runs, so a revoked token stops queued work
+            'reauthorize' => true,    // ask again when the job runs, so a revoked token or a switched off tool stops queued work
             'status_ttl' => '24h',    // how long `job_status` can answer after dispatch; lives in the cache
         ],
         'action' => [
@@ -118,6 +120,7 @@ return [
             //     'expose' => 'all', 'authority' => 'resource',
             //     'scopes' => ['read' => 'support:read', 'write' => 'support:write'],
             //     'rate_limit' => '30/minute',
+            //     'confirm_changes' => true,
             //     'prefix' => 'desk',    // the word its tool names carry: filament_list_desk_orders
             //     'group' => 'support',  // a group a server's `groups` can claim
             //     'tenancy' => true,     // serve a panel with tenancy, inside the tenant ResolvesTenant names
@@ -189,6 +192,9 @@ return [
                 // #[McpAction('edit:save', withholdInput: ['status'], confirm: true, rateLimit: '10/minute', preview: ['status'])]
             ],
             'rate_limit' => null, // for every Filament tool whose entry sets none; or ['read' => '60/minute', 'write' => '10/minute']
+            // Every create, edit and action asks for a confirmation, not only a destructive
+            // one; an entry's `'confirm' => false` lets one run unasked. Reads never ask.
+            'confirm_changes' => false,
             // A confirmation also states the action's own modalHeading() and
             // modalDescription(), worked out for the record. Off by default:
             // they are the application's sentences, which withhold and redact
@@ -338,7 +344,7 @@ return [
         'default_scopes' => null,
         'confirm_handle_ttl' => '5m',
         'redact' => ['password', 'token', 'secret', 'national_id'], // any key containing one: removed from output, masked in the audit
-        'withhold' => [], // exact key names (or the last segment of a dotted one) removed from every tool's output
+        'withhold' => [], // exact key names (address), or where one is nested (customer.address), removed from every tool's output
     ],
 
     'integrations' => [

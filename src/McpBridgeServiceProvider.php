@@ -49,6 +49,7 @@ use KayedSpace\McpBridge\Contracts\ReadsDocumentation;
 use KayedSpace\McpBridge\Contracts\ReadsQueryDefinitions;
 use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Contracts\StoresAudit;
+use KayedSpace\McpBridge\Doctor\Diagnostics\AuditRowsAreWritten;
 use KayedSpace\McpBridge\Doctor\Diagnostics\CacheStoreIsShared;
 use KayedSpace\McpBridge\Doctor\Diagnostics\CallMiddlewareExists;
 use KayedSpace\McpBridge\Doctor\Diagnostics\FilamentSourceIsReady;
@@ -84,6 +85,7 @@ use KayedSpace\McpBridge\Security\OAuthServers;
 use KayedSpace\McpBridge\Security\ScopeGate;
 use KayedSpace\McpBridge\Security\ScopeRepository;
 use KayedSpace\McpBridge\Security\TokenGuard;
+use KayedSpace\McpBridge\Security\TokenScopes;
 use KayedSpace\McpBridge\Server\GeneratedServer;
 use KayedSpace\McpBridge\Server\ServerKeyResolver;
 use KayedSpace\McpBridge\Sources\ActionSource;
@@ -123,6 +125,10 @@ class McpBridgeServiceProvider extends ServiceProvider
         $this->app->singleton(ManifestRepository::class);
         $this->app->singleton(McpBridgeManager::class);
         $this->app->singleton(SourceRegistry::class);
+
+        // One per request, so the server and every tool's gate share what a
+        // person was found to hold while a message is handled.
+        $this->app->scoped(TokenScopes::class);
 
         // One reader, so the lint can ask the instance every schema builder
         // reads through which rules it could not read.
@@ -332,6 +338,7 @@ class McpBridgeServiceProvider extends ServiceProvider
             CallMiddlewareExists::class,
             ManifestIsCurrent::class,
             TablesExist::class,
+            AuditRowsAreWritten::class,
             KillSwitchIsClear::class,
         ]);
     }

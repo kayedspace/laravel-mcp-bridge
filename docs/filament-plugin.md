@@ -214,7 +214,7 @@ The tool is named `filament_<action>_<model>`, such as `filament_refund_order`. 
 - **Secrets.** A form with a `password()` field is refused until its entry names the field in `accept_secrets`.
 - **Dependent choices.** A select whose options follow earlier answers is asked through the `options_for` argument, which returns the choices and runs nothing. The record to attach or associate is found the same way, by name, with `search`.
 
-Bulk actions, wizards, file uploads and buttons that only open a URL are not served, and `mcp-bridge:lint` says why for each.
+Bulk actions, wizards, forms that ask for a file and buttons that only open a URL are not served, and `mcp-bridge:lint` says why for each.
 
 ## Connecting an agent
 
@@ -250,7 +250,7 @@ Gate::define('viewMcpBridge', fn (User $user): bool => $user->is_staff);
 Gate::define('manageMcpTokens', fn (User $user): bool => $user->is_admin);
 ```
 
-Whoever passes `manageMcpTokens` can issue a token that acts as another user, so grant it as you would grant impersonation.
+Whoever passes `manageMcpTokens` can issue a token that acts as another user, so grant it as you would grant impersonation. `McpBridgePlugin::make()->issueForOthers(false)` takes that button away and leaves the rest of the page.
 
 A plain token is shown once, with the address of each server under it. Revoking a token stops the agent at its next request, and work it already queued stops too. With `laravel/passport` installed, the token pages also list each person's OAuth connections and revoke them.
 
@@ -285,7 +285,7 @@ php artisan vendor:publish --tag=mcp-bridge-translations
 ## Good to know
 
 - A panel with tenancy is not served until its entry switches it on, and a panel that requires a tenant subscription is not served at all.
-- Actions of a nested resource are not served, because a tool call cannot name the parent record.
+- The tools of a nested resource take the key of the parent record, such as `project_id`, as a required input.
 - The panel's `authMiddleware()` and multi-factor authentication are not asked on a tool call: a token is its own credential.
 - The package runs Filament actions through members of Filament and Livewire that its tests pin by name. If an upgrade removes one, actions are refused with a message naming it instead of running half way.
 

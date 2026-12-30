@@ -12,7 +12,7 @@ All commands are registered when the application runs in the console. Two groups
 | [`mcp-bridge:call`](#mcp-bridge-call) | Call a tool as an agent would. |
 | [`mcp-bridge:export`](#mcp-bridge-export) | Write the compiled tools as JSON or Markdown, or compare them with an earlier export. |
 | [`mcp-bridge:describe`](#mcp-bridge-describe) | Show a tool's description as the agent reads it. |
-| [`mcp-bridge:doctor`](#mcp-bridge-doctor) | Check configuration, guards, limiters, cache store, manifest, tables. |
+| [`mcp-bridge:doctor`](#mcp-bridge-doctor) | Check configuration, guards, limiters, cache store, manifest, tables, audit rows. |
 | [`mcp-bridge:connect`](#mcp-bridge-connect) | Print ready-to-paste client setup. |
 | [`mcp-bridge:token`](#mcp-bridge-token) | Issue a token. |
 | [`mcp-bridge:tokens`](#mcp-bridge-tokens) | List and revoke tokens. |
@@ -152,6 +152,7 @@ Runs these checks and prints `ok` or `look at this` for each:
 - the compiled manifest: fine when the file exists or `discovery.cache` is off. Outside production a missing file is fine too ("compiled on demand; run mcp-bridge:cache in your deploy"); in production it fails until the file is written;
 - the `tokens`, `audit` and `kills` tables exist ("run migrate");
 - when `ResolvesTenant` is bound, the tokens table has its `binding` column, without which every token is refused ("run migrate");
+- "Audit rows written": with the `database` audit driver, that Laravel's `InvokeDeferredCallbacks` middleware is global or on each server's route, because without it no row is written, which is usual in an application that kept its `app/Http/Kernel.php` from Laravel 10 ([what to add](/guide/getting-started#install));
 - "Token owner key type": the tokens table's `tokenable_id` can hold the keys of the `mcp-bridge` guard's user model (an integer column for integer keys, a text or `uuid` column for uuids, a text column for ulids), because otherwise every token issued fails; it names the [`database.morph_key_type`](/reference/configuration#database) value to set;
 - what the kill switch has turned off.
 
@@ -223,10 +224,17 @@ Deletes audit entries older than the window. `--older-than` takes whole days, as
 ## mcp-bridge:prune-tokens
 
 ```bash
-php artisan mcp-bridge:prune-tokens [--days=30]
+php artisan mcp-bridge:prune-tokens [--days=30] [--unused-clients=] [--pretend]
 ```
 
 Deletes tokens that were revoked or expired more than `--days` ago. They are kept for a while after they stop working, because an audit entry that names a token nobody can look up explains less.
+
+`--unused-clients` also deletes the OAuth clients that registered themselves at least that many days ago and were never used, which `passport:purge` leaves. It takes a whole number of days, 1 or more, needs Laravel Passport, and does nothing unless you give it. A client is deleted when it has no owner, no secret, no access token and no authorization code, and signs people in with the authorization code grant.
+
+`--pretend` deletes nothing. It counts the tokens and names each client, so run `php artisan mcp-bridge:prune-tokens --unused-clients=30 --pretend` first and read the list:
+
+- **A client you made with `passport:client --public`** and have not used yet looks the same as one that registered itself. Give it an owner, or use it once before it reaches that age.
+- **A client whose tokens and codes `passport:purge` has all deleted** looks never used. Its people have to sign in again in any case, but an agent that remembers the deleted client has to register again first, and some need their connection removed and added for that. Choose more days than your refresh tokens last, so only a client nobody can still be connected with is deleted.
 
 ## mcp-bridge:prune-uploads
 
@@ -234,4 +242,4 @@ Deletes tokens that were revoked or expired more than `--days` ago. They are kep
 php artisan mcp-bridge:prune-uploads [--older-than=]
 ```
 
-Deletes staged files, and their rows, that were created longer ago than the window, whether or not a tool claimed them. `--older-than` takes `30s`, `5m`, `2h` or `1d` style durations and defaults to `uploads.ttl`.
+Deletes staged files, and their rows, that were created longer ago than the window, whether or not a tool claimed them. `--older-than` takes `30s`, `5m`, `2h` or `1d` style durations and defaults to `uploads.ttl`. A file its disk does not delete keeps its row, so the next run tries it again, and the command says how many were kept and exits non-zero once it has been through the rest.

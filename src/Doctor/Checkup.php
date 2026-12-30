@@ -9,13 +9,19 @@ use Filament\Facades\Filament;
 use Illuminate\Cache\RateLimiter;
 use Illuminate\Config\Repository;
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Database\Eloquent\Concerns\HasUlids;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Foundation\Http\Kernel as HttpKernel;
+use Illuminate\Foundation\Http\Middleware\InvokeDeferredCallbacks;
 use Illuminate\Routing\Route;
 use Illuminate\Routing\Router;
+use Illuminate\Support\Arr;
+use KayedSpace\McpBridge\Audit\DatabaseAuditLogger;
 use KayedSpace\McpBridge\Contracts\AddsAuditContext;
 use KayedSpace\McpBridge\Contracts\ResolvesTenant;
+use KayedSpace\McpBridge\Contracts\StoresAudit;
 use KayedSpace\McpBridge\Execution\FilamentExecutor;
 use KayedSpace\McpBridge\Http\Middleware\EnsureMcpAccess;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
@@ -69,6 +75,7 @@ class Checkup
             ...$this->middleware(),
             $this->manifest(),
             ...$this->tables(),
+            $this->auditFlush(),
             $this->killSwitch(),
         ]));
     }
@@ -402,6 +409,51 @@ class Checkup
             $fits,
             $fits ? '' : "the tokens table's tokenable_id is {$column} and ".class_basename($model)." keys are {$key}: set database.morph_key_type to {$setting} and run migrate while the table is empty, or change the column yourself",
         );
+    }
+
+    /**
+     * The database logger writes a call's row after the response, with
+     * `defer()`, and in an HTTP request only Laravel's own middleware runs
+     * what was deferred. An application that kept its `app/Http/Kernel.php`
+     * from before that middleware existed loses every row, and nothing says
+     * so. On the server's route does as well as globally. Null when no row
+     * is deferred: another driver, or no server reached over HTTP.
+     */
+    public function auditFlush(): ?Check
+    {
+        if (! $this->app->make(StoresAudit::class) instanceof DatabaseAuditLogger) {
+            return null;
+        }
+
+        /** @var Kernel $kernel an application may bind one of its own */
+        $kernel = $this->app->make(Kernel::class);
+        $global = $kernel instanceof HttpKernel && $kernel->hasMiddleware(InvokeDeferredCallbacks::class);
+        $served = false;
+        $without = [];
+
+        foreach ($this->config->array('mcp-bridge.servers', []) as $key => $server) {
+            $path = is_array($server) ? ($server['path'] ?? null) : null;
+            $route = Arr::first(
+                $this->router->getRoutes()->getRoutes(),
+                fn (Route $route): bool => '/'.ltrim($route->uri(), '/') === $path && in_array('POST', $route->methods(), true),
+            );
+
+            if ($route === null) {
+                continue;
+            }
+
+            $served = true;
+
+            if (! $global && ! in_array(InvokeDeferredCallbacks::class, $this->router->gatherRouteMiddleware($route), true)) {
+                $without[] = "[{$key}]";
+            }
+        }
+
+        return $served ? new Check(
+            'Audit rows written',
+            $without === [],
+            $without === [] ? 'after each response' : 'add '.InvokeDeferredCallbacks::class.' to $middleware in app/Http/Kernel.php: without it, no call to '.implode(', ', $without).' reaches the audit trail',
+        ) : null;
     }
 
     /**

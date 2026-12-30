@@ -23,12 +23,16 @@ use Livewire\Livewire;
  *     $panel->plugin(McpBridgePlugin::make());
  *
  * `pages()` chooses which, so an application registers only the pages it
- * wants, or its own subclass of one with its hooks overridden.
+ * wants, or its own subclass of one with its hooks overridden, and
+ * `issueForOthers(false)` leaves an administrator to see and revoke tokens
+ * without issuing one that acts as somebody else.
  */
 final class McpBridgePlugin implements Plugin
 {
     /** @var list<class-string<Page>> */
     private array $pages = [McpTokens::class, ManageMcpTokens::class, McpActivity::class];
+
+    private bool $issuesForOthers = true;
 
     public static function make(): self
     {
@@ -41,6 +45,19 @@ final class McpBridgePlugin implements Plugin
         $this->pages = $pages;
 
         return $this;
+    }
+
+    /** Whether the page with everyone's tokens issues one for somebody else, who it then acts as. */
+    public function issueForOthers(bool $condition = true): self
+    {
+        $this->issuesForOthers = $condition;
+
+        return $this;
+    }
+
+    public function issuesForOthers(): bool
+    {
+        return $this->issuesForOthers;
     }
 
     public function getId(): string

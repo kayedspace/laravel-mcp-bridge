@@ -2,8 +2,14 @@
 
 declare(strict_types=1);
 
+use Illuminate\Contracts\Http\Kernel;
+use Illuminate\Foundation\Http\Middleware\InvokeDeferredCallbacks;
+use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\Schema;
+use KayedSpace\McpBridge\Audit\NullAuditLogger;
+use KayedSpace\McpBridge\Contracts\StoresAudit;
 use KayedSpace\McpBridge\Doctor\Checkup;
+use KayedSpace\McpBridge\Doctor\Diagnostics\AuditRowsAreWritten;
 use KayedSpace\McpBridge\Doctor\Diagnostics\CacheStoreIsShared;
 use KayedSpace\McpBridge\Doctor\Diagnostics\GuardsAreDefined;
 use KayedSpace\McpBridge\Doctor\Diagnostics\KillSwitchIsClear;
@@ -86,6 +92,55 @@ it('fails on a cache store workers do not share, and on a missing table', functi
 
     expect($tables->status)->toBe(Status::Fail)
         ->and($tables->remediation)->toBe('run migrate');
+});
+
+describe('audit rows written after the response', function (): void {
+    // An application's own app/Http/Kernel.php, written before Laravel had the middleware.
+    $withoutIt = function (): void {
+        $kernel = app(Kernel::class);
+        $kernel->setGlobalMiddleware(array_values(array_diff($kernel->getGlobalMiddleware(), [InvokeDeferredCallbacks::class])));
+    };
+
+    it('passes while the middleware that writes them is global', function (): void {
+        expect(app(Checkup::class)->auditFlush()?->ok)->toBeTrue();
+    });
+
+    it('fails without it, names the servers that lose rows and says what to add', function () use ($withoutIt): void {
+        $withoutIt();
+
+        $check = app(Checkup::class)->auditFlush();
+
+        expect($check?->ok)->toBeFalse()
+            ->and($check?->detail)->toContain(InvokeDeferredCallbacks::class)->toContain('app/Http/Kernel.php')->toContain('[default], [ops]')
+            ->and(app(AuditRowsAreWritten::class)->check()->status)->toBe(Status::Fail);
+
+        $this->artisan('mcp-bridge:doctor')->expectsOutputToContain('Audit rows written')->assertFailed();
+    });
+
+    it('takes it on a server\'s own route, and names only the server without it', function (array $on, bool $ok, string $detail) use ($withoutIt): void {
+        $withoutIt();
+        collect(app('router')->getRoutes()->getRoutes())
+            ->filter(fn (Route $route): bool => in_array($route->uri(), $on, true))
+            ->each(fn (Route $route) => $route->middleware(InvokeDeferredCallbacks::class));
+
+        expect(app(Checkup::class)->auditFlush())->ok->toBe($ok)->detail->toEndWith($detail);
+    })->with([
+        'one of two' => [['mcp'], false, 'no call to [ops] reaches the audit trail'],
+        'both' => [['mcp', 'mcp/ops'], true, 'after each response'],
+    ]);
+
+    it('asks nothing when no row is deferred: another driver, or a logger of the application\'s own', function () use ($withoutIt): void {
+        $withoutIt();
+        config()->set('mcp-bridge.audit.driver', 'log');
+
+        expect(app(Checkup::class)->auditFlush())->toBeNull()
+            ->and(app(AuditRowsAreWritten::class)->check()->status)->toBe(Status::Skip);
+
+        config()->set('mcp-bridge.audit.driver', 'database');
+        app()->bind(StoresAudit::class, NullAuditLogger::class);
+
+        expect(app(Checkup::class)->auditFlush())->toBeNull();
+    });
 });
 
 it('reports a switched-off tool as a notice and stdio off as skipped', function (): void {

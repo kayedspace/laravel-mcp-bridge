@@ -40,6 +40,11 @@ it('always sets all four safety hints explicitly', function () {
     ]);
 });
 
+it('says it deletes data of a DELETE route, and of no other destructive one', function () {
+    expect(tool('delete_course')->toArray()['description'])->toContain('Deletes data.')
+        ->and(tool('purge_course')->toArray()['description'])->toContain('Purge archived courses. May make a change that is hard to undo.');
+});
+
 it('refuses to run without a resolved actor', function () {
     $response = tool('get_course')->handle(new Request(['course' => 5]));
 

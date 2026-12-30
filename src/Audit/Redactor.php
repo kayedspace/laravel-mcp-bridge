@@ -22,7 +22,8 @@ use KayedSpace\McpBridge\Data\Field;
  * wrong for those, since `address` would take `billing_address` and
  * `ip_address` with it, so they match exactly. They leave what an agent
  * receives and stay in the audit, which records what was sent rather than
- * what was shown.
+ * what was shown. What an agent sends for a Filament form field so named is
+ * the exception: the form treats it as a secret, and so does the audit.
  */
 class Redactor
 {
@@ -88,18 +89,21 @@ class Redactor
      *
      * @param  array<array-key, mixed>  $values
      * @param  list<string>  $withheld  names one tool withholds besides `security.withhold`
+     * @param  string  $at  the keys that lead to `$values` in what the agent is shown, without a list's indexes
      * @return array<array-key, mixed>
      */
-    public function remove(array $values, array $withheld = []): array
+    public function remove(array $values, array $withheld = [], string $at = ''): array
     {
         $kept = [];
 
         foreach ($values as $key => $value) {
-            if (is_string($key) && ($this->isSecret($key) || $this->isWithheld($key, $withheld))) {
+            $path = is_string($key) ? ($at === '' ? $key : "{$at}.{$key}") : $at;
+
+            if (is_string($key) && ($this->isSecret($key) || $this->isWithheld($path, $withheld))) {
                 continue;
             }
 
-            $kept[$key] = is_array($value) ? $this->remove($value, $withheld) : $value;
+            $kept[$key] = is_array($value) ? $this->remove($value, $withheld, $path) : $value;
         }
 
         return $kept;
@@ -119,19 +123,31 @@ class Redactor
     }
 
     /**
-     * Exact, and for a dotted key such as `customer.address` the last
-     * segment counts too, because that is how a Filament field names an
-     * attribute of a related record.
+     * Exact, by the whole path or by where it ends: `address` names each
+     * address and `customer.address` a customer's, whether the answer nests
+     * one in the other or, as a Filament field does, says both in one key.
      *
      * @param  list<string>  $also  names one tool withholds besides `security.withhold`
      */
-    public function isWithheld(string $key, array $also = []): bool
+    public function isWithheld(string $path, array $also = []): bool
     {
-        $withheld = [...$this->withheld(), ...$also];
-        $dot = strrpos($key, '.');
+        foreach ([...$this->withheld(), ...$also] as $name) {
+            if ($this->endsIn($path, $name)) {
+                return true;
+            }
+        }
 
-        return in_array($key, $withheld, true)
-            || ($dot !== false && in_array(substr($key, $dot + 1), $withheld, true));
+        return false;
+    }
+
+    /** A `*` is a list's item, which a path never names, or any one key of a map. */
+    protected function endsIn(string $path, string $name): bool
+    {
+        $plain = Field::unstarred($name);
+
+        return $path === $plain
+            || str_ends_with($path, '.'.$plain)
+            || ($plain !== $name && preg_match('/(?:^|\.)'.str_replace('\*', '[^.]+', preg_quote($name, '/')).'$/', $path) === 1);
     }
 
     /** @return list<string> */

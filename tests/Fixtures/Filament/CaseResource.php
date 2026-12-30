@@ -7,6 +7,7 @@ namespace KayedSpace\McpBridge\Tests\Fixtures\Filament;
 use Filament\Infolists\Components\RepeatableEntry;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Resources\Resource;
+use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
@@ -26,6 +27,9 @@ class CaseResource extends Resource
     protected static ?string $model = Ticket::class;
 
     protected static ?string $slug = 'cases';
+
+    /** Set by a test, for layouts that show the records a ticket is linked to. */
+    public static bool $linked = false;
 
     public static function lead(): bool
     {
@@ -62,11 +66,29 @@ class CaseResource extends Resource
                 TextEntry::make('updated_at')->visible(fn (): bool => throw new RuntimeException('No answer.')),
             ]),
             TextEntry::make('archived')->visibleJs('true'),
+            // On no ticket: a page works them out as it finds its record.
+            TextEntry::make('replies_count')->visible(fn (): bool => ViewCase::$resolves !== null),
+            TextEntry::make('secret')->visible(fn (): bool => ViewCase::$resolves !== null),
             RepeatableEntry::make('replies')->schema([
                 TextEntry::make('id'),
                 TextEntry::make('body')->hidden(fn (TicketReply $record): bool => str_starts_with($record->getAttribute('body'), 'Private')),
                 TextEntry::make('ticket_id')->visible(fn (): bool => self::lead()),
+                ...(self::$linked ? [Group::make()->relationship('ticket')->schema([
+                    TextEntry::make('title'),
+                    Section::make('By')->relationship('author')->schema([TextEntry::make('name')->visible(fn (): bool => self::lead())]),
+                ])] : []),
             ]),
+            ...(self::$linked ? [
+                Section::make('Author')->relationship('author')->schema([
+                    // Asked of the author, not of the ticket.
+                    TextEntry::make('email')->visible(fn (?PanelUser $record): bool => $record?->getAttribute('name') === 'Lead'),
+                    TextEntry::make('id'),
+                    TextEntry::make('password'),
+                ]),
+                Group::make()->relationship('author')->visible(fn (): bool => self::lead())->schema([TextEntry::make('is_admin')]),
+                Group::make()->relationship('author')->statePath('other')->schema([TextEntry::make('panel_access')]),
+                Group::make()->statePath('meta')->schema([TextEntry::make('flag')]),
+            ] : []),
         ]);
     }
 

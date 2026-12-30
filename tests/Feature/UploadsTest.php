@@ -2,12 +2,17 @@
 
 declare(strict_types=1);
 
+use Illuminate\Contracts\Filesystem\Filesystem;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Defer\DeferredCallbackCollection;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Models\McpUpload;
+use KayedSpace\McpBridge\Security\KillSwitch;
 use KayedSpace\McpBridge\Server\UploadTool;
 use KayedSpace\McpBridge\Tests\Fixtures\TestUser;
 use KayedSpace\McpBridge\Uploads\UploadStore;
@@ -48,6 +53,15 @@ describe('staging', function (): void {
         expect(fn () => app(UploadStore::class)->stage('cover.txt', 'not base64!!', new TestUser))
             ->toThrow(RuntimeException::class, 'not valid base64');
     });
+});
+
+it('stages nothing when the disk does not take the file', function (): void {
+    $disk = Mockery::mock(Filesystem::class);
+    $disk->shouldReceive('put')->andReturnFalse();
+    Storage::set('local', $disk);
+
+    expect(fn () => stage())->toThrow(RuntimeException::class, '[local] disk could not store the file')
+        ->and(McpUpload::query()->count())->toBe(0);
 });
 
 describe('claiming', function (): void {
@@ -133,6 +147,25 @@ describe('pruning', function (): void {
         Storage::disk('local')->assertMissing($old->path);
         Storage::disk('local')->assertExists($kept->path);
     });
+
+    it('keeps the row of a file its disk does not delete, says so, and goes on to the next', function (Closure $delete): void {
+        $stuck = stage('stuck.txt');
+        $stuck->forceFill(['created_at' => Date::now()->subDays(4), 'disk' => 'archive'])->save();
+        stage('old.txt')->forceFill(['created_at' => Date::now()->subDays(3)])->save();
+        $disk = Mockery::mock(Filesystem::class);
+        $disk->shouldReceive('delete')->andReturnUsing($delete);
+        Storage::set('archive', $disk);
+
+        $this->artisan('mcp-bridge:prune-uploads --older-than=24h')
+            ->expectsOutputToContain('Deleted 1 staged files')
+            ->expectsOutputToContain('Kept 1')
+            ->assertFailed();
+
+        expect(McpUpload::query()->pluck('name')->all())->toBe(['stuck.txt']);
+    })->with([
+        'and answers false' => [fn (): bool => false],
+        'and throws' => [fn (): bool => throw new RuntimeException('Unable to delete file.')],
+    ]);
 });
 
 it('is hidden from and refused to an account the accessMcp gate turns away', function (): void {
@@ -145,6 +178,42 @@ it('is hidden from and refused to an account the accessMcp gate turns away', fun
     expect(app(UploadTool::class)->shouldRegister($request))->toBeFalse()
         ->and($response->isError())->toBeTrue()
         ->and(McpUpload::query()->count())->toBe(0);
+});
+
+it('is hidden and refused while it is switched off, by itself or with everything', function (string $target): void {
+    createKillsTable();
+    test()->actingAs(new TestUser, 'mcp-bridge');
+    app(KillSwitch::class)->kill($target);
+
+    $request = new Request(['name' => 'cover.txt', 'contents' => base64_encode('a cover')]);
+    $response = app(UploadTool::class)->handle($request);
+
+    expect(app(UploadTool::class)->shouldRegister($request))->toBeFalse()
+        ->and($response->isError())->toBeTrue()
+        ->and((string) $response->content())->toContain('is switched off')
+        ->and(McpUpload::query()->count())->toBe(0);
+
+    app(KillSwitch::class)->revive($target);
+
+    expect(app(UploadTool::class)->shouldRegister($request))->toBeTrue();
+})->with(['upload_file', 'source:upload', 'server:default', '*']);
+
+it('tells the agent what is wrong with its file, and keeps what is wrong with the server to the log', function (): void {
+    test()->actingAs(new TestUser, 'mcp-bridge');
+    Exceptions::fake();
+    $say = fn (string $contents): string => (string) app(UploadTool::class)->handle(new Request(['name' => 'cover.txt', 'contents' => $contents]))->content();
+
+    expect($say('not base64!!'))->toContain('not valid base64');
+    Exceptions::assertNothingReported();
+
+    Schema::drop('mcp_bridge_uploads');
+
+    expect($say(base64_encode('a cover')))->not->toContain('mcp_bridge_uploads')->toContain('failed to store the file');
+    Exceptions::assertReported(QueryException::class);
+
+    config()->set('mcp-bridge.security.expose_error_details', true);
+
+    expect($say(base64_encode('a cover')))->toContain('mcp_bridge_uploads');
 });
 
 it('records a staged upload in the audit trail, without the file in it', function (): void {

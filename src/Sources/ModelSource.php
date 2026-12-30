@@ -122,6 +122,10 @@ class ModelSource implements Source
             return [Refusal::notExposed($candidate->id, 'any')];
         }
 
+        if (! isset(self::ABILITIES[$operation])) {
+            return [Refusal::unknownOperation($candidate->id, $operation, array_keys(self::ABILITIES))];
+        }
+
         // Named by the model's #[McpTool(operations:)] but not enabled in
         // configuration: refused rather than dropped, so `--refused` says
         // where the switch is.
@@ -135,18 +139,17 @@ class ModelSource implements Source
     /**
      * The configured operations, narrowed by what the model itself asks for.
      * The attribute's list is walked in full so an operation the
-     * configuration excludes still becomes a candidate and is refused with
-     * the reason, rather than vanishing.
+     * configuration excludes, or one that does not exist, still becomes a
+     * candidate and is refused with the reason. Dropped, a list that held
+     * nothing but `view` read as no list at all, and opened every operation
+     * the configuration allows on the one model that asked for fewer.
      *
      * @param  class-string<Model>  $model
      * @return list<string>
      */
     protected function operationsFor(string $model): array
     {
-        $declared = array_values(array_filter(
-            $this->attributes->read($model)->tool->operations ?? [],
-            fn (string $operation): bool => isset(self::ABILITIES[$operation]),
-        ));
+        $declared = $this->attributes->read($model)->tool->operations ?? [];
 
         return $declared === [] ? $this->operations() : $declared;
     }
@@ -233,6 +236,7 @@ class ModelSource implements Source
                 'rules' => $declarations->input?->request,
             ],
             declared: $declarations->toDeclared(),
+            consequence: $operation === 'delete' ? ToolCandidate::DELETES : null,
         );
     }
 

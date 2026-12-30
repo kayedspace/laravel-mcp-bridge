@@ -172,7 +172,10 @@ class ModelExecutor implements ExecutesTools
 
         $record = new $model;
         $record->fill($this->attributes($call));
-        $record->save();
+
+        if (! $record->save()) {
+            return $this->cancelled('created');
+        }
 
         return SourceResult::ok(['data' => $record->attributesToArray()], ['created' => true]);
     }
@@ -188,7 +191,10 @@ class ModelExecutor implements ExecutesTools
         // and the policy that allowed the update was asked "may update",
         // never "may reassign".
         $record->fill($this->attributes($call, except: [$record->getKeyName()], fill: false));
-        $record->save();
+
+        if (! $record->save()) {
+            return $this->cancelled('updated');
+        }
 
         return SourceResult::ok(['data' => $record->attributesToArray()]);
     }
@@ -200,9 +206,23 @@ class ModelExecutor implements ExecutesTools
 
         $this->authorize('delete', $record);
 
-        $record->delete();
+        if ($record->delete() === false) {
+            return $this->cancelled('deleted');
+        }
 
         return SourceResult::ok(['deleted' => true, 'id' => $record->getKey()]);
+    }
+
+    /**
+     * An observer, or a listener of the model's events, answered false, which
+     * is how an application stops a write. Eloquent says so only in what
+     * `save()` and `delete()` return.
+     */
+    protected function cancelled(string $done): SourceResult
+    {
+        return SourceResult::failed(409, [
+            'message' => "The application stopped this, so the record was not {$done}. Do not retry the same call.",
+        ], meta: ['code' => 'MCP_BRIDGE_CANCELLED']);
     }
 
     /**

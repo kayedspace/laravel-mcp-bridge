@@ -10,13 +10,13 @@ Four fixed resources and one template, selected by name in `sources.resource.exp
 
 | Name | URI | Contents | On by default |
 | --- | --- | --- | --- |
-| `routes` | `app://routes` | Every route that passes the discovery filter, with its method, URI, route name and the tool it became (or `null`). Never the controller behind it: an application's class layout is reconnaissance an agent has no use for. | Yes |
-| `schema` | `app://schema` | Every tool on the current server: name, source, module, target, description, safety, scopes, whether it confirms, and the visible inputs with type, required flag, description, enum, default and examples. | Yes |
+| `routes` | `app://routes` | Every route that passes the discovery filter, with its method, URI, route name and the tool the caller has for it on this server (or `null`). Never the controller behind it: an application's class layout is reconnaissance an agent has no use for. | Yes |
+| `schema` | `app://schema` | Every tool the caller has on the current server: name, source, module, target, description, safety, scopes, whether it confirms, and the visible inputs with type, required flag, description, enum, default and examples. | Yes |
 | `schedule` | `app://schedule` | The scheduler's events: description, cron expression, timezone, `without_overlapping`, `on_one_server`. | No |
 | `config` | `app://config` | A fixed summary: name, environment, locale, fallback locale, timezone, currency (if Cashier configures one), Laravel and PHP versions. | No |
 | `records` | `app://records/{tool}/{id}` | A resource template: one record, read through the `get` model tool named in the URI. Served on a server that carries such a tool, and only there. | No |
 
-`routes` and `schema` only describe what an agent can already reach, so they are on by default. `schedule` is a map of background behaviour and `config` says how the application is configured, so both are opt-in. `config` is a curated list, never a dump of `config()`: that holds credentials, and there is no safe way to filter it, only a way to name in advance what will be said.
+`routes` and `schema` name only the tools the caller would find in the server's own tool list, asked the same way (scopes, abilities, the `accessMcp` gate, the panel and the kill switch), so they are on by default. In `routes`, a route whose tool the caller may not see looks like one that is no tool. `schedule` is a map of background behaviour and `config` says how the application is configured, so both are opt-in. `config` is a curated list, never a dump of `config()`: that holds credentials, and there is no safe way to filter it, only a way to name in advance what will be said.
 
 Hidden fields (those in `security.fill_from_auth`, or hidden with `#[McpParam]`) are left out of `schema`, because describing them would only invite an attempt.
 
@@ -38,7 +38,7 @@ Both checks apply, in this order:
 1. **The resource scopes.** `sources.resource.scopes` is checked first, as for every resource, when listing and when reading.
 2. **The tool's own gate.** The read then runs the named tool through the same runner a tool call uses, so the tool's scope and ability, the model's policy, the shaping and the audit entry are all the tool's own. An actor who could not call `model_get_course` cannot read through it either.
 
-A URI that names a tool that is not a model `get` tool on this server, or an id that does not exist, answers with an error that says so.
+A URI that names a tool that is not a model `get` tool on this server, the same model's `update` and `delete` included, or an id that does not exist, answers with an error that says so.
 
 ## Who may read them
 

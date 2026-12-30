@@ -8,6 +8,8 @@ use Illuminate\Config\Repository;
 use KayedSpace\McpBridge\Data\ToolDefinition;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Resources\Concerns\RequiresResourceScopes;
+use KayedSpace\McpBridge\Security\ActorResolver;
+use KayedSpace\McpBridge\Security\ScopeGate;
 use KayedSpace\McpBridge\Security\TokenScopes;
 use KayedSpace\McpBridge\Server\ServerKeyResolver;
 use Laravel\Mcp\Request;
@@ -15,7 +17,8 @@ use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Resource;
 
 /**
- * Every tool on this server and the shape of its input, in one read.
+ * Every tool this person has on this server and the shape of its input, in
+ * one read.
  *
  * `tools/list` already says this, but one document an agent can keep is
  * cheaper to reason over than a list it has to re-read, and it is the natural
@@ -29,19 +32,28 @@ class SchemaResource extends Resource
 
     protected string $title = 'Tool schema';
 
-    protected string $description = 'Every tool on this server, what it targets, and what each input means.';
+    protected string $description = 'Every tool you have on this server, what it targets, and what each input means.';
 
     protected string $uri = 'app://schema';
 
     protected string $mimeType = 'application/json';
 
-    public function handle(Request $request, ManifestRepository $manifest, ServerKeyResolver $keys, Repository $mcpConfig, TokenScopes $mcpScopes): Response
-    {
+    public function handle(
+        Request $request,
+        ManifestRepository $manifest,
+        ServerKeyResolver $keys,
+        ScopeGate $gate,
+        ActorResolver $actors,
+        Repository $mcpConfig,
+        TokenScopes $mcpScopes,
+    ): Response {
         $refused = $this->refusalFor($request, $mcpConfig, $mcpScopes);
 
         if ($refused !== null) {
             return $refused;
         }
+
+        $actor = $actors->resolve($request->user());
 
         $tools = array_map(
             fn (ToolDefinition $definition): array => [
@@ -55,7 +67,10 @@ class SchemaResource extends Resource
                 'confirm' => $definition->authority->confirm,
                 'input' => $this->input($definition),
             ],
-            array_values($manifest->forServer($keys->current())),
+            array_values(array_filter(
+                $manifest->forServer($keys->current()),
+                fn (ToolDefinition $definition): bool => $gate->visible($definition, $actor),
+            )),
         );
 
         return Response::json(['server' => $keys->current(), 'tools' => $tools]);

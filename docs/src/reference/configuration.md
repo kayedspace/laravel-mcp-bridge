@@ -43,6 +43,7 @@ Each entry becomes an MCP endpoint. See [servers and modules](/guide/servers-and
 | `servers.<key>.prompts` | `[]` | `Prompt` classes served as they are. Call time. |
 | `servers.<key>.tools` | `[]` | Your own `laravel/mcp` `Tool` classes, served as they are beside the generated tools. An entry that is not a `Tool` is dropped. Call time. |
 | `servers.<key>.resources` | `[]` | Your own `laravel/mcp` `Resource` classes, served as they are. An entry that is not a `Resource` is dropped. Call time. |
+| `servers.<key>.page_size` | `null` | How many tools, resources or prompts one page of the server's lists has, from 1 to 50. `null` is `laravel/mcp`'s 15. A client that asks for a size of its own gets that one, up to 50. See [the size of a page](/guide/servers-and-modules#the-size-of-a-page). Call time. |
 | `servers.<key>.oauth` | `null` | The server's own OAuth sign-in through Passport: `['guard' => 'staff', 'login' => '/staff/login']`, the session guard a person approves a client on, required, and the route name or address a guest is sent to, `null` for the application's own sign-in page. A token approved here works on this server only, and the server takes no OAuth token approved elsewhere. Needs `passport.guard` set to `null` and `EnsureMcpAccess` in `passport.middleware`. `null` keeps Passport's one sign-in. See [a sign-in per server](/guide/users-agents#a-sign-in-per-server). Call time. |
 
 ## discovery
@@ -69,7 +70,7 @@ Each source has an `enabled` flag, read at compile time. See [the sources](/sour
 
 `rate_limit` may also be one limit for reads and one for changes, `['read' => '60/minute', 'write' => '10/minute']`, chosen by whether the tool compiles read only. A kind left out has no limit from this setting. A member that is not a rate, or a key other than `read` and `write`, refuses the tools it would have limited with `MCP_BRIDGE_INVALID_RATE_LIMIT`, naming `sources.<name>.rate_limit.read` or `.write`.
 
-`timeout` is the default for a tool without `#[McpTimeout]`, and it reaches neither the description nor the lint. It sets how long the tool's idempotency key is held while a call runs, and for an OpenAPI tool whose document block sets no `timeout` it is the HTTP client's timeout. It interrupts no in-process call. The tables below name the source in the heading, so a key is written without its `sources.<name>.` prefix.
+`timeout` is the default for a tool without `#[McpTimeout]`, and it reaches neither the description nor the lint. It sets how long a retry with the same idempotency key is told to wait for the first call before it is told to check the work, and for an OpenAPI tool whose document block sets no `timeout` it is the HTTP client's timeout. It interrupts no in-process call. The tables below name the source in the heading, so a key is written without its `sources.<name>.` prefix.
 
 ### sources.route
 
@@ -91,7 +92,7 @@ Each source has an `enabled` flag, read at compile time. See [the sources](/sour
 | `deny` | `[]` | Extra deny patterns. Compile time. |
 | `allow_denied` | `[]` | Command names let through the deny list. Compile time. |
 | `destructive_by_default` | `true` | Commands start out destructive; `#[IsDestructive(false)]` or `#[IsReadOnly]` on the command says otherwise. Compile time. |
-| `timeout` | `60` | Seconds a command tool without `#[McpTimeout]` holds its idempotency key while it runs. Compile time. |
+| `timeout` | `60` | Seconds a command tool without `#[McpTimeout]` is expected to take, after which a retry with the same idempotency key is told to check the work instead of wait. Compile time. |
 | `rate_limit` | `'5/minute'` | Default per-tool, per-actor limit; `#[McpRateLimit]` on the command overrides it. Compile time. |
 | `capture_output` | `true` | Returns what the command printed. Call time. |
 | `output_tail_lines` | `20` | Lines of output kept in a failure message. Call time. |
@@ -99,7 +100,7 @@ Each source has an `enabled` flag, read at compile time. See [the sources](/sour
 
 ### sources.job
 
-`reauthorize` asks the Gate again, and checks the token the job was queued with, when a queued job runs, so revoking either stops queued work. `paths` globs are expanded.
+`reauthorize` asks again when a queued job runs: the kill switch, the `accessMcp` gate, the token the job was queued with, the person's scopes and the Gate, so taking any of them away [stops queued work](/sources/job#authority-outlives-dispatch). `paths` globs are expanded.
 
 | Key | Default | Effect |
 | --- | --- | --- |
@@ -107,8 +108,8 @@ Each source has an `enabled` flag, read at compile time. See [the sources](/sour
 | `server` | `ops` | The server job tools go to, unless a server's `groups` claims the tool's `#[McpGroup]`. Compile time. |
 | `queue` | `mcp-bridge` | The queue agent-dispatched jobs go to; `#[McpQueue]` on the job overrides it. Call time. |
 | `paths` | `['app/Jobs']` | Where job classes are scanned. Compile time. |
-| `timeout` | `30` | Seconds a job tool without `#[McpTimeout]` holds its idempotency key while the call runs. Compile time. |
-| `reauthorize` | `true` | Checks the Gate again when the job runs. Call time. |
+| `timeout` | `30` | Seconds a job tool without `#[McpTimeout]` is expected to take, after which a retry with the same idempotency key is told to check the work instead of wait. Compile time. |
+| `reauthorize` | `true` | Asks again, when the job runs, whether its agent may still have it. Call time. |
 | `status_ttl` | `24h` | How long `job_status` can answer for a queued job. Call time. |
 
 ### sources.action
@@ -137,11 +138,12 @@ See [Filament resources](/sources/filament). Each resource entry takes `scopes`,
 | --- | --- | --- |
 | `enabled` | `false` | Turns the Filament source on. Needs `filament/filament`. Compile time. |
 | `panel` | `null` | The panel resources are read through unless an entry names its own; `null` is Filament's default panel. A list of panel ids, such as `['admin', 'support']`, serves [several panels](/sources/filament#several-panels); an empty list is no panel. Resolved at compile time and stored with each tool. |
-| `panel.<id>` | none | A panel of the list written as its id keyed to an array: its own `expose`, `authority`, `scopes`, `rate_limit`, `prefix`, `group` and `tenancy`, each described in [a panel's own settings](/sources/filament#a-panel-s-own-settings). What it leaves out is the key of the same name in this table, except `tenancy`, which only a panel's own entry sets. Compile time; `tenancy` is also read on every call. |
+| `panel.<id>` | none | A panel of the list written as its id keyed to an array: its own `expose`, `authority`, `scopes`, `rate_limit`, `confirm_changes`, `prefix`, `group` and `tenancy`, each described in [a panel's own settings](/sources/filament#a-panel-s-own-settings). What it leaves out is the key of the same name in this table, except `tenancy`, which only a panel's own entry sets. Compile time; `tenancy` is also read on every call. |
 | `panel.<id>.expose` | Inherits `expose` | `all` serves the panel's resources and actions; every other value is `listed`. Compile time. |
 | `panel.<id>.authority` | Inherits `authority` | Under `all`, `resource` asks this panel's resource for the default ability; every other value is `policy`. Compile time, with the ability checked when listing and calling. |
 | `panel.<id>.scopes.read`, `panel.<id>.scopes.write` | Inherits each source scope | Default scopes for this panel's reads and actions under `all`. A resource or action's own scopes take precedence. Compile time. |
 | `panel.<id>.rate_limit` | Inherits `rate_limit` | One rate or a map of `read` and `write` rates for this panel. A tool's entry or `#[McpRateLimit]` takes precedence. An invalid setting refuses the panel's tools. Compile time. |
+| `panel.<id>.confirm_changes` | Inherits `confirm_changes` | Whether this panel's creates, edits and actions ask first. A tool's own `confirm` takes precedence. Compile time. |
 | `panel.<id>.prefix` | Panel id after the first panel; empty for the first | The word before the model in the tool name, such as `desk` in `filament_list_desk_orders`. An empty string gives bare names. Compile time. |
 | `panel.<id>.group` | No additional groups | A group or list of groups added to every tool of the panel, beside the resource's `#[McpGroup]`. A server can claim them through `servers.<key>.groups`. Compile time. |
 | `panel.<id>.tenancy` | `false` | Only `true` serves a panel with tenancy. Requires `ResolvesTenant`, whose answer must be the key of that panel's tenant model. A panel requiring a tenant subscription is refused. Checked at compile time, when listing and on every call; a missing tenant or a person its `canAccessTenant()` refuses gets no tools. See [a panel with tenancy](/sources/filament#a-panel-with-tenancy). |
@@ -152,9 +154,10 @@ See [Filament resources](/sources/filament). Each resource entry takes `scopes`,
 | `resources` | `[]` | Resource classes, each keyed to its `scopes`, `abilities` and optional `panel`, `confirm`, `rate_limit`, `preview`, `withhold`, `withhold_input` and `exclude`. A resource without both `scopes` and `abilities` is refused, unless `expose` is `all`, which supplies them. Compile time, except `withhold`, which is also read when a preview is. |
 | `relations` | `[]` | Resource classes, each keyed to `'view:<relationship>'` or `'edit:<relationship>'` for the table of a relation manager, or `'<page>:table'` for that of a page that manages related records, `=> ['scopes' => [...], 'abilities' => [...]]`, and each entry may also carry `withhold`, `confirm`, `rate_limit` and `exclude`. Each becomes a tool that lists one record's related records. Under `listed`, an entry without both `scopes` and `abilities` is refused; under `all`, an entry overrides or excludes one the panel shows. See [related records](/sources/filament#related-records). Compile time. |
 | `actions` | `[]` | Resource classes, each keyed to `'<page>:<action>' => ['scopes' => [...], 'abilities' => [...]]`, where `<page>` is `index`, `edit`, `view` or `table`, or the entry is `create:create`, `edit:save`, `<page>:<relationship>:<action>` for a relation manager's action, or `<page>:<action>` and `<page>:table:<action>` for a page that manages related records, and each entry may also carry `confirm`, `rate_limit`, `preview`, `accept_secrets`, `withhold_input` and `exclude`. Under `listed`, only the actions listed become tools, each with its own authority, never the resource's, and an entry without both `scopes` and `abilities` is refused. Under `all`, an entry overrides or excludes one the panel offers. See [actions](/sources/filament#actions). Compile time. |
-| `actions.<Resource>.<entry>.accept_secrets` | `[]` | Form fields this action may take although they are secrets: a field marked `password()`, or named by `security.redact` or `security.withhold`. Without it such an action is refused. See [secret fields](/sources/filament#secret-fields). Compile time and call time. |
+| `actions.<Resource>.<entry>.accept_secrets` | `[]` | Form fields this action may take although they are secrets: a field marked `password()`, or named by `security.redact` or `security.withhold`. Without it such an action is refused. What an agent sends for one is masked in the audit trail. See [secret fields](/sources/filament#secret-fields). Compile time and call time. |
 | `resources.<Resource>.withhold_input`, `actions.<Resource>.<entry>.withhold_input` | `[]` | Form fields an agent never fills, by path (`meeting_url`, or `slots.room` or `slots.*.room` for a field of a `Repeater`'s items): left out of the input, refused by name when sent, and left at the form's own value, so an edit keeps what is saved. A `Repeater` whose items hold one is left out of the input too, and refused when sent. The resource's names reach every action of it, and on a relation manager or a related page the related resource's do too: the one it names in `$relatedResource`, or else the panel's resource for its relationship's model. A form with no record that requires such a field is refused. See [fields an agent never fills](/sources/filament#fields-an-agent-never-fills). Compile time and call time. |
 | `rate_limit` | `null` | A limit such as `30/minute` for every Filament tool whose entry sets none, or `['read' => ..., 'write' => ...]` for one per kind (call time, compiled per tool). |
+| `confirm_changes` | `false` | Every Filament tool that changes something, a create, an edit or an action, asks for a confirmation, and no read does. An entry or `#[McpAction]` with a `confirm` of its own wins. Any value that is not empty turns it on. See [every change asks first](/sources/filament#every-change-asks-first). Compile time. |
 | `modal_in_confirmation` | `false` | A confirmation also states the action's custom `modalHeading()` and its `modalDescription()`, worked out for the record as the caller. Off by default, since `withhold` and `redact` cannot reach a sentence. A confirmation of an action with a time field names the zone each time is read in, `time_zones`, whatever this says. See [destructive actions](/sources/filament#destructive-actions). Call time. |
 
 ### sources.resource
@@ -197,7 +200,7 @@ See [modules](/guide/servers-and-modules#modules).
 | `modules.locators` | `['nwidart', 'path-repositories', 'directories']` | Which locators to ask; `*` is all, `[]` is none. Compile time. |
 | `modules.directories` | `[]` | Globs of directories that are each a module. Compile time. |
 | `modules.only` | `['*']` | Restricts to these modules; `*` is every module found, `[]` is none. Compile time. |
-| `modules.except` | `[]` | Skips these modules. Compile time. |
+| `modules.except` | `[]` | Skips these modules; `*` skips them all. Compile time. |
 | `modules.grouping` | `module` | `module` labels a tool with its module as a group; `none` adds no group. A `#[McpGroup]` on the tool replaces the module group. Compile time. |
 | `modules.per_module_servers` | `false` | Gives each module its own server, named after the lower-cased module. Compile time. |
 | `modules.always_prefix_module` | `false` | Prefixes every module tool's name with the snake-cased module name. Compile time. |
@@ -287,14 +290,14 @@ Two strategies for `auth` exist because two kinds of thing connect: a person act
 | `security.service_account` | `null` | Id or email of the real user `service-account` runs as. When it does not resolve, the call is refused rather than falling back to the token holder. Call time. |
 | `security.local_actor` (`MCP_BRIDGE_LOCAL_ACTOR`) | `null` | Id or email of the user a stdio call runs as. Read only for a server started with `mcp:start` and only when nothing authenticated the caller, so it never widens an HTTP surface; not read under `service-account`. With `local` on and this unset, every stdio call is refused. Call time. |
 | `security.require_policy` | `false` | Refuses any write tool whose bound model has no policy, route tools included. Stricter than Laravel's own default, and worth it for an endpoint agents reach. Compile time. |
-| `security.fill_from_auth` | `['user_id', 'created_by']` | Fields hidden from the agent because the application fills them, on every source. A create fills them with the actor's id, an update leaves them, and a remote or OpenAPI tool drops them. `#[McpParam(name, fromAuth: true)]` adds a field for one tool and `fromAuth: false` exempts one. Compile time. |
+| `security.fill_from_auth` | `['user_id', 'created_by']` | Fields hidden from the agent because the application fills them, on every source. A create fills them with the actor's id, an update leaves them, a route's path parameter is filled on every method, and a remote or OpenAPI tool drops them, or is refused when its path needs one. `#[McpParam(name, fromAuth: true)]` adds a field for one tool and `fromAuth: false` exempts one. Compile time. |
 | `security.guards` | `['mcp-bridge', 'sanctum']` | Guards handed the user when a route tool runs. Call time. |
 | `security.route_guards` | `false` | Also hands the user to the guards a route's own `auth:` middleware names, directly or through a group, when the guard's provider model is the user's. Off because for a guard such as `auth:admin` over the same users table, being signed in is the privilege. Call time. |
 | `security.require_scope_for_non_http` | `true` | Non-route candidates must declare `#[McpScope]` and `#[McpAbility]`. Do not turn it off. Compile time. |
 | `security.default_scopes` | `null` | `['read' => 'mcp:read', 'write' => 'mcp:write']` gives every tool that declares no `#[McpScope]` the read or the write scope, by its compiled read-only hint. It never counts as the scope a non-route tool must declare itself. Set without a non-empty `read` and `write`, the tools it would scope are refused with `MCP_BRIDGE_INVALID_DEFAULT_SCOPES`. See [scope levels](/guide/security#scope-levels). Compile time. |
 | `security.confirm_handle_ttl` | `5m` | How long a confirmation handle is good for. Call time. |
 | `security.redact` | `['password', 'token', 'secret', 'national_id']` | Keys containing one of these, ignoring case, are removed from output and masked in the audit (call time), and a model column containing one is left out of the model source's filters, sorts and writes (compile time). See [redaction](/guide/audit-and-events#redaction). |
-| `security.withhold` | `[]` | Key names removed from every tool's output and from confirmation previews, matched exactly or as the last segment of a dotted key (call time); a model column it names is left out of the model source's filters and sorts (compile time). The audit is unchanged. See [withholding](/guide/audit-and-events#withholding). |
+| `security.withhold` | `[]` | Key names removed from every tool's output and from confirmation previews, matched exactly, or for a dotted name such as `customer.address` as the `address` inside `customer` (call time); a model column it names is left out of the model source's filters and sorts (compile time). The audit is unchanged. See [withholding](/guide/audit-and-events#withholding). |
 
 ## integrations
 

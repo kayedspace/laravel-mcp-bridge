@@ -23,6 +23,16 @@ final readonly class SourceResult
         return new self(status: 200, payload: $payload, meta: $meta);
     }
 
+    /**
+     * The source ran to its end and something in it went wrong, so part of
+     * the work may be saved. Not a failure: a client retries one, and a
+     * retry could repeat what was saved. The agent is told so in words.
+     */
+    public static function uncertain(mixed $payload, string $message): self
+    {
+        return new self(status: 200, payload: $payload, meta: ['code' => 'MCP_BRIDGE_UNCERTAIN', 'message' => $message]);
+    }
+
     /** @param array<string, mixed> $meta */
     public static function failed(
         int $status,

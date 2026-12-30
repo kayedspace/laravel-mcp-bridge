@@ -66,6 +66,7 @@ it('re-exports only what the application chose', function (): void {
         // An empty allowlist re-exports nothing; a wildcard, or no list at
         // all, re-exports everything the remote offers.
         ->and(compileRemote(['only' => []])->names())->not->toContain('billing_list_invoices')
+        ->and(compileRemote(['except' => ['*']])->names())->not->toContain('billing_list_invoices')
         ->and(compileRemote(['only' => ['*']])->names())->toContain('billing_list_invoices', 'billing_void_invoice');
 });
 

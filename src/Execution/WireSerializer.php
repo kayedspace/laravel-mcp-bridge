@@ -9,7 +9,6 @@ use Illuminate\Support\Str;
 use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\RouteTarget;
 use KayedSpace\McpBridge\Data\ToolCall;
-use KayedSpace\McpBridge\Enums\FieldType;
 use KayedSpace\McpBridge\Enums\WireIn;
 use KayedSpace\McpBridge\Uploads\Uploads;
 
@@ -46,31 +45,82 @@ class WireSerializer
 
     /**
      * A URI template with its path parameters filled in, and the optional
-     * segments the agent did not supply dropped. Anything still unresolved
-     * was required, and fails where the request lands, which is the same
-     * answer a REST client would get.
+     * segments the agent did not supply dropped. pathErrors() is asked
+     * first, so nothing required is left in it.
      */
     public function path(string $template, ToolCall $call): string
     {
+        foreach ($this->pathValues($call) as $name => $value) {
+            $template = str_replace(['{'.$name.'}', '{'.$name.'?}'], rawurlencode($value), $template);
+        }
+
+        return (string) preg_replace('#/?\{[^}]+\?\}#', '', $template);
+    }
+
+    /**
+     * What is wrong with the values the path needs, by field, so a request
+     * for another address is never made.
+     *
+     * A value left out would be sent as the hole itself, `{order}`, which a
+     * parameter typed as text accepts, and an empty one is the address of
+     * the list. A segment of dots walks up: an HTTP client resolves it
+     * before it sends, and a proxy that decodes the path does for one with
+     * an encoded slash, so `/orders/../status` is `/status`, asked with this
+     * application's own token.
+     *
+     * @return array<string, list<string>>
+     */
+    public function pathErrors(string $template, ToolCall $call): array
+    {
+        $values = $this->pathValues($call);
+        $errors = [];
+
+        preg_match_all('/\{([^}?]+)\}/', $template, $required);
+
+        foreach ($required[1] as $name) {
+            if (($values[$name] ?? '') === '') {
+                $errors[$name] = ["[{$name}] is required."];
+            }
+        }
+
+        foreach ($values as $name => $value) {
+            if (array_intersect(preg_split('#[/\\\\]#', $value) ?: [], ['.', '..']) !== []) {
+                $errors[$name] = ["[{$name}] cannot be [.] or [..], or hold one between slashes."];
+            }
+        }
+
+        return $errors;
+    }
+
+    /**
+     * The value of each path parameter that has one. One the application
+     * fills is the actor's id on every method, not only where a body
+     * creates: here it says whose address this is, and there is no request
+     * without it.
+     *
+     * @return array<string, string>
+     */
+    protected function pathValues(ToolCall $call): array
+    {
+        $values = [];
+
         foreach ($call->definition->input->fields as $field) {
             if ($field->wire?->in !== WireIn::Path) {
                 continue;
             }
 
-            $value = $call->argument($field->path);
+            $value = match (true) {
+                $field->filledFrom === 'auth' => $call->filledFromActor(),
+                $field->hidden => null,
+                default => $call->argument($field->path),
+            };
 
-            if ($value === null) {
-                continue;
+            if ($value !== null) {
+                $values[$field->path] = is_scalar($value) ? (string) $value : '';
             }
-
-            $template = str_replace(
-                ['{'.$field->path.'}', '{'.$field->path.'?}'],
-                rawurlencode((string) (is_scalar($value) ? $value : '')),
-                $template,
-            );
         }
 
-        return (string) preg_replace('#/?\{[^}]+\?\}#', '', $template);
+        return $values;
     }
 
     /**
@@ -180,13 +230,15 @@ class WireSerializer
     }
 
     /**
-     * The schema's maximum is advice until something holds a value to it.
-     * An integer past it is brought back, so a list the tool caps at five
-     * rows is fetched as five and the next page starts at six.
+     * A page size past the schema's maximum is brought back to it, so a
+     * list the tool caps at five rows is fetched as five and the next page
+     * starts at six. Only that: any other number means something, and an
+     * amount lowered from 150 to 100 is one nobody asked for, answered as
+     * done. The code behind the tool holds those to its own rules.
      */
     protected function bounded(Field $field, mixed $value): mixed
     {
-        if ($field->type !== FieldType::Integer || $field->max === null || ! is_numeric($value)) {
+        if ($field->path !== 'per_page' || $field->max === null || ! is_numeric($value)) {
             return $value;
         }
 

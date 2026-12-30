@@ -59,6 +59,7 @@ A Filament tool also needs the actor to pass the panel's guard, `canAccessPanel(
 | `500` on the first request | A guard or rate limiter named in the middleware is not defined. A server switched to `auth:sanctum` needs Sanctum installed (`php artisan install:api`). `doctor` names the missing one. |
 | Connects, lists nothing | Nothing is exposed (`mcp-bridge:tools --refused` says why), the tools are on the other server, a cached manifest is stale, or the actor's token lacks every scope. |
 | Every stdio call is refused as unauthenticated | A subprocess carries no token. Set `security.local_actor` to the user those calls run as; the refusal names the key, and `doctor` reports it when `local` is on. |
+| Calls work, and the audit trail stays empty | The application's own `app/Http/Kernel.php` lacks Laravel's `InvokeDeferredCallbacks` middleware, which writes the rows after the response. `doctor` reports it. See [installing](/guide/getting-started#install). |
 | Wrong URL in the printed setup | `APP_URL` is wrong. |
 
 ## A call is refused
@@ -77,8 +78,10 @@ The agent reads the message. The code is in `mcp-bridge:call`, the audit trail a
 | `MCP_BRIDGE_DISABLED` | "is switched off." | The kill switch. `mcp-bridge:kill --revive`. |
 | `MCP_BRIDGE_CONFIRMATION_REQUIRED` | The preview text. | Not a failure. Call again with the `confirm` handle. |
 | `MCP_BRIDGE_CONFIRMATION_EXPIRED` | "That confirmation is no longer valid ..." | Used, expired, forged or arguments changed. Call again without the handle for a fresh preview. |
+| `MCP_BRIDGE_CANCELLED` | "The application stopped this, so the record was not deleted." | An observer or a listener returned `false` from a model event, such as `deleting`, during a model tool's write. The record was not changed. |
 | `MCP_BRIDGE_FILAMENT_STOPPED` | "The action stopped before it finished." | A Filament action called `halt()` or `cancel()` before it finished. What it wrote earlier stays written unless it runs in a database transaction. See [Filament actions](/sources/filament#actions). |
 | `MCP_BRIDGE_FILAMENT_FAILED` | "The action reported that it failed." | A Filament action called `failure()`. The message carries its failure notification. |
+| `MCP_BRIDGE_UNCERTAIN` | "The action ran, but it reported a problem." | A Filament action or page form finished and sent a danger notification. Read the notification and the record: part of the work may be saved. |
 | `MCP_BRIDGE_VALIDATION` | Field-by-field messages. | The route's rules rejected the input. Check the schema with `mcp-bridge:export`. |
 | `MCP_BRIDGE_UNKNOWN_ARGUMENT` | "Unknown argument [x]." | A field the FormRequest validates is missing from the tool: its `rules()` threw when read, so the tool has none of its fields. `mcp-bridge:lint` reports it as `MCP_BRIDGE_LINT_RULES_UNREADABLE` with the exception. Rules are read with a blank route model and a blank user; start anything else they need, such as a tenant, in [`schema.context`](/concepts/schema#rules-that-need-request-state), then `mcp-bridge:cache`. |
 | `MCP_BRIDGE_SERVER_ERROR` | Names a class in `execution.middleware`. | The class does not exist, so every call stops. Fix the configuration; `mcp-bridge:doctor` reports it under "Call middleware". |
@@ -93,7 +96,7 @@ A confirmation that never succeeds on retry usually means the arguments differ b
 - **"The route did not return JSON."** The route answered HTML. An `auth` middleware redirecting to a login page is the usual cause: the guard your route uses is not in `security.guards`. List it, or turn on [`security.route_guards`](/guide/connecting-clients) when its provider's model is the caller's.
 - **A redirect.** Reported with where it went. Same cause.
 - **A job reports `queued` but nothing happens.** There is no worker for `sources.job.queue` (`mcp-bridge` by default).
-- **A job fails with "can no longer [ability]".** `JobNoLongerAuthorized`: the actor lost the ability or was deleted between dispatch and run. This is working as intended.
+- **A job fails with "so it was not run".** `JobNoLongerAuthorized`: between dispatch and run the tool was switched off, or the actor lost the token, the access, the scope or the ability the call had. The message says which. This is working as intended.
 - **A command fails with a non-zero exit.** The result carries the exit code and the last `output_tail_lines` lines. A command that prompts fails because interaction is off; `mcp-bridge:lint` reports it as `MCP_BRIDGE_LINT_INTERACTIVE`.
 
 ## Lint messages

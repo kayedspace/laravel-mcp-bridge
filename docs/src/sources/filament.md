@@ -117,6 +117,7 @@ With `sources.filament.expose` set to `all`, every resource on each panel `sourc
 | A [list of related records](#related-records) | `scopes.read` | `viewAny,<Model>` and `viewAny,<Related>`, so both policies let the person in |
 | A create (`create:create`, a list page's `create`) | `scopes.write` | `create,<Model>` |
 | Any other action | `scopes.write` | `viewAny,<Model>` |
+| Any tool of a [nested resource](#nested-resources) | as for its kind above | the one above, and `viewAny,<Parent>` for each parent |
 
 The ability is written as Laravel's `can:` middleware writes one, so the person's own policy decides whether they see the tool at all, and every call then asks what the page and the action ask, as for a listed one. A token holding only the read scope sees no action.
 
@@ -139,7 +140,7 @@ Many panels decide who may open a resource in the resource itself, with `canAcce
 
 The package defines both abilities as gates. Each is asked as the person, inside the resource's panel, as Filament asks it on a page, so a resource that reads `Filament::auth()` or the current panel sees what it would see there. A person the panel would not let in has no tool; a resource that throws while it is asked hides the tool and the exception is reported, never read as yes.
 
-A resource with no answer of its own is refused, with what it lacks: one that overrides none of those methods, skips no authorisation, and whose model policy has no method for the operation. Filament lets everyone who enters the panel into such a resource, which is not an authority. Write one of the methods, or give the entry its own abilities. A list of related records also needs an answer for those records: `canViewForRecord()` on the relation manager or `canAccess()` on the page that manages them, or else the related resource's own answer or, without a related resource, a `viewAny` in the related model's policy. An entry's own `abilities` always win, as under `policy`. Any value other than `resource` is `policy`.
+A resource with no answer of its own is refused, with what it lacks: one that overrides none of those methods, and that skips authorization or whose model policy has no method for the operation. Filament lets everyone who enters the panel into such a resource, which is not an authority. Write one of the methods, or give the entry its own abilities. A list of related records also needs an answer for those records: `canViewForRecord()` on the relation manager or `canAccess()` on the page that manages them, or else the related resource's own answer or, without a related resource, a `viewAny` in the related model's policy. A relation manager that skips authorization asks neither, so it needs a `canViewForRecord()` of its own. An entry's own `abilities` always win, as under `policy`. Any value other than `resource` is `policy`.
 
 What `all` finds, and how it is told apart:
 
@@ -210,6 +211,7 @@ What a panel's entry leaves out is what `sources.filament` says, so a panel writ
 | `authority` | [`sources.filament.authority`](#authority-from-the-resource) for this panel. Any value but `resource` is `policy`. |
 | `scopes` | `read` and `write` for this panel's tools under `expose = all`. A kind left out is the source's. |
 | `rate_limit` | A limit for this panel's tools, or one for `read` and one for `write`. A tool's own entry or `#[McpRateLimit]` beats it, and it beats `sources.filament.rate_limit`. Anything that is neither refuses the panel's tools. |
+| `confirm_changes` | [`sources.filament.confirm_changes`](#every-change-asks-first) for this panel, so one panel's changes can ask while another's do not. |
 | `prefix` | The word this panel's tool names carry: `desk` names `filament_list_desk_orders`. An empty string names them bare, as the first panel's are. Unset, it is the panel's id for a panel after the first and nothing for the first. |
 | `group` | A group, or a list of groups, every tool of this panel is in, beside what its resource declares with `#[McpGroup]`. A server whose `groups` names it serves the panel: see [where a tool lands](/guide/servers-and-modules#where-a-tool-lands). |
 | `tenancy` | `true` serves [a panel with tenancy](#a-panel-with-tenancy). Read from the panel's own entry only. |
@@ -293,7 +295,8 @@ The fields are read once, when the manifest compiles, and stored as names: no Fi
 | Shown or hidden by a closure: `->hidden(fn () => ...)`, `->visible(fn () => ...)`, `hiddenOn()`, `visibleOn()` | A field, given to [whoever is shown it](#who-sees-a-field) |
 | Shown or hidden by JavaScript: `hiddenJs()`, `visibleJs()` | Left out, since only a browser can decide it |
 | Inside a layout component that is hidden outright, or by JavaScript, in the table (`Split`, `Stack`, `Panel`) or the infolist (`Section`, `Grid`, `Tabs`, ...) | Left out with it |
-| Inside an infolist layout component that reads another record or state path: `Group::make()->relationship('author')`, `->statePath(...)` | Left out, since its names are no longer paths on this record |
+| Inside an infolist layout component with `relationship()`: `Group::make()->relationship('author')` around `TextEntry::make('name')` | A field through that relationship, `author.name`, as an entry written that way is. A closure on it is asked about the author |
+| Inside an infolist layout component with a `statePath()` of its own | Left out, since its names are no longer paths on this record |
 | Computed by a closure: `->state(fn () => ...)`, `->getStateUsing(...)` | Left out |
 | An aggregate the table adds to its own query: `->counts()`, `->exists()`, `->avg()`, `->max()`, `->min()`, `->sum()` | Left out |
 | Toggled hidden by default: `->toggleable(isToggledHiddenByDefault: true)` | A field a list returns [when asked for it](#narrowing-a-list-as-its-table-does), since the person can show it |
@@ -316,7 +319,9 @@ Whether a field is shown is asked on every call, as the person the call runs for
 
 When two entries share a name, such as the value for some people and a mask for the rest, the field is shown where the one that reads the attribute is.
 
-A closure that throws has not said the field may be shown, so the field is left out and the exception reported. When the view page itself does not open, because its `mount()` needs something only a browser's request carries, the exception is reported and `get` answers with the fields no closure decides. A nested resource's page finds its parent in the URL, which a tool call has none of, so its closures are asked of the page without mounting it.
+The values come from the record that page holds, so an entry for something the page works out as it finds the record, such as a count from `loadCount()` in `resolveRecord()`, is answered as the panel shows it. A confirmation's preview reads it there too. An attribute in the model's `$hidden` is never sent, even when the page calls `makeVisible()`.
+
+A closure that throws has not said the field may be shown, so the field is left out and the exception reported. When the view page itself does not open, because its `mount()` needs something only a browser's request carries, the exception is reported and `get` answers with the fields no closure decides.
 
 An absent field may also be an empty one, since [`output.drop_nulls`](/reference/configuration) removes `null` values by default. To keep a field from agents that a person sees in the panel, name it in the resource's `withhold`, which no closure overrides.
 
@@ -358,7 +363,7 @@ Without `fields`, a list returns the columns the table shows by default, so one 
 
 Each of the others runs through Filament's own path on the mounted list page: the agent's values are set as the person's would be, over the defaults the page mounted with, and the query is the table's filtered and sorted query. A filter's default, the table's default sort and the default tab therefore apply to a list that leaves them out, as they do on the page. A filter sent as `null`, or a toggle sent as `false`, clears its default, as a person can.
 
-Whether a person may use one is asked on every call, as them. A filter hidden from them, a column they cannot see or a tab not shown to them answers `MCP_BRIDGE_VALIDATION` naming the input, never a list that quietly ignored it. A sort, or a select or ternary filter, on a field the resource withholds, or that `security.redact` or `security.withhold` names, is not offered, and neither is search when the table searches such a field, because each would answer the hidden value a row at a time. What counts is the field compared, not the name of the input: a column with `sortable(['salary'])` or `searchable(['salary'])`, and a filter with `->attribute('orders.salary')`, go with `salary`. What a closure of the table's own compares, such as `sortable(query: ...)` or a filter's `query()`, cannot be read, so withhold the field by the name of that column or filter as well. A sort on a column hidden until the person shows it (`toggleable(isToggledHiddenByDefault: true)`) is not offered either, since Filament does not apply it.
+Whether a person may use one is asked on every call, as them. A filter hidden from them, a column they cannot see or a tab not shown to them answers `MCP_BRIDGE_VALIDATION` naming the input, never a list that quietly ignored it. A sort, or a select or ternary filter, on a field the resource withholds, that `security.redact` or `security.withhold` names, or that the model hides with `$hidden` or `$visible`, is not offered, and neither is search when the table searches such a field, because each would answer the hidden value a row at a time. What counts is the field compared, not the name of the input: a column with `sortable(['salary'])` or `searchable(['salary'])`, and a filter with `->attribute('orders.salary')`, go with `salary`. What a closure of the table's own compares, such as `sortable(query: ...)` or a filter's `query()`, cannot be read, so withhold the field by the name of that column or filter as well. A sort on a column hidden until the person shows it (`toggleable(isToggledHiddenByDefault: true)`) is not offered either, since Filament does not apply it.
 
 Each part of the table is read on its own: tabs whose badges, or a filter whose form, cannot be read without a request cost that input, which the lint names, and never the list. `get` takes the resource's record route key, which is the model's route key unless the resource sets `$recordRouteKeyName`.
 
@@ -435,7 +440,21 @@ A field of the related records is withheld when any of these name it, and then n
 - the `withhold` of the related resource: the one the class names in `$relatedResource`, or else the panel's resource for the related model;
 - the `withhold` of the owner's resource, by its path through the relationship: `notes.body`. One that names the relationship, `notes`, refuses the list.
 
-A list is refused when the entry is not one of the two forms above, the page or relationship does not exist, the resource is nested under another, or no column can be read without a request.
+A list is refused when the entry is not one of the two forms above, the page or relationship does not exist, or no column can be read without a request.
+
+## Nested resources
+
+A resource [nested](https://filamentphp.com/docs/5.x/resources/nesting) under another has its parent's key in the URL of every page. Its tools take that key as a required input, before their own: with a `TaskResource` whose `$parentResource` is `ProjectResource`, `filament_list_tasks` takes `project_id`, `filament_get_task` takes `project_id` and `id`, and so do its creates, its edits, its other actions and its lists of related records.
+
+The input is the parent's name in the URL and the key its resource finds a record by, joined with an underscore: `project_id`, or `project_slug` when `ProjectResource` finds a project by its slug. A resource nested twice takes both keys, the outermost first.
+
+On every call:
+
+1. each parent resource's `canAccess()` lets the person in, before any record is looked for, and then the resource's own;
+2. each parent is found through its own resource, and under its own parent, as the page finds it. One the panel would not show, or a key left out, is answered with `MCP_BRIDGE_NOT_FOUND`;
+3. the page opens under that parent, so a list holds its records alone, a record of another parent is not found, and a create makes the record under it.
+
+Under `expose = all`, each parent has to answer for the person as well as the resource: `viewAny,<Parent>`, or with `authority = resource` the parent resource's own check. A tool is refused when a parent has no such answer, and the refusal names it. `'exclude' => true` on the parent switches off the parent's own tools, not those of the resources nested under it.
 
 ## Configuration
 
@@ -449,6 +468,7 @@ A list is refused when the entry is not one of the two forms above, the page or 
 | `sources.filament.actions` | `[]` | Resource classes, each with the `'<page>:<action>'` entries to serve and their `scopes` and `abilities`, or `#[McpAction]` on the resource class. See [actions](#actions). |
 | `sources.filament.authority` | `'policy'` | Under `expose = all`, what the default ability asks: the model policy, or with `resource` the resource itself. See [authority from the resource](#authority-from-the-resource). |
 | `sources.filament.rate_limit` | `null` | A rate limit for every Filament tool whose entry sets none, such as `30/minute`, or one for reads and one for changes: `['read' => '60/minute', 'write' => '10/minute']`. |
+| `sources.filament.confirm_changes` | `false` | Every create, edit and action asks for a confirmation before it runs. See [every change asks first](#every-change-asks-first). |
 | `sources.filament.modal_in_confirmation` | `false` | A confirmation also states the action's own modal heading and description. See [destructive actions](#destructive-actions). |
 
 The shipped `ops` server lists `filament` among its sources, so these tools land on `/mcp/ops`, behind `auth:mcp-bridge`. Set `sources.filament.server` to place them elsewhere; the full order is in [where a tool lands](/guide/servers-and-modules#where-a-tool-lands).
@@ -486,16 +506,24 @@ An entry names where the person would click:
 | --- | --- | --- |
 | `index:<action>` | A header action of the list page, such as a modal create or an export | The action's form |
 | `edit:<action>`, `view:<action>` | A header action of the edit or view page | The record's key and the action's form |
-| `table:<action>` | A record action of the list page's table | The record's key and the action's form |
+| `table:<action>` | A record action of the list page's table | The record's key, [the table's `tab` and `filter`](#the-row-a-table-action-acts-on) and the action's form |
 | `create:create` | The create page's form, submitted as its Create button does | The page's form |
 | `edit:save` | The edit page's form, submitted as its Save button does | The record's key and any fields of the page's form: the record's values fill the rest, so a call names only what it changes |
-| `edit:<relationship>:<action>`, `view:<relationship>:<action>` | An action of the relation manager for that relationship on the edit or view page: a header action such as create, attach or associate, or a record action such as detach. Filament makes a relation manager read-only on a view page unless its `isReadOnly()`, or the panel, says otherwise, so list those that change something under `edit` | The owner's key; for a record action, also the related record's key, as `<relationship, singular>_<key>`: `note_id`; and the action's form |
+| `edit:<relationship>:<action>`, `view:<relationship>:<action>` | An action of the relation manager for that relationship on the edit or view page: a header action such as create, attach or associate, or a record action such as detach. Filament makes a relation manager read-only on a view page unless its `isReadOnly()`, or the panel, says otherwise, so list those that change something under `edit` | The owner's key; for a record action, also the related record's key, as `<relationship, singular>_<key>`: `note_id`, and the table's `tab` and `filter`; and the action's form |
 | `<page>:<action>`, where `<page>` is a `ManageRelatedRecords` page of the resource | A header action of that page | The owner's key and the action's form |
-| `<page>:table:<action>`, for such a page | An action of that page's table: a header action such as create or attach, or a record action | As for a relation manager: the owner's key, the related record's key for a record action, and the action's form |
+| `<page>:table:<action>`, for such a page | An action of that page's table: a header action such as create or attach, or a record action | As for a relation manager: the owner's key, the related record's key and the table's `tab` and `filter` for a record action, and the action's form |
 
 An action's authority is never the resource's: a resource listed under `resources` for reading gives none of its actions anything, and an entry without both `scopes` and `abilities` is refused like any other non-HTTP candidate. The resource needs no entry under `resources` for its actions to be served.
 
 The tool is `filament_<action>_<model>`: `filament_refund_order`, `filament_create_order`, `filament_save_order`; a relation manager's, or a page's that manages related records, adds the relationship, `filament_create_order_notes`. The record's key has the name `get` takes it by, and each field of the form is an argument of its own. Two entries with the same action name on one resource, such as `edit:archive` and `table:archive`, want the same name: one is served and the other refused as `MCP_BRIDGE_NAME_TAKEN`, so list the one you mean. The action's own name is used as it is: `naming.verbs` maps route names only, so an action named `show` is `filament_show_order`, never the resource's `filament_get_order`.
+
+### The row a table action acts on
+
+A person who clicks a button on a row of a table first has to see the row, so a record action of a table takes the `tab` and `filter` its [list](#narrowing-a-list-as-its-table-does) takes. Without them the row is looked for in the table as it opens. An order that a default filter hides, such as a void one, is found when the call clears that filter, `filter: {not_void: false}`, as the person would clear it.
+
+A `RestoreAction` works this way: a deleted record is on no page of the resource, and its table lists it once the `TrashedFilter` asks for it, so the call sends `filter: {trashed: true}`.
+
+The table's own query applies to every call, with every `modifyQueryUsing()` scope, so no filter reaches a record the table never shows this person. An input the list leaves out, such as a filter on a withheld field, is left out here too, and one this person's table does not have is refused by name. When the action's own form has a field named `filter` or `tab`, that name is the form's, and the table's input is left out.
 
 ### What a call checks
 
@@ -503,9 +531,9 @@ A call runs as a read does: as the token's owner, on the panel's guard, with tha
 
 In order, a call:
 
-1. lets the actor into the panel and asks `Resource::canAccess()`, as a read does;
+1. lets the actor into the panel and asks `Resource::canAccess()`, as a read does, and for a [nested resource](#nested-resources) that of each parent first;
 2. finds the record through `Resource::resolveRecordRouteBinding()`, so a record the resource's query hides is not found, with the same answer as one that does not exist, and so is a key the model's binding refuses, such as a malformed UUID on a model with `HasUuids`;
-3. opens the page as Filament does on mount: the list page asks `canViewAny()`, the create page `canCreate()`, the edit page `canEdit($record)`, the view page `canView($record)`, and a table action finds the record again through the table's own query;
+3. opens the page as Filament does on mount: the list page asks `canViewAny()`, the create page `canCreate()`, the edit page `canEdit($record)`, the view page `canView($record)`, and a table action finds the record again through the table's own query, narrowed by the [`tab` and `filter`](#the-row-a-table-action-acts-on) the call sends;
 4. for a relation manager, asks that the page shows it and its `canViewForRecord()` lets the person in, as the page does before it shows one, and finds a related record through the relation manager's own table query, so a record of another owner is not found; a page that manages related records asks its own `canAccess()` for the owner, as Filament does on mount, and finds a related record through its table's query the same way;
 5. refuses with `MCP_BRIDGE_FORBIDDEN` an action that is hidden, disabled or not authorised for this actor and record;
 6. fills the form as the action fills it, `fillForm()` and defaults included, then gives it the arguments one field at a time, in the form's order, running each field's `afterStateUpdated()` as typing into it would, so a field that clears a later one clears it before the later answer is given;
@@ -513,7 +541,7 @@ In order, a call:
 
 A field in `security.fill_from_auth` (`user_id` by default) is filled with the caller's id when the call makes a record: a list page's create, a relation manager's create, the create of a page that manages related records, `create:create`. On a record that exists it is left as the record has it, because the policy that allowed the change was asked "may update", never "may reassign".
 
-A record action with no `authorize()` is still bounded by the resource's query and by the page's own check, because the record is found through both.
+A record action with no `authorize()` is still bounded by the resource's query and by the page's own check, because the record is found through both. On a table, a record that the call's `tab` or `filter` brings into the list is bounded by the table's query instead.
 
 ### What it answers
 
@@ -521,10 +549,13 @@ A record action with no `authorize()` is still bounded by the resource's query a
 | --- | --- |
 | The action ran | `action`, `status: success`, the `record` it made when it made one, the `notifications` it sent (title, body and status, as text), the `redirect` it would have sent the person to, which is not followed, and the `time_zones` each time field read its answer in. Whatever the action's closure returns is not sent. |
 | The page form was submitted | The same, with `action` `create` or `save` and the record's key. |
+| Either sent a danger notification | The same, with `status: uncertain` and a `message` that tells the agent to read the notifications and check the record before it tries again. Its code is `MCP_BRIDGE_UNCERTAIN`. |
 | The form did not validate | `MCP_BRIDGE_VALIDATION`, with the errors under the field names the tool takes. Nothing ran. |
 | The action called `halt()` or `cancel()` | `MCP_BRIDGE_FILAMENT_STOPPED`. Anything it wrote before stopping stays written unless it runs in a database transaction. |
 | The action called `failure()` | `MCP_BRIDGE_FILAMENT_FAILED`, with its failure notification. |
 | The action threw | `MCP_BRIDGE_SERVER_ERROR`, as any source's exception does. |
+
+An action that catches its exception, sends `Notification::make()->danger()` and returns has run to its end, and part of its work may be saved. So the answer is not an error, which a client would retry, and not a success either. The audit trail records the call as `failed`, and a retry with the same [idempotency key](/concepts/output-and-errors#retries-and-idempotency-keys) is given this answer rather than run again. A danger notification sent beside a success one counts the same. For a problem the agent may retry safely, call `$action->failure()` or `$action->halt()` instead.
 
 The page is never rendered and the call needs no session: notifications are read rather than queued for a browser.
 
@@ -540,13 +571,40 @@ Filament's `requiresConfirmation()` is a modal in the browser and never reaches 
 
 An entry's `confirm` overrides this in either direction, and its `preview` puts the record's title and the fields it names in front of the person agreeing.
 
-A preview field is the stored value: an amount kept in minor units reads `50000` where the panel's modal says "500.00 EGP". With `sources.filament.modal_in_confirmation` set to `true`, the confirmation also carries what the modal says. The action is mounted as its modal opens, for the record and as the caller, and a custom `modalHeading()` and the `modalDescription()` go into the confirmation as `heading` and `description`, and at the start of its text. Filament's own defaults, the action's label and its "Are you sure" line, are left out. Mounting runs the action's `mountUsing()` and form-filling hooks, as opening the modal does, and an action this person may not run for this record is answered at that first call instead of a handle. An action whose form has a time field is mounted for its confirmation whatever this setting says, only to name the zone each time is read in, as `time_zones`; the modal's words are still left out, and a form that fails to open leaves the confirmation as it was.
+A preview field is the stored value: an amount kept in minor units reads `50000` where the panel's modal says "500.00 EGP". With `sources.filament.modal_in_confirmation` set to `true`, the confirmation also carries what the modal says. The action is mounted as its modal opens, for the record and as the caller, and a custom `modalHeading()` and the `modalDescription()` go into the confirmation as `heading` and `description`, and at the start of its text. Filament's own defaults, the action's label and its "Are you sure" line, are left out. Mounting runs the action's `mountUsing()` and form-filling hooks, as opening the modal does, and an action this person may not run for this record is answered at that first call instead of a handle. An action, a create or an edit whose form has a time field is mounted for its confirmation whatever this setting says, only to name the zone each time is read in, as `time_zones`; the modal's words are still left out, and a form that fails to open leaves the confirmation as it was.
 
 It is off by default because the heading and description are the application's own sentences: `withhold` and `redact` work on fields and cannot reach a sentence, so a heading that names a withheld field would carry it to the agent. Turn it on when the modals say only what the person running the action may read.
+
+### Every change asks first
+
+Only a destructive action asks by default. Set `sources.filament.confirm_changes` to `true` and every tool that changes something asks: a page's create and save, and every action, a relation manager's included. A list, a get and a list of related records never do.
+
+```php
+'filament' => [
+    'enabled' => true,
+    'expose' => 'all',
+    'confirm_changes' => true,
+    'actions' => [
+        OrderResource::class => [
+            'table:flag' => ['confirm' => false], // this one runs unasked
+        ],
+    ],
+],
+```
+
+An entry or `#[McpAction]` that says `confirm` either way beats it, and a panel's [own entry](#a-panel-s-own-settings) may set it for that panel. The tools ask whatever `security.destructive` says, and are not marked destructive for it. A confirmation holds the agent back only as far as its client shows the preview to the person: see [the security model](/guide/security#destructive-calls-and-confirmation).
 
 ### The form comes from the action
 
 The fields are read once, when the manifest compiles, from every field of the action's form, hidden ones included, since a field hidden until another is filled is still one the agent may need to send. Validation rules become the fields' types and limits, the same way a form request's do. A toggle or checkbox is a boolean, a date picker a date, a select with fixed options an enum, a repeater a list of objects. A date picker's description gives an example of a date (`2027-01-04`), and its input's format is `date`. A time picker's gives an example of a time (`2027-01-04T09:30:00`, or `09:30` for a time alone), and the form reads it as a clock time in the zone Filament applies, ignoring any offset sent with it, so `09:00` for a form in `Africa/Cairo` is stored as `07:00` UTC in winter. The description names that zone only when the picker fixes it with `timezone('Africa/Cairo')`. A zone worked out per person or per record, by a `timezone()` closure or Filament's default (`FilamentTimezone`) set for the signed-in person, is not known while the manifest compiles, so the description says only that the panel applies one. The zone that applied for this person and record is then named in the answer, as `time_zones`, keyed by field, and in a confirmation of an action before it runs. A form built per record carries the same note for each such field in its `data` description. A field that is required only when shown is described as asked for under some conditions and is not marked required; Filament's own validation decides on the call. A `Hidden` field is not an argument, and keeps its default. A page form is read through the page, so its own `form()` and the fields shown only when creating or only when editing resolve as they do there.
+
+#### Limits a closure sets
+
+A limit written down is in the schema: `maxLength(50)`, `maxValue(1000)`, `required()`. One a closure works out, such as `maxValue(fn (Order $record) => $record->balance)`, is not, because the manifest compiles with no record and nobody signed in, and the answer for that would be wrong for everyone else. The closure is not asked; the field's description says "its limits depend on the record or the other answers", or "it can be required, depending on the record or the other answers", and Filament checks the real limit on the call. This covers `required`, the minimum and maximum length, value, date and number of items, `length`, `regex`, `in`, `enum`, and a rule or its condition given as a closure.
+
+- A closure that asks only for `$operation`, such as `required(fn (string $operation) => $operation === 'create')`, is kept, since the tool's page answers it for every record.
+- A date given as an object, such as `minDate(now())`, is left out too, since it is the day of the build. A date written as a string is kept.
+- A closure that makes a `Rule::unique()` or a `Rule::exists()` is asked, only to say which of the two it is.
 
 #### Choices worked out from earlier answers
 
@@ -597,6 +655,8 @@ To serve the action anyway, name the field in the entry's `accept_secrets`:
 
 The same check runs again on every call, against the form built for the record: a form built per record may grow a secret field the blank form had none of, and a manifest compiled before this check refuses the field until it is rebuilt. `accept_secrets` is read when called, so taking a name out of it takes effect at once.
 
+The [audit trail](/guide/audit-and-events) writes `[redacted]` for the value of a field `accept_secrets` names, whatever the field is called, and for a secret the form refused, which an action that asks for a confirmation refuses before it asks. A call turned away before its form is built, by a scope or a rate limit, masks only what `accept_secrets` and `security.redact` name.
+
 #### Fields an agent never fills
 
 `withhold` keeps a field out of what an agent reads. To keep one out of what it writes as well, such as a meeting link only staff set, name it in `withhold_input`, on the action's entry or on the resource for every action of it:
@@ -623,6 +683,14 @@ On a relation manager or a page that manages related records, the related resour
 
 A form with no record to fill the field from, a create page or a create button, cannot be submitted when it requires the field. Such an action is refused, naming the field; `mcp-bridge:lint` reports it as an error when the action is listed and a warning when `expose = all` found it. An action on a record is served, since the record may fill the field; one whose form does not fill it answers Filament's own validation error. `withhold_input` is read again on every call, so adding a name takes effect at once.
 
+A file field is named the same way, and has to be for its form to be served, since an agent has no file to send. Its record keeps the file it has:
+
+```php
+'edit:save' => ['scopes' => ['expenses:write'], 'abilities' => ['edit-expenses'], 'withhold_input' => ['receipt', 'lines.*.scan']],
+```
+
+A call saves neither the field's column nor what the field saves through a relationship, as `SpatieMediaLibraryFileUpload` does. In the panel, a stored path whose file is missing from the disk comes up as an empty field, and saving the form writes `null` over it; a call leaves the path in place, and hands it to the action's own code in `$data`. A hook of the form that clears the file, such as another field's `afterStateUpdated()`, does not clear it here either. A list with a file in its items is withheld whole, as any list with a withheld field is. On a form with no record, that list is also refused when it starts with an item (`defaultItems()` is 1 unless you change it) that requires an answer.
+
 #### Forms built per record
 
 A form built per record or from its own state, `schema(fn (Order $record) => [...])` or `schema(fn (Get $get) => [...])`, can ask different things of different records, so it takes its answers as one `data` object instead. Its description names the fields the form has for a record with nothing set. On the call, Filament builds the form for the real record, and the answers are held to that form: a field it does not have, a `Hidden` one, a file and one filled from the signed-in user are each refused by name under `data.<field>`, as an unknown argument is refused everywhere else. A form that cannot be built for a blank record is refused with what stopped it. A field of it whose choices are worked out from earlier answers is asked for with [`options_for`](#choices-worked-out-from-earlier-answers) as `data.<field>`.
@@ -641,11 +709,11 @@ A form built per record or from its own state, `schema(fn (Order $record) => [..
 | A button Filament turns into a link: one with its own `url()`; a create, edit or view button when the resource has that page (an edit button on the edit page and a view button on the view page excepted); and a relation manager's or related page's create, edit or view button when its related resource has that page. A button that is a `modal()`, keeps its click handler with `livewireClickHandlerEnabled()`, or is set to a model other than that resource's is not a link | Filament never runs a link on the server. List `create:create` or `edit:save` to serve the page's form; `get` reads what a view page shows. |
 | A button that only shows something: no action closure, and its modal's submit turned off, such as a `ViewAction` | It changes nothing; `get` reads the record. |
 | A wizard, in a modal or on a create or edit page | Its steps validate one at a time in the browser. |
-| A form with a file upload | An agent has no file to send. |
-| A form field named like the record key, the related key, `confirm`, `idempotency_key`, `options_for`, or `search` where the tool offers it | The tool already takes an argument by that name. |
+| A form with a file upload that `withhold_input` does not name | An agent has no file to send. Name the field and the form is served [without it](#fields-an-agent-never-fills), unless a form with no record requires the file. |
+| A form field named like the record key, the related key, the key of a [parent](#nested-resources), `confirm`, `idempotency_key`, `options_for`, or `search` where the tool offers it | The tool already takes an argument by that name. |
 | A form field marked `password()`, or named by `security.redact` or `security.withhold`, that the entry's `accept_secrets` does not name | An agent's answers pass through the company that runs it. See [secret fields](#secret-fields). |
-| A form with no record whose required field `withhold_input` names | Nothing would ever fill the field, so the form could never be submitted. See [fields an agent never fills](#fields-an-agent-never-fills). |
-| A nested resource, or a panel with tenancy whose entry does not switch it on | The records belong to a parent a tool call cannot name, or to a tenant nothing names. See [a panel with tenancy](#a-panel-with-tenancy). |
+| A form with no record whose required field `withhold_input` names, or one a closure requires of a blank record or fails to say | Nothing would ever fill the field, so the form could never be submitted. See [fields an agent never fills](#fields-an-agent-never-fills). |
+| A panel with tenancy whose entry does not switch it on | The records belong to a tenant nothing names. See [a panel with tenancy](#a-panel-with-tenancy). |
 | A Filament or Livewire that lacks a member running an action relies on | Running it half way is worse than not running it. The refusal names the member and the installed versions. |
 
 `mcp-bridge:lint` reports each of these as an error, because listing the action is what asked for it.

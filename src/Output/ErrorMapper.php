@@ -39,7 +39,7 @@ class ErrorMapper
                 'MCP_BRIDGE_BAD_REQUEST',
                 $message ?? 'The route rejected the request.',
             ),
-            $result->status === 422 => $this->validation($payload, $message),
+            $result->status === 422 => $this->validation($payload, $message, $result->meta),
             $result->status === 401 => ToolResult::error(
                 'MCP_BRIDGE_UNAUTHENTICATED',
                 'Not authenticated. The connection needs to be re-authorised.',
@@ -74,8 +74,11 @@ class ErrorMapper
         };
     }
 
-    /** @param array<array-key, mixed> $payload */
-    protected function validation(array $payload, ?string $message): ToolResult
+    /**
+     * @param  array<array-key, mixed>  $payload
+     * @param  array<string, mixed>  $meta
+     */
+    protected function validation(array $payload, ?string $message, array $meta): ToolResult
     {
         $errors = is_array($payload['errors'] ?? null) ? $payload['errors'] : [];
 
@@ -85,10 +88,13 @@ class ErrorMapper
             $lines[] = "{$field}: ".$this->flatten($messages);
         }
 
-        return ToolResult::error(
-            'MCP_BRIDGE_VALIDATION',
-            trim(($message ?? 'The input was not valid.')."\n".implode("\n", $lines)),
-            ['errors' => $errors],
+        return new ToolResult(
+            text: trim(($message ?? 'The input was not valid.')."\n".implode("\n", $lines)),
+            structured: ['errors' => $errors],
+            isError: true,
+            errorCode: 'MCP_BRIDGE_VALIDATION',
+            // Which of the arguments the audit trail may not keep; no client is sent it.
+            meta: array_intersect_key($meta, ['audit_mask' => true]),
         );
     }
 

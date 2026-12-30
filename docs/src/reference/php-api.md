@@ -74,7 +74,7 @@ The model names its policy with `#[UsePolicy]`: `KayedSpace\McpBridge\Policies\M
 
 `KayedSpace\McpBridge\Http\Middleware\EnsureMcpAccess` asks the `accessMcp` gate before a person approves an OAuth client, and for a server with [a sign-in of its own](/guide/users-agents#a-sign-in-per-server) signs the person in on its guard and binds the token to it; put it on Passport's routes through `passport.middleware`. See [who may use MCP at all](/guide/security#who-may-use-mcp-at-all). `KayedSpace\McpBridge\Http\Middleware\EnsureOAuthServer` is added to every server's endpoint by the package and refuses an OAuth token approved for another server.
 
-`KayedSpace\McpBridge\Filament\McpBridgePlugin::make()` is a Filament plugin that adds three pages: `KayedSpace\McpBridge\Filament\Pages\McpTokens`, where a signed-in user issues and revokes their own package tokens, `ManageMcpTokens`, where whoever the `manageMcpTokens` gate allows manages everyone's, and `McpActivity`, where they read the audit trail. Register it with `$panel->plugin(McpBridgePlugin::make())`; `->pages([...])` registers only the pages given, such as a subclass that overrides `tokensQuery()`, `connectionsQuery()`, `owners()`, `issuableTo()` or, on the activity page, `entriesQuery()`. With Passport installed, both pages show `KayedSpace\McpBridge\Filament\Widgets\McpConnections` in their footer. See [Filament](/guide/filament#narrowing-the-pages-for-your-application).
+`KayedSpace\McpBridge\Filament\McpBridgePlugin::make()` is a Filament plugin that adds three pages: `KayedSpace\McpBridge\Filament\Pages\McpTokens`, where a signed-in user issues and revokes their own package tokens, `ManageMcpTokens`, where whoever the `manageMcpTokens` gate allows manages everyone's, and `McpActivity`, where they read the audit trail. Register it with `$panel->plugin(McpBridgePlugin::make())`; `->issueForOthers(false)` leaves `ManageMcpTokens` to see and revoke tokens without issuing any, and `->pages([...])` registers only the pages given, such as a subclass that overrides `tokensQuery()`, `connectionsQuery()`, `owners()`, `issuableTo()` or, on the activity page, `entriesQuery()`. With Passport installed, both pages show `KayedSpace\McpBridge\Filament\Widgets\McpConnections` in their footer. See [Filament](/guide/filament#narrowing-the-pages-for-your-application).
 
 ## Events
 
@@ -91,6 +91,7 @@ The model names its policy with `#[UsePolicy]`: `KayedSpace\McpBridge\Policies\M
 | `reviveAll()` | Clear everything. |
 | `killed()` | The list of targets currently off. |
 | `isKilled(ToolDefinition $definition)` | Whether a tool is off. |
+| `isOff(string $tool, string $source, string $server)` | The same for a tool with no definition, such as `upload_file`. |
 
 ## Contracts you can replace
 
@@ -233,5 +234,7 @@ use KayedSpace\McpBridge\Sources\SourceRegistry;
 
 $this->app->afterResolving(SourceRegistry::class, fn (SourceRegistry $registry) => $registry->register(new BusSource(/* ... */)));
 ```
+
+A candidate whose `safety` is destructive can say what the call does to the data in `consequence`, one sentence that goes into the tool's description: `ToolCandidate::DELETES` for a delete. Without one the description says "May make a change that is hard to undo."
 
 Unless the new source inherits HTTP middleware the way a route does, `AuthorityRequirement` will refuse a candidate that declares no scope and no ability. That is intended: do not work around it. Keep `discover()` deterministic (sort by candidate id), return refusals from `validate()` rather than silently skipping, and read declarations rather than run them: never call a controller or a handler to find out about a candidate. The few places the shipped sources do run code at compile time (`rules()`, remote and OpenAPI fetches, Scramble's generator) are listed under [discovery](/concepts/how-it-works#_1-discovery). The `add-a-source` skill in the package repository walks through the steps.

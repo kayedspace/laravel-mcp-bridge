@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace KayedSpace\McpBridge\Filament\Pages;
 
 use Closure;
+use Filament\Actions\Action;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Select;
@@ -21,6 +22,7 @@ use Illuminate\Support\Str;
 use KayedSpace\McpBridge\Contracts\GrantsMcpScopes;
 use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Filament\Concerns\ReadsOwners;
+use KayedSpace\McpBridge\Filament\McpBridgePlugin;
 use KayedSpace\McpBridge\Http\Middleware\Authorize;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Models\McpToken;
@@ -69,6 +71,20 @@ class ManageMcpTokens extends McpTokens
                 TextColumn::make('owner')->label(__('mcp-bridge::filament.manage.columns.owner'))->state(fn (McpToken $record): string => $this->label($record->tokenable)),
             ])
             ->emptyStateDescription(__('mcp-bridge::filament.manage.empty_description'));
+    }
+
+    /**
+     * Not registered when the plugin issues none for others, rather than
+     * hidden, so there is nothing for a request to name either.
+     *
+     * @return list<Action>
+     */
+    protected function getHeaderActions(): array
+    {
+        $panel = Filament::getCurrentOrDefaultPanel();
+        $plugin = $panel?->hasPlugin('mcp-bridge') === true ? $panel->getPlugin('mcp-bridge') : null;
+
+        return $plugin instanceof McpBridgePlugin && ! $plugin->issuesForOthers() ? [] : parent::getHeaderActions();
     }
 
     /**

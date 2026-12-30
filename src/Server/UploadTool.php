@@ -4,16 +4,19 @@ declare(strict_types=1);
 
 namespace KayedSpace\McpBridge\Server;
 
-use Illuminate\Contracts\Auth\Access\Gate;
+use Illuminate\Config\Repository;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Support\Str;
 use KayedSpace\McpBridge\Audit\Redactor;
 use KayedSpace\McpBridge\Contracts\StoresAudit;
 use KayedSpace\McpBridge\Data\AuditEntry;
 use KayedSpace\McpBridge\Enums\Outcome;
+use KayedSpace\McpBridge\Exceptions\UploadRefused;
 use KayedSpace\McpBridge\Security\ActorResolver;
 use KayedSpace\McpBridge\Security\ScopeGate;
+use KayedSpace\McpBridge\Server\Concerns\AsksTheGate;
 use KayedSpace\McpBridge\Server\Concerns\NamesClient;
 use KayedSpace\McpBridge\Uploads\UploadStore;
 use Laravel\Mcp\Request;
@@ -31,6 +34,7 @@ use Throwable;
  */
 class UploadTool extends Tool
 {
+    use AsksTheGate;
     use NamesClient;
 
     public function __construct(
@@ -39,24 +43,14 @@ class UploadTool extends Tool
         protected Redactor $redactor,
         protected ServerKeyResolver $keys,
         protected ActorResolver $actors,
-        protected Gate $gate,
+        protected ScopeGate $gate,
+        protected Repository $config,
+        protected ExceptionHandler $exceptions,
     ) {}
 
-    /**
-     * Hidden from, and refused to, an account the `accessMcp` gate turns
-     * away, like every compiled tool. This one is added to the server rather
-     * than compiled, so it asks the gate itself, or a person with no access
-     * could still store files.
-     */
-    public function shouldRegister(Request $request): bool
+    protected function source(): string
     {
-        return ! $this->denied($this->actors->resolve($request->user()));
-    }
-
-    protected function denied(?Authenticatable $actor): bool
-    {
-        return $this->gate->has(ScopeGate::ACCESS)
-            && $this->gate->forUser($actor)->denies(ScopeGate::ACCESS, [$this->keys->current()]);
+        return 'upload';
     }
 
     public function name(): string
@@ -111,8 +105,10 @@ class UploadTool extends Tool
             return Response::error('Not authenticated. The connection needs to be re-authorised.');
         }
 
-        if ($this->denied($actor)) {
-            return Response::error('This account does not have access to these tools. Do not retry.');
+        $turnedAway = $this->gate->turnedAway($this->name(), $this->source(), $this->keys->current(), $actor);
+
+        if ($turnedAway !== null) {
+            return Response::error($turnedAway->text);
         }
 
         $name = $request->get('name');
@@ -124,8 +120,14 @@ class UploadTool extends Tool
 
         try {
             $upload = $this->uploads->stage($name, $contents, $actor);
-        } catch (Throwable $exception) {
+        } catch (UploadRefused $exception) {
             return Response::error($exception->getMessage());
+        } catch (Throwable $exception) {
+            $this->exceptions->report($exception);
+
+            $detail = $this->config->boolean('mcp-bridge.security.expose_error_details', false) ? ' '.$exception->getMessage() : '';
+
+            return Response::error('The application failed to store the file.'.$detail);
         }
 
         $this->record($upload->name, $upload->size, $actor, $this->clientName($request));
@@ -156,7 +158,7 @@ class UploadTool extends Tool
 
         $entry = new AuditEntry(
             tool: $this->name(),
-            source: 'upload',
+            source: $this->source(),
             // The server this tool was added to, not a guess. It is attached
             // to whichever servers accept a file, so an upload to the
             // operations surface said `default` and the trail disagreed with

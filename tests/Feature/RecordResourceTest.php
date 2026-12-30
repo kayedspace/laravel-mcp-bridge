@@ -107,6 +107,17 @@ it('refuses a tool that is not a get tool, and a record that is not there', func
         ->and(readRecord('model_get_course', 99)->isError())->toBeTrue();
 });
 
+it('only reads, whichever other tool of the model takes a key', function (string $tool): void {
+    config()->set('mcp-bridge.sources.model.operations', ['get', 'update', 'delete']);
+    config()->set('mcp-bridge.sources.model.require_policy', false);
+    config()->set('mcp-bridge.security.destructive', 'allow');
+    app(ManifestRepository::class)->write(app(ManifestCompiler::class)->compile()->definitions);
+
+    expect(app(ManifestRepository::class)->find($tool))->not->toBeNull()
+        ->and(readRecord($tool, 2)->isError())->toBeTrue()
+        ->and(Course::query()->pluck('id')->all())->toBe([1, 2]);
+})->with(['model_update_course', 'model_delete_course']);
+
 it('refuses a caller without the tool\'s scope', function (): void {
     test()->actingAs(new TokenUser([], 3), 'mcp-bridge');
 

@@ -6,6 +6,7 @@ namespace KayedSpace\McpBridge\Resources;
 
 use Illuminate\Config\Repository;
 use Illuminate\Support\Str;
+use KayedSpace\McpBridge\Data\ClassTarget;
 use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\Data\ToolDefinition;
 use KayedSpace\McpBridge\Execution\ToolRunner;
@@ -94,10 +95,17 @@ class RecordResource extends Resource implements HasUriTemplate
         return Response::json($result->structured['data'] ?? $result->text);
     }
 
+    /**
+     * A model's update and delete take the record's key as its `get` does,
+     * and a client reads a resource whenever it likes, without asking
+     * anyone: only the operation says that this one changes nothing.
+     */
     protected function readsRecords(ToolDefinition $definition, string $server): bool
     {
         return $definition->server === $server
-            && $definition->source === 'model';
+            && $definition->source === 'model'
+            && $definition->target instanceof ClassTarget
+            && $definition->target->method === 'get';
     }
 
     /** The input the get tool takes its record's key in. */

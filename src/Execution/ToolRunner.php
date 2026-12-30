@@ -112,10 +112,12 @@ class ToolRunner
         // cheaper of the two mistakes by a wide margin.
         // A call that only asks a field's choices runs nothing, so it never
         // spends or answers from a key meant for the call that does.
-        $replayed = $call->asksOptions() ? null : $this->idempotency->claim($call);
+        $key = $call->asksOptions() ? null : $this->idempotency->key($call);
+        $replayed = $key === null ? null : $this->idempotency->claim($key, $call);
 
         if ($replayed !== null) {
-            $this->record($call, $replayed, $this->elapsed($started), Outcome::Allowed);
+            // An error here is the claim of a call that has not answered: this one was turned away.
+            $this->record($call, $replayed, $this->elapsed($started), $replayed->isError ? Outcome::Refused : Outcome::Allowed);
 
             return $replayed;
         }
@@ -124,8 +126,11 @@ class ToolRunner
         $shaped = $this->execute($source, $call, $status);
 
         // Refused when a middleware answered before the source ran, failed
-        // when the source answered badly, allowed otherwise.
+        // when the source answered badly or could not say its work was done,
+        // allowed otherwise. The agent is not answered an error for the last,
+        // but an operator looking for what went wrong has to find it.
         $outcome = match (true) {
+            $shaped->errorCode === 'MCP_BRIDGE_UNCERTAIN' => Outcome::Failed,
             ! $shaped->isError => Outcome::Allowed,
             $status === null => Outcome::Refused,
             default => Outcome::Failed,
@@ -133,8 +138,8 @@ class ToolRunner
 
         $this->record($call, $shaped, $this->elapsed($started), $outcome, $status);
 
-        if (! $call->asksOptions()) {
-            $this->idempotency->record($call, $shaped);
+        if ($key !== null) {
+            $this->idempotency->record($key, $shaped);
         }
 
         return $shaped;

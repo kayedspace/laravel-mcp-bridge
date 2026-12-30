@@ -309,7 +309,7 @@ class RouteSource implements Source
         return new ToolCandidate(
             source: $this->key(),
             id: $this->id($route, $method),
-            target: new RouteTarget($method, $route->uri(), $route->getName()),
+            target: new RouteTarget($method, $route->uri(), $route->getName(), $route->getDomain()),
             suggestedName: $this->namer->forRoute($route, $method, $declarations->tool?->name),
             // ?? short-circuits the whole left side, so the plain arrow is
             // safe here even though #[McpTool] may be absent.
@@ -325,6 +325,7 @@ class RouteSource implements Source
                 'action' => $action,
             ],
             declared: $this->declared($declarations->toDeclared(), $entry),
+            consequence: $method === 'DELETE' ? ToolCandidate::DELETES : null,
         );
     }
 
@@ -422,7 +423,7 @@ class RouteSource implements Source
         }
 
         foreach ($this->router->getRoutes()->getRoutes() as $route) {
-            if ($route->uri() === $target->uri && in_array($target->method, $route->methods(), true)) {
+            if ($target->is($route) && in_array($target->method, $route->methods(), true)) {
                 return $route;
             }
         }

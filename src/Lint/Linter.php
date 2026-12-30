@@ -104,6 +104,7 @@ class Linter
                     $refusals = [
                         ...$this->compiler->limitRefusals($source, $candidate),
                         ...$this->authority->defaultScopeRefusals($candidate),
+                        ...$this->compiler->pathRefusals($source, $candidate),
                     ];
                 }
 

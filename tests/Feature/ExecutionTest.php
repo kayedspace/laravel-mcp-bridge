@@ -11,10 +11,13 @@ use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
 use KayedSpace\McpBridge\Contracts\ExecutesTools;
+use KayedSpace\McpBridge\Contracts\ResolvesTenant;
+use KayedSpace\McpBridge\Data\Authority;
 use KayedSpace\McpBridge\Data\RouteTarget;
 use KayedSpace\McpBridge\Data\SourceResult;
 use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\Data\ToolResult;
+use KayedSpace\McpBridge\Enums\Outcome;
 use KayedSpace\McpBridge\Events\ToolCalled;
 use KayedSpace\McpBridge\Exceptions\InvalidQueryInput;
 use KayedSpace\McpBridge\Execution\IdempotencyKeys;
@@ -24,10 +27,13 @@ use KayedSpace\McpBridge\McpBridgeManager;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Output\ErrorMapper;
 use KayedSpace\McpBridge\Output\OutputShaper;
+use KayedSpace\McpBridge\Security\TokenGuard;
 use KayedSpace\McpBridge\Tests\Fixtures\Course;
+use KayedSpace\McpBridge\Tests\Fixtures\Middleware\EntersTenant;
 use KayedSpace\McpBridge\Tests\Fixtures\Middleware\RecordsContext;
 use KayedSpace\McpBridge\Tests\Fixtures\Middleware\ThrowsInMiddleware;
 use KayedSpace\McpBridge\Tests\Fixtures\Middleware\VetoesEverything;
+use KayedSpace\McpBridge\Tests\Fixtures\Tenancy\TenantResolver;
 use KayedSpace\McpBridge\Tests\Fixtures\TestUser;
 use KayedSpace\McpBridge\Tests\Fixtures\TokenUser;
 
@@ -59,6 +65,12 @@ it('passes agent input through to the route as real request input', function () 
     [, $shaped] = run('list_courses', ['per_page' => 7]);
 
     expect($shaped->structured['pagination']['per_page'])->toBe(7);
+});
+
+it('lowers a page size over the most the endpoint gives, so the next page starts where this one ends', function () {
+    [, $shaped] = run('list_courses', ['per_page' => 90]);
+
+    expect($shaped->structured['pagination']['per_page'])->toBe(50);
 });
 
 it('refuses an argument no field declares and names the ones it accepts', function () {
@@ -339,6 +351,20 @@ describe('security.route_guards', function () {
             ->and(config('auth.defaults.guard'))->toBe($default);
     });
 
+    it('leaves nobody signed in on the package\'s own guard, as a listed one or the default', function (array $config) {
+        config([...$config, 'auth.guards.mcp-bridge' => ['driver' => 'mcp-bridge', 'provider' => 'users']]);
+        app('router')->get('api/v1/whoami', fn () => ['data' => ['id' => auth('mcp-bridge')->id()]]);
+        $guard = auth()->guard('mcp-bridge');
+
+        expect($guard)->toBeInstanceOf(TokenGuard::class)
+            ->and(callRoute('api/v1/whoami')->payload['data']['id'])->toBe(1)
+            ->and($guard->hasUser())->toBeFalse()
+            ->and($guard->user())->toBeNull();
+    })->with([
+        'listed' => [['mcp-bridge.security.guards' => ['mcp-bridge']]],
+        'the default' => [['mcp-bridge.security.guards' => [], 'auth.defaults.guard' => 'mcp-bridge']],
+    ]);
+
     it('puts back whoever a listed guard held before the call', function () {
         config(['mcp-bridge.security.guards' => ['admin']]);
         auth()->guard('admin')->setUser(new TestUser(99));
@@ -460,7 +486,9 @@ describe('through the kernel', function () {
             ->and($shaped->text)->toContain('Allowed filter(s) are `title, status`');
     });
 
-    it('keeps the model class out of a not found answer', function () {
+    it('answers for a missing record in the same words on every Laravel, without the model class', function (bool $debug) {
+        config(['app.debug' => $debug]);
+
         defineResourceRoutes();
 
         Schema::create('courses', function ($table): void {
@@ -473,13 +501,15 @@ describe('through the kernel', function () {
 
         // The handler renders a missing bound model as "No query results for
         // model [...]", naming the class, which is the application's
-        // business rather than the agent's.
+        // business rather than the agent's. From 13.50 it says "Not Found"
+        // instead while debug is off.
         $definition = toolNamed('get_catalogue', app(ManifestCompiler::class)->compile());
         $result = app(ExecutesTools::class)->execute(callTool($definition, ['course' => 404]));
+        $shaped = app(ErrorMapper::class)->map($result, $definition);
 
         expect($result->status)->toBe(404)
-            ->and($result->payload['message'])->toBe('Not found.');
-    });
+            ->and($shaped->text)->toBe('Not found. Use the matching list tool to find a valid id.');
+    })->with(['with debug off' => false, 'with debug on' => true]);
 });
 
 it('cuts a list down to the token budget even when it fits the item limit', function () {
@@ -579,6 +609,29 @@ describe('idempotency keys', function () {
             ->and($second->structured)->toBe($first->structured);
     });
 
+    it('reads again whatever key a read is sent, so its answer is never an old one', function () {
+        $allowed = true;
+        Gate::define('read-courses', function () use (&$allowed): bool {
+            return $allowed;
+        });
+        app('router')->get('api/v1/guarded', fn () => ['data' => ['id' => 1]])->middleware('can:read-courses');
+
+        $call = fn (): ToolResult => app(ToolRunner::class)->run(new ToolCall(
+            definition: definition(name: 'read_guarded', target: new RouteTarget('GET', 'api/v1/guarded'), authority: new Authority),
+            arguments: [],
+            actor: new TestUser,
+            requestId: 'r',
+            idempotencyKey: 'again',
+        ));
+
+        expect($call()->isError)->toBeFalse()
+            ->and($call()->meta)->not->toHaveKey('replayed');
+
+        $allowed = false;
+
+        expect($call()->errorCode)->toBe('MCP_BRIDGE_FORBIDDEN');
+    });
+
     it('does not replay one user model\'s result to another that shares its id', function () {
         $call = fn (TestUser $actor): ToolResult => app(ToolRunner::class)->run(new ToolCall(
             definition: toolNamed('create_course'),
@@ -591,6 +644,57 @@ describe('idempotency keys', function () {
         $call(new TestUser(1));
 
         expect($call(new TokenUser(['*'], 1))->meta['replayed'] ?? false)->toBeFalse();
+    });
+
+    it('does not replay to someone in one tenant what they were answered in another', function () {
+        app()->bind(ResolvesTenant::class, TenantResolver::class);
+        $definition = toolNamed('create_course');
+
+        $call = function (string $tenant) use ($definition): ToolResult {
+            TenantResolver::$answer = $tenant;
+
+            return app(ToolRunner::class)->run(new ToolCall(
+                definition: $definition,
+                arguments: ['title' => 'Shared', 'status' => 'draft'],
+                actor: new TestUser,
+                requestId: 'tenant',
+                idempotencyKey: 'same-key',
+            ));
+        };
+
+        try {
+            expect($call('a')->meta)->not->toHaveKey('replayed')
+                ->and($call('b')->meta)->not->toHaveKey('replayed')
+                ->and($call('a')->meta['replayed'] ?? false)->toBeTrue();
+        } finally {
+            TenantResolver::$answer = null;
+        }
+    });
+
+    it('remembers under the key it claimed, whatever tenant the call then runs in', function () {
+        app()->bind(ResolvesTenant::class, TenantResolver::class);
+        config(['mcp-bridge.execution.middleware' => [EntersTenant::class]]);
+        $definition = toolNamed('create_course');
+
+        $call = function () use ($definition): ToolResult {
+            TenantResolver::$answer = null;
+
+            return app(ToolRunner::class)->run(new ToolCall(
+                definition: $definition,
+                arguments: ['title' => 'Entered', 'status' => 'draft'],
+                actor: new TestUser,
+                requestId: 'entered',
+                idempotencyKey: 'entered',
+            ));
+        };
+
+        try {
+            $call();
+
+            expect($call()->meta['replayed'] ?? false)->toBeTrue();
+        } finally {
+            TenantResolver::$answer = null;
+        }
     });
 
     it('reads the same arguments in another key order as the same call', function () {
@@ -648,28 +752,58 @@ describe('idempotency keys', function () {
             ->and($call(['status' => 'draft'])->meta)->not->toHaveKey('replayed');
     });
 
-    it('holds an in-flight claim only as long as the tool may run', function () {
+    it('never runs a call again while the first may still be running, however long it takes', function () {
         $definition = toolNamed('create_course');
-        $arguments = ['title' => 'Immunology', 'status' => 'draft'];
 
         $call = new ToolCall(
             definition: $definition,
-            arguments: $arguments,
+            arguments: ['title' => 'Immunology', 'status' => 'draft'],
             actor: new TestUser,
             requestId: 'r',
-            idempotencyKey: 'abandoned',
+            idempotencyKey: 'slow',
         );
 
         $keys = app(IdempotencyKeys::class);
+        $key = (string) $keys->key($call);
 
-        // A first call that claimed the key and died before recording: the
-        // claim must expire with the tool's timeout, not the result's ttl.
-        expect($keys->claim($call))->toBeNull()
-            ->and($keys->claim($call)?->errorCode)->toBe('MCP_BRIDGE_IN_FLIGHT');
+        expect($keys->claim($key, $call))->toBeNull()
+            ->and($keys->claim($key, $call)?->text)->toContain('Wait for it');
 
+        // Nothing interrupts a tool at its timeout, so past it the first
+        // call may be running still, or have died with part of its work done.
         $this->travel($definition->limits->timeout + 1)->seconds();
 
-        expect($keys->claim($call))->toBeNull();
+        $late = $keys->claim($key, $call);
+
+        expect($late?->errorCode)->toBe('MCP_BRIDGE_IN_FLIGHT')
+            ->and($late?->text)->toContain('Check whether')->not->toContain('Wait for it');
+
+        $keys->record($key, ToolResult::ok('Done.'));
+
+        expect($keys->claim($key, $call)?->meta['replayed'] ?? false)->toBeTrue();
+    });
+
+    it('records a retry of a call still running as refused, and a replay as allowed', function () {
+        $call = new ToolCall(
+            definition: toolNamed('create_course'),
+            arguments: ['title' => 'Immunology', 'status' => 'draft'],
+            actor: new TestUser,
+            requestId: 'r',
+            idempotencyKey: 'recorded',
+        );
+        $outcomes = [];
+        Event::listen(ToolCalled::class, function (ToolCalled $event) use (&$outcomes): void {
+            $outcomes[] = $event->outcome;
+        });
+
+        $keys = app(IdempotencyKeys::class);
+        $key = (string) $keys->key($call);
+        $keys->claim($key, $call);
+        app(ToolRunner::class)->run($call);
+        $keys->record($key, ToolResult::ok('Done.'));
+        app(ToolRunner::class)->run($call);
+
+        expect($outcomes)->toBe([Outcome::Refused, Outcome::Allowed]);
     });
 
     it('treats the same key on another tool as another operation', function () {

@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Filament\Panel;
 use Filament\PanelRegistry;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -15,9 +16,9 @@ use KayedSpace\McpBridge\Data\ToolResult;
 use KayedSpace\McpBridge\Lint\Linter;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\CaseResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\CaseResource\ViewCase;
-use KayedSpace\McpBridge\Tests\Fixtures\Filament\NestedCaseResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\PanelUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\StackedCaseResource;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\Ticket;
 
 /** @param array<string, mixed> $settings */
 function serveCases(string $resource = CaseResource::class, array $settings = []): void
@@ -81,7 +82,7 @@ beforeEach(function (): void {
 
     config()->set('auth.providers.users.model', PanelUser::class);
     Gate::define('view-cases', fn (Authenticatable $user): bool => true);
-    app(PanelRegistry::class)->register(Panel::make()->id('desk')->path('desk')->resources([CaseResource::class, StackedCaseResource::class, NestedCaseResource::class]));
+    app(PanelRegistry::class)->register(Panel::make()->id('desk')->path('desk')->resources([CaseResource::class, StackedCaseResource::class]));
     serveCases();
     Auth::shouldUse('mcp-bridge');
 
@@ -98,6 +99,13 @@ beforeEach(function (): void {
         ['id' => 2, 'ticket_id' => 1, 'body' => 'Private: blame Bob.'],
         ['id' => 3, 'ticket_id' => 1, 'body' => 'Jammed again.'],
     ]);
+});
+
+afterEach(function (): void {
+    if (class_exists(Panel::class)) {
+        ViewCase::$resolves = null;
+        CaseResource::$linked = false;
+    }
 });
 
 describe('the columns of a list', function (): void {
@@ -170,6 +178,24 @@ describe('the entries of a record', function (): void {
             ->and($member)->toMatchArray(['title' => 'Printer jam', 'notes' => 'Tray 2'])->not->toHaveKeys(['internal_code', 'author.name']);
     });
 
+    it('answers with the record the page holds, what it worked out for it included', function (): void {
+        ViewCase::$resolves = fn (Ticket $record): Ticket => $record->loadCount('replies')
+            ->load(['replies' => fn (HasMany $replies) => $replies->where('id', '>', 1)])
+            ->setAttribute('secret', 'hush')->makeVisible('secret');
+
+        $data = caseData($this->callMcpTool('filament_get_ticket', ['id' => 1], $this->lead));
+
+        expect($data)->toMatchArray(['id' => 1, 'replies_count' => 3, 'replies.id' => [2, 3]])
+            // The model's word that it is not for output, which no page takes back.
+            ->and($data['secret'] ?? null)->toBeNull();
+
+        serveCases(settings: ['confirm' => true, 'preview' => ['replies_count']]);
+        $this->refreshMcpTools();
+
+        expect($this->callMcpTool('filament_get_ticket', ['id' => 1], $this->lead)->structured['confirmation']['subject'] ?? null)
+            ->toBe(['replies_count' => 3]);
+    });
+
     it('hides an entry by the record\'s own value', function (): void {
         expect(caseData($this->callMcpTool('filament_get_ticket', ['id' => 2], $this->lead)))->not->toHaveKey('notes')->toHaveKey('internal_code');
     });
@@ -187,6 +213,40 @@ describe('the entries of a record', function (): void {
             ->and($member)->not->toHaveKey('replies.ticket_id')
             ->and(caseData($this->callMcpTool('filament_get_ticket', ['id' => 1], $this->lead))['replies.ticket_id'])->toBe([1, 1, 1])
             ->and(caseData($this->callMcpTool('filament_get_ticket', ['id' => 2], $this->member))['replies.body'])->toBe([]);
+    });
+
+    it('reads a layout with a relationship as paths through it, asking what is in it about the related record', function (): void {
+        CaseResource::$linked = true;
+        $lead = caseData($this->callMcpTool('filament_get_ticket', ['id' => 1], $this->lead));
+        $member = caseData($this->callMcpTool('filament_get_ticket', ['id' => 1], $this->member));
+
+        expect($lead)->toMatchArray([
+            'author.id' => $this->lead->id,
+            'author.email' => $this->lead->email,
+            'author.is_admin' => true,
+            'replies.ticket.title' => ['Printer jam', 'Printer jam', 'Printer jam'],
+            'replies.ticket.author.name' => ['Lead', 'Lead', 'Lead'],
+        ])
+            // Hidden by its own model, and two layouts whose state is elsewhere.
+            ->and($lead['author.password'] ?? null)->toBeNull()
+            ->and($this->mcpTool('filament_get_ticket')->output?->fields)->not->toContain('flag', 'author.panel_access', 'other.panel_access', 'panel_access')
+            ->and($member)->toHaveKeys(['author.email', 'replies.ticket.title'])->not->toHaveKeys(['author.is_admin', 'replies.ticket.author.name']);
+
+        Ticket::query()->whereKey(1)->update(['author_id' => $this->member->id]);
+        Ticket::query()->whereKey(2)->update(['author_id' => null]);
+
+        expect(caseData($this->callMcpTool('filament_get_ticket', ['id' => 1], $this->lead)))->toHaveKey('author.id')->not->toHaveKey('author.email')
+            ->and(caseData($this->callMcpTool('filament_get_ticket', ['id' => 2], $this->lead)))->toHaveKey('title')->not->toHaveKeys(['author.id', 'author.email']);
+    });
+
+    it('withholds and redacts a field of such a layout by its path, as an entry written that way', function (): void {
+        CaseResource::$linked = true;
+        serveCases(settings: ['withhold' => ['author.id']]);
+        config()->set('mcp-bridge.security.redact', ['email']);
+        $this->refreshMcpTools();
+
+        expect($this->mcpTool('filament_get_ticket')->output?->fields)->toContain('author.is_admin')->not->toContain('author.id')
+            ->and(caseData($this->callMcpTool('filament_get_ticket', ['id' => 1], $this->lead))['author.email'] ?? null)->not->toBe($this->lead->email);
     });
 
     it('reports a closure that fails and hides its field, never the record', function (): void {
@@ -210,13 +270,6 @@ describe('the entries of a record', function (): void {
         expect($lead)->toBe(['id' => 1, 'title' => 'Printer jam', 'replies.id' => [1, 2, 3]]);
 
         Exceptions::assertReported(fn (RuntimeException $exception): bool => $exception->getMessage() === 'No session.');
-    });
-
-    it('asks a nested resource\'s page without mounting it, since no call carries the parent its URL would', function (): void {
-        serveCases(NestedCaseResource::class);
-
-        expect(caseData($this->callMcpTool('filament_get_ticket', ['id' => 1], $this->lead)))->toHaveKeys(['title', 'internal_code'])
-            ->and(caseData($this->callMcpTool('filament_get_ticket', ['id' => 2], $this->member)))->not->toHaveKeys(['notes', 'internal_code']);
     });
 
     it('previews for a confirmation only what this person is shown', function (): void {

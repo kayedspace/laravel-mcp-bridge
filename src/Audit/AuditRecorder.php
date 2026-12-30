@@ -9,6 +9,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
 use KayedSpace\McpBridge\Contracts\StoresAudit;
 use KayedSpace\McpBridge\Data\AuditEntry;
+use KayedSpace\McpBridge\Data\FilamentActionTarget;
 use KayedSpace\McpBridge\Data\RouteTarget;
 use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\Data\ToolDefinition;
@@ -42,7 +43,7 @@ class AuditRecorder
             status: $status,
             durationMs: $durationMs,
             confirmed: $call->confirm !== null,
-            masked: $this->masked($call->definition),
+            masked: $this->masked($call->definition, $result),
         ));
     }
 
@@ -89,19 +90,32 @@ class AuditRecorder
 
     /**
      * The arguments this tool keeps out of the trail: its
-     * `#[McpParam(auditMask: true)]`, and on a route its entry's
-     * `audit_mask`, read when called as withholding is, so a path added
-     * there holds before the manifest is cached again.
+     * `#[McpParam(auditMask: true)]`, the secrets a Filament form refused,
+     * and what configuration names, read when called as withholding is, so
+     * a path added there holds before the manifest is cached again. That is
+     * a route entry's `audit_mask`, and a Filament action's
+     * `accept_secrets`, whose fields may have a name `redact` does not know.
      *
      * @return list<string>
      */
-    protected function masked(ToolDefinition $definition): array
+    protected function masked(ToolDefinition $definition, ToolResult $result): array
     {
-        $paths = $definition->auditMask;
+        $refused = $result->meta['audit_mask'] ?? null;
+        $paths = [...$definition->auditMask, ...(is_array($refused) ? $refused : [])];
 
         if ($definition->target instanceof RouteTarget) {
             $entry = $this->config->array('mcp-bridge.routes', [])[$definition->target->routeName ?? ''] ?? null;
             $paths = [...$paths, ...(is_array($entry) && is_array($entry['audit_mask'] ?? null) ? $entry['audit_mask'] : [])];
+        }
+
+        if ($definition->target instanceof FilamentActionTarget) {
+            $entries = $this->config->array('mcp-bridge.sources.filament.actions', [])[$definition->target->resource] ?? null;
+            $entry = is_array($entries) ? ($entries[$definition->target->entry()] ?? null) : null;
+
+            foreach (is_array($entry) && is_array($entry['accept_secrets'] ?? null) ? $entry['accept_secrets'] : [] as $path) {
+                // A form built per record takes its answers under `data`.
+                $paths = is_string($path) ? [...$paths, $path, "data.{$path}"] : $paths;
+            }
         }
 
         return array_values(array_filter($paths, 'is_string'));

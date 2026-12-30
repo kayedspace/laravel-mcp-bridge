@@ -17,6 +17,7 @@ use Filament\Forms\Components\TagsInput;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\TimePicker;
 use Filament\Forms\Components\Toggle;
+use Filament\Notifications\Notification;
 use Filament\Resources\Pages\EditRecord;
 use Filament\Schemas\Components\Fieldset;
 use Filament\Schemas\Components\Section;
@@ -36,6 +37,13 @@ class EditOrder extends EditRecord
 
     /** @var list<mixed> What ran, in order, so a test can see the lifecycle. */
     public static array $log = [];
+
+    protected function afterSave(): void
+    {
+        if ($this->getRecord()->getAttribute('title') === 'Unsent') {
+            Notification::make()->title('The customer was not told')->danger()->send();
+        }
+    }
 
     protected function getHeaderActions(): array
     {
@@ -106,6 +114,26 @@ class EditOrder extends EditRecord
             Action::make('fails')
                 ->failureNotificationTitle('The courier refused it')
                 ->action(fn (Action $action) => $action->failure()),
+
+            // Catches what went wrong after part of it was saved, and only says so.
+            Action::make('charge')
+                ->action(function (Order $record): void {
+                    static::$log[] = 'charge';
+                    $record->update(['status' => 'charged']);
+                    Notification::make()->title('The receipt was not sent')->body('<b>Mail is down</b>')->danger()->send();
+                }),
+
+            // Says it worked, and beside that what did not.
+            Action::make('dispatch')
+                ->action(function (): void {
+                    Notification::make()->title('No courier today')->danger()->send();
+                })
+                ->successNotificationTitle('Dispatched'),
+
+            Action::make('warn')
+                ->action(function (): void {
+                    Notification::make()->title('Low stock')->warning()->send();
+                }),
 
             // Read in the picker's zone, a zone worked out per record, the
             // panel's, and a date with no time at all.

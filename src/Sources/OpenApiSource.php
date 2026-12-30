@@ -128,6 +128,7 @@ class OpenApiSource implements Source
                 'body' => $body,
                 'unsupported' => $unsupported,
             ],
+            consequence: $method === 'DELETE' ? ToolCandidate::DELETES : null,
             declared: new Declared(
                 scopes: $this->strings($settings['scopes'] ?? null),
                 abilities: $this->strings($settings['abilities'] ?? null),
@@ -160,7 +161,7 @@ class OpenApiSource implements Source
     /**
      * `only` is an allowlist of operationIds or `METHOD /path` entries: `*`,
      * or leaving it out, exposes every operation, and an empty list exposes
-     * none. `except` then removes from whatever `only` allowed.
+     * none. `except` then removes from whatever `only` allowed, `*` all of it.
      *
      * @param  array<string, mixed>  $settings
      */
@@ -174,7 +175,7 @@ class OpenApiSource implements Source
             return false;
         }
 
-        return array_intersect($names, $except) === [];
+        return array_intersect(['*', ...$names], $except) === [];
     }
 
     /** @return list<array<string, mixed>> */

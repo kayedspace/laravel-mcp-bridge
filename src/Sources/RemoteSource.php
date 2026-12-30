@@ -202,7 +202,7 @@ class RemoteSource implements Source
     /**
      * `only` is an allowlist: `*` re-exports every tool the remote offers,
      * which a block that leaves it out gets, and an empty list re-exports
-     * none. `except` then removes from whatever `only` allowed.
+     * none. `except` then removes from whatever `only` allowed, `*` all of it.
      */
     protected function allowed(string $server, string $name): bool
     {
@@ -215,7 +215,7 @@ class RemoteSource implements Source
             return false;
         }
 
-        return ! in_array($name, $except, true);
+        return array_intersect(['*', $name], $except) === [];
     }
 
     /** @return list<string> */

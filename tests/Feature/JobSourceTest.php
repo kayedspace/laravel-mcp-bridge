@@ -3,11 +3,13 @@
 declare(strict_types=1);
 
 use Illuminate\Contracts\Auth\Access\Gate;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use KayedSpace\McpBridge\Contracts\GrantsMcpScopes;
 use KayedSpace\McpBridge\Exceptions\JobNoLongerAuthorized;
 use KayedSpace\McpBridge\Execution\JobExecutor;
 use KayedSpace\McpBridge\Execution\JobStatuses;
@@ -16,6 +18,7 @@ use KayedSpace\McpBridge\Execution\TracksJobStatus;
 use KayedSpace\McpBridge\Manifest\CompileResult;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Models\McpToken;
+use KayedSpace\McpBridge\Security\KillSwitch;
 use KayedSpace\McpBridge\Server\JobStatusTool;
 use KayedSpace\McpBridge\Tests\Fixtures\AgentUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Course;
@@ -343,21 +346,66 @@ describe('authority at run time', function (): void {
             ->toThrow(JobNoLongerAuthorized::class, 'revoked or has expired');
     });
 
-    it('still runs a job queued before the token was carried', function (): void {
-        app(Gate::class)->define('run-reports', fn (): bool => true);
+    it('will not run the job once a call of its tool would be turned away', function (Closure $close, string $said): void {
+        createKillsTable();
+        app()->instance(GrantsMcpScopes::class, $level = new class implements GrantsMcpScopes
+        {
+            /** @var list<string> */
+            public array $scopes = ['ops:*'];
 
-        // What a v0.1 payload unserialises to: the token properties never set.
-        $current = serialize(new ReauthorizesJob('recalculate_course', TestUser::class, 7, ['run-reports']));
-        $old = str_replace(':6:{', ':4:{', preg_replace('/s:9:"tokenType";N;s:7:"tokenId";N;/', '', $current));
+            public function for(Authenticatable $user, string $server): array
+            {
+                return $server === 'ops' ? $this->scopes : [];
+            }
+        });
+        Queue::fake();
+
+        app(JobExecutor::class)->execute(callTool(toolNamed('recalculate_course', compileJobs()), ['course' => 4, 'status' => 'published'], TestUser::query()->findOrFail(7)));
+
+        $middleware = null;
+        Queue::assertPushed(RecalculateCourse::class, function (RecalculateCourse $job) use (&$middleware): bool {
+            $middleware = collect($job->middleware)->first(fn (object $m): bool => $m instanceof ReauthorizesJob);
+
+            return $middleware !== null;
+        });
+
+        $middleware = unserialize(serialize($middleware));
+        $middleware->handle(new stdClass, fn (): null => null);
+
+        $close($level);
+
+        expect(fn () => $middleware->handle(new stdClass, fn (): null => null))
+            ->toThrow(JobNoLongerAuthorized::class, $said);
+    })->with([
+        'its tool switched off' => [fn () => app(KillSwitch::class)->kill('recalculate_course'), 'switched off'],
+        'its source switched off' => [fn () => app(KillSwitch::class)->kill('source:job'), 'switched off'],
+        'its server switched off' => [fn () => app(KillSwitch::class)->kill('server:ops'), 'switched off'],
+        'an account with no access to its server' => [fn () => app(Gate::class)->define('accessMcp', fn (TestUser $user, string $server): bool => $server !== 'ops'), 'may no longer use the server [ops]'],
+        'a person whose level was lowered' => [fn (object $level): array => $level->scopes = ['ops:read'], 'can no longer hold the scope [ops:write]'],
+    ]);
+
+    it('judges a job an earlier release queued by what it carries', function (array $carried): void {
+        createKillsTable();
+        app(KillSwitch::class)->kill('server:ops');
+
+        $class = ReauthorizesJob::class;
+        $queued = sprintf('O:%d:"%s":%d:{%s}', strlen($class), $class, count($carried), collect($carried)
+            ->map(fn (mixed $value, string $property): string => serialize($property).serialize($value))->implode(''));
 
         $ran = false;
-        unserialize($old)->handle(new stdClass, function () use (&$ran): void {
+        unserialize($queued)->handle(new stdClass, function () use (&$ran): void {
             $ran = true;
         });
 
-        expect($old)->not->toContain('tokenType')
-            ->and($ran)->toBeTrue();
-    });
+        expect($ran)->toBeTrue();
+
+        app(KillSwitch::class)->kill('recalculate_course');
+
+        expect(fn () => unserialize($queued)->handle(new stdClass, fn (): null => null))->toThrow(JobNoLongerAuthorized::class, 'switched off');
+    })->with([
+        'v0.1' => [['tool' => 'recalculate_course', 'actorType' => TestUser::class, 'actorId' => 7, 'abilities' => ['run-reports']]],
+        'v0.2' => [['tool' => 'recalculate_course', 'actorType' => TestUser::class, 'actorId' => 7, 'abilities' => ['run-reports'], 'tokenType' => null, 'tokenId' => null]],
+    ]);
 
     it('will not run the job once the actor is gone', function (): void {
         TestUser::query()->where('id', 7)->delete();
@@ -426,6 +474,28 @@ describe('what became of it', function (): void {
         expect($response->isError())->toBeTrue()
             ->and(app(JobStatusTool::class)->handle(new McpRequest(['id' => 'no-such-id']))->isError())->toBeTrue();
     });
+
+    it('is hidden and refused while it is switched off, or to an account the accessMcp gate turns away', function (Closure $close, string $said): void {
+        createKillsTable();
+        $actor = new TokenUser(['ops:write'], 7);
+        $id = app(JobStatuses::class)->queued(callTool(toolNamed('recalculate_course', compileJobs()), actor: $actor), RecalculateCourse::class);
+        auth()->guard()->setUser($actor);
+        $request = new McpRequest(['id' => $id]);
+
+        expect(app(JobStatusTool::class)->shouldRegister($request))->toBeTrue();
+
+        $close();
+        $response = app(JobStatusTool::class)->handle($request);
+
+        expect(app(JobStatusTool::class)->shouldRegister($request))->toBeFalse()
+            ->and($response->isError())->toBeTrue()
+            ->and((string) $response->content())->toContain($said);
+    })->with([
+        'itself' => [fn () => app(KillSwitch::class)->kill('job_status'), 'is switched off'],
+        'every job' => [fn () => app(KillSwitch::class)->kill('source:job'), 'is switched off'],
+        'everything' => [fn () => app(KillSwitch::class)->kill('*'), 'is switched off'],
+        'accessMcp' => [fn () => app(Gate::class)->define('accessMcp', fn (): bool => false), 'does not have access'],
+    ]);
 
     it('marks the job running, then done, or failed with the reason', function (): void {
         $statuses = app(JobStatuses::class);
