@@ -8,7 +8,7 @@ For a route, the layers merge in this order, and a later layer wins per field:
 
 | # | Layer | Reads |
 | --- | --- | --- |
-| 1 | Route parameters | `{course}` placeholders, route model binding and `where*` constraints. |
+| 1 | Route parameters | `{course}` placeholders, route model binding, the values of a string-backed enum the action takes, and `where*` constraints. |
 | 2 | Validation rules | The FormRequest type-hinted by the action, or the one named by [`#[McpInput]`](/reference/attributes#mcpinput). When there are none, or they could not be read, the route's operation in the document `schema.openapi` names. See [the OpenAPI fallback](#the-openapi-fallback). |
 | 3 | API documentation | Scramble attributes and Scribe docblock annotations. See [documentation packages](/guide/documentation-packages). |
 | 4 | The allowed query | Spatie chains, query attributes or a shared definition. See [list endpoints](/guide/list-endpoints). |

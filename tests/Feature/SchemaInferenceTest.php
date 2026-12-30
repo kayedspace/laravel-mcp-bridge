@@ -16,7 +16,9 @@ use KayedSpace\McpBridge\Schema\JsonSchemaCompiler;
 use KayedSpace\McpBridge\Schema\RuleMapper;
 use KayedSpace\McpBridge\Tests\Fixtures\BookingRequest;
 use KayedSpace\McpBridge\Tests\Fixtures\Course;
+use KayedSpace\McpBridge\Tests\Fixtures\CourseStatus;
 use KayedSpace\McpBridge\Tests\Fixtures\CourseUpdateRequest;
+use KayedSpace\McpBridge\Tests\Fixtures\Http\EnumPathController;
 use KayedSpace\McpBridge\Tests\Fixtures\PostcodeMapper;
 use KayedSpace\McpBridge\Tests\Fixtures\PostcodeRule;
 use KayedSpace\McpBridge\Tests\Fixtures\RequestStateController;
@@ -48,6 +50,23 @@ function requestStateTool(string $routeName, string $method): ToolDefinition
     return $definition;
 }
 
+/** The tool of a route with `{course_status}` in its path. */
+function enumRouteTool(string $action = 'camel', ?string $where = null): ToolDefinition
+{
+    config(['mcp-bridge.mode' => 'opt-out']);
+
+    $route = Route::middleware(SubstituteBindings::class)
+        ->get('api/v1/shelves/{course_status}', [EnumPathController::class, $action])
+        ->name('api.v1.shelves.show');
+
+    if ($where !== null) {
+        $route->where('course_status', $where);
+    }
+
+    return collect(app(ManifestCompiler::class)->compile()->definitions)
+        ->firstOrFail(fn (ToolDefinition $tool): bool => str_starts_with($tool->candidateId, 'route:api.v1.shelves.show:'));
+}
+
 it('builds a typed field for every form request rule', function () {
     $input = toolNamed('create_course')->input;
 
@@ -66,6 +85,40 @@ it('types route parameters from their constraints', function () {
     expect($input->get('course')->type)->toBe(FieldType::Integer)
         ->and($input->get('course')->required)->toBeTrue()
         ->and($input->get('course')->wire->in)->toBe(WireIn::Path);
+});
+
+it('lists the values of an enum the action takes from the path', function (string $action, array $values) {
+    $type = app(JsonSchemaCompiler::class)->compile(enumRouteTool($action)->input, new JsonSchemaTypeFactory)['course_status']->toArray();
+
+    expect($type['type'])->toBe('string')
+        ->and($type['enum'] ?? [])->toBe($values);
+})->with([
+    'named as in the path' => ['snake', ['draft', 'published', 'archived']],
+    'named in camel case, as Laravel binds it too' => ['camel', ['draft', 'published', 'archived']],
+    'which can be null' => ['nullable', ['draft', 'published', 'archived']],
+    'but not one of whole numbers, which Laravel does not bind' => ['wholeNumbers', []],
+    'or the shorter list of #[McpParam]' => ['shortened', ['draft', 'published']],
+]);
+
+it('lists only the enum values the constraint of the route lets through', function (string $where, array $values) {
+    expect(enumRouteTool(where: $where)->input->get('course_status')->enum)->toBe($values);
+})->with([
+    'a list of values' => ['draft|published|lost', ['draft', 'published']],
+    'a pattern' => ['[a-z]+ed', ['published', 'archived']],
+]);
+
+it('lists no enum values when the application binds the parameter itself', function () {
+    Route::bind('course_status', fn (string $value): CourseStatus => CourseStatus::from(strtolower($value)));
+
+    expect(enumRouteTool()->input->get('course_status')->enum)->toBe([]);
+});
+
+it('leaves the refusal of a value outside the list to the route', function () {
+    $tool = enumRouteTool();
+    $runner = app(ToolRunner::class);
+
+    expect($runner->run(callTool($tool, ['course_status' => 'draft']))->structured['data'])->toBe(['status' => 'draft'])
+        ->and($runner->run(callTool($tool, ['course_status' => 'lost']))->errorCode)->toBe('MCP_BRIDGE_NOT_FOUND');
 });
 
 it('requires both ids on a nested route', function () {
