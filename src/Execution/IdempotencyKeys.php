@@ -149,12 +149,17 @@ class IdempotencyKeys
      * a different operation, and a key reused with different arguments is a
      * different call rather than a replay of the first. The confirmation
      * handle fingerprints its arguments the same way, for the same reason.
+     *
+     * None for a read, which is offered no key and may be sent one. Running
+     * it twice does no harm, and its answer kept would outlive what it is
+     * about: the record's policy is asked by the tool's own code, which a
+     * replay never reaches.
      */
     protected function key(ToolCall $call): ?string
     {
         $supplied = $call->idempotencyKey;
 
-        if (! $this->enabled() || $supplied === null || $supplied === '') {
+        if (! $this->enabled() || $supplied === null || $supplied === '' || $call->definition->safety->readOnly) {
             return null;
         }
 

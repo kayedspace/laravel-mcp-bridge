@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
 use KayedSpace\McpBridge\Contracts\ExecutesTools;
+use KayedSpace\McpBridge\Data\Authority;
 use KayedSpace\McpBridge\Data\RouteTarget;
 use KayedSpace\McpBridge\Data\SourceResult;
 use KayedSpace\McpBridge\Data\ToolCall;
@@ -583,6 +584,29 @@ describe('idempotency keys', function () {
             ->and($first->meta)->not->toHaveKey('replayed')
             ->and($second->meta['replayed'])->toBeTrue()
             ->and($second->structured)->toBe($first->structured);
+    });
+
+    it('reads again whatever key a read is sent, so its answer is never an old one', function () {
+        $allowed = true;
+        Gate::define('read-courses', function () use (&$allowed): bool {
+            return $allowed;
+        });
+        app('router')->get('api/v1/guarded', fn () => ['data' => ['id' => 1]])->middleware('can:read-courses');
+
+        $call = fn (): ToolResult => app(ToolRunner::class)->run(new ToolCall(
+            definition: definition(name: 'read_guarded', target: new RouteTarget('GET', 'api/v1/guarded'), authority: new Authority),
+            arguments: [],
+            actor: new TestUser,
+            requestId: 'r',
+            idempotencyKey: 'again',
+        ));
+
+        expect($call()->isError)->toBeFalse()
+            ->and($call()->meta)->not->toHaveKey('replayed');
+
+        $allowed = false;
+
+        expect($call()->errorCode)->toBe('MCP_BRIDGE_FORBIDDEN');
     });
 
     it('does not replay one user model\'s result to another that shares its id', function () {

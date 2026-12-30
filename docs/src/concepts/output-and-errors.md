@@ -101,7 +101,7 @@ A confirmation request is **not** an error. It returns normally with the preview
 
 A dropped connection is the ordinary case, not the adversarial one. An agent cannot tell a lost response from a call that never arrived, so it retries, and a second enrolment or a second charge is the result. A confirmation handle already protects destructive tools; an idempotency key protects the writes that create something.
 
-Every tool that is not read-only offers an optional `idempotency_key` input while `execution.idempotency.enabled` is on (the default). An agent that sends a key and then retries the same call gets the first call's answer instead of a second execution.
+Every tool that is not read-only offers an optional `idempotency_key` input while `execution.idempotency.enabled` is on (the default). An agent that sends a key and then retries the same call gets the first call's answer instead of a second execution. A key sent to a read-only tool is ignored, so a read always answers with what there is now, to someone who may still see it.
 
 - **What the key is bound to.** The tool, the actor and the exact arguments. One agent's key cannot collide with another's, the same key on a different tool is a different operation, and a key reused with different arguments is a different call rather than a replay.
 - **Replay happens after the gate.** The authority checks run first on every call, replays included. A token that has since lost the scope is refused rather than handed what the token that held it received, and a refusal claims no key, which is what keeps a destructive tool callable with one: the first call is answered with a confirmation handle, and the second gets to run. The cost is that a retry spends a rate-limit slot.

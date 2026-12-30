@@ -1565,11 +1565,12 @@ describe('choices worked out from earlier answers', function (): void {
             ->and(EditOrder::$log)->toBe([]);
     });
 
-    it('never spends or answers from the idempotency key the real call carries', function (): void {
-        $this->callMcpTool('filament_book_order', ['id' => $this->order->id, 'day' => 'mon', 'options_for' => 'time', 'idempotency_key' => 'k1'], $this->owner);
+    it('never spends or answers from an idempotency key, so the choices are the ones there are now', function (): void {
+        $ask = fn (): ToolResult => $this->callMcpTool('filament_book_order', ['id' => $this->order->id, 'day' => 'mon', 'options_for' => 'time'], $this->owner, idempotencyKey: 'k1');
 
-        expect($this->confirmMcpTool('filament_book_order', ['id' => $this->order->id, 'day' => 'mon', 'time' => '10:00', 'idempotency_key' => 'k1'], $this->owner)->isError)->toBeFalse()
-            ->and(EditOrder::$log)->toBe([['book', ['day' => 'mon', 'time' => '10:00']]]);
+        expect($ask()->isError)->toBeFalse()
+            ->and($ask()->meta)->not->toHaveKey('replayed')
+            ->and(EditOrder::$log)->toBe([]);
     });
 
     it('keeps every other check: a token without the scope is refused', function (): void {
