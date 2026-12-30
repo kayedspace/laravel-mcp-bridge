@@ -113,6 +113,14 @@ use Throwable;
 class FilamentActionRunner
 {
     /**
+     * What to do about a release that lacks a member: the lowest Filament CI
+     * runs has them all, and one newer than this package knows may have
+     * dropped one. No version of Livewire is named, because the lowest that
+     * works may be one with a known vulnerability.
+     */
+    public const REMEDY = 'update filament/filament to 5.12.1 or later, and livewire/livewire with it; if it is already, update kayedspace/laravel-mcp-bridge';
+
+    /**
      * Every Filament and Livewire member a run relies on, by the class or
      * trait that declares it. A `$` marks a property. The properties on
      * Action, Component and Select are what the build-time reader inspects
@@ -601,6 +609,17 @@ class FilamentActionRunner
         return null;
     }
 
+    /**
+     * The installed release and the first member it lacks, in words a refusal
+     * can carry, or null when every one is there.
+     */
+    public function unsupported(): ?string
+    {
+        $missing = $this->missing();
+
+        return $missing === null ? null : self::versions()." lacks [{$missing}]";
+    }
+
     /** @return array<string, list<string>> */
     protected function contract(): array
     {
@@ -620,11 +639,11 @@ class FilamentActionRunner
     /** @param class-string<resource> $resource */
     public function run(FilamentActionTarget $target, string $resource, ToolCall $call, bool $preview = false): SourceResult
     {
-        $missing = $this->missing();
+        $unsupported = $this->unsupported();
 
-        if ($missing !== null) {
+        if ($unsupported !== null) {
             return SourceResult::failed(500, [
-                'message' => "This Filament action cannot run here: {$this->versions()} lacks [{$missing}], which running an action relies on.",
+                'message' => "This Filament action cannot run here: {$unsupported}, which running an action relies on.",
             ], null, ['code' => 'MCP_BRIDGE_SERVER_ERROR']);
         }
 
@@ -1993,11 +2012,11 @@ class FilamentActionRunner
      */
     public function relatedList(FilamentRelationTarget $target, string $resource, ToolCall $call): array|SourceResult
     {
-        $missing = $this->missing();
+        $unsupported = $this->unsupported();
 
-        if ($missing !== null) {
+        if ($unsupported !== null) {
             return SourceResult::failed(500, [
-                'message' => "These related records cannot be read here: {$this->versions()} lacks [{$missing}], which reading them relies on.",
+                'message' => "These related records cannot be read here: {$unsupported}, which reading them relies on.",
             ], null, ['code' => 'MCP_BRIDGE_SERVER_ERROR']);
         }
 

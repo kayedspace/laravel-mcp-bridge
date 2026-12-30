@@ -21,7 +21,7 @@ Each description names the panel as "the `<id>` panel", such as "the operations 
 
 ## What it needs to be opted in
 
-The source is off by default, and needs `filament/filament` `^5.0`. Without Filament it is not registered and compiles to no tools; `mcp-bridge:doctor` says so when the source is on.
+The source is off by default, and needs `filament/filament` `^5.0`. Actions, lists of related records and the inputs of a list need [a version it is tested with](#filament-versions). Without Filament it is not registered and compiles to no tools; `mcp-bridge:doctor` says so when the source is on.
 
 Each resource is listed under `sources.filament.resources` with the `scopes` and `abilities` a caller needs, or says the same with attributes on its own class, described under [declaring on the resource](#declaring-on-the-resource). A resource listed without both is refused like any other non-HTTP candidate, with "needs both #[McpScope] and #[McpAbility]". The gate checks both when listing tools and again on every call, as for every source; the [security page](/guide/security) has the full rule. To serve the whole panel instead, see [serving the whole panel](#serving-the-whole-panel).
 
@@ -714,7 +714,7 @@ A form built per record or from its own state, `schema(fn (Order $record) => [..
 | A form field marked `password()`, or named by `security.redact` or `security.withhold`, that the entry's `accept_secrets` does not name | An agent's answers pass through the company that runs it. See [secret fields](#secret-fields). |
 | A form with no record whose required field `withhold_input` names, or one a closure requires of a blank record or fails to say | Nothing would ever fill the field, so the form could never be submitted. See [fields an agent never fills](#fields-an-agent-never-fills). |
 | A panel with tenancy whose entry does not switch it on | The records belong to a tenant nothing names. See [a panel with tenancy](#a-panel-with-tenancy). |
-| A Filament or Livewire that lacks a member running an action relies on | Running it half way is worse than not running it. The refusal names the member and the installed versions. |
+| A Filament or Livewire that lacks a member running an action relies on | Running it half way is worse than not running it. The refusal names the member and the installed versions, and no setting changes it: see [Filament versions](#filament-versions). |
 
 `mcp-bridge:lint` reports each of these as an error, because listing the action is what asked for it.
 
@@ -722,9 +722,9 @@ A modal that offers further actions in its footer, such as a create modal's "Cre
 
 ### Filament versions
 
-Filament offers no public way to run an action outside a Livewire request, so the source relies on a handful of Livewire and Filament members that are public but undocumented, and a few that are protected. They are listed in one place, `FilamentActionRunner::CONTRACT`, and the package's tests pin each by name, visibility and parameter names. If an upgrade removes one, actions and lists of related records are refused when the manifest compiles, and a manifest compiled before the upgrade answers `MCP_BRIDGE_SERVER_ERROR` naming the missing member and the installed versions rather than running.
+Filament offers no public way to run an action outside a Livewire request, so the source relies on a handful of Livewire and Filament members that are public but undocumented, and a few that are protected. They are listed in one place, `FilamentActionRunner::CONTRACT`, and the package's tests pin each by name, visibility and parameter names. Where the installed release lacks one, because it is older than the tested versions or because an upgrade removed it, actions and lists of related records are refused when the manifest compiles, and every other list is served without `search`, `sort`, `tab` and `filter`. `mcp-bridge:doctor` fails, naming the missing member, the installed versions and what to update. A manifest compiled before the upgrade answers `MCP_BRIDGE_SERVER_ERROR` naming the missing member and the installed versions rather than running.
 
-Tested from Filament 5.12.1 with Livewire 4.4.9 to the newest 5.x Composer allows, as [getting started](/guide/getting-started#what-it-is-tested-against) lists. The [Filament 5.12 findings](#filament-5-12-findings) below say what a run relies on in that release.
+Tested from Filament 5.12.1 with Livewire 4.4.14 to the newest 5.x Composer allows, as [getting started](/guide/getting-started#what-it-is-tested-against) lists. The [Filament 5.12 findings](#filament-5-12-findings) below say what a run relies on in that release.
 
 ### What a call does not do
 

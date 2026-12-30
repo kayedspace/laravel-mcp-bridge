@@ -31,6 +31,7 @@ Typical `MCP_BRIDGE_SOURCE_REFUSED` messages:
 - "The model [x] has no registered policy": register one with `Gate::policy()` or the policy auto-discovery convention.
 - "needs [CoursePolicy::delete()]; a policy that does not answer for an operation did not mean to allow it": add the method, or drop `delete` from `sources.model.operations`.
 - "cannot be built from an agent's arguments: rows: it has no type": type the constructor or method parameter, or use `#[McpIgnore]`.
+- "filament/filament [...] with livewire/livewire [...] lacks [...]": the installed Filament is older than the source needs, or newer than this package knows. No setting changes it: update Filament to a [tested version](/sources/filament#filament-versions), or this package.
 - A Filament resource names a panel that is not registered: register that panel or correct `sources.filament.panel` or the resource's `panel` entry. `mcp-bridge:doctor` names missing panels. An empty panel list serves none; `null` selects Filament's default panel.
 - A Filament panel scopes records to a tenant: follow [a panel with tenancy](/sources/filament#a-panel-with-tenancy). Its own panel entry must set `tenancy` to `true`, `ResolvesTenant` must be bound, and a panel that requires a tenant subscription is refused.
 

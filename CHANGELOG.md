@@ -6,8 +6,13 @@ Each entry says what it means for an application that upgrades and does nothing:
 
 ## [Unreleased]
 
+### Upgrading
+
+- `mcp-bridge:doctor` fails where it passed when `sources.filament` is on and the installed Filament is older than 5.11.1. Nothing else changes for such an application: v0.2.60 already stopped serving its Filament actions there. A deploy or a CI step that runs it stops until Filament is updated.
+
 ### Fixed
 
+- `mcp-bridge:doctor`, and `php artisan doctor`, fail when the installed Filament or Livewire lacks a member the Filament source relies on. Before, they passed while no action or list of related records was served. The check names the member, the installed versions and what to update.
 - `mcp-bridge:lint` names a Filament list's filter that has no input because its form has no field an agent can fill, such as one of your own whose form is only text. Before, it was left out without a word.
 
 ## [0.2.60] - 2026-12-30

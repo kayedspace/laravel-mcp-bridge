@@ -145,7 +145,7 @@ Runs these checks and prints `ok` or `look at this` for each:
 - each `auth:` guard named in a server's middleware is defined (and tells you to "define it in config/auth.php");
 - each `throttle:` limiter named is defined (and tells you to "define it in a service provider");
 - when `local` is on, who stdio calls run as: the service account, or a `security.local_actor` that resolves to a user;
-- when `sources.filament` is on, that `filament/filament` is installed and that the panel `sources.filament.panel` names is registered, because without either the source compiles to no tools rather than failing;
+- when `sources.filament` is on, that `filament/filament` is installed, that it and Livewire have [what the source relies on](/sources/filament#filament-versions), and that the panel `sources.filament.panel` names is registered, because without any of these the source leaves tools out rather than failing;
 - "OpenAPI schema fallback": when `schema.openapi` is set, that the document it names can be read, or that `dedoc/scramble` is installed and generates one, because otherwise a route without rules gets no fields from it;
 - the cache store: `cache.default` must not resolve to the `array` or `null` driver, because confirmation handles, idempotency keys and job statuses live in the cache and need a store every worker shares;
 - "Call middleware": each class in `execution.middleware` exists and has a `handle()` method, because a missing one stops every call;

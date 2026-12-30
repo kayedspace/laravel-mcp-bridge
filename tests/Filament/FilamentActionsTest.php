@@ -26,6 +26,7 @@ use KayedSpace\McpBridge\Data\FilamentActionTarget;
 use KayedSpace\McpBridge\Data\ToolDefinition;
 use KayedSpace\McpBridge\Data\ToolResult;
 use KayedSpace\McpBridge\Discovery\FilamentFieldReader;
+use KayedSpace\McpBridge\Doctor\Checkup;
 use KayedSpace\McpBridge\Enums\FieldType;
 use KayedSpace\McpBridge\Enums\Outcome;
 use KayedSpace\McpBridge\Events\ToolCalled;
@@ -2088,6 +2089,18 @@ describe('a Filament that lacks what running an action relies on', function (): 
             ->firstWhere('subject', 'filament:'.OrderResource::class.':edit:publish');
 
         expect($finding?->level)->toBe('error');
+    });
+
+    it('fails the doctor, naming the member, the versions and what to update', function (): void {
+        expect(app(Checkup::class)->filament()?->ok)->toBeTrue();
+
+        breakFilamentContract();
+        $check = app(Checkup::class)->filament();
+
+        expect($check?->ok)->toBeFalse()
+            ->and($check?->detail)->toContain(FilamentActionRunner::versions().' lacks ['.InteractsWithActions::class.'::callMountedActionNow]')
+            ->toContain('update filament/filament to 5.12.1 or later, and livewire/livewire with it')
+            ->toContain('update kayedspace/laravel-mcp-bridge');
     });
 
     it('refuses at call time from a manifest compiled before the upgrade, naming the version, and writes nothing', function (): void {

@@ -139,10 +139,10 @@ class FilamentActionReader
     public function read(string $resource, string $page, string $name, ?string $relation = null, array $withheld = [], ?Closure $searchable = null): array
     {
         $read = ['problems' => [], 'fields' => [], 'destructive' => true, 'consequence' => null, 'label' => null, 'description' => null, 'record' => ! in_array($page, ['index', 'create'], true), 'related' => null, 'perRecord' => false, 'secrets' => [], 'options' => [], 'unfillable' => []];
-        $missing = $this->runner->missing();
+        $unsupported = $this->runner->unsupported();
 
-        if ($missing !== null) {
-            return [...$read, 'problems' => [FilamentActionRunner::versions()." lacks [{$missing}], which running an action relies on"]];
+        if ($unsupported !== null) {
+            return [...$read, 'problems' => ["{$unsupported}, which running an action relies on"]];
         }
 
         $class = FilamentActionRunner::pageClass($resource, $page);
@@ -475,6 +475,7 @@ class FilamentActionReader
         $read = ['search' => [], 'sorts' => [], 'tabs' => [], 'filters' => [], 'attributes' => [], 'compares' => ['search' => []], 'models' => [], 'omitted' => []];
         $class = FilamentActionRunner::pageClass($resource, 'table');
 
+        // The doctor says so once, for the whole source.
         if ($class === null || $this->runner->missing() !== null) {
             return $read;
         }
@@ -499,10 +500,10 @@ class FilamentActionReader
      */
     public function relatedTable(string $resource, string $page, string $relation): RelationManager|ManageRelatedRecords|string
     {
-        $missing = $this->runner->missing();
+        $unsupported = $this->runner->unsupported();
 
-        if ($missing !== null) {
-            return FilamentActionRunner::versions()." lacks [{$missing}], which reading related records relies on";
+        if ($unsupported !== null) {
+            return "{$unsupported}, which reading related records relies on";
         }
 
         $class = FilamentActionRunner::pageClass($resource, $page);

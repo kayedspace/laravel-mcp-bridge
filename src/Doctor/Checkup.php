@@ -22,6 +22,7 @@ use KayedSpace\McpBridge\Audit\DatabaseAuditLogger;
 use KayedSpace\McpBridge\Contracts\AddsAuditContext;
 use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Contracts\StoresAudit;
+use KayedSpace\McpBridge\Execution\FilamentActionRunner;
 use KayedSpace\McpBridge\Execution\FilamentExecutor;
 use KayedSpace\McpBridge\Http\Middleware\EnsureMcpAccess;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
@@ -233,7 +234,9 @@ class Checkup
      * The Filament source switched on with nothing to read through. Without
      * Filament it is never registered, and a panel that is not there refuses
      * every resource, and both compile to no tools rather than failing, so
-     * the silence is broken here. Null when the source is off.
+     * the silence is broken here. So is that of a Filament that lacks what
+     * the source relies on, which refuses every action and leaves the lists
+     * without their inputs. Null when the source is off.
      */
     public function filament(): ?Check
     {
@@ -243,6 +246,10 @@ class Checkup
 
         if (! class_exists(Filament::class)) {
             return new Check('Filament source', false, 'install filament/filament, or turn sources.filament off');
+        }
+
+        if (($unsupported = $this->app->make(FilamentActionRunner::class)->unsupported()) !== null) {
+            return new Check('Filament source', false, "{$unsupported}: ".FilamentActionRunner::REMEDY);
         }
 
         // Asked of the executor, so the doctor and a call read the setting alike.
