@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Filament\Facades\Filament;
 use Filament\Panel;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Builder;
@@ -207,6 +208,31 @@ it('registers only the pages the plugin is given', function (): void {
     McpBridgePlugin::make()->pages([McpTokens::class])->register($panel);
 
     expect($panel->getPages())->toBe([McpTokens::class]);
+})->skip(! $installed, 'filament/filament is not installed');
+
+it('has no way to issue a token for someone else once the plugin says so, on a page of the application\'s own as well', function (string $page): void {
+    $admin = person(1);
+    $theirs = person(2)->createMcpToken('n8n', ['ops:read'])->accessToken;
+    Filament::getDefaultPanel()->plugin(McpBridgePlugin::make()->issueForOthers(false));
+
+    $page = Livewire::actingAs($admin)->test($page)->assertActionDoesNotExist('issue');
+
+    // Named by a request anyway, it is still not there to run.
+    $page->call('mountAction', 'issue')->assertActionNotMounted();
+
+    // Seeing them and taking them back is what the page is for.
+    $page->assertCanSeeTableRecords([$theirs])->callTableAction('revoke', $theirs);
+
+    expect($theirs->fresh()?->isUsable())->toBeFalse();
+})->with(['ManageMcpTokens' => [ManageMcpTokens::class], 'a subclass' => [TeamTokens::class]])->skip(! $installed, 'filament/filament is not installed');
+
+it('still issues a person their own token when it issues none for others', function (): void {
+    Gate::define('viewMcpBridge', fn (): bool => true);
+    Filament::getDefaultPanel()->plugin(McpBridgePlugin::make()->issueForOthers(false));
+
+    Livewire::actingAs(person(2))->test(McpTokens::class)->callAction('issue', data: ['name' => 'Claude', 'scopes' => ['ops:read']]);
+
+    expect(McpToken::query()->sole()->tokenable_id)->toBe(2);
 })->skip(! $installed, 'filament/filament is not installed');
 
 it('leaves out of the view level a scope a change tool also asks for', function (): void {

@@ -50,6 +50,16 @@ It lists every token whose owner the administrator can see, revokes any of them,
 
 The tokens listed are those whose owner the owner model's own query returns, global scopes included, and revoke finds its record among them, so an administrator cannot see or revoke the token of a person their scopes hide. A token whose owner was deleted no longer authenticates, and is not listed. With [token binding](/guide/multi-tenancy#binding-tokens-to-a-tenant) on, the page lists only the current tenant's tokens as well, and a token issued from either page is bound to the current tenant. A panel that serves no tenant lists every token and cannot issue one.
 
+### Without issuing for others
+
+A token issued here acts as the person picked, and the audit trail records its calls as theirs. To let administrators see and revoke tokens and issue none for someone else, say so on the plugin:
+
+```php
+->plugin(McpBridgePlugin::make()->issueForOthers(false))
+```
+
+The button is not registered at all, on `ManageMcpTokens` or a subclass of it. The first page still issues a person their own token, and `mcp-bridge:token` still issues anyone's from a shell.
+
 ### Narrowing the pages for your application
 
 The pages' queries are protected methods, so an application subclasses a page and registers the subclass instead:
@@ -81,7 +91,7 @@ use KayedSpace\McpBridge\Filament\Pages\McpTokens;
 
 `pages()` registers exactly the pages it is given, so an application can also register only `ManageMcpTokens`, or only the own-tokens page. Without it, every page is registered: `McpTokens`, `ManageMcpTokens` and `McpActivity`.
 
-A level is made of scopes, so it can only hold back a tool that asks for one. A route tool that declares no scope is open to any token, *View* included, write routes among them; [`security.default_scopes`](/reference/configuration#security) gives every such tool a read or write scope so the levels cover them too. And whoever passes `manageMcpTokens` can mint a token that acts as any user, so grant that gate as you would grant impersonation. In a tenant panel the people offered are those the user model's own query returns: where users are shared across tenants and that query does not narrow them, whoever holds the gate in one tenant can issue a token, bound to that tenant, for a user of another, so narrow it with `issuableTo()`.
+A level is made of scopes, so it can only hold back a tool that asks for one. A route tool that declares no scope is open to any token, *View* included, write routes among them; [`security.default_scopes`](/reference/configuration#security) gives every such tool a read or write scope so the levels cover them too. And whoever passes `manageMcpTokens` can mint a token that acts as any user, so grant that gate as you would grant impersonation, or [turn issuing for others off](#without-issuing-for-others). In a tenant panel the people offered are those the user model's own query returns: where users are shared across tenants and that query does not narrow them, whoever holds the gate in one tenant can issue a token, bound to that tenant, for a user of another, so narrow it with `issuableTo()`.
 
 ## OAuth connections
 

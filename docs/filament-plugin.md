@@ -250,7 +250,7 @@ Gate::define('viewMcpBridge', fn (User $user): bool => $user->is_staff);
 Gate::define('manageMcpTokens', fn (User $user): bool => $user->is_admin);
 ```
 
-Whoever passes `manageMcpTokens` can issue a token that acts as another user, so grant it as you would grant impersonation.
+Whoever passes `manageMcpTokens` can issue a token that acts as another user, so grant it as you would grant impersonation. `McpBridgePlugin::make()->issueForOthers(false)` takes that button away and leaves the rest of the page.
 
 A plain token is shown once, with the address of each server under it. Revoking a token stops the agent at its next request, and work it already queued stops too. With `laravel/passport` installed, the token pages also list each person's OAuth connections and revoke them.
 
