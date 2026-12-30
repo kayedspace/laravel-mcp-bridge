@@ -29,6 +29,7 @@ return [
             'tools' => [],       // your own laravel/mcp Tool classes, served beside the generated ones
             'resources' => [],   // your own laravel/mcp Resource classes
             'page_size' => null, // items on one page of a list, 1 to 50; null is laravel/mcp's 15
+            'max_tools' => null, // the lint and the doctor fail past this many tools; none is dropped. null is no limit
             // OAuth through Passport with this server's own sign-in, chosen by the client's
             // resource indicator: ['guard' => 'web', 'login' => 'login'], the guard a person
             // approves a client on (required) and the route name or URL a guest is sent to. A token
@@ -46,6 +47,7 @@ return [
             'groups' => ['ops'],
             'sources' => ['command', 'job', 'action', 'model', 'filament', 'remote', 'openapi'], // a source on no server lands on default
             'page_size' => null, // as on default
+            'max_tools' => null, // as on default
             'oauth' => null, // as on default
         ],
     ],

@@ -102,6 +102,21 @@ A client reads a long list a page at a time, and `laravel/mcp` puts 15 tools on 
 
 It matters on a server that lists its tools: one with [tool search](#tool-search) on, which starts past 40 tools, sends two whatever the size.
 
+### A limit on the number of tools
+
+A new resource, or a new action on a Filament page served with `expose = all`, becomes a tool without anyone counting. `servers.<key>.max_tools` says how many tools a server may hold:
+
+```php
+'servers' => [
+    'ops' => [
+        // ...
+        'max_tools' => 240,
+    ],
+],
+```
+
+Past it, `mcp-bridge:lint` reports `MCP_BRIDGE_LINT_TOO_MANY_TOOLS`, an error that fails CI, and `mcp-bridge:doctor` fails, each with the count and the limit. No tool is dropped to fit, because one that disappears without a word is harder to notice than a long list. The count is of the compiled tools, those `mcp-bridge:tools --server=ops` lists: the [built-in tools](/sources/#built-in-tools) and your own `laravel/mcp` classes under `servers.<key>.tools` are not in it. `mcp-bridge:lint --source=...` reads only a part of a server, so it does not check the limit.
+
 ### Tool search
 
 Past a certain number of tools on one server, listing every one stops helping: the client spends its context on a catalogue instead of the work, and an agent picks worse from forty descriptions than from the five it searched for. When a server holds more than `tool_search_threshold` tools (default `40`), the flat list is replaced by `laravel/mcp`'s search and execute pair, `search_tools` and `execute_tools`, so the catalogue is queried rather than recited. `0` turns it off. The [built-in tools](/sources/#built-in-tools) count towards the threshold.

@@ -6,8 +6,10 @@ use Dedoc\Scramble\Attributes\Parameter as ScrambleParameter;
 use Illuminate\Support\Facades\Route;
 use KayedSpace\McpBridge\Data\ClassTarget;
 use KayedSpace\McpBridge\Data\ToolCandidate;
+use KayedSpace\McpBridge\Doctor\Checkup;
 use KayedSpace\McpBridge\Lint\Finding;
 use KayedSpace\McpBridge\Lint\Linter;
+use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Tests\Fixtures\BookingRequest;
 use KayedSpace\McpBridge\Tests\Fixtures\RequestStateController;
 use KayedSpace\McpBridge\Tests\Fixtures\RulesTenant;
@@ -186,6 +188,55 @@ describe('documentation divergence', function (): void {
     fn (): bool => ! class_exists(ScrambleParameter::class),
     'dedoc/scramble is not installed.',
 );
+
+describe('servers.<key>.max_tools', function (): void {
+    beforeEach(function (): void {
+        defineApiRoutes();
+        $this->count = count(app(ManifestRepository::class)->forServer('default'));
+    });
+
+    it('fails on a server that holds more tools than its limit, and drops none of them', function (): void {
+        config(['mcp-bridge.servers.default.max_tools' => $this->count - 1]);
+
+        $findings = findingsOf(lint(), 'MCP_BRIDGE_LINT_TOO_MANY_TOOLS');
+        $check = collect(app(Checkup::class)->toolLimits())->sole();
+
+        expect($findings)->toHaveCount(1)
+            ->and($findings[0]->level)->toBe(Finding::ERROR)
+            ->and($findings[0]->subject)->toBe('servers.default.max_tools')
+            ->and($findings[0]->message)->toContain("[default] holds {$this->count} tools")->toContain('limit of '.($this->count - 1))
+            ->and($check->ok)->toBeFalse()
+            ->and($check->detail)->toContain("holds {$this->count} tools")
+            ->and(app(ManifestRepository::class)->forServer('default'))->toHaveCount($this->count);
+    });
+
+    it('passes at the limit, and says how near it is', function (): void {
+        config(['mcp-bridge.servers.default.max_tools' => (string) $this->count]);
+
+        expect(findingsOf(lint(), 'MCP_BRIDGE_LINT_TOO_MANY_TOOLS'))->toBe([])
+            ->and(collect(app(Checkup::class)->toolLimits())->sole())->ok->toBeTrue()->detail->toBe("{$this->count} of {$this->count}");
+    });
+
+    it('has no limit when unset, and counts each server for itself', function (): void {
+        config(['mcp-bridge.servers.ops.max_tools' => 0]);
+
+        expect(findingsOf(lint(), 'MCP_BRIDGE_LINT_TOO_MANY_TOOLS'))->toBe([])
+            ->and(collect(app(Checkup::class)->toolLimits())->sole()->ok)->toBeTrue();
+    });
+
+    it('fails on a limit it cannot read, rather than have none', function (mixed $limit): void {
+        config(['mcp-bridge.servers.default.max_tools' => $limit]);
+
+        expect(findingsOf(lint(), 'MCP_BRIDGE_LINT_TOO_MANY_TOOLS')[0]->message)->toContain('not a whole number')
+            ->and(collect(app(Checkup::class)->toolLimits())->sole()->ok)->toBeFalse();
+    })->with(['many', -1, 2.5, true]);
+
+    it('is not asked of a lint of one source, which counts only a part', function (): void {
+        config(['mcp-bridge.servers.default.max_tools' => 0]);
+
+        expect(findingsOf(lint(only: 'route'), 'MCP_BRIDGE_LINT_TOO_MANY_TOOLS'))->toBe([]);
+    });
+});
 
 it('fails the command when something is broken, and passes when nothing is', function (): void {
     defineApiRoutes();

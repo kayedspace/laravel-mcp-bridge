@@ -90,6 +90,51 @@ class ManifestRepository
     }
 
     /**
+     * How each server with a `max_tools` stands against it, by server: the
+     * sentence that says what is wrong, or null at or under the limit.
+     *
+     * Only reported, never enforced: a tool that goes missing without a word
+     * is worse than a list longer than it should be.
+     *
+     * @param  iterable<ToolDefinition>|null  $definitions  those just compiled, where a cached manifest would answer for an older build
+     * @return array<string, array{tools: int, limit: int|null, problem: string|null}> a limit of null is one that cannot be read
+     */
+    public function limits(?iterable $definitions = null): array
+    {
+        $tools = [];
+        $limits = [];
+
+        foreach ($this->config->array('mcp-bridge.servers', []) as $server => $settings) {
+            $limit = is_array($settings) ? $settings['max_tools'] ?? null : null;
+
+            if ($limit === null) {
+                continue;
+            }
+
+            if ($tools === []) {
+                foreach ($definitions ?? $this->all() as $definition) {
+                    $tools[$definition->server] = ($tools[$definition->server] ?? 0) + 1;
+                }
+            }
+
+            $held = $tools[$server] ?? 0;
+            $limit = is_bool($limit) ? null : filter_var($limit, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'default' => null]]);
+
+            $limits[(string) $server] = [
+                'tools' => $held,
+                'limit' => $limit,
+                'problem' => match (true) {
+                    $limit === null => "has a limit that is not a whole number, so nothing says whether its {$held} tools are too many",
+                    $held > $limit => "holds {$held} tools, over its limit of {$limit}",
+                    default => null,
+                },
+            ];
+        }
+
+        return $limits;
+    }
+
+    /**
      * Every scope a tool asks for, sorted, so a screen that issues tokens
      * offers real names to pick instead of a free-text field to misspell into.
      *

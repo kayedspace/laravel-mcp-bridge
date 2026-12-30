@@ -75,6 +75,7 @@ class Checkup
             $this->cache(),
             ...$this->middleware(),
             $this->manifest(),
+            ...$this->toolLimits(),
             ...$this->tables(),
             $this->auditFlush(),
             $this->killSwitch(),
@@ -352,6 +353,28 @@ class Checkup
                 default => 'compiled on demand; run mcp-bridge:cache in your deploy',
             },
         );
+    }
+
+    /**
+     * Only of a server that sets `max_tools`.
+     *
+     * @return list<Check>
+     */
+    public function toolLimits(): array
+    {
+        $checks = [];
+
+        foreach ($this->manifest->limits() as $server => ['tools' => $tools, 'limit' => $limit, 'problem' => $problem]) {
+            $checks[] = new Check(
+                "Tools on server [{$server}]",
+                $problem === null,
+                $problem === null
+                    ? "{$tools} of {$limit}"
+                    : "{$problem}; serve fewer, or change servers.{$server}.max_tools",
+            );
+        }
+
+        return $checks;
     }
 
     /** @return list<Check> */

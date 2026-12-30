@@ -150,6 +150,7 @@ Runs these checks and prints `ok` or `look at this` for each:
 - the cache store: `cache.default` must not resolve to the `array` or `null` driver, because confirmation handles, idempotency keys and job statuses live in the cache and need a store every worker shares;
 - "Call middleware": each class in `execution.middleware` exists and has a `handle()` method, because a missing one stops every call;
 - the compiled manifest: fine when the file exists or `discovery.cache` is off. Outside production a missing file is fine too ("compiled on demand; run mcp-bridge:cache in your deploy"); in production it fails until the file is written;
+- "Tools on server [<key>]": a server with a [`max_tools`](/reference/configuration#servers) holds no more than it;
 - the `tokens`, `audit` and `kills` tables exist ("run migrate");
 - when `ResolvesTenant` is bound, the tokens table has its `binding` column, without which every token is refused ("run migrate");
 - "Audit rows written": with the `database` audit driver, that Laravel's `InvokeDeferredCallbacks` middleware is global or on each server's route, because without it no row is written, which is usual in an application that kept its `app/Http/Kernel.php` from Laravel 10 ([what to add](/guide/getting-started#install));

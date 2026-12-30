@@ -38,6 +38,7 @@ use KayedSpace\McpBridge\Data\ToolCandidate;
 use KayedSpace\McpBridge\Discovery\AttributeReader;
 use KayedSpace\McpBridge\Execution\FilamentActionRunner;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
+use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Schema\FormRequestReader;
 use KayedSpace\McpBridge\Security\AuthorityRequirement;
 use KayedSpace\McpBridge\Sources\SourceRegistry;
@@ -60,6 +61,7 @@ class Linter
         protected PromptScanner $prompts,
         protected AuthorityRequirement $authority,
         protected ManifestCompiler $compiler,
+        protected ManifestRepository $manifest,
         protected FormRequestReader $requests,
         protected Repository $config,
         protected Container $container,
@@ -138,6 +140,11 @@ class Linter
             }
         }
 
+        // One source holds only a part of what a server serves.
+        if ($only === null) {
+            $findings = [...$findings, ...$this->tooManyTools()];
+        }
+
         if ($exposed === 0) {
             $findings[] = Finding::warning(
                 'MCP_BRIDGE_LINT_EMPTY',
@@ -145,6 +152,31 @@ class Linter
                 'This application exposes no tools.',
                 'Add #[McpTool] to an action. mcp-bridge:tools --refused lists what was found and why it is not exposed.',
             );
+        }
+
+        return $findings;
+    }
+
+    /**
+     * Counted from a fresh compile, as everything else here is: a cached
+     * manifest answers for the build that wrote it.
+     *
+     * @return list<Finding>
+     */
+    protected function tooManyTools(): array
+    {
+        $findings = [];
+        $limited = array_filter($this->config->array('mcp-bridge.servers', []), fn (mixed $server): bool => is_array($server) && isset($server['max_tools']));
+
+        foreach ($limited === [] ? [] : $this->manifest->limits($this->compiler->compile()->definitions) as $server => ['problem' => $problem]) {
+            if ($problem !== null) {
+                $findings[] = Finding::error(
+                    'MCP_BRIDGE_LINT_TOO_MANY_TOOLS',
+                    "servers.{$server}.max_tools",
+                    "The server [{$server}] {$problem}. Every tool is still served.",
+                    'Serve fewer, or raise the limit. php artisan mcp-bridge:tools --server='.$server.' lists them.',
+                );
+            }
         }
 
         return $findings;

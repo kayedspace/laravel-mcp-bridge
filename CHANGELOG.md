@@ -21,6 +21,10 @@ Each entry says what it means for an application that upgrades and does nothing:
 - **Breaking: a field the form disables is no longer an input.** One disabled for every record, by `disabled()`, `disabledOn('edit')` or a disabled section around it, goes from the tool. One that a closure disables for some records stays, and is refused by name when it is disabled for the record of the call, unless it is sent as the record has it. Remove `disabled()` for a field that agents should fill.
 - Rebuild the manifest with `php artisan mcp-bridge:cache` (or `optimize`). A manifest an earlier release cached is ignored until then, so each process compiles its own.
 
+### Added
+
+- `servers.<key>.max_tools`: how many tools a server may hold. Past it, `mcp-bridge:lint` reports `MCP_BRIDGE_LINT_TOO_MANY_TOOLS`, an error, and `mcp-bridge:doctor` and `php artisan doctor` fail, each with the count and the limit. No tool is dropped. Unset, there is no limit, as before.
+
 ### Fixed
 
 - **A Filament save no longer changes fields the agent did not send.** Sending one field of a group, such as `{"address": {"city": "Cairo"}}` for a `Section` with `statePath('address')`, emptied the group's other fields, though the tool says the rest keep their values. On a create page they lost their defaults. A group is now opened at every level, in an edit page's form, an action's and one built per record alike.
