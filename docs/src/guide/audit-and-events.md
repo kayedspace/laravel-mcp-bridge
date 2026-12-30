@@ -71,6 +71,8 @@ The table is indexed for the questions the trail is for:
 
 **Secrets are masked by key.** See [redaction](#redaction).
 
+**A row is written after the response.** The `database` driver defers it with Laravel's `defer()`, so a call never waits for its row; a stdio server, which has no response to wait for, writes it at once. In an HTTP request the `InvokeDeferredCallbacks` middleware runs what was deferred. An application with its own `app/Http/Kernel.php` may lack it, and `mcp-bridge:doctor` fails until [it is added](/guide/getting-started#install).
+
 **A failed audit write does not fail the call.** If the audit table is missing, the failure is logged and swallowed. This is a deliberate choice and the uncomfortable one: the tool call has already happened by the time the audit runs, so refusing now would record nothing and still have done the work, and an agent's call failing because of a reporting problem would turn it into an outage. `mcp-bridge:doctor` checks that the table exists.
 
 Keep the table small:

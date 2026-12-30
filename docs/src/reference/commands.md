@@ -12,7 +12,7 @@ All commands are registered when the application runs in the console. Two groups
 | [`mcp-bridge:call`](#mcp-bridge-call) | Call a tool as an agent would. |
 | [`mcp-bridge:export`](#mcp-bridge-export) | Write the compiled tools as JSON or Markdown, or compare them with an earlier export. |
 | [`mcp-bridge:describe`](#mcp-bridge-describe) | Show a tool's description as the agent reads it. |
-| [`mcp-bridge:doctor`](#mcp-bridge-doctor) | Check configuration, guards, limiters, cache store, manifest, tables. |
+| [`mcp-bridge:doctor`](#mcp-bridge-doctor) | Check configuration, guards, limiters, cache store, manifest, tables, audit rows. |
 | [`mcp-bridge:connect`](#mcp-bridge-connect) | Print ready-to-paste client setup. |
 | [`mcp-bridge:token`](#mcp-bridge-token) | Issue a token. |
 | [`mcp-bridge:tokens`](#mcp-bridge-tokens) | List and revoke tokens. |
@@ -152,6 +152,7 @@ Runs these checks and prints `ok` or `look at this` for each:
 - the compiled manifest: fine when the file exists or `discovery.cache` is off. Outside production a missing file is fine too ("compiled on demand; run mcp-bridge:cache in your deploy"); in production it fails until the file is written;
 - the `tokens`, `audit` and `kills` tables exist ("run migrate");
 - when `ResolvesTenant` is bound, the tokens table has its `binding` column, without which every token is refused ("run migrate");
+- "Audit rows written": with the `database` audit driver, that Laravel's `InvokeDeferredCallbacks` middleware is global or on each server's route, because without it no row is written, which is usual in an application that kept its `app/Http/Kernel.php` from Laravel 10 ([what to add](/guide/getting-started#install));
 - "Token owner key type": the tokens table's `tokenable_id` can hold the keys of the `mcp-bridge` guard's user model (an integer column for integer keys, a text or `uuid` column for uuids, a text column for ulids), because otherwise every token issued fails; it names the [`database.morph_key_type`](/reference/configuration#database) value to set;
 - what the kill switch has turned off.
 

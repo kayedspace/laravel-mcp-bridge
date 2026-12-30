@@ -49,6 +49,7 @@ use KayedSpace\McpBridge\Contracts\ReadsDocumentation;
 use KayedSpace\McpBridge\Contracts\ReadsQueryDefinitions;
 use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Contracts\StoresAudit;
+use KayedSpace\McpBridge\Doctor\Diagnostics\AuditRowsAreWritten;
 use KayedSpace\McpBridge\Doctor\Diagnostics\CacheStoreIsShared;
 use KayedSpace\McpBridge\Doctor\Diagnostics\CallMiddlewareExists;
 use KayedSpace\McpBridge\Doctor\Diagnostics\FilamentSourceIsReady;
@@ -332,6 +333,7 @@ class McpBridgeServiceProvider extends ServiceProvider
             CallMiddlewareExists::class,
             ManifestIsCurrent::class,
             TablesExist::class,
+            AuditRowsAreWritten::class,
             KillSwitchIsClear::class,
         ]);
     }

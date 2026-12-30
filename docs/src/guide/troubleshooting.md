@@ -59,6 +59,7 @@ A Filament tool also needs the actor to pass the panel's guard, `canAccessPanel(
 | `500` on the first request | A guard or rate limiter named in the middleware is not defined. A server switched to `auth:sanctum` needs Sanctum installed (`php artisan install:api`). `doctor` names the missing one. |
 | Connects, lists nothing | Nothing is exposed (`mcp-bridge:tools --refused` says why), the tools are on the other server, a cached manifest is stale, or the actor's token lacks every scope. |
 | Every stdio call is refused as unauthenticated | A subprocess carries no token. Set `security.local_actor` to the user those calls run as; the refusal names the key, and `doctor` reports it when `local` is on. |
+| Calls work, and the audit trail stays empty | The application's own `app/Http/Kernel.php` lacks Laravel's `InvokeDeferredCallbacks` middleware, which writes the rows after the response. `doctor` reports it. See [installing](/guide/getting-started#install). |
 | Wrong URL in the printed setup | `APP_URL` is wrong. |
 
 ## A call is refused
