@@ -732,29 +732,35 @@ describe('idempotency keys', function () {
             ->and($call(['status' => 'draft'])->meta)->not->toHaveKey('replayed');
     });
 
-    it('holds an in-flight claim only as long as the tool may run', function () {
+    it('never runs a call again while the first may still be running, however long it takes', function () {
         $definition = toolNamed('create_course');
-        $arguments = ['title' => 'Immunology', 'status' => 'draft'];
 
         $call = new ToolCall(
             definition: $definition,
-            arguments: $arguments,
+            arguments: ['title' => 'Immunology', 'status' => 'draft'],
             actor: new TestUser,
             requestId: 'r',
-            idempotencyKey: 'abandoned',
+            idempotencyKey: 'slow',
         );
 
         $keys = app(IdempotencyKeys::class);
         $key = (string) $keys->key($call);
 
-        // A first call that claimed the key and died before recording: the
-        // claim must expire with the tool's timeout, not the result's ttl.
         expect($keys->claim($key, $call))->toBeNull()
-            ->and($keys->claim($key, $call)?->errorCode)->toBe('MCP_BRIDGE_IN_FLIGHT');
+            ->and($keys->claim($key, $call)?->text)->toContain('Wait for it');
 
+        // Nothing interrupts a tool at its timeout, so past it the first
+        // call may be running still, or have died with part of its work done.
         $this->travel($definition->limits->timeout + 1)->seconds();
 
-        expect($keys->claim($key, $call))->toBeNull();
+        $late = $keys->claim($key, $call);
+
+        expect($late?->errorCode)->toBe('MCP_BRIDGE_IN_FLIGHT')
+            ->and($late?->text)->toContain('Check whether')->not->toContain('Wait for it');
+
+        $keys->record($key, ToolResult::ok('Done.'));
+
+        expect($keys->claim($key, $call)?->meta['replayed'] ?? false)->toBeTrue();
     });
 
     it('treats the same key on another tool as another operation', function () {

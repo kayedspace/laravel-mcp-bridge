@@ -120,6 +120,6 @@ A job is **not** destructive by default, unlike a command. A job that sends a re
 | `sources.job.server` | `ops` | The server these tools are served from. |
 | `sources.job.queue` | `mcp-bridge` | The queue agent work is dispatched to. |
 | `sources.job.paths` | `['app/Jobs']` | Where classes are scanned. |
-| `sources.job.timeout` | `30` | Seconds a job tool without `#[McpTimeout]` holds its idempotency key while the call runs. Nothing else reads it, and nothing interrupts a job. Compile time. |
+| `sources.job.timeout` | `30` | Seconds a job tool without `#[McpTimeout]` is expected to take, after which a retry with the same idempotency key is told to check the work instead of wait. Nothing else reads it, and nothing interrupts a job. Compile time. |
 | `sources.job.reauthorize` | `true` | Ask the Gate again when the job runs. Call time. |
 | `sources.job.status_ttl` | `24h` | How long `job_status` can answer for a queued job. Call time. |

@@ -11,8 +11,8 @@ use Attribute;
  *
  * Advisory, because everything this attribute can sit on runs inside this
  * process: the budget tells the agent what to expect in the description,
- * bounds how long an idempotency key is held in flight, and interrupts
- * nothing; `mcp-bridge:lint` notes it. The one source that is cut off at a
+ * tells a retry with the same idempotency key when to stop waiting for the
+ * first call, and interrupts nothing; `mcp-bridge:lint` notes it. The one source that is cut off at a
  * budget, an OpenAPI document, has no code to carry an attribute and takes
  * its `timeout` from configuration. Cutting a running request off needs a
  * subprocess, which is a cost per call the sources that have a cheaper

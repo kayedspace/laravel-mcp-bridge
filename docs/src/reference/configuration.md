@@ -70,7 +70,7 @@ Each source has an `enabled` flag, read at compile time. See [the sources](/sour
 
 `rate_limit` may also be one limit for reads and one for changes, `['read' => '60/minute', 'write' => '10/minute']`, chosen by whether the tool compiles read only. A kind left out has no limit from this setting. A member that is not a rate, or a key other than `read` and `write`, refuses the tools it would have limited with `MCP_BRIDGE_INVALID_RATE_LIMIT`, naming `sources.<name>.rate_limit.read` or `.write`.
 
-`timeout` is the default for a tool without `#[McpTimeout]`, and it reaches neither the description nor the lint. It sets how long the tool's idempotency key is held while a call runs, and for an OpenAPI tool whose document block sets no `timeout` it is the HTTP client's timeout. It interrupts no in-process call. The tables below name the source in the heading, so a key is written without its `sources.<name>.` prefix.
+`timeout` is the default for a tool without `#[McpTimeout]`, and it reaches neither the description nor the lint. It sets how long a retry with the same idempotency key is told to wait for the first call before it is told to check the work, and for an OpenAPI tool whose document block sets no `timeout` it is the HTTP client's timeout. It interrupts no in-process call. The tables below name the source in the heading, so a key is written without its `sources.<name>.` prefix.
 
 ### sources.route
 
@@ -92,7 +92,7 @@ Each source has an `enabled` flag, read at compile time. See [the sources](/sour
 | `deny` | `[]` | Extra deny patterns. Compile time. |
 | `allow_denied` | `[]` | Command names let through the deny list. Compile time. |
 | `destructive_by_default` | `true` | Commands start out destructive; `#[IsDestructive(false)]` or `#[IsReadOnly]` on the command says otherwise. Compile time. |
-| `timeout` | `60` | Seconds a command tool without `#[McpTimeout]` holds its idempotency key while it runs. Compile time. |
+| `timeout` | `60` | Seconds a command tool without `#[McpTimeout]` is expected to take, after which a retry with the same idempotency key is told to check the work instead of wait. Compile time. |
 | `rate_limit` | `'5/minute'` | Default per-tool, per-actor limit; `#[McpRateLimit]` on the command overrides it. Compile time. |
 | `capture_output` | `true` | Returns what the command printed. Call time. |
 | `output_tail_lines` | `20` | Lines of output kept in a failure message. Call time. |
@@ -108,7 +108,7 @@ Each source has an `enabled` flag, read at compile time. See [the sources](/sour
 | `server` | `ops` | The server job tools go to, unless a server's `groups` claims the tool's `#[McpGroup]`. Compile time. |
 | `queue` | `mcp-bridge` | The queue agent-dispatched jobs go to; `#[McpQueue]` on the job overrides it. Call time. |
 | `paths` | `['app/Jobs']` | Where job classes are scanned. Compile time. |
-| `timeout` | `30` | Seconds a job tool without `#[McpTimeout]` holds its idempotency key while the call runs. Compile time. |
+| `timeout` | `30` | Seconds a job tool without `#[McpTimeout]` is expected to take, after which a retry with the same idempotency key is told to check the work instead of wait. Compile time. |
 | `reauthorize` | `true` | Checks the Gate again when the job runs. Call time. |
 | `status_ttl` | `24h` | How long `job_status` can answer for a queued job. Call time. |
 

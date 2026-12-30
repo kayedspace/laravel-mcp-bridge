@@ -40,7 +40,7 @@ Returned once the gate has agreed, before the source runs.
 
 | Code | Meaning |
 | --- | --- |
-| `MCP_BRIDGE_IN_FLIGHT` | A call carrying this `idempotency_key` and these arguments is still running. The claim lasts at most the tool's timeout, so wait and retry with the same key, or send a new one. See [retries and idempotency keys](/concepts/output-and-errors#retries-and-idempotency-keys). |
+| `MCP_BRIDGE_IN_FLIGHT` | A call carrying this `idempotency_key` and these arguments has not answered yet. Within the tool's timeout, wait and retry with the same key. Past it, the message says that the first call may have stopped part way: check whether its work was done, and send a new key if it was not. See [retries and idempotency keys](/concepts/output-and-errors#retries-and-idempotency-keys). |
 
 ## Failures while running
 

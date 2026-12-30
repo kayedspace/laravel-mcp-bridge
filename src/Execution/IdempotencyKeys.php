@@ -7,6 +7,7 @@ namespace KayedSpace\McpBridge\Execution;
 use Illuminate\Config\Repository;
 use Illuminate\Contracts\Cache\Repository as Cache;
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Support\Facades\Date;
 use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\Data\ToolResult;
 use KayedSpace\McpBridge\Security\Concerns\IdentifiesCaller;
@@ -73,11 +74,15 @@ class IdempotencyKeys
     public function claim(string $key, ToolCall $call): ?ToolResult
     {
         try {
-            // The claim lives only as long as the tool may run. A first call
-            // that died before recording anything would otherwise hold the
-            // key for the whole result lifetime, and the agent would be told
-            // for a day that a call nobody is running is still in flight.
-            if ($this->cache->add($key, self::INPUT, $this->inFlightTtl($call))) {
+            // Held until the call answers, however long that takes. Nothing
+            // interrupts a tool at its timeout, so a claim that lapsed there
+            // let a retry of a slow payment make it twice. The timeout is
+            // kept in it instead, to tell a retry what to think of a call
+            // that should have answered by now.
+            $timeout = max($call->definition->limits->timeout, 1);
+            $claim = ['expected_by' => Date::now()->addSeconds($timeout)->getTimestamp()];
+
+            if ($this->cache->add($key, $claim, max($timeout, $this->ttl()))) {
                 return null;
             }
 
@@ -99,13 +104,16 @@ class IdempotencyKeys
             );
         }
 
+        $expected = is_array($recorded) ? ($recorded['expected_by'] ?? null) : null;
+
         // Claimed but not yet finished: the first call is still running, or
-        // it died before recording anything. Saying so is better than running
-        // the write a second time while the first may still land.
-        return ToolResult::error(
-            'MCP_BRIDGE_IN_FLIGHT',
-            'A call with this idempotency key is already running. Wait for it, or use a new key.',
-        );
+        // its process died before it could answer. Only somebody who looks
+        // at the work can tell which, so a late one is not run again either:
+        // the agent is told to look, and that a new key runs it.
+        return ToolResult::error('MCP_BRIDGE_IN_FLIGHT', is_int($expected) && Date::now()->getTimestamp() > $expected
+            ? 'A call with this idempotency key started and has not answered in the time this tool should take. '
+                .'It may still be running, or have stopped part way. Check whether its work was done; if it was not, call again with a new key.'
+            : 'A call with this idempotency key is already running. Wait for it, then send the same call again for its answer.');
     }
 
     /**
@@ -181,10 +189,5 @@ class IdempotencyKeys
     protected function ttl(): int
     {
         return Duration::seconds($this->config->get('mcp-bridge.execution.idempotency.ttl'), 86400);
-    }
-
-    protected function inFlightTtl(ToolCall $call): int
-    {
-        return max($call->definition->limits->timeout, 1);
     }
 }

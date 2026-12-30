@@ -116,7 +116,7 @@ Read by: `ManifestCompiler` into the tool's `Limits`, and `ScopeGate`, which cou
 
 Targets: class, method. How long a call may take, in seconds, overriding the per-source default.
 
-Read by: `ManifestCompiler`, which records it and adds "Expect it to take up to N seconds." to the description; `IdempotencyKeys`, which holds a key in flight for that long; and `Linter`, which notes it as `MCP_BRIDGE_LINT_TIMEOUT_ADVISORY` on every in-process source (route, command, job, action and model).
+Read by: `ManifestCompiler`, which records it and adds "Expect it to take up to N seconds." to the description; `IdempotencyKeys`, which tells a retry with the same key to wait until then, and after it to check the work; and `Linter`, which notes it as `MCP_BRIDGE_LINT_TIMEOUT_ADVISORY` on every in-process source (route, command, job, action and model).
 
 It interrupts nothing. An in-process call runs to the end, and the budget only tells the agent what to expect. For work that needs a hard limit, queue it as a job and let `job_status` answer. Long calls are visible in the audit trail's `duration_ms`.
 

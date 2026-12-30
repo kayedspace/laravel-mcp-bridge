@@ -131,12 +131,12 @@ A command is synchronous, so it runs inside a fiber that its output suspends on 
 | `sources.command.deny` | `[]` | Extra deny patterns, on top of the floor. |
 | `sources.command.allow_denied` | `[]` | Command names allowed despite the deny list. |
 | `sources.command.destructive_by_default` | `true` | Whether commands start destructive. |
-| `sources.command.timeout` | `60` | Seconds a command tool without `#[McpTimeout]` holds its idempotency key while it runs. Nothing else reads it. Compile time. |
+| `sources.command.timeout` | `60` | Seconds a command tool without `#[McpTimeout]` is expected to take, after which a retry with the same idempotency key is told to check the work instead of wait. Nothing else reads it. Compile time. |
 | `sources.command.rate_limit` | `5/minute` | The default per-tool limit. Compile time. |
 | `sources.command.capture_output` | `true` | Return what the command printed. Call time. |
 | `sources.command.output_tail_lines` | `20` | Lines of output kept on failure. Call time. |
 | `sources.command.stream_output` | `true` | Send each printed line as a progress notification while the command runs, when the client sent a progress token. Call time. |
 
 ::: info Timeouts are declared, not enforced
-`#[McpTimeout]` on a command is reported in the tool's description ("Expect it to take up to 120 seconds") and bounds how long its [idempotency key](/concepts/output-and-errors#retries-and-idempotency-keys) is held while the call runs. It is advisory: a command runs inside the process and is not interrupted, and `mcp-bridge:lint` notes it as `MCP_BRIDGE_LINT_TIMEOUT_ADVISORY`. `sources.command.timeout` only sets that idempotency window for a command without the attribute. Long calls are visible in the audit trail's `duration_ms`.
+`#[McpTimeout]` on a command is reported in the tool's description ("Expect it to take up to 120 seconds") and sets how long a retry with the same [idempotency key](/concepts/output-and-errors#retries-and-idempotency-keys) is told to wait for the first call. It is advisory: a command runs inside the process and is not interrupted, and `mcp-bridge:lint` notes it as `MCP_BRIDGE_LINT_TIMEOUT_ADVISORY`. `sources.command.timeout` only sets that wait for a command without the attribute. Long calls are visible in the audit trail's `duration_ms`.
 :::
