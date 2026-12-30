@@ -811,6 +811,15 @@ describe('an answer to one field of a form', function (): void {
         'nothing for a group' => [['meta' => null], 'meta'],
     ]);
 
+    it('leaves one filled from the signed-in person as it is on a record, and its group\'s others to the agent', function (): void {
+        config()->set('mcp-bridge.security.fill_from_auth', ['meta.minutes']);
+
+        $result = ($this->send)('filament_save_expense', false, ['meta' => ['minutes' => 5, 'paid' => false]]);
+
+        expect($result->isError)->toBeFalse($result->text)
+            ->and($this->expense->refresh()->meta)->toEqual([...$this->saved['meta'], 'paid' => false]);
+    });
+
     it('never reaches a withheld field through a name with a dot in it', function (): void {
         config()->set('mcp-bridge.sources.filament.actions.'.ExpenseResource::class.'.edit:save.withhold_input', ['meta.font.size']);
 

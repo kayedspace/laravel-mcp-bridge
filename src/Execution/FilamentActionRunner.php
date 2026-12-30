@@ -1348,10 +1348,11 @@ class FilamentActionRunner
         // a record being made is filled with the actor.
         foreach ($recordless ? [] : $call->definition->input->fields as $field) {
             if ($field->filledFrom === 'auth' && in_array('filament:form', $field->origin, true)) {
-                unset($visible[explode('.', $field->path, 2)[0]]);
+                Arr::forget($visible, $field->path);
             }
         }
 
+        /** @var array<string, mixed> $visible keys kept as they were */
         return $this->ofForm($visible, $call);
     }
 

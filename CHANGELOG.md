@@ -28,6 +28,7 @@ Each entry says what it means for an application that upgrades and does nothing:
 - **A field inside a group, or inside a list's items, is answered as one at the top is**: it takes the value as sent and its `afterStateUpdated()` runs. Before, a hook there never ran, so a field that writes another when it changes did nothing.
 - **An agent can no longer fill a `Hidden` field by sending it inside its group.** It is refused by name, as it is at the top of a form. Security weakness.
 - **An agent can no longer change a field the form disables.** One with `disabled()->dehydrated()`, such as a total the form works out, was saved as the agent sent it. One with `disabled()` alone was offered as an input, and the call said it saved while nothing changed. Security weakness.
+- A group that holds a field filled from the signed-in person, by `security.fill_from_auth`, takes the answers for its other fields on a record that exists. Before, the whole group was dropped without a word.
 - A `Repeater` with a `default()` list takes the items an agent sends on a create page. Before, the defaults were saved instead. An item starts with the defaults of its own fields, as one a person adds does.
 - A field that an earlier field's hook resets is still given its answer when it is a list, as it was when it is one value.
 - An invalid answer in a list's items is named by the item's place, `lines.1.price`. Before, it was named by a key Filament makes up, which the agent never sees.
