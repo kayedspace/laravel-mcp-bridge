@@ -53,7 +53,7 @@ class OutputShaper
         $related = fn (mixed $rows, bool &$truncated = false): mixed => $this->compact($this->included($payload, $rows, $withheld), $maxItems, $truncated);
 
         $trimmed = $this->fit($this->trim(
-            $this->select($this->redactor->remove($this->unwrap($payload), $withheld), $definition),
+            $this->select($this->redactor->remove($this->unwrap($payload), $withheld, 'data'), $definition),
             $maxItems,
         ), $related);
 
@@ -199,7 +199,7 @@ class OutputShaper
         return array_values($this->redactor->remove(array_values(array_filter(
             $included,
             fn (mixed $resource): bool => isset($wanted[$this->reference($resource) ?? '']),
-        )), $withheld));
+        )), $withheld, 'included'));
     }
 
     /**

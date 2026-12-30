@@ -39,6 +39,30 @@ describe('output', function (): void {
             ->and($result->structured)->not->toHaveKey('meta');
     });
 
+    it('removes a dotted name where the answer nests it, and nowhere else', function (string $name, array $left): void {
+        config(['mcp-bridge.routes' => ['api.courses.index' => ['withhold' => [$name]]]]);
+        $order = [
+            'id' => 1,
+            'address' => 'Depot 4',
+            'customer' => ['name' => 'Huda', 'address' => 'Nile St 1'],
+            'stops' => ['north' => ['address' => 'Gate 7']],
+            'lines' => [['sku' => 'A', 'supplier' => ['address' => 'Dock 9', 'customer' => ['address' => 'Quay 2']]]],
+        ];
+
+        $shaped = app(OutputShaper::class)->shape(new SourceResult(200, ['data' => [$order]]), definition());
+
+        expect(array_values(array_filter(['Depot 4', 'Nile St 1', 'Gate 7', 'Dock 9', 'Quay 2'], fn (string $address): bool => str_contains($shaped->text, $address))))->toBe($left)
+            ->and($shaped->structured['data'][0]['customer']['name'])->toBe('Huda');
+    })->with([
+        'inside a key, at any depth' => ['customer.address', ['Depot 4', 'Gate 7', 'Dock 9']],
+        'inside a list\'s items' => ['lines.supplier.address', ['Depot 4', 'Nile St 1', 'Gate 7', 'Quay 2']],
+        'inside a list\'s items, starred' => ['lines.*.supplier.address', ['Depot 4', 'Nile St 1', 'Gate 7', 'Quay 2']],
+        'under any key of a map' => ['stops.*.address', ['Depot 4', 'Nile St 1', 'Dock 9', 'Quay 2']],
+        'of the record alone' => ['data.address', ['Nile St 1', 'Gate 7', 'Dock 9', 'Quay 2']],
+        'by its last part, everywhere' => ['address', []],
+        'a name that is only part of a key' => ['omer.address', ['Depot 4', 'Nile St 1', 'Gate 7', 'Dock 9', 'Quay 2']],
+    ]);
+
     it('drops the related records of a withheld relationship', function (): void {
         config(['mcp-bridge.routes' => ['api.courses.index' => ['withhold' => ['author']]]]);
 

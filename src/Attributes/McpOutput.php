@@ -23,7 +23,7 @@ final readonly class McpOutput
 {
     /**
      * @param  list<string>  $fields  keep only these keys of each record
-     * @param  list<string>  $withhold  remove these keys at every depth
+     * @param  list<string>  $withhold  remove these keys at every depth, `customer.address` inside `customer` alone
      */
     public function __construct(
         public array $fields = [],

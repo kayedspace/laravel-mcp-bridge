@@ -146,7 +146,7 @@ Redaction is by key name only. A secret an agent passes under an innocuous name 
 ],
 ```
 
-- **In what the agent receives**, from every tool and from a confirmation's preview, a key equal to an entry is removed at any depth and from the paging, and so is a dotted key whose last segment is, which is how a Filament field names a related record's attribute (`customer.address`).
+- **In what the agent receives**, from every tool and from a confirmation's preview, a key equal to an entry is removed at any depth and from the paging. A dotted entry removes a key where the answer nests it so: `customer.address` takes the `address` inside `customer`, at any depth, and leaves every other `address`. The items of a list need no mention, so `lines.price` and `lines.*.price` both name each line's price; under a map, `*` stands for any one key. `data.address` names the record's own address alone, since every answer's records are under `data`. A Filament field, which says such a path in one key (`customer.address`), is matched the same way.
 - **In the model source's schema**, a column it names is neither filterable nor sortable, because a filter or a sort on it answers what its value is. It stays writable: writing a value shows the agent nothing.
 - **In the audit trail**, nothing changes. The trail records what was sent, and a withheld field is not a secret; list a secret under `redact`. A field of a Filament form is the exception: one named here is a [secret field](/sources/filament#secret-fields) of the form, masked like the rest of them.
 
