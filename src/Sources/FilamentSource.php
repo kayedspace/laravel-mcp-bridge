@@ -1204,14 +1204,15 @@ class FilamentSource implements PreviewsCalls, Source
         $shown = $read['label'] ?? Str::headline($action);
         $relationship = $managed ?? $relation;
         $related = $relationship === null ? null : Str::lower(Str::headline($relationship));
-        $description = match (true) {
+        $does = match (true) {
             $managed !== null && $relation === null => "Run the \"{$shown}\" action on one {$label}'s {$related}, as the header of its {$page} page in {$where} offers it.",
             $relation !== null => "Run the \"{$shown}\" action on one {$label}'s {$related}, as the {$related} table on its {$page} page in {$where} offers it.",
             $page === 'create' => "Create one {$label} with the form of its create page in {$where}.",
-            $page === 'edit' && $action === 'save' => "Change one {$label} with the form of its edit page in {$where}. Send only the fields to change; the rest keep their values.",
+            $page === 'edit' && $action === 'save' => "Change one {$label} with the form of its edit page in {$where}.",
             $page === 'index' => "Run the \"{$shown}\" action from the {$label} list page in {$where}.",
             default => "Run the \"{$shown}\" action on one {$label}, as ".($page === 'table' ? "the {$label} table" : "the {$page} page")." in {$where} offers it.",
-        }.($read['description'] === null ? '' : ' '.preg_replace('/[^.!?؟]$/u', '$0.', $read['description']))
+        };
+        $description = $does.($page === 'edit' && $relation === null && $action === 'save' ? ' Send only the fields to change; the rest keep their values.' : '').($read['description'] === null ? '' : ' '.preg_replace('/[^.!?؟]$/u', '$0.', $read['description']))
             .($table === [] ? '' : ' Where the table does not show the '.($relation === null ? 'record' : 'row').' by default, send the '.implode(' or ', array_map(fn (string $input): string => Str::singular($input), array_keys($table))).' that does.');
 
         /** @var class-string $resource a missing class is refused by validate(), and the target is only ever read back */
@@ -1264,7 +1265,7 @@ class FilamentSource implements PreviewsCalls, Source
                 'problems' => $problems,
             ],
             // Any value that is not empty asks, so a typo never runs unasked.
-            declared: $this->declared($settings, fallback: is_string($limit) ? $limit : null, asks: (bool) $this->executor->setting($panel, 'confirm_changes')),
+            declared: $this->declared($settings, confirmMessage: $this->asking($does), fallback: is_string($limit) ? $limit : null, asks: (bool) $this->executor->setting($panel, 'confirm_changes')),
             consequence: $read['consequence'],
         );
     }
@@ -1291,6 +1292,15 @@ class FilamentSource implements PreviewsCalls, Source
             rateLimit: is_string($rateLimit) && $rateLimit !== '' ? $rateLimit : null,
             outputFields: $outputFields,
         );
+    }
+
+    /**
+     * What a confirmation says will happen, for the person who reads it. What
+     * the target is, said otherwise, names classes.
+     */
+    protected function asking(string $does): string
+    {
+        return 'This will '.lcfirst($does);
     }
 
     /**
@@ -1375,6 +1385,7 @@ class FilamentSource implements PreviewsCalls, Source
         }
 
         $label = $model === null ? 'record' : Str::lower(Str::headline(class_basename($model)));
+        $description = $this->describe($resource, $label, $operation, $panel, $key);
 
         /** @var class-string $resource a missing class is refused by validate(), and the target is only ever read back */
         return new ToolCandidate(
@@ -1388,7 +1399,7 @@ class FilamentSource implements PreviewsCalls, Source
                 $this->strings($this->declaredOn($resource)['settings']['withhold'] ?? null),
             ),
             suggestedName: $model === null ? null : $this->namer->forModel($this->nouns[$serving] ?? $model::class, $operation),
-            description: $this->describe($resource, $label, $operation, $panel, $key),
+            description: $description,
             groups: array_values(array_unique([...$this->declaredOn($resource)['declarations']->groups, ...$this->panelGroups($panel)])),
             safety: Safety::readOnly(),
             // For the lint, which warns of an attribute this source does not read.
@@ -1412,7 +1423,7 @@ class FilamentSource implements PreviewsCalls, Source
             // The key first, so every row of a list carries what `get` takes.
             // A withheld field is never read, so it cannot reach an answer by
             // any later path.
-            declared: $this->declared($settings, $key === null ? [] : array_values(array_unique([$key, ...array_filter($read['fields'], $this->kept($settings))])), $this->declaredOn($resource)['declarations']->confirm?->message, is_string($limit) ? $limit : null),
+            declared: $this->declared($settings, $key === null ? [] : array_values(array_unique([$key, ...array_filter($read['fields'], $this->kept($settings))])), $this->declaredOn($resource)['declarations']->confirm->message ?? $this->asking($description), is_string($limit) ? $limit : null),
         );
     }
 
@@ -1504,6 +1515,7 @@ class FilamentSource implements PreviewsCalls, Source
 
         $label = $owner === null ? 'record' : Str::lower(Str::headline(class_basename($owner)));
         $shown = Str::lower(Str::headline($relationship ?? $relation));
+        $does = "List one {$label}'s {$shown}, as the {$shown} table on its {$page} page in {$this->panelWords($panel)} shows them, a page at a time.";
 
         /** @var class-string $resource a missing class is refused by validate(), and the target is only ever read back */
         return new ToolCandidate(
@@ -1515,7 +1527,7 @@ class FilamentSource implements PreviewsCalls, Source
             suggestedName: $owner === null || $relationship === null ? null : $this->namer->sanitised(
                 $this->namer->forAction($this->nouns[$serving] ?? $owner, 'list').'_related_'.Str::snake($relationship),
             ),
-            description: "List one {$label}'s {$shown}, as the {$shown} table on its {$page} page in {$this->panelWords($panel)} shows them, a page at a time.{$acts}",
+            description: $does.$acts,
             groups: array_values(array_unique([...$this->declaredOn($resource)['declarations']->groups, ...$declarations->groups, ...$this->panelGroups($panel)])),
             safety: Safety::readOnly(),
             declarations: $declarations->raw,
@@ -1537,7 +1549,7 @@ class FilamentSource implements PreviewsCalls, Source
                 'table' => $table,
                 'problems' => $problems,
             ],
-            declared: $this->declared($settings, array_values(array_unique([...$keys, ...array_filter($read['fields'], $this->kept($settings))])), $declarations->confirm?->message, is_string($limit) ? $limit : null),
+            declared: $this->declared($settings, array_values(array_unique([...$keys, ...array_filter($read['fields'], $this->kept($settings))])), $declarations->confirm->message ?? $this->asking($does), is_string($limit) ? $limit : null),
         );
     }
 

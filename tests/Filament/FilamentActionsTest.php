@@ -532,6 +532,31 @@ describe('calling', function (): void {
             ->not->toHaveKey('subject');
     });
 
+    it('says what will run in words a person reads, never by the names of classes', function (): void {
+        config()->set('mcp-bridge.sources.filament.confirm_changes', true);
+        config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => [...ORDER_AUTHORITY, 'confirm' => true]]);
+        config()->set('mcp-bridge.sources.filament.relations', [OrderResource::class => ['view:notes' => [...ORDER_AUTHORITY, 'confirm' => true]]]);
+        configureOrderActions(array_fill_keys(['edit:archive', 'table:rename', 'create:create', 'edit:save', 'edit:notes:delete'], ORDER_AUTHORITY));
+        $order = order($this->owner);
+        $note = OrderNote::query()->create(['order_id' => $order->id, 'body' => 'Call']);
+
+        foreach ([
+            'filament_archive_order' => [['id' => $order->id], 'This will run the "Archive" action on one order, as the edit page in the desk panel offers it.'],
+            'filament_rename_order' => [['id' => $order->id, 'title' => 'New'], 'This will run the "Rename" action on one order, as the order table in the desk panel offers it.'],
+            'filament_create_order' => [['title' => 'New'], 'This will create one order with the form of its create page in the desk panel.'],
+            'filament_save_order' => [['id' => $order->id, 'title' => 'New'], 'This will change one order with the form of its edit page in the desk panel.'],
+            'filament_delete_order_notes' => [['id' => $order->id, 'note_id' => $note->id], 'This will run the "Delete" action on one order\'s notes, as the notes table on its edit page in the desk panel offers it.'],
+            'filament_list_orders' => [[], 'This will list orders as the desk panel shows them in its table, a page at a time.'],
+            'filament_list_order_related_notes' => [['id' => $order->id], 'This will list one order\'s notes, as the notes table on its view page in the desk panel shows them, a page at a time.'],
+        ] as $tool => [$arguments, $says]) {
+            $asked = $this->callMcpTool($tool, $arguments, $this->owner);
+
+            expect($asked->errorCode)->toBe('MCP_BRIDGE_CONFIRMATION_REQUIRED', $tool)
+                ->and($asked->text)->toContain($says.' Arguments:')
+                ->and($asked->text)->not->toContain('OrderResource');
+        }
+    });
+
     it('states what the action\'s modal states for the record when asked to, and leaves out Filament\'s own defaults', function (): void {
         configureOrderActions(['edit:book' => ORDER_AUTHORITY, 'edit:archive' => ORDER_AUTHORITY, 'edit:settle' => ORDER_AUTHORITY]);
         $order = order($this->owner, ['title' => 'Printer']);
