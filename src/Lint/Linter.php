@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace KayedSpace\McpBridge\Lint;
 
 use Illuminate\Config\Repository;
+use Illuminate\Contracts\Container\Container;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Arr;
 use KayedSpace\McpBridge\Attributes\AllowFields;
@@ -35,6 +36,7 @@ use KayedSpace\McpBridge\Data\Refusal;
 use KayedSpace\McpBridge\Data\RouteTarget;
 use KayedSpace\McpBridge\Data\ToolCandidate;
 use KayedSpace\McpBridge\Discovery\AttributeReader;
+use KayedSpace\McpBridge\Execution\FilamentActionRunner;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Schema\FormRequestReader;
 use KayedSpace\McpBridge\Security\AuthorityRequirement;
@@ -60,6 +62,7 @@ class Linter
         protected ManifestCompiler $compiler,
         protected FormRequestReader $requests,
         protected Repository $config,
+        protected Container $container,
     ) {}
 
     /**
@@ -80,7 +83,7 @@ class Linter
             }
 
             if ($key === 'filament') {
-                $findings = [...$findings, ...$this->filamentScopes()];
+                $findings = [...$findings, ...$this->filamentScopes(), ...$this->filamentUnsupported()];
             }
 
             if ($key === 'route') {
@@ -192,6 +195,32 @@ class Linter
     }
 
     /**
+     * A Filament that lacks a member the source relies on refuses every
+     * action and list of related records and leaves the other lists without
+     * their inputs. Said once, since no entry is at fault and a panel served
+     * whole would otherwise only have notes about it.
+     *
+     * @return list<Finding>
+     */
+    protected function filamentUnsupported(): array
+    {
+        $unsupported = $this->unsupportedFilament();
+
+        return $unsupported === null ? [] : [Finding::error(
+            'MCP_BRIDGE_LINT_FILAMENT_UNSUPPORTED',
+            'sources.filament',
+            "{$unsupported}, which this source relies on, so no Filament action or list of related records is served, and every other list has no search, sort, tab or filter.",
+            ucfirst(FilamentActionRunner::REMEDY).'.',
+        )];
+    }
+
+    /** Resolved only once the source is found, since without Filament it cannot be made. */
+    protected function unsupportedFilament(): ?string
+    {
+        return $this->container->make(FilamentActionRunner::class)->unsupported();
+    }
+
+    /**
      * A candidate refused for being denied, or for lacking the authority a
      * non-HTTP source needs, is a declaration that will not work: the
      * developer meant to expose it. Not being opted in is a choice, so it is
@@ -242,15 +271,20 @@ class Linter
             // that cannot run headless is the panel being a panel.
             if ($refusal->code === 'MCP_BRIDGE_SOURCE_REFUSED' && $candidate->source === 'filament') {
                 $listed = ($candidate->meta['listed'] ?? true) !== false;
+                $operation = $candidate->meta['operation'] ?? null;
+                // Whatever its entry says, the installed Filament serves none of these.
+                $unsupported = in_array($operation, ['action', 'relation'], true) && $this->unsupportedFilament() !== null;
                 // A page whose actions could not be listed hides every one of them.
-                $resource = in_array($candidate->meta['operation'] ?? null, ['list', 'get', 'page', 'relation'], true);
+                $resource = ! $unsupported && in_array($operation, ['list', 'get', 'page', 'relation'], true);
 
                 if ($listed) {
                     $findings[] = Finding::error(
                         $refusal->code,
                         $candidate->id,
                         $refusal->message,
-                        'It is listed under sources.filament or declared on the resource, so something has to change: the configuration, the declaration or the resource.',
+                        $unsupported
+                            ? 'It is listed under sources.filament or declared on the resource, and no setting or declaration serves it on the installed Filament. '.ucfirst(FilamentActionRunner::REMEDY).'.'
+                            : 'It is listed under sources.filament or declared on the resource, so something has to change: the configuration, the declaration or the resource.',
                     );
                 } elseif ($resource) {
                     $findings[] = Finding::warning(

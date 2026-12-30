@@ -44,6 +44,7 @@ use KayedSpace\McpBridge\Tests\Fixtures\Filament\LedgerResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Order;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderNote;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderNoteResource;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderPolicy;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\EditOrder;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\ListOrders;
@@ -2101,6 +2102,48 @@ describe('a Filament that lacks what running an action relies on', function (): 
             ->and($check?->detail)->toContain(FilamentActionRunner::versions().' lacks ['.InteractsWithActions::class.'::callMountedActionNow]')
             ->toContain('update filament/filament to 5.12.1 or later, and livewire/livewire with it')
             ->toContain('update kayedspace/laravel-mcp-bridge');
+    });
+
+    it('is one lint error that says what stops being served, even where only lists and gets are', function (): void {
+        config()->set('mcp-bridge.sources.filament.actions', []);
+        config()->set('mcp-bridge.sources.filament.relations', []);
+
+        expect(collect(app(Linter::class)->lint())->firstWhere('code', 'MCP_BRIDGE_LINT_FILAMENT_UNSUPPORTED'))->toBeNull();
+
+        breakFilamentContract();
+        $findings = collect(app(Linter::class)->lint())->where('code', 'MCP_BRIDGE_LINT_FILAMENT_UNSUPPORTED');
+
+        expect($findings)->toHaveCount(1)
+            ->and($findings->first()?->level)->toBe('error')
+            ->and($findings->first()?->subject)->toBe('sources.filament')
+            ->and($findings->first()?->message)->toContain('::callMountedActionNow]')->toContain('no search, sort, tab or filter')
+            ->and($findings->first()?->hint)->toContain('Update filament/filament to 5.12.1 or later')
+            // Said for the source, so never for one the lint was not asked about.
+            ->and(collect(app(Linter::class)->lint(only: 'route'))->where('code', 'MCP_BRIDGE_LINT_FILAMENT_UNSUPPORTED'))->toBeEmpty();
+    });
+
+    it('sends nobody to their configuration for a listed action or related list the installed Filament cannot serve', function (): void {
+        config()->set('mcp-bridge.sources.filament.relations', [OrderResource::class => ['edit:notes' => ORDER_AUTHORITY]]);
+        breakFilamentContract();
+
+        $refused = collect(app(Linter::class)->lint(only: 'filament'))->where('code', 'MCP_BRIDGE_SOURCE_REFUSED');
+
+        expect($refused->pluck('subject'))->toContain('filament:'.OrderResource::class.':edit:publish', 'filament:'.OrderResource::class.':list:edit:notes')
+            ->and($refused->pluck('level')->unique()->values()->all())->toBe(['error'])
+            ->and($refused->pluck('hint')->unique()->values()->all())->toHaveCount(1)
+            ->and($refused->first()?->hint)->toContain('no setting or declaration serves it')
+            ->toContain('Update filament/filament to 5.12.1 or later');
+    });
+
+    it('says it once for a whole panel, not for each action and related list expose = all found', function (): void {
+        config()->set('mcp-bridge.sources.filament.expose', 'all');
+        config()->set('mcp-bridge.sources.filament.scopes', ['read' => 'orders:read', 'write' => 'orders:write']);
+        config()->set('mcp-bridge.sources.filament.actions', []);
+        Gate::policy(Order::class, OrderPolicy::class);
+        breakFilamentContract();
+
+        expect(collect(app(Linter::class)->lint(only: 'filament'))->where('level', '!=', 'note')->pluck('code')->all())
+            ->toBe(['MCP_BRIDGE_LINT_FILAMENT_UNSUPPORTED']);
     });
 
     it('refuses at call time from a manifest compiled before the upgrade, naming the version, and writes nothing', function (): void {

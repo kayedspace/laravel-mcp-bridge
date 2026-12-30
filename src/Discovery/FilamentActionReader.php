@@ -475,7 +475,7 @@ class FilamentActionReader
         $read = ['search' => [], 'sorts' => [], 'tabs' => [], 'filters' => [], 'attributes' => [], 'compares' => ['search' => []], 'models' => [], 'omitted' => []];
         $class = FilamentActionRunner::pageClass($resource, 'table');
 
-        // The doctor says so once, for the whole source.
+        // The doctor and the lint say so once, for the whole source.
         if ($class === null || $this->runner->missing() !== null) {
             return $read;
         }
