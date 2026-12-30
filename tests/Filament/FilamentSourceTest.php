@@ -5,6 +5,9 @@ declare(strict_types=1);
 use Filament\Facades\Filament;
 use Filament\Panel;
 use Filament\PanelRegistry;
+use Filament\Schemas\Components\Text;
+use Filament\Tables\Filters\Filter;
+use Filament\Tables\Table;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Artisan;
@@ -213,6 +216,25 @@ describe('discovery', function (): void {
             ->toContain('because it shows an image, which never reaches an agent: photo.')
             ->toContain('because its value is computed by a closure: reply_summary.')
             ->toContain('because it sits in a layout component with a state path of its own: channel.');
+    });
+
+    it('has the lint name a filter whose form has no field, which would otherwise go unsaid', function (): void {
+        $filters = [
+            Filter::make('mine')->schema([]),
+            Filter::make('explained')->schema([Text::make('Only the open ones')]),
+            Filter::make('urgent')->toggle(),
+        ];
+
+        Table::configureUsing(fn (Table $table): Table => $table->pushFilters($filters), during: function (): void {
+            $note = collect(app(Linter::class)->lint(only: 'filament'))
+                ->where('code', 'MCP_BRIDGE_LINT_FIELDS_OMITTED')
+                ->firstWhere('subject', 'filament:'.TicketResource::class.':list');
+
+            expect($note?->message)->toContain('because their form has no field an agent can fill: filter.mine, filter.explained.')
+                ->and($this->mcpTool('filament_list_tickets')->input->fields)->toHaveKey('filter.urgent')
+                ->not->toHaveKey('filter.mine')
+                ->not->toHaveKey('filter.explained');
+        });
     });
 
     it('prints the lint as one block per finding, with no table to break, errors first', function (): void {

@@ -628,6 +628,11 @@ class FilamentActionReader
                 $fields = [];
             }
 
+            // Nothing to send it, and gone without a word unless said here.
+            if ($problems === [] && $fields === []) {
+                $problems = ['its form has no field an agent can fill'];
+            }
+
             if ($problems !== []) {
                 $read['omitted']["filter.{$name}"] = implode('; ', $problems);
 
