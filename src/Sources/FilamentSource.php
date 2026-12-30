@@ -1557,10 +1557,13 @@ class FilamentSource implements PreviewsCalls, Source
 
         [$method, $base] = $livewire instanceof RelationManager ? ['canViewForRecord', RelationManager::class] : ['canAccess', ManageRelatedRecords::class];
         $relatedResource = $livewire::getRelatedResource();
+        // A relation manager that skips authorization lets everyone in before
+        // it asks its related resource; a page asks that resource first.
+        $skips = $livewire::shouldSkipAuthorization() && ($livewire instanceof RelationManager || $relatedResource === null);
         $answered = (new ReflectionMethod($livewire, $method))->getDeclaringClass()->getName() !== $base
-            || ($relatedResource === null
-                ? $policy && ! $livewire::shouldSkipAuthorization()
-                : is_subclass_of($relatedResource, Resource::class) && $this->unanswered($relatedResource, 'viewAny', $id) === null);
+            || (! $skips && ($relatedResource === null
+                ? $policy
+                : is_subclass_of($relatedResource, Resource::class) && $this->unanswered($relatedResource, 'viewAny', $id) === null));
 
         if (! $answered) {
             $problems[] = 'takes its authority from ['.$livewire::class."], which has no answer of its own for these records: it does not override {$method}(), and nothing it asks answers for [viewAny], so Filament lets in everyone who may open the page: write one of them, or give the entry its own abilities";

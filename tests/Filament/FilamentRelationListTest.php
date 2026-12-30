@@ -163,6 +163,7 @@ afterEach(function (): void {
     }
 
     MembersRelationManager::$twice = false;
+    MembersRelationManager::skipAuthorization(false);
     MembersRelationManager::$linkedResource = null;
     NotesRelationManager::$linkedResource = null;
     ManageOrderNotes::$linkedResource = null;
@@ -475,6 +476,22 @@ describe('expose = all', function (): void {
         $this->refreshMcpTools();
 
         expect($this->mcpTools()->names())->toContain('filament_list_project_related_members');
+    });
+
+    it('refuses a relation manager that skips authorization, whatever its related resource would answer', function (): void {
+        config()->set('mcp-bridge.sources.filament.authority', 'resource');
+        foreach ([Project::class, Person::class] as $model) {
+            Gate::policy($model, OrderPolicy::class);
+        }
+        MembersRelationManager::$linkedResource = PersonResource::class;
+
+        expect($this->mcpTool('filament_list_project_related_members')->target->toArray()['page'])->toBe('view');
+
+        MembersRelationManager::skipAuthorization();
+        $this->refreshMcpTools();
+
+        // The page that manages the same people asks their policy itself.
+        expect($this->mcpTool('filament_list_project_related_members')->target->toArray()['page'])->toBe('people');
     });
 
     it('leaves out a list its entry excludes, and those of a resource, or to a resource, switched off', function (array $resources, array $relations): void {
