@@ -114,6 +114,7 @@ and not used yet looks the same.
 | `500` on the first request | A guard or rate limiter in the middleware is not defined. `doctor` names it. |
 | A tool is missing | `mcp-bridge:tools --refused` says why. Then: a stale manifest, a killed tool, or a token without the scope, in that order of likelihood. |
 | `MCP_BRIDGE_SCOPE` | The token lacks the scope the tool declares. Issue a new token; scopes are not edited in place. |
+| `MCP_BRIDGE_CANCELLED` | An observer or listener returned `false` from a model event, so a model tool's write was not done. |
 | `MCP_BRIDGE_FILAMENT_STOPPED`, `MCP_BRIDGE_FILAMENT_FAILED` | A Filament action halted, cancelled or called `failure()`. The message carries the notifications it sent. |
 | `MCP_BRIDGE_UNCERTAIN` | Not an error: a Filament action ran and sent a danger notification. Part of its work may be saved, so read the record before running it again. |
 | `MCP_BRIDGE_DISABLED` | The kill switch. `mcp-bridge:kill --list`. |

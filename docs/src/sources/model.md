@@ -133,6 +133,8 @@ Declared `#[AllowFilter]`, `#[AllowSort]` and `#[Paginate]` on the model layer o
 | `update` | The updated record. |
 | `delete` | `{ "deleted": true, "id": ... }`. |
 
+A write the application stops, with an observer or a listener that returns `false` from a model event such as `deleting`, answers `MCP_BRIDGE_CANCELLED` and says that the record was not changed.
+
 No API Resource runs. A model tool answers with the record's `toArray()`, so `$hidden`, `$visible`, `$appends` and the casts apply to the record and to every relation loaded onto it, each related model keeping its own `$hidden`, and nothing else transforms it. This is the one place a tool's answer can differ from what a REST route returning a `JsonResource` would give; if a column must never reach an agent, hide it on the model or expose the route instead.
 
 ## Safety is inferred from the operation

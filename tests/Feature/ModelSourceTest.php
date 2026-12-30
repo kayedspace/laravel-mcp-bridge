@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
 use KayedSpace\McpBridge\Attributes\AllowFilter;
@@ -324,6 +325,29 @@ describe('fields the application fills', function (): void {
             ->and($properties)->not->toHaveKey('user_id');
     });
 });
+
+it('says a write the application cancelled was not done', function (string $event, string $tool, array $arguments, string $said): void {
+    Gate::policy(Course::class, get_class(new class extends CoursePolicy
+    {
+        public function delete(): bool
+        {
+            return true;
+        }
+    }));
+    Course::query()->create(['title' => 'Anatomy', 'status' => 'draft']);
+    Event::listen("eloquent.{$event}: ".Course::class, fn (): bool => false);
+
+    $result = runModel($tool, $arguments);
+
+    expect($result->status)->toBe(409)
+        ->and($result->meta['code'] ?? null)->toBe('MCP_BRIDGE_CANCELLED')
+        ->and($result->payload['message'] ?? null)->toContain($said)
+        ->and(Course::query()->pluck('title')->all())->toBe(['Anatomy']);
+})->with([
+    'a create' => ['creating', 'model_create_course', ['title' => 'Neurology'], 'was not created'],
+    'an update' => ['updating', 'model_update_course', ['id' => 1, 'title' => 'Neurology'], 'was not updated'],
+    'a delete' => ['deleting', 'model_delete_course', ['id' => 1], 'was not deleted'],
+]);
 
 it('fills the owner from the actor rather than leaving the column unset', function (): void {
     // Hiding user_id from the agent only works if something then sets it. A

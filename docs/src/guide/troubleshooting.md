@@ -78,6 +78,7 @@ The agent reads the message. The code is in `mcp-bridge:call`, the audit trail a
 | `MCP_BRIDGE_DISABLED` | "is switched off." | The kill switch. `mcp-bridge:kill --revive`. |
 | `MCP_BRIDGE_CONFIRMATION_REQUIRED` | The preview text. | Not a failure. Call again with the `confirm` handle. |
 | `MCP_BRIDGE_CONFIRMATION_EXPIRED` | "That confirmation is no longer valid ..." | Used, expired, forged or arguments changed. Call again without the handle for a fresh preview. |
+| `MCP_BRIDGE_CANCELLED` | "The application stopped this, so the record was not deleted." | An observer or a listener returned `false` from a model event, such as `deleting`, during a model tool's write. The record was not changed. |
 | `MCP_BRIDGE_FILAMENT_STOPPED` | "The action stopped before it finished." | A Filament action called `halt()` or `cancel()` before it finished. What it wrote earlier stays written unless it runs in a database transaction. See [Filament actions](/sources/filament#actions). |
 | `MCP_BRIDGE_FILAMENT_FAILED` | "The action reported that it failed." | A Filament action called `failure()`. The message carries its failure notification. |
 | `MCP_BRIDGE_UNCERTAIN` | "The action ran, but it reported a problem." | A Filament action or page form finished and sent a danger notification. Read the notification and the record: part of the work may be saved. |
