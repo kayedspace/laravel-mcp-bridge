@@ -2,13 +2,17 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
+use KayedSpace\McpBridge\Attributes\AllowFilter;
+use KayedSpace\McpBridge\Attributes\AllowSort;
 use KayedSpace\McpBridge\Data\SourceResult;
 use KayedSpace\McpBridge\Execution\ModelExecutor;
 use KayedSpace\McpBridge\Execution\ToolRunner;
 use KayedSpace\McpBridge\Manifest\CompileResult;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
+use KayedSpace\McpBridge\Schema\ModelSchema;
 use KayedSpace\McpBridge\Server\GeneratedTool;
 use KayedSpace\McpBridge\Tests\Fixtures\Cohort;
 use KayedSpace\McpBridge\Tests\Fixtures\Course;
@@ -166,6 +170,24 @@ it('keeps hidden and redacted attributes out of filters, sorts and writes', func
         ->and($create->get('email'))->not->toBeNull()
         ->and($create->get('password'))->toBeNull()
         ->and($create->get('api_token'))->toBeNull();
+});
+
+it('keeps what a model leaves out of $visible out of filters and sorts, and leaves it writable', function (): void {
+    $employee = new class extends Model
+    {
+        protected $table = 'employees';
+
+        protected $fillable = ['name', 'salary'];
+
+        protected $visible = ['id', 'name', 'created_at'];
+    };
+
+    $list = app(ModelSchema::class)->definitionFor($employee::class);
+    $create = app(ModelSchema::class)->forOperation($employee::class, 'create');
+
+    expect(array_map(fn (AllowFilter $filter): string => $filter->name, $list->filters))->toBe(['name'])
+        ->and(array_map(fn (AllowSort $sort): string => $sort->name, $list->sorts))->toBe(['id', 'name', 'created_at'])
+        ->and($create->get('salary'))->not->toBeNull();
 });
 
 it('prefixes model tools so they sit beside the routes in front of the same model', function (): void {
