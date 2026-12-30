@@ -232,16 +232,21 @@ class ModelSchema
     protected function fromRules(string $model, string $rules): InputSchema
     {
         $schema = InputSchema::empty();
+        $files = [];
 
         foreach ($this->requests->rulesFor($rules, [Str::snake(class_basename($model)) => $model]) as $path => $rule) {
-            $field = $this->rules->map((string) $path, $rule, WireIn::Body);
+            $schema = $schema->with($field = $this->rules->map((string) $path, $rule, WireIn::Body));
 
             // Filled as it is sent, so a file's column would keep the id of
             // an upload: storing a file is work for a route or an action.
-            $schema = $field->file === [] ? $schema->with($field) : $schema;
+            // Hidden rather than left out, so one sent inside its group is
+            // taken out of it, and a list that is nothing but files as well.
+            if ($field->file !== []) {
+                $files = [...$files, $field->path, (string) preg_replace('/\.\*$/', '', $field->path)];
+            }
         }
 
-        return $schema->sorted();
+        return $schema->hiding($files, 'file')->sorted();
     }
 
     /**

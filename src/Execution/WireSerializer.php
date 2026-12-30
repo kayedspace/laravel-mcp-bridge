@@ -129,6 +129,15 @@ class WireSerializer
     protected function collect(ToolCall $call, WireIn $in): array
     {
         $values = [];
+        $twins = [];
+
+        // A hidden field is out of these, and one filled from the actor is
+        // filled: a route's controller usually sets it itself, and a value it
+        // then overwrites costs nothing, while a body that omits it entirely
+        // is how a non-nullable column fails. Only where the request creates:
+        // on an update the field is the record's owner, and the policy that
+        // allowed the update was never asked about reassigning it.
+        $arguments = $call->visibleArguments($this->creates($call));
 
         foreach ($call->definition->input->fields as $field) {
             if ($field->wire?->in !== $in) {
@@ -139,35 +148,8 @@ class WireSerializer
             // because the application does not fill it: the request expects
             // it from whoever is calling.
             if ($field->filledFrom === 'confirmation') {
-                $base = $call->argument((string) Str::beforeLast($field->path, '_confirmation'));
+                $twins[$field->path] = data_get($arguments, (string) Str::beforeLast($field->path, '_confirmation'));
 
-                if ($base !== null) {
-                    $values[$field->wire->name] = $base;
-                }
-
-                continue;
-            }
-
-            // Filled from the actor, not from the agent and not from
-            // nowhere: a route's controller usually sets this itself, and a
-            // value it then overwrites costs nothing, while a body that
-            // omits it entirely is how a non-nullable column fails. Only
-            // where the request creates: on an update the field is the
-            // record's owner, and the policy that allowed the update was
-            // never asked about reassigning it.
-            if ($field->filledFrom === 'auth') {
-                $value = $this->creates($call) ? $call->filledFromActor() : null;
-
-                if ($value !== null) {
-                    $values[$field->wire->name] = $value;
-                }
-
-                continue;
-            }
-
-            // Every other hidden field is the application's to fill, never
-            // the agent's.
-            if ($field->hidden) {
                 continue;
             }
 
@@ -177,13 +159,18 @@ class WireSerializer
                 continue;
             }
 
-            $value = $call->argument($field->path);
+            $value = data_get($arguments, $field->path);
 
             if ($value === null) {
                 continue;
             }
 
             Arr::set($values, $field->path, $this->value($field, $this->bounded($field, $value)));
+        }
+
+        // After the group one can be in, which is copied whole.
+        foreach (array_filter($twins, fn (mixed $twin): bool => $twin !== null) as $path => $twin) {
+            Arr::set($values, $path, $twin);
         }
 
         // A staged file travels as a file, not as the id the agent sent.

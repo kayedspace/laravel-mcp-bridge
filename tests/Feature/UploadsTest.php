@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\File;
 use KayedSpace\McpBridge\Contracts\ResolvesTenant;
+use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\ToolDefinition;
 use KayedSpace\McpBridge\Enums\WireIn;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
@@ -27,6 +28,7 @@ use KayedSpace\McpBridge\Schema\RuleMapper;
 use KayedSpace\McpBridge\Security\KillSwitch;
 use KayedSpace\McpBridge\Server\UploadTool;
 use KayedSpace\McpBridge\Tests\Fixtures\Course;
+use KayedSpace\McpBridge\Tests\Fixtures\CourseAlbumRequest;
 use KayedSpace\McpBridge\Tests\Fixtures\CourseController;
 use KayedSpace\McpBridge\Tests\Fixtures\CourseCoverRequest;
 use KayedSpace\McpBridge\Tests\Fixtures\TestUser;
@@ -343,8 +345,11 @@ describe('an action with a staged file', function (): void {
 
 it('asks for no file where a model is written, which would keep the id as the value', function (): void {
     $schema = new ReflectionMethod(ModelSchema::class, 'fromRules');
+    $offered = fn (string $request): array => array_keys(array_filter($schema->invoke(app(ModelSchema::class), Course::class, $request)->fields, fn (Field $field): bool => ! $field->hidden));
 
-    expect(array_keys($schema->invoke(app(ModelSchema::class), Course::class, CourseCoverRequest::class)->fields))->toBe(['caption']);
+    expect($offered(CourseCoverRequest::class))->toBe(['caption'])
+        // Nor the list that is nothing but files, and one in a group is taken out of it.
+        ->and($offered(CourseAlbumRequest::class))->toBe(['details.caption']);
 });
 
 describe('pruning', function (): void {
