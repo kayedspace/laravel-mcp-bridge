@@ -17,6 +17,7 @@ use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\Enums\WireIn;
 use KayedSpace\McpBridge\Uploads\UploadStore;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
 
 /**
@@ -67,6 +68,12 @@ class RouteExecutor implements ExecutesTools
         try {
             $request = $this->request($call, $target);
 
+            if ($this->strays($request, $target)) {
+                return SourceResult::failed(404, [
+                    'message' => 'These values lead to an address this tool does not serve, so nothing was called.',
+                ]);
+            }
+
             $previous = $this->handoff($call, $request);
 
             return $this->result($this->kernel->handle($request));
@@ -77,6 +84,25 @@ class RouteExecutor implements ExecutesTools
         } finally {
             $this->handBack($previous);
             $snapshot->restore();
+        }
+    }
+
+    /**
+     * Whether the request would reach a route the tool was not made of.
+     *
+     * A path value is part of the address: `all` sent for `parcels/{parcel}`
+     * is `parcels/all`, and the application may have a route there that
+     * nobody exposed and whose abilities nobody asked. A domain can lead
+     * astray as well, when two of them give one path to two routes. An
+     * address with no route is left to the kernel, which answers it the way
+     * the application does.
+     */
+    protected function strays(Request $request, RouteTarget $target): bool
+    {
+        try {
+            return ! $target->is($this->app->make('router')->getRoutes()->match($request));
+        } catch (HttpExceptionInterface) {
+            return false;
         }
     }
 

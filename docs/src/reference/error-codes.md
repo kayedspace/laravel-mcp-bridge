@@ -51,7 +51,7 @@ Returned after a source ran, mapped by `ErrorMapper`.
 | `MCP_BRIDGE_VALIDATION` | Validation failed (422). The message lists `field: message` lines and the structured content carries `errors`. |
 | `MCP_BRIDGE_UNAUTHENTICATED` | The route answered 401. |
 | `MCP_BRIDGE_UNAVAILABLE` | The route answered 503, which is maintenance mode holding the sub-request as it holds any request. Retry later. |
-| `MCP_BRIDGE_NOT_FOUND` | A missing record (404). A tool that takes a record's key (a route parameter or a model key) adds a hint to use the matching list tool. |
+| `MCP_BRIDGE_NOT_FOUND` | A missing record (404), or a path value that would lead a route tool to a route other than its own. A tool that takes a record's key (a route parameter or a model key) adds a hint to use the matching list tool. |
 | `MCP_BRIDGE_BAD_REQUEST` | The route answered 400 and the message is passed through. A rejected filter, sort, include or field, from Spatie or from `ApiQuery`, arrives here, and the message names the allowed values. |
 | `MCP_BRIDGE_NON_JSON` | A route or an OpenAPI operation answered with something that is not JSON. |
 | `MCP_BRIDGE_SERVER_ERROR` | A 5xx, or an unclassified failure. Never carries internals unless `security.expose_error_details` is on. Also an exception thrown by a call middleware, the source or the shaping (recorded as `failed`, and the idempotency key released), a class in `execution.middleware` that does not exist (named in the message), a source that is not registered, or a job that cannot carry the re-authorisation check. |

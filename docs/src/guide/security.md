@@ -68,7 +68,7 @@ Before a route is even a candidate, it must pass the structural filter: a contro
 It exposes every matching route, including ones nobody reviewed. It is a deliberate posture for an application whose entire API is meant to be agent-reachable.
 :::
 
-A route tool executes as an in-process request through the HTTP kernel. The global middleware, the route's middleware, FormRequest validation and policies all run, exactly as for a REST client, and a failure inside them is rendered by your exception handler and comes back as a mapped tool error. The tool adds nothing the route did not already allow. It can only remove: a missing scope or ability, a rate limit, a kill switch or an unconfirmed destructive call stops the request before it is built.
+A route tool executes as an in-process request through the HTTP kernel. The global middleware, the route's middleware, FormRequest validation and policies all run, exactly as for a REST client, and a failure inside them is rendered by your exception handler and comes back as a mapped tool error. The tool adds nothing the route did not already allow, and [reaches no other route](/sources/route#how-a-route-tool-runs), whatever value an agent sends for a path parameter. It can only remove: a missing scope or ability, a rate limit, a kill switch or an unconfirmed destructive call stops the request before it is built.
 
 ## Everything else is opt-in and needs authority
 

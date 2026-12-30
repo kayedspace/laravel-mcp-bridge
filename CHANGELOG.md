@@ -46,6 +46,7 @@ An agent reads what a record's relation managers show, and finds by name the rec
 
 ### Fixed
 
+- A path value could lead a route tool to a route nobody exposed: `parcel: "all"` sent to a tool of `DELETE parcels/{parcel}` ran `DELETE parcels/all`, `7/items` ran `parcels/{parcel}/items`, and an empty value ran `DELETE parcels`. That route's middleware and policy still ran, but not the scopes, abilities and confirmation its own tool would ask for. The same could happen with two domains that share a path, whose tools also read their inputs from the first of the two routes. A call that would reach any route but the tool's own now answers `MCP_BRIDGE_NOT_FOUND`. Security weakness.
 - The activity page left out what the agents of a soft-deleted person did. It shows their calls and finds them in its person filter; every other global scope still holds, so another tenant's activity stays off the page.
 - The confirmation of a create or an edit page's form did not name the zone its times are read in, as an action's does.
 - A Filament action or page form that caught its exception, sent `Notification::make()->danger()` and returned was answered with `status: success`. The answer now says that the action reported a problem, and to read the notifications and check the record before trying again. It is not an error, since a client retries one and part of the work may be saved, and a retry with the same idempotency key is given this answer rather than run again.
