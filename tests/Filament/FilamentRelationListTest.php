@@ -399,6 +399,14 @@ describe('what is withheld', function (): void {
         'the owner, through the relationship' => [[OrderResource::class => [...PROJECT_AUTHORITY, 'withhold' => ['notes.body']]], []],
     ]);
 
+    it('names no field that is withheld or redacted everywhere', function (): void {
+        config()->set('mcp-bridge.security.withhold', ['pivot.role']);
+        config()->set('mcp-bridge.security.redact', ['salary']);
+        serveRelations([ProjectResource::class => ['view:members' => PROJECT_AUTHORITY]]);
+
+        expect($this->mcpTool('filament_list_project_related_members')->output?->fields)->toContain('id', 'name')->not->toContain('pivot.role')->not->toContain('salary');
+    });
+
     it('is refused for a relationship the owner withholds', function (): void {
         config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => [...PROJECT_AUTHORITY, 'withhold' => ['notes']]]);
         serveRelations([OrderResource::class => ['view:notes' => PROJECT_AUTHORITY]]);

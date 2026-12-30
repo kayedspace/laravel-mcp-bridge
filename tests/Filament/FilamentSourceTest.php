@@ -152,7 +152,7 @@ describe('discovery', function (): void {
         $candidate = collect(app(ManifestCompiler::class)->compile()->definitions)
             ->firstWhere('name', 'filament_list_tickets');
 
-        expect($candidate?->output?->fields)->toBe(['id', 'title', 'status', 'author.name', 'secret', 'internal_code', 'created_at', 'internal_note'])
+        expect($candidate?->output?->fields)->toBe(['id', 'title', 'status', 'author.name', 'internal_code', 'created_at', 'internal_note'])
             ->and(array_keys($candidate?->input->fields ?? []))->toEqualCanonicalizing(['page', 'per_page', 'fields', 'fields.*', 'search']);
     });
 
@@ -346,7 +346,9 @@ describe('calling', function (): void {
         $get = $this->callMcpTool('filament_get_ticket', ['id' => 1], ticketAgent())->structured['data'] ?? [];
 
         // The key stays: a list row without it could not be read again.
-        expect($this->mcpTool('filament_list_tickets')->output?->fields)->not->toContain('status')->toContain('id')
+        // Nor is a field named that nobody is sent.
+        expect($this->mcpTool('filament_list_tickets')->output?->fields)->toContain('id')->not->toContain('status')->not->toContain('author.name')->not->toContain('title')
+            ->and($this->mcpTool('filament_get_ticket')->output?->fields)->toContain('id', 'notes')->not->toContain('author.name')->not->toContain('title')
             ->and($list)->toHaveKey('id')->not->toHaveKeys(['status', 'author.name', 'title'])
             ->and($get)->toHaveKey('notes')->not->toHaveKeys(['author.name', 'title']);
     });
@@ -533,7 +535,7 @@ describe('declared on the resource', function (): void {
         $configured = [asServedBy($this->mcpTool('filament_list_tickets'), TicketResource::class), asServedBy($this->mcpTool('filament_get_ticket'), TicketResource::class)];
 
         expect($declared[0]['groups'])->toBe(['support'])
-            ->and($declared[0]['output']['fields'])->toBe(['id', 'title', 'secret', 'internal_code', 'created_at', 'internal_note'])
+            ->and($declared[0]['output']['fields'])->toBe(['id', 'title', 'internal_code', 'created_at', 'internal_note'])
             ->and($declared[0]['authority']['confirm'])->toBeTrue()
             ->and([...$declared[0], 'groups' => []])->toBe($configured[0])
             ->and([...$declared[1], 'groups' => []])->toBe($configured[1]);

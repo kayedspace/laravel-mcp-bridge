@@ -1394,10 +1394,7 @@ class FilamentSource implements PreviewsCalls, Source
             // The key first, so every row of a list carries what `get` takes.
             // A withheld field is never read, so it cannot reach an answer by
             // any later path.
-            declared: $this->declared($settings, $key === null ? [] : array_values(array_diff(
-                array_unique([$key, ...$read['fields']]),
-                array_diff($this->strings($settings['withhold'] ?? null), [$key]),
-            )), $this->declaredOn($resource)['declarations']->confirm?->message, is_string($limit) ? $limit : null),
+            declared: $this->declared($settings, $key === null ? [] : array_values(array_unique([$key, ...array_filter($read['fields'], $this->kept($settings))])), $this->declaredOn($resource)['declarations']->confirm?->message, is_string($limit) ? $limit : null),
         );
     }
 
@@ -1516,10 +1513,7 @@ class FilamentSource implements PreviewsCalls, Source
                 'table' => $table,
                 'problems' => $problems,
             ],
-            declared: $this->declared($settings, array_values(array_diff(
-                array_unique([...$keys, ...$read['fields']]),
-                array_diff($this->strings($settings['withhold'] ?? null), $keys),
-            )), $declarations->confirm?->message, is_string($limit) ? $limit : null),
+            declared: $this->declared($settings, array_values(array_unique([...$keys, ...array_filter($read['fields'], $this->kept($settings))])), $declarations->confirm?->message, is_string($limit) ? $limit : null),
         );
     }
 
@@ -1665,9 +1659,10 @@ class FilamentSource implements PreviewsCalls, Source
     }
 
     /**
-     * Whether a column may be offered as an input: not one the resource
-     * withholds, nor one `security.withhold` or `security.redact` names, nor,
-     * for the rows of a model, one its `$hidden` names.
+     * Whether a column may be named to an agent, as an input or as a field it
+     * is sent: not one the resource withholds, nor one `security.withhold` or
+     * `security.redact` names, nor, for the rows of a model, one its
+     * `$hidden` names.
      *
      * @param  array<array-key, mixed>  $settings
      * @return Closure(string): bool

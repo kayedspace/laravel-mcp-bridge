@@ -131,7 +131,7 @@ Put the tables on another database with `database.connection`, and rename them w
 ],
 ```
 
-Matching is loose and case-insensitive, so `new_password`, `password_hint` and `api_token` are all caught. The first two are read at call time, so a change needs no manifest rebuild. The third shapes the compiled schema, so a change to it needs one: see [keeping the manifest current](/guide/operations#keeping-the-manifest-current).
+Matching is loose and case-insensitive, so `new_password`, `password_hint` and `api_token` are all caught. The first two are read at call time, so a change needs no manifest rebuild, except that a Filament tool sends a field whose entry you take away only after one. The third shapes the compiled schema, so a change to it needs one: see [keeping the manifest current](/guide/operations#keeping-the-manifest-current).
 
 Redaction is by key name only. A secret an agent passes under an innocuous name is written as it came, so do not design a tool that takes a secret as an argument. The [`ToolCalled` event](#the-event) carries the raw arguments and is not redacted.
 
@@ -146,13 +146,13 @@ Redaction is by key name only. A secret an agent passes under an innocuous name 
 ],
 ```
 
-- **In what the agent receives**, from every tool and from a confirmation's preview, a key equal to an entry is removed at any depth and from the paging. A dotted entry removes a key where the answer nests it so: `customer.address` takes the `address` inside `customer`, at any depth, and leaves every other `address`. The items of a list need no mention, so `lines.price` and `lines.*.price` both name each line's price; under a map, `*` stands for any one key. `data.address` names the record's own address alone, since every answer's records are under `data`. A Filament field, which says such a path in one key (`customer.address`), is matched the same way.
+- **In what the agent receives**, from every tool and from a confirmation's preview, a key equal to an entry is removed at any depth and from the paging. A dotted entry removes a key where the answer nests it so: `customer.address` takes the `address` inside `customer`, at any depth, and leaves every other `address`. The items of a list need no mention, so `lines.price` and `lines.*.price` both name each line's price; under a map, `*` stands for any one key. `data.address` names the record's own address alone, since every answer's records are under `data`. A Filament field, which says such a path in one key (`customer.address`), is matched the same way. A Filament tool does not name such a field to the agent either, in `output.fields` of an export or in its output schema, nor one `redact` matches.
 - **In the model source's schema**, a column it names is neither filterable nor sortable, because a filter or a sort on it answers what its value is. It stays writable: writing a value shows the agent nothing.
 - **In the audit trail**, nothing changes. The trail records what was sent, and a withheld field is not a secret; list a secret under `redact`. A field of a Filament form is the exception: one named here is a [secret field](/sources/filament#secret-fields) of the form, masked like the rest of them.
 
 Use it instead of `redact` for a field that is not a secret: `redact` matches any key that contains an entry, so redacting `address` also takes `billing_address` and `ip_address`. A Filament resource withholds its own fields under [`sources.filament.resources.<resource>.withhold`](/sources/filament#example), which keeps them from being read at all.
 
-Read at call time for output and at compile time for the model schema, as `redact` is.
+Read at call time for output and at compile time for the model schema and for what a Filament tool offers, as `redact` is. A name you add takes effect on the next call; one you take away needs the manifest rebuilt before a Filament tool sends it again.
 
 ## Masking one tool's arguments
 
