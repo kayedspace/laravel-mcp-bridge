@@ -10,6 +10,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use KayedSpace\McpBridge\Contracts\ExecutesTools;
 use KayedSpace\McpBridge\Data\RouteTarget;
 use KayedSpace\McpBridge\Data\SourceResult;
@@ -418,27 +419,29 @@ class RouteExecutor implements ExecutesTools
 
         return new SourceResult(
             status: $status,
-            payload: $this->withoutModelNames($decoded),
+            payload: $this->withoutClassNames($decoded),
             meta: array_filter(['retry_after' => $response->headers->get('Retry-After')]),
         );
     }
 
     /**
      * The exception handler renders a missing model as "No query results for
-     * model [App\Models\Course] 12", and the class name is the application's
-     * business rather than the agent's. Laravel 13.50 says "Not Found" for
-     * it while debug is off, which is no sentence for the hint after it to
-     * follow. The rest of a 404 message is kept, since a route that aborts
-     * with its own words meant them.
+     * model [App\Models\Course] 12", and a path value that is no case of its
+     * enum as "Case [lost] not found on Backed Enum [App\Enums\Status].",
+     * and the class name is the application's business rather than the
+     * agent's. Laravel 13.50 says "Not Found" for both while debug is off,
+     * which is no sentence for the hint after it to follow. The rest of a
+     * 404 message is kept, since a route that aborts with its own words
+     * meant them.
      *
      * @param  array<array-key, mixed>  $payload
      * @return array<array-key, mixed>
      */
-    protected function withoutModelNames(array $payload): array
+    protected function withoutClassNames(array $payload): array
     {
         $message = $payload['message'] ?? null;
 
-        if (is_string($message) && ($message === 'Not Found' || str_starts_with($message, 'No query results for model'))) {
+        if (is_string($message) && Str::is(['Not Found', 'No query results for model*', 'Case [*] not found on Backed Enum [*'], $message)) {
             $payload['message'] = 'Not found.';
         }
 

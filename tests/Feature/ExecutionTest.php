@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Contracts\Foundation\MaintenanceMode;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Support\Defer\DeferredCallbackCollection;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Event;
@@ -27,8 +28,10 @@ use KayedSpace\McpBridge\McpBridgeManager;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Output\ErrorMapper;
 use KayedSpace\McpBridge\Output\OutputShaper;
+use KayedSpace\McpBridge\Schema\RouteParamMapper;
 use KayedSpace\McpBridge\Security\TokenGuard;
 use KayedSpace\McpBridge\Tests\Fixtures\Course;
+use KayedSpace\McpBridge\Tests\Fixtures\CourseStatus;
 use KayedSpace\McpBridge\Tests\Fixtures\Middleware\EntersTenant;
 use KayedSpace\McpBridge\Tests\Fixtures\Middleware\RecordsContext;
 use KayedSpace\McpBridge\Tests\Fixtures\Middleware\ThrowsInMiddleware;
@@ -510,6 +513,29 @@ describe('through the kernel', function () {
         expect($result->status)->toBe(404)
             ->and($shaped->text)->toBe('Not found. Use the matching list tool to find a valid id.');
     })->with(['with debug off' => false, 'with debug on' => true]);
+
+    it('answers for a value that is no case of the enum in its path without naming the enum', function (bool $debug) {
+        config(['app.debug' => $debug]);
+
+        $route = app('router')->get('api/v1/shelves/{status}', fn (CourseStatus $status): array => ['status' => $status])
+            ->middleware(SubstituteBindings::class);
+
+        $definition = definition(name: 'get_shelf', target: new RouteTarget('GET', 'api/v1/shelves/{status}', null), input: app(RouteParamMapper::class)->map($route));
+        $found = app(ExecutesTools::class)->execute(callTool($definition, ['status' => 'draft']));
+        $missing = app(ExecutesTools::class)->execute(callTool($definition, ['status' => 'lost']));
+
+        expect($found->payload)->toBe(['status' => 'draft'])
+            ->and($missing->status)->toBe(404)
+            ->and(app(ErrorMapper::class)->map($missing, $definition)->text)->toBe('Not found. Use the matching list tool to find a valid id.');
+    })->with(['with debug off' => false, 'with debug on' => true]);
+
+    it('keeps the words a route gives its own not found answer', function () {
+        app('router')->get('api/v1/shut', fn (): never => abort(404, 'Case [12] was closed in May.'));
+
+        $definition = definition(name: 'shut', target: new RouteTarget('GET', 'api/v1/shut', null));
+
+        expect(app(ExecutesTools::class)->execute(callTool($definition))->payload['message'])->toBe('Case [12] was closed in May.');
+    });
 });
 
 it('cuts a list down to the token budget even when it fits the item limit', function () {
