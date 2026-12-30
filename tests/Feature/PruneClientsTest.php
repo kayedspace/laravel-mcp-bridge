@@ -29,7 +29,8 @@ beforeEach(function (): void {
         return $client;
     };
 
-    $this->left = fn (): array => Client::query()->orderBy('name')->pluck('name')->all();
+    // Sorted here, since PostgreSQL and SQLite do not put these names in one order.
+    $this->left = fn (): array => Client::query()->pluck('name')->sort()->values()->all();
 });
 
 it('deletes a client that registered itself and was never used, once it is old enough', function (): void {
