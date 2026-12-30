@@ -46,12 +46,62 @@ class WireSerializer
 
     /**
      * A URI template with its path parameters filled in, and the optional
-     * segments the agent did not supply dropped. Anything still unresolved
-     * was required, and fails where the request lands, which is the same
-     * answer a REST client would get.
+     * segments the agent did not supply dropped. pathErrors() is asked
+     * first, so nothing required is left in it.
      */
     public function path(string $template, ToolCall $call): string
     {
+        foreach ($this->pathValues($call) as $name => $value) {
+            $template = str_replace(['{'.$name.'}', '{'.$name.'?}'], rawurlencode($value), $template);
+        }
+
+        return (string) preg_replace('#/?\{[^}]+\?\}#', '', $template);
+    }
+
+    /**
+     * What is wrong with the values the path needs, by field, so a request
+     * for another address is never made.
+     *
+     * A value left out would be sent as the hole itself, `{order}`, which a
+     * parameter typed as text accepts, and an empty one is the address of
+     * the list. A segment of dots walks up: an HTTP client resolves it
+     * before it sends, and a proxy that decodes the path does for one with
+     * an encoded slash, so `/orders/../status` is `/status`, asked with this
+     * application's own token.
+     *
+     * @return array<string, list<string>>
+     */
+    public function pathErrors(string $template, ToolCall $call): array
+    {
+        $values = $this->pathValues($call);
+        $errors = [];
+
+        preg_match_all('/\{([^}?]+)\}/', $template, $required);
+
+        foreach ($required[1] as $name) {
+            if (($values[$name] ?? '') === '') {
+                $errors[$name] = ["[{$name}] is required."];
+            }
+        }
+
+        foreach ($values as $name => $value) {
+            if (array_intersect(preg_split('#[/\\\\]#', $value) ?: [], ['.', '..']) !== []) {
+                $errors[$name] = ["[{$name}] cannot be [.] or [..], or hold one between slashes."];
+            }
+        }
+
+        return $errors;
+    }
+
+    /**
+     * The value of each path parameter that has one.
+     *
+     * @return array<string, string>
+     */
+    protected function pathValues(ToolCall $call): array
+    {
+        $values = [];
+
         foreach ($call->definition->input->fields as $field) {
             if ($field->wire?->in !== WireIn::Path) {
                 continue;
@@ -59,18 +109,12 @@ class WireSerializer
 
             $value = $call->argument($field->path);
 
-            if ($value === null) {
-                continue;
+            if ($value !== null) {
+                $values[$field->path] = is_scalar($value) ? (string) $value : '';
             }
-
-            $template = str_replace(
-                ['{'.$field->path.'}', '{'.$field->path.'?}'],
-                rawurlencode((string) (is_scalar($value) ? $value : '')),
-                $template,
-            );
         }
 
-        return (string) preg_replace('#/?\{[^}]+\?\}#', '', $template);
+        return $values;
     }
 
     /**

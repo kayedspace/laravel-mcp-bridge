@@ -53,7 +53,16 @@ it('reaches no route but its own, whatever the path value', function (string $va
         ->and($answer->errorCode)->toBe('MCP_BRIDGE_NOT_FOUND')
         ->and(callPath($tools, 'parcels.destroy', ['parcel' => 'one'])->structured['data'])
         ->toBe(['ran' => 'api.parcels.destroy', 'with' => ['parcel' => 'one']]);
-})->with(['another route' => 'all', 'nothing' => '', 'a path below' => '7/items']);
+})->with(['another route' => 'all', 'a path below' => '7/items']);
+
+it('calls nothing when a path value is missing, rather than send the hole in the path', function (array $arguments): void {
+    $tools = pathRoutes(fn () => Route::delete('parcels/{parcel}', EchoRouteController::class)->name('parcels.destroy'));
+
+    $answer = callPath($tools, 'parcels.destroy', $arguments);
+
+    expect($answer->errorCode)->toBe('MCP_BRIDGE_VALIDATION')
+        ->and($answer->structured['errors'])->toHaveKey('parcel');
+})->with(['not sent' => [[]], 'empty' => [['parcel' => '']]]);
 
 it('runs its own route when an optional value is left out, and no other', function (): void {
     $tools = pathRoutes(function (): void {

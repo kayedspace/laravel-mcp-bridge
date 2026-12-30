@@ -46,6 +46,12 @@ class OpenApiExecutor implements ExecutesTools
             ], null, ['code' => 'MCP_BRIDGE_SERVER_ERROR']);
         }
 
+        $errors = $this->wire->pathErrors($target->path, $call);
+
+        if ($errors !== []) {
+            return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => $errors]);
+        }
+
         $url = rtrim($base, '/').'/'.ltrim($this->wire->path($target->path, $call), '/');
         $body = $this->wire->body($call);
 

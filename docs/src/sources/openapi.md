@@ -65,6 +65,8 @@ A document with `listInvoices`, `createInvoice`, `getInvoice` and `voidInvoice` 
 
 `OpenApiExecutor` builds the URL from `base_url` and the path with its parameters filled in, puts query inputs in the query string and body inputs in a JSON body, sends the configured token and headers plus `X-Request-Id` and `X-Mcp-Tool`, and asks for JSON back. The agent's own identity is never forwarded: the API has never heard of it.
 
+A path value that is missing or empty, or that has a `.` or `..` segment (`..`, `7/../reports`), answers `MCP_BRIDGE_VALIDATION` and nothing is sent. Such a value names another path of the API, to which your token would go for an operation you may not have exposed. Any other value is encoded, slashes included.
+
 The status comes back as the API answered it, so a `404` or a `422` is mapped like a route's. An API that cannot be reached answers `MCP_BRIDGE_REMOTE_UNAVAILABLE` (HTTP 502), and one that answers something other than JSON answers `MCP_BRIDGE_NON_JSON`. The gate still runs: scopes, abilities, the rate limit, the kill switch and the audit trail apply as to any tool.
 
 ## Safety is inferred from the verb

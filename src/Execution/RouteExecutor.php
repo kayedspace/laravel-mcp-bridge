@@ -62,6 +62,12 @@ class RouteExecutor implements ExecutesTools
             return SourceResult::failed(500, ['message' => 'This tool is not backed by a route.']);
         }
 
+        $errors = $this->wire->pathErrors($target->uri, $call);
+
+        if ($errors !== []) {
+            return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => $errors]);
+        }
+
         $snapshot = StateSnapshot::capture($this->app);
         $previous = [];
 

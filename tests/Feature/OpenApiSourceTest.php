@@ -182,6 +182,28 @@ describe('calling', function (): void {
         Http::assertSent(fn (Request $request): bool => $request->url() === 'https://staging.billing.test/v2/invoices');
     });
 
+    it('sends nothing for a path value that would leave the operation\'s path', function (mixed $id): void {
+        Http::fake(['https://billing.test/*' => Http::response(['data' => []], 200)]);
+
+        // This application's token would go with it, to an operation nobody exposed.
+        $result = callOpenApi('billing_get_invoice', $id === null ? [] : ['id' => $id]);
+
+        expect($result->status)->toBe(422)
+            ->and($result->payload['errors'])->toHaveKey('id');
+        Http::assertNothingSent();
+    })->with([
+        'up one' => '..', 'here' => '.', 'up from below' => '7/../../reports', 'the other slash' => '..\\reports',
+        'the list' => '', 'nothing' => null,
+    ]);
+
+    it('sends a path value with a slash or dots of its own', function (): void {
+        Http::fake(['https://billing.test/api/*' => Http::response(['data' => []], 200)]);
+
+        callOpenApi('billing_get_invoice', ['id' => 'v1..2/a.b']);
+
+        Http::assertSent(fn (Request $request): bool => str_ends_with($request->url(), '/invoices/v1..2%2Fa.b'));
+    });
+
     it('reports an API that cannot be reached', function (): void {
         Http::fake(fn () => throw new ConnectionException('down'));
 

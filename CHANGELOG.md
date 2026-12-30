@@ -46,6 +46,7 @@ An agent reads what a record's relation managers show, and finds by name the rec
 
 ### Fixed
 
+- An OpenAPI tool could leave its operation's path: an id of `..` turned `/v1/orders/{id}/status` into `/v1/status`, sent with this application's token. A path value that is missing or empty, or that has a `.` or `..` segment, now answers `MCP_BRIDGE_VALIDATION` and nothing is sent, on a route tool as well, where a missing one reached the controller as the text `{parcel}`. Security weakness.
 - A path value could lead a route tool to a route nobody exposed: `parcel: "all"` sent to a tool of `DELETE parcels/{parcel}` ran `DELETE parcels/all`, `7/items` ran `parcels/{parcel}/items`, and an empty value ran `DELETE parcels`. That route's middleware and policy still ran, but not the scopes, abilities and confirmation its own tool would ask for. The same could happen with two domains that share a path, whose tools also read their inputs from the first of the two routes. A call that would reach any route but the tool's own now answers `MCP_BRIDGE_NOT_FOUND`. Security weakness.
 - The activity page left out what the agents of a soft-deleted person did. It shows their calls and finds them in its person filter; every other global scope still holds, so another tenant's activity stays off the page.
 - The confirmation of a create or an edit page's form did not name the zone its times are read in, as an action's does.
