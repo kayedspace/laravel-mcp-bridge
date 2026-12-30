@@ -4,12 +4,19 @@ declare(strict_types=1);
 
 use Filament\Actions\Action;
 use Filament\Actions\EditAction;
+use Filament\Forms\Components\Builder;
+use Filament\Forms\Components\Builder\Block;
+use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\FileUpload;
+use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Slider;
+use Filament\Forms\Components\TagsInput;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
 use Filament\Forms\Components\ToggleButtons;
 use Filament\Panel;
 use Filament\PanelRegistry;
@@ -19,6 +26,7 @@ use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Tabs;
 use Filament\Schemas\Components\Tabs\Tab;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Schema\Blueprint;
@@ -89,7 +97,12 @@ beforeEach(function (): void {
         $table->string('receipt')->nullable();
         $table->json('lines')->nullable();
         $table->json('meta')->nullable();
+        $table->foreignId('parent_id')->nullable();
         $table->timestamps();
+    });
+    Schema::create('related_expenses', function (Blueprint $table): void {
+        $table->foreignId('expense_id');
+        $table->foreignId('related_id');
     });
 
     createTokensTable();
@@ -554,5 +567,256 @@ describe('a file an agent never sends', function (): void {
         $result = $this->callMcpTool('filament_settle_expense', ['id' => expenseWithFiles([])->id, 'data' => ['lines' => [['name' => 'Ride']]]], expenseAgent());
 
         expect(array_keys($result->structured['errors'] ?? []))->toBe(['data.lines']);
+    });
+});
+
+describe('an answer to one field of a form', function (): void {
+    /** Kept in cents and shown in pounds, so filling the form twice would divide it twice. */
+    function pounds(string $name): TextInput
+    {
+        return TextInput::make($name)
+            ->numeric()
+            ->minValue(0)
+            ->formatStateUsing(fn (int|float|string|null $state): ?float => $state === null ? null : $state / 100)
+            ->dehydrateStateUsing(fn (int|float|string|null $state): ?int => $state === null ? null : (int) ($state * 100));
+    }
+
+    /** A field of each kind that keeps its value in its own way. */
+    function formOfGroups(): Closure
+    {
+        return fn (): array => [
+            TextInput::make('title'),
+            pounds('answer'),
+            Repeater::make('lines')->schema([TextInput::make('name'), pounds('price')]),
+            Section::make('Terms')->statePath('meta')->schema([
+                Toggle::make('paid'),
+                pounds('limit'),
+                Hidden::make('source'),
+                TagsInput::make('tags'),
+                // Shown in hours and never saved, it writes the minutes that are.
+                TextInput::make('hours')->numeric()->dehydrated(false)
+                    ->formatStateUsing(fn (Get $get): int|float => ((int) $get('minutes')) / 60)
+                    ->afterStateUpdated(fn (Set $set, int|float|string|null $state) => $set('minutes', (int) ($state * 60))),
+                TextInput::make('minutes')->numeric(),
+                Group::make([TextInput::make('size'), TextInput::make('weight')])->statePath('font'),
+            ]),
+        ];
+    }
+
+    /**
+     * The same form as an edit page's own, as an action's that fills it from
+     * the record, and as one built for the record, which takes its answers
+     * under `data`.
+     */
+    dataset('forms', [
+        'the edit page\'s' => ['filament_save_expense', false],
+        'an action\'s' => ['filament_settle_expense', false],
+        'one built per record' => ['filament_adjust_expense', true],
+    ]);
+
+    beforeEach(function (): void {
+        $form = formOfGroups();
+        $settle = fn (string $name, Closure $schema): Action => Action::make($name)
+            ->schema($schema)
+            ->fillForm(fn (Expense $record): array => $record->attributesToArray())
+            ->action(fn (array $data, Expense $record) => $record->update($data));
+        serveExpenseForm($form);
+        ExpenseResource::$actions = fn (): array => [
+            $settle('settle', fn (): array => $form()),
+            $settle('adjust', fn (Expense $record): array => $record->exists ? $form() : [TextInput::make('title')]),
+        ];
+        $authority = ['scopes' => ['expenses:write'], 'abilities' => ['change-expenses']];
+        config()->set('mcp-bridge.sources.filament.actions.'.ExpenseResource::class, ['create:create' => $authority, 'edit:save' => $authority, 'edit:settle' => $authority, 'edit:adjust' => $authority]);
+
+        $this->saved = [
+            'title' => 'Taxi',
+            'answer' => '1000',
+            'lines' => [['name' => 'Ride', 'price' => 700]],
+            'meta' => ['paid' => true, 'limit' => 5000, 'source' => 'import', 'tags' => ['a', 'b'], 'minutes' => 90, 'font' => ['size' => '18', 'weight' => '700']],
+        ];
+        $this->expense = Expense::query()->create($this->saved);
+        $this->send = fn (string $tool, bool $perRecord, array $answers): ToolResult => $this->callMcpTool(
+            $tool,
+            ['id' => $this->expense->id, ...($perRecord ? ['data' => $answers] : $answers)],
+            expenseAgent(),
+        );
+    });
+
+    it('leaves every other field as the record has it', function (string $tool, bool $perRecord, array $answers, array $changed): void {
+        $result = ($this->send)($tool, $perRecord, $answers);
+
+        expect($result->isError)->toBeFalse($result->text)
+            ->and($this->expense->refresh()->only(array_keys($this->saved)))->toEqual(array_replace_recursive($this->saved, $changed));
+    })->with('forms')->with([
+        'at the top' => [['title' => 'Bus'], ['title' => 'Bus']],
+        'in a group' => [['meta' => ['paid' => false]], ['meta' => ['paid' => false]]],
+        'in a group of a group' => [['meta' => ['font' => ['size' => '20']]], ['meta' => ['font' => ['size' => '20']]]],
+        'an empty group' => [['title' => 'Bus', 'meta' => []], ['title' => 'Bus']],
+        // Saved as it was typed, not as a stored value is shown.
+        'shown in another unit' => [['answer' => 25, 'meta' => ['limit' => 60]], ['answer' => '2500', 'meta' => ['limit' => 6000]]],
+        'that writes another when updated' => [['meta' => ['hours' => 3]], ['meta' => ['minutes' => 180]]],
+    ]);
+
+    it('takes a list whole, and an item\'s fields as they were typed', function (string $tool, bool $perRecord): void {
+        $result = ($this->send)($tool, $perRecord, ['lines' => [['name' => 'Fare', 'price' => 12], ['name' => 'Tip', 'price' => 1]], 'meta' => ['tags' => ['c']]]);
+
+        expect($result->isError)->toBeFalse($result->text)
+            ->and($this->expense->refresh()->lines)->toEqual([['name' => 'Fare', 'price' => 1200], ['name' => 'Tip', 'price' => 100]])
+            ->and($this->expense->meta)->toEqual([...$this->saved['meta'], 'tags' => ['c']]);
+
+        ($this->send)($tool, $perRecord, ['lines' => [], 'meta' => ['tags' => []]]);
+
+        expect($this->expense->refresh()->lines)->toBe([])
+            ->and($this->expense->meta)->toEqual([...$this->saved['meta'], 'tags' => []]);
+    })->with('forms');
+
+    it('is held to its own limits, and named where it was sent', function (string $tool, bool $perRecord): void {
+        $keyedAs = $perRecord ? 'data.' : '';
+
+        expect(array_keys(($this->send)($tool, $perRecord, ['meta' => ['limit' => -1]])->structured['errors'] ?? []))->toBe(["{$keyedAs}meta.limit"])
+            // By the item's place, since an agent never sees the key Filament gives it.
+            ->and(array_keys(($this->send)($tool, $perRecord, ['lines' => [['price' => 1], ['price' => -1]]])->structured['errors'] ?? []))->toBe(["{$keyedAs}lines.1.price"])
+            ->and($this->expense->refresh()->only(array_keys($this->saved)))->toEqual($this->saved);
+    })->with('forms');
+
+    it('keeps the defaults of the others on a create page, in a group and in a list\'s item', function (): void {
+        serveExpenseForm(fn (): array => [
+            Group::make([TextInput::make('note')->default('None'), Toggle::make('paid')->default(true)])->statePath('meta'),
+            Repeater::make('lines')->default([['name' => 'Example']])->schema([TextInput::make('name'), TextInput::make('count')->default(1)]),
+        ]);
+
+        $this->callMcpTool('filament_create_expense', ['meta' => ['note' => 'Late'], 'lines' => [['name' => 'Fare']]], expenseAgent());
+
+        expect(Expense::query()->latest('id')->first())
+            ->meta->toEqual(['note' => 'Late', 'paid' => true])
+            ->lines->toEqual([['name' => 'Fare', 'count' => 1]]);
+    });
+
+    it('fires an item\'s hooks as typing into it does, before the list\'s own', function (): void {
+        serveExpenseForm(fn (): array => [
+            Repeater::make('lines')
+                ->schema([
+                    TextInput::make('name')->afterStateUpdated(fn (Set $set, string $state) => $set('code', strtoupper($state))),
+                    TextInput::make('code'),
+                ])
+                ->afterStateUpdated(fn (Set $set, array $state) => $set('answer', implode(',', array_column($state, 'code')))),
+            TextInput::make('answer'),
+        ]);
+
+        ($this->send)('filament_save_expense', false, ['lines' => [['name' => 'a'], ['name' => 'b', 'code' => 'Own']]]);
+
+        expect($this->expense->refresh()->lines)->toEqual([['name' => 'a', 'code' => 'A'], ['name' => 'b', 'code' => 'Own']])
+            ->and($this->expense->answer)->toBe('A,Own');
+    });
+
+    it('is given after a field above it reset it, a list as well', function (): void {
+        serveExpenseForm(fn (): array => [
+            TextInput::make('title')->afterStateUpdated(fn (Set $set) => $set('meta.tags', [])),
+            Group::make([TagsInput::make('tags')])->statePath('meta'),
+        ]);
+
+        ($this->send)('filament_save_expense', false, ['title' => 'Bus', 'meta' => ['tags' => ['c']]]);
+
+        expect($this->expense->refresh()->meta)->toEqual(['tags' => ['c']]);
+    });
+
+    it('reaches a field another answer brings into the form', function (): void {
+        serveExpenseForm(fn (): array => [
+            Section::make()->statePath('meta')->schema(fn (Get $get): array => $get('title') === 'Flight' ? [TextInput::make('seat')] : [TextInput::make('note')]),
+            TextInput::make('title'),
+        ]);
+
+        $result = ($this->send)('filament_save_expense', false, ['title' => 'Flight', 'meta' => ['seat' => '4A']]);
+
+        expect($result->isError)->toBeFalse($result->text)
+            ->and($this->expense->refresh()->meta)->toEqual(['seat' => '4A']);
+    });
+
+    it('changes and clears choices kept in a relationship, and the fields of a related record', function (Closure $choices): void {
+        serveExpenseForm(fn (): array => [
+            TextInput::make('title'),
+            $choices(),
+            Group::make([TextInput::make('title'), TextInput::make('answer')])->relationship('parent'),
+        ]);
+        $others = collect(['Bus', 'Tram', 'Hotel'])->map(fn (string $title): Expense => Expense::query()->create(['title' => $title, 'answer' => 'kept']));
+        $this->expense->parent()->associate($others[2])->save();
+        $this->expense->related()->attach([$others[0]->id, $others[1]->id]);
+        $related = fn (array $answers): array => [($this->send)('filament_save_expense', false, $answers)->isError, $this->expense->related()->pluck('expenses.id')->all()];
+
+        expect($related(['title' => 'Cab']))->toBe([false, [$others[0]->id, $others[1]->id]])
+            ->and($related(['related' => [(string) $others[2]->id]]))->toBe([false, [$others[2]->id]])
+            ->and($related(['related' => []]))->toBe([false, []])
+            ->and($related(['parent' => ['title' => 'Inn']]))->toBe([false, []])
+            ->and($others[2]->refresh()->only(['title', 'answer']))->toBe(['title' => 'Inn', 'answer' => 'kept']);
+    })->with([
+        'a select' => [fn (): Select => Select::make('related')->relationship('related', 'title')->multiple()],
+        'a checkbox list' => [fn (): CheckboxList => CheckboxList::make('related')->relationship('related', 'title')],
+    ]);
+
+    it('makes the rows a list keeps in a relationship, and refuses one that would replace saved rows', function (): void {
+        serveExpenseForm(fn (): array => [TextInput::make('title'), Repeater::make('parts')->relationship()->schema([TextInput::make('title')])]);
+        $send = fn (array $answers): ToolResult => ($this->send)('filament_save_expense', false, $answers);
+
+        expect($send(['parts' => [['title' => 'Fare'], ['title' => 'Tip']]])->isError)->toBeFalse()
+            ->and($this->expense->parts()->pluck('title')->all())->toBe(['Fare', 'Tip']);
+
+        $saved = $this->expense->parts()->pluck('id')->all();
+
+        foreach ([[['title' => 'Other']], []] as $rows) {
+            expect($send(['parts' => $rows])->structured['errors']['parts'][0] ?? '')->toContain('leave [parts] out');
+        }
+
+        expect($send(['title' => 'Cab'])->isError)->toBeFalse()
+            ->and($this->expense->parts()->pluck('id')->all())->toBe($saved);
+    });
+
+    it('is refused for a list that is not one, which would empty it', function (mixed $sent, string $field, string $says): void {
+        serveExpenseForm(fn (): array => [
+            Repeater::make('lines')->schema([TextInput::make('name')]),
+            Builder::make('meta')->blocks([Block::make('note')->schema([TextInput::make('text')])]),
+        ]);
+        $this->expense->update(['meta' => [['type' => 'note', 'data' => ['text' => 'Late']]]]);
+
+        expect(($this->send)('filament_save_expense', false, [$field => $sent])->structured['errors'][$field][0] ?? '')->toContain($says)
+            ->and($this->expense->refresh()->lines)->toEqual([['name' => 'Ride', 'price' => 700]])
+            ->and($this->expense->meta)->toEqual([['type' => 'note', 'data' => ['text' => 'Late']]]);
+    })->with([
+        'text' => ['Ride', 'lines', 'a list of objects'],
+        'a list of texts' => [['Ride'], 'lines', 'a list of objects'],
+        'a block it has not' => [[['type' => 'image', 'data' => []]], 'meta', 'offers the blocks: note'],
+    ]);
+
+    it('fills a builder\'s blocks and a list of single values', function (): void {
+        serveExpenseForm(fn (): array => [
+            Repeater::make('lines')->simple(pounds('price')),
+            Builder::make('meta')->blocks([Block::make('note')->schema([pounds('fee'), TextInput::make('text')->default('None')])]),
+        ]);
+
+        $this->expense->update(['lines' => [700], 'meta' => []]);
+        $result = ($this->send)('filament_save_expense', false, ['lines' => [3, 4], 'meta' => [['type' => 'note', 'data' => ['fee' => 2]]]]);
+
+        expect($result->isError)->toBeFalse($result->text)
+            ->and($this->expense->refresh()->lines)->toEqual([300, 400])
+            ->and($this->expense->meta)->toEqual([['type' => 'note', 'data' => ['fee' => 200, 'text' => 'None']]]);
+    });
+
+    it('is refused by name when the form has no such field for an agent, inside a group as at the top', function (string $tool, bool $perRecord, array $answers, string $path): void {
+        $result = ($this->send)($tool, $perRecord, ['title' => 'Bus', ...$answers]);
+
+        expect(array_keys($result->structured['errors'] ?? []))->toBe([$perRecord ? "data.{$path}" : $path])
+            ->and($this->expense->refresh()->only(array_keys($this->saved)))->toEqual($this->saved);
+    })->with('forms')->with([
+        'a Hidden one' => [['meta' => ['source' => 'agent']], 'meta.source'],
+        'one it has not' => [['meta' => ['font' => ['colour' => 'red']]], 'meta.font.colour'],
+        'nothing for a group' => [['meta' => null], 'meta'],
+    ]);
+
+    it('never reaches a withheld field through a name with a dot in it', function (): void {
+        config()->set('mcp-bridge.sources.filament.actions.'.ExpenseResource::class.'.edit:save.withhold_input', ['meta.font.size']);
+
+        $result = ($this->send)('filament_save_expense', false, ['meta' => ['font.size' => '20', 'font' => ['weight' => '400']]]);
+
+        expect($result->isError)->toBeTrue()
+            ->and($this->expense->refresh()->meta)->toEqual($this->saved['meta']);
     });
 });

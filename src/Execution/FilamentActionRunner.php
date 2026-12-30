@@ -14,6 +14,8 @@ use Filament\Actions\Events\ActionCalled;
 use Filament\Actions\Exceptions\ActionNotResolvableException;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\BaseFileUpload;
+use Filament\Forms\Components\Builder as BlockList;
+use Filament\Forms\Components\Builder\Block;
 use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\Concerns\CanBeLengthConstrained;
 use Filament\Forms\Components\Concerns\CanBeValidated;
@@ -66,7 +68,6 @@ use Filament\Tables\Table;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Events\Dispatcher;
-use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -174,7 +175,7 @@ class FilamentActionRunner
         FormField::class => ['$hint', '$hintIcon', '$helperTextSchema', 'helperText'],
         Section::class => ['$heading'],
         HasLabel::class => ['$label'],
-        Component::class => ['$childComponents', 'evaluate', 'getStatePath', 'getContainer', 'getChildSchema', 'getChildSchemas', 'getDefaultChildComponents', 'getDefaultState', 'isHidden', '$isHidden', '$isVisible', '$hiddenJs', '$visibleJs', '$afterStateHydrated', 'saveRelationshipsUsing', 'saveRelationshipsBeforeChildrenUsing'],
+        Component::class => ['$childComponents', 'evaluate', 'getStatePath', 'getContainer', 'getChildSchema', 'getChildSchemas', 'getDefaultChildComponents', 'getDefaultState', 'isHidden', '$isHidden', '$isVisible', '$hiddenJs', '$visibleJs', '$afterStateHydrated', 'state', 'rawState', 'saveRelationshipsUsing', 'saveRelationshipsBeforeChildrenUsing'],
         // What a form does to a file nobody sends, so a run can leave it be.
         BaseFileUpload::class => ['configureUsing', 'fetchFileInformation', 'reorderUploadedFilesUsing'],
         Fieldset::class => ['getLabel'],
@@ -189,9 +190,10 @@ class FilamentActionRunner
         HasEnum::class => ['$enum'],
         HasOptions::class => ['$options'],
         Slider::class => ['$minValue', '$maxValue', '$rangePadding'],
-        Schema::class => ['fill', 'getRawState', 'getComponents', 'getValidationRules', 'getFlatFields', 'getStatePath', 'isDirectlyHidden', 'operation', 'record'],
-        // Each item's form, for the choices a field of a list's items offers.
-        Repeater::class => ['getItems'],
+        Schema::class => ['fill', 'getRawState', 'getComponents', 'getValidationRules', 'getFlatFields', 'getStatePath', 'isDirectlyHidden', 'operation', 'record', 'clearCachedChildSchemas'],
+        // Each item's form, to answer its fields and for the choices they offer.
+        Repeater::class => ['getItems', 'generateUuid', 'getSimpleField', 'hasRelationship', 'getCachedExistingRecords'],
+        BlockList::class => ['getItems', 'generateUuid', 'getBlocks'],
         // The format, zone and range a date or time input is read in, for its description.
         DateTimePicker::class => ['$timezone', '$hasTime', '$minDate', '$maxDate', 'getTimezone', 'getInternalFormat', 'hasTime'],
         // The resource a related page's records, and a relationship filter's, belong to.
@@ -1131,30 +1133,6 @@ class FilamentActionRunner
     }
 
     /**
-     * The answers with the form's own value put back at the path, which an
-     * agent never fills, inside a group of fields the agent sends. A list
-     * holding one never gets here: it is refused.
-     *
-     * @param  list<string>  $segments
-     */
-    protected function keep(mixed $sent, mixed $saved, array $segments): mixed
-    {
-        if (! is_array($sent) || ! is_array($saved) || $segments === []) {
-            return $sent;
-        }
-
-        $name = array_shift($segments);
-
-        if ($segments === [] && array_key_exists($name, $saved)) {
-            $sent[$name] = $saved[$name];
-        } elseif ($segments !== [] && array_key_exists($name, $sent)) {
-            $sent[$name] = $this->keep($sent[$name], $saved[$name] ?? null, $segments);
-        }
-
-        return $sent;
-    }
-
-    /**
      * Whether a path is one of those named, or inside one.
      *
      * @param  list<string>  $names
@@ -1216,18 +1194,10 @@ class FilamentActionRunner
             $path = (string) $component->getStatePath();
             $path = str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path;
             $top = explode('.', $path, 2)[0];
-            $fields[$top] = ($fields[$top] ?? true) && ! $component instanceof Hidden && (! $this->holdsFile($component) || $this->keptOut($withheld, $path));
+            $fields[$top] = ($fields[$top] ?? false) || (! $component instanceof Hidden && (! $this->holdsFile($component) || $this->keptOut($withheld, $path)));
         }
 
-        $configured = $this->container->make('config')->get('mcp-bridge.security.fill_from_auth', []);
-        $fromAuth = [];
-
-        foreach (is_array($configured) ? $configured : [] as $name) {
-            if (is_string($name)) {
-                $fromAuth[] = $name;
-            }
-        }
-
+        $fromAuth = $this->names($this->container->make('config')->get('mcp-bridge.security.fill_from_auth'));
         $errors = [];
 
         foreach (array_keys($sent) as $name) {
@@ -1391,6 +1361,13 @@ class FilamentActionRunner
         }
 
         return array_intersect_key($visible, $fields);
+    }
+
+    /** Whether the field at a path is filled from the signed-in person, whatever an agent sends for it. */
+    protected function filledFromAuth(ToolCall $call, string $path): bool
+    {
+        return $call->definition->input->get($path)?->filledFrom === 'auth'
+            || in_array($path, $this->names($this->container->make('config')->get('mcp-bridge.security.fill_from_auth')), true);
     }
 
     /** @param array<string, mixed> $data */
@@ -1616,13 +1593,11 @@ class FilamentActionRunner
     }
 
     /**
-     * The form's answers, filled the way a person gives them: first through
-     * the schema, so each component hydrates its own state the way it does
-     * from a record (a Repeater turns a plain list into its keyed items),
-     * then field by field in the form's order, each answer set and its
-     * afterStateUpdated fired before the next. A live field that resets a
-     * later one therefore resets it before the later answer is given, not
-     * after.
+     * The agent's answers, given to the form as it opened, and every field
+     * it was not sent left alone. Filling the whole form again would
+     * hydrate each field a second time: formatStateUsing() would format what
+     * it has formatted already, and a relationship would load its saved
+     * choices over the ones just answered.
      *
      * A file is nobody's answer: whatever a hook makes of it meanwhile, it
      * goes into the save as the form first held it.
@@ -1639,7 +1614,10 @@ class FilamentActionRunner
             }
         }
 
-        $this->answer($livewire, $schema, $prefix, $data, $call);
+        if ($data !== []) {
+            $this->answer($livewire, $schema, $prefix, $data);
+            $this->refuseUnanswerable($schema, $prefix, $data, $call);
+        }
 
         // The list around a file first, whose items the next ones are in.
         foreach ($files as $path => $state) {
@@ -1672,52 +1650,179 @@ class FilamentActionRunner
         }
     }
 
-    /** @param array<string, mixed> $data */
-    protected function answer(Page|RelationManager $livewire, Schema $schema, string $prefix, array $data, ToolCall $call): void
+    /**
+     * Refuses by name what was sent for no field an agent can fill, which
+     * Filament would drop while the call said it saved: one the form does
+     * not have, and a Hidden one, whose value is the form's own. Asked once
+     * the answers are given, since one of them can bring a field into the
+     * form.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    protected function refuseUnanswerable(Schema $schema, string $prefix, array $data, ToolCall $call): void
     {
-        if ($data === []) {
-            return;
-        }
+        $fields = $this->answerable($schema, $prefix);
+        $errors = [];
 
-        $state = $schema->getRawState();
-        $current = [];
+        foreach (array_keys($this->answers($fields, $data)) as $path) {
+            $field = $fields[$path] ?? null;
 
-        foreach ($state instanceof Arrayable ? $state->toArray() : $state as $name => $value) {
-            if (is_string($name)) {
-                $current[$name] = $value;
+            // One filled from the signed-in person is this package's answer.
+            if (($field === null || $field instanceof Hidden) && ! $this->filledFromAuth($call, (string) $path)) {
+                $errors[$prefix.$path] = ["This form has no [{$path}] field an agent can fill."];
             }
         }
 
-        // A field the agent never fills keeps the form's value, inside a
-        // group it sends as well: one at the top was never sent at all.
-        foreach ($call->definition->target instanceof FilamentActionTarget ? $this->withheldInput($call->definition->target) : [] as $path) {
-            $segments = explode('.', $path);
-            $top = array_shift($segments);
+        if ($errors !== []) {
+            throw ValidationException::withMessages($errors);
+        }
+    }
 
-            if ($segments !== [] && array_key_exists($top, $data)) {
-                $data[$top] = $this->keep($data[$top], $current[$top] ?? null, $segments);
+    /**
+     * Sets every answer first, so a condition or a hook that reads a later
+     * one finds it, then each again in the form's order, its
+     * afterStateUpdated fired before the next. A live field that resets a
+     * later one therefore resets it before the later answer is given, not
+     * after.
+     *
+     * @param  array<array-key, mixed>  $data
+     * @param  bool  $typed  whether the hooks fire, or the answers are only set
+     */
+    protected function answer(Page|RelationManager $livewire, Schema $schema, string $prefix, array $data, bool $typed = true): void
+    {
+        foreach ($typed ? [false, true] : [false] as $fires) {
+            foreach ($this->answers($this->answerable($schema, $prefix), $data) as $path => $value) {
+                // Found again for each: a hook can rebuild the form around it.
+                $field = $this->answerable($schema, $prefix)[$path] ?? null;
+
+                if ($field instanceof Repeater || $field instanceof BlockList) {
+                    $this->answerItems($livewire, $field, $value, $fires);
+                } elseif (is_array($value)) {
+                    $field?->state($value);
+                } else {
+                    // As it was sent, for the form's own validation to judge.
+                    $field?->rawState($value);
+                }
+
+                if ($fires && $field !== null) {
+                    $livewire->updatedInteractsWithSchemas($prefix.$path);
+                }
             }
+
+            // Built again for these answers, as each request of a browser
+            // builds it: a section can take its fields from an answer.
+            $schema->clearCachedChildSchemas();
+        }
+    }
+
+    /**
+     * A list's items, each added as its button adds one, with the defaults
+     * of the item's fields, and then answered field by field. The list is
+     * replaced whole, since its items carry no key an agent could name.
+     */
+    protected function answerItems(Page|RelationManager $livewire, Repeater|BlockList $list, mixed $value, bool $fires): void
+    {
+        $refuse = fn (string $why): never => throw ValidationException::withMessages([(string) $list->getStatePath() => ["[{$list->getName()}] {$why}"]]);
+
+        // Rows of the database: replacing them would delete each one, with
+        // its key and what the form does not show of it, and make another.
+        if ($list instanceof Repeater && $list->hasRelationship() && $list->getCachedExistingRecords()->isNotEmpty()) {
+            $refuse("lists saved records, which carry no key here, so a list sent would delete them and make new ones; leave [{$list->getName()}] out.");
         }
 
-        $schema->fill([...$current, ...$data]);
+        $only = $list instanceof Repeater ? $list->getSimpleField()?->getName() : null;
+        $items = [];
+        $answers = [];
 
-        $order = [];
+        foreach (is_array($value) || $value === null ? $value ?? [] : [$value] as $item) {
+            $item = $only === null ? $item : [$only => $item];
+            $answer = $list instanceof BlockList && is_array($item) ? $item['data'] ?? [] : $item;
 
-        foreach ($schema->getFlatFields(withHidden: true) as $component) {
+            if (! is_array($item) || ! is_array($answer)) {
+                $refuse($list instanceof BlockList ? 'takes a list of blocks, each an object with its type and its data.' : 'takes a list of objects, each keyed by field.');
+            }
+
+            $key = $list->generateUuid() ?? count($items);
+            $items[$key] = $item;
+            $answers[$key] = $answer;
+        }
+
+        $list->rawState($items);
+        $schemas = $list->getItems();
+
+        if ($list instanceof BlockList && array_diff_key($items, $schemas) !== []) {
+            $refuse('offers the blocks: '.implode(', ', array_map(fn (Block $block): string => $block->getName(), $list->getBlocks())).'.');
+        }
+
+        foreach ($schemas as $key => $schema) {
+            $schema->fill();
+            $this->answer($livewire, $schema, $schema->getStatePath().'.', $answers[$key], $fires);
+        }
+    }
+
+    /**
+     * The form's fields an answer can be for, by path. A list's items are
+     * its answer, so nothing inside one is named here. Of two fields that
+     * share a path, each shown for some answers, the one shown is meant.
+     * Walked rather than read from getFlatFields(), which keeps the list it
+     * made before the first answer.
+     *
+     * @return array<string, FormField>
+     */
+    protected function answerable(Schema $schema, string $prefix): array
+    {
+        $fields = [];
+
+        foreach ($schema->getComponents(withActions: false, withHidden: true) as $component) {
+            if (! $component instanceof Component) {
+                continue;
+            }
+
             $path = (string) $component->getStatePath();
-            $order[] = explode('.', str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path, 2)[0];
-        }
+            $found = $component instanceof FormField ? [str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path => $component] : [];
 
-        foreach (array_unique([...array_intersect($order, array_keys($data)), ...array_keys($data)]) as $name) {
-            // A list stays as fill() hydrated it; writing it again would undo that.
-            if (! is_array($data[$name])) {
-                // A handle on the same component: data_set() widens what it is given.
-                $component = $livewire;
-                data_set($component, $prefix.$name, $data[$name]);
+            foreach ($component instanceof Repeater || $component instanceof BlockList ? [] : $component->getChildSchemas(withHidden: true) as $child) {
+                $found += $this->answerable($child, $prefix);
             }
 
-            $livewire->updatedInteractsWithSchemas($prefix.$name);
+            foreach ($found as $name => $field) {
+                if (! isset($fields[$name]) || $fields[$name]->isHidden()) {
+                    $fields[$name] = $field;
+                }
+            }
         }
+
+        return $fields;
+    }
+
+    /**
+     * What was sent, by the path of the field it is for and in the form's
+     * order. A group of fields is opened, at every level, so the ones not
+     * sent keep what the form holds; the answer to one field, such as a
+     * list, is never opened.
+     *
+     * @param  array<string, FormField>  $fields
+     * @param  array<array-key, mixed>  $data
+     * @return array<string, mixed>
+     */
+    protected function answers(array $fields, array $data, string $at = ''): array
+    {
+        $answers = [];
+
+        foreach ($data as $name => $value) {
+            // A dot in a name is not a way into a group: what is withheld or
+            // secret is looked for level by level.
+            $path = $at.str_replace('.', '\\.', (string) $name);
+            $group = ! isset($fields[$path]) || array_filter(array_keys($fields), fn (int|string $field): bool => str_starts_with((string) $field, "{$path}.")) !== [];
+
+            if ($group && is_array($value) && ($value === [] || ! array_is_list($value))) {
+                $answers += $this->answers($fields, $value, "{$path}.");
+            } else {
+                $answers[$path] = $value;
+            }
+        }
+
+        return array_replace(array_intersect_key($fields, $answers), $answers);
     }
 
     /**
@@ -1729,11 +1834,12 @@ class FilamentActionRunner
     {
         $errors = [];
         $perRecord = in_array('filament:data', $call->definition->input->get('data')->origin ?? [], true);
+        $state = $schema?->getRawState();
 
         foreach ($exception->errors() as $path => $messages) {
             $name = str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path;
             // A form built per record takes its answers under `data`.
-            $sent = $perRecord && $name !== $path ? "data.{$name}" : $name;
+            $sent = ($perRecord && $name !== $path ? 'data.' : '').$this->placed($name, $state);
             $choices = $schema === null ? null : $this->choices($schema, $prefix, $name, $perRecord, records: $this->offers($call, $sent));
 
             if (is_array($messages) && $choices !== null && $choices !== []) {
@@ -1745,6 +1851,23 @@ class FilamentActionRunner
         }
 
         return self::refusedInputs($errors);
+    }
+
+    /**
+     * A path with each item of a list named by its place, `lines.1.price`,
+     * as the agent sent it rather than by the key Filament gives the item.
+     */
+    protected function placed(string $path, mixed $state): string
+    {
+        $segments = explode('.', $path);
+
+        foreach ($segments as $index => $segment) {
+            $place = is_array($state) && Str::isUuid($segment) ? array_search($segment, array_keys($state), true) : false;
+            $segments[$index] = $place === false ? $segment : (string) $place;
+            $state = is_array($state) ? $state[$segment] ?? null : null;
+        }
+
+        return implode('.', $segments);
     }
 
     /**
