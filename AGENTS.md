@@ -87,7 +87,8 @@ exposure is opt-in and authority is explicit:
   `security.redact` or `security.withhold`) is never an input unless its entry
   names it in `accept_secrets`, because whatever an agent types passes through
   the company that runs it. It is refused at compile and again on every call,
-  and what was sent for one is masked in the audit trail either way.
+  and what an agent sent for one the entry accepts, or the form refuses, is
+  masked in the audit trail.
 - A Filament column or entry a `hidden()` or `visible()` closure decides is a
   field, asked on every call as the actor, of the record and on the page
   Filament would ask it on. What the closure hides, or fails to answer, is

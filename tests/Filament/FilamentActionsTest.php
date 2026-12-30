@@ -1356,6 +1356,7 @@ describe('secret inputs', function (): void {
 
         expect($result->status)->toBe(422)
             ->and(array_keys($result->payload['errors'] ?? []))->toBe(['password'])
+            ->and($result->meta['audit_mask'] ?? null)->toBe(['password'])
             ->and(PanelUser::query()->where('email', 'huda@example.com')->exists())->toBeFalse();
     });
 
@@ -1388,6 +1389,8 @@ describe('secret inputs', function (): void {
         'accepted' => ['invite', ['accept_secrets' => ['passphrase']], ['email' => 'a@example.com', 'passphrase' => 'open sesame'], false, ['email' => 'a@example.com', 'passphrase' => '[redacted]']],
         'kept out of the form' => ['invite', ['withhold_input' => ['passphrase']], ['email' => 'a@example.com', 'passphrase' => 'open sesame'], true, ['email' => 'a@example.com', 'passphrase' => '[redacted]']],
         'accepted in a form built for the record' => ['unlock', ['accept_secrets' => ['pin']], ['data' => ['note' => 'x', 'pin' => '1234']], false, ['data' => ['note' => 'x', 'pin' => '[redacted]']]],
+        'kept out of the form of an action that asks first' => ['invite', ['confirm' => true, 'withhold_input' => ['passphrase']], ['email' => 'a@example.com', 'passphrase' => 'open sesame'], true, ['email' => 'a@example.com', 'passphrase' => '[redacted]']],
+        'refused in a form built for the record of an action that asks first' => ['unlock', ['confirm' => true], ['data' => ['note' => 'x', 'pin' => '1234']], true, ['data' => ['note' => 'x', 'pin' => '[redacted]']]],
         'refused in a form built for the record' => ['unlock', [], ['data' => ['note' => 'x', 'pin' => '1234']], true, ['data' => ['note' => 'x', 'pin' => '[redacted]']]],
     ]);
 });

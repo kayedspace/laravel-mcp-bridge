@@ -22,7 +22,8 @@ use KayedSpace\McpBridge\Data\Field;
  * wrong for those, since `address` would take `billing_address` and
  * `ip_address` with it, so they match exactly. They leave what an agent
  * receives and stay in the audit, which records what was sent rather than
- * what was shown.
+ * what was shown. What an agent sends for a Filament form field so named is
+ * the exception: the form treats it as a secret, and so does the audit.
  */
 class Redactor
 {

@@ -324,14 +324,23 @@ class FilamentExecutor implements ExecutesTools
             // in, for this person and record, is stated whenever there is one.
             $words = $this->config->boolean('mcp-bridge.sources.filament.modal_in_confirmation', false);
             $clock = array_filter($call->definition->input->fields, fn (Field $field): bool => in_array('filament:zone', $field->origin, true)) !== [];
+            // An answer only the form can refuse: one to a form built per
+            // record, or to a field kept from agents. Refused here, nobody is
+            // asked to agree to it and no secret among them is written down.
+            $refusable = array_filter(
+                $call->definition->input->fields,
+                fn (Field $field): bool => ($field->hidden || in_array('filament:data', $field->origin, true))
+                    && array_key_exists(explode('.', $field->path, 2)[0], $call->arguments),
+            ) !== [];
 
-            if (! $target instanceof FilamentActionTarget || ! $subject->successful() || (! $words && ! $clock)) {
+            if (! $target instanceof FilamentActionTarget || ! $subject->successful() || (! $words && ! $clock && ! $refusable)) {
                 return $subject;
             }
 
             // The action mounted as its modal opens, for what the modal says.
-            // Mounted only to name zones, a form that fails to open leaves the
-            // confirmation as it was; the call meets the failure itself.
+            // Mounted for the zones or the answers alone, a form that fails to
+            // open leaves the confirmation as it was; the call meets the
+            // failure itself.
             try {
                 $modal = $this->actions->run($target, $resource, $call, preview: true);
             } catch (Throwable $exception) {
@@ -339,7 +348,7 @@ class FilamentExecutor implements ExecutesTools
             }
 
             if (! $modal->successful() || ! is_array($subject->payload) || ! is_array($modal->payload)) {
-                return $words ? $modal : $subject;
+                return $words || isset($modal->meta['audit_mask']) ? $modal : $subject;
             }
 
             return SourceResult::ok([...$subject->payload, ...($words ? $modal->payload : array_intersect_key($modal->payload, ['time_zones' => true]))]);

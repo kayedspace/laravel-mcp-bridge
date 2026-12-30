@@ -655,7 +655,7 @@ To serve the action anyway, name the field in the entry's `accept_secrets`:
 
 The same check runs again on every call, against the form built for the record: a form built per record may grow a secret field the blank form had none of, and a manifest compiled before this check refuses the field until it is rebuilt. `accept_secrets` is read when called, so taking a name out of it takes effect at once.
 
-The [audit trail](/guide/audit-and-events) writes `[redacted]` for the value of a field `accept_secrets` names, whatever the field is called, and for a secret an agent sent that the call refused.
+The [audit trail](/guide/audit-and-events) writes `[redacted]` for the value of a field `accept_secrets` names, whatever the field is called, and for a secret the form refused, which an action that asks for a confirmation refuses before it asks. A call turned away before its form is built, by a scope or a rate limit, masks only what `accept_secrets` and `security.redact` name.
 
 #### Fields an agent never fills
 
