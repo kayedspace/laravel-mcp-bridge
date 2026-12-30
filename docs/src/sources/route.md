@@ -208,7 +208,7 @@ public function purge(): JsonResponse { /* ... */ }
 ## List endpoints, files and documentation
 
 - A list endpoint becomes a typed, filterable tool. See [list endpoints](/guide/list-endpoints).
-- A `file` or `image` rule becomes a staged-upload id. See [file uploads](/guide/uploads).
+- A file rule, such as `file`, `image` or `mimes`, becomes a staged-upload id. See [file uploads](/guide/uploads).
 - Scramble and Scribe annotations enrich the schema and can hide a route. See [documentation packages](/guide/documentation-packages).
 
 ## Configuration

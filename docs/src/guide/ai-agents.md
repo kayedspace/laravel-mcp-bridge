@@ -15,7 +15,7 @@ They are separate so the one an agent loads stays short, and because the person 
 
 ## What the agent is told
 
-A client receives the server's `instructions` at `initialize`, before it lists a single tool. With `servers.<key>.instructions` left `null`, the package writes them from what that server actually serves: that the tools are the application's own API run as the token's owner, that an undeclared argument is refused with the accepted names, how lists take `filter`, `sort`, `include` and paging, the confirmation handshake when a tool asks for one, `idempotency_key` when a write tool offers one, `job_status` when a job tool is served, `upload_file` when a tool takes a file, what each refusal code asks the agent to do, and which resources exist. A paragraph whose subject the server does not have is not sent, so the agent pays for nothing it cannot use.
+A client receives the server's `instructions` at `initialize`, before it lists a single tool. With `servers.<key>.instructions` left `null`, the package writes them from what that server actually serves: that the tools are the application's own API run as the token's owner, that an undeclared argument is refused with the accepted names, how lists take `filter`, `sort`, `include` and paging, the confirmation handshake when a tool asks for one, `idempotency_key` when a write tool offers one, `job_status` when a job tool is served, how to send a file (`upload_file`, and `request_upload` when links are on) when a tool takes one, what each refusal code asks the agent to do, and which resources exist. A paragraph whose subject the server does not have is not sent, so the agent pays for nothing it cannot use.
 
 A string replaces the text with your own, and `false` sends none.
 

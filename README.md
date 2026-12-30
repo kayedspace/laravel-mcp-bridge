@@ -118,7 +118,7 @@ The mode applies to routes only. Commands, jobs, actions and models stay opt-in 
 
 List endpoints come out typed. Allowed filters, sorts, includes and fields become structured inputs, read from attributes, from route model binding, or from an existing Spatie Query Builder chain by static analysis. Scramble and Scribe attributes feed the same schema.
 
-An endpoint, an action or a Filament form that asks for a file takes one from an agent too. It sends a small file itself, or gives its user a [one-use upload link](https://laravel-mcp-bridge.kayed.dev/guide/uploads), and your own file rules decide what is accepted.
+An endpoint or an action that asks for a file takes one from an agent too, and so does a Filament form once you switch its file fields on. The agent sends a small file itself or, with the [upload link](https://laravel-mcp-bridge.kayed.dev/guide/uploads#an-upload-link) switched on, gives its user a one-use link. Your own file rules decide what is accepted.
 
 ## Authorization
 
@@ -140,14 +140,13 @@ class RecalculateStats extends Command
 }
 ```
 
-Without both attributes the command is not exposed, and `mcp-bridge:lint` fails your CI.
+Without both attributes the command is not exposed, and `mcp-bridge:lint` fails your CI. A model tool also needs a policy method for each operation. Scopes and abilities are checked when tools are listed and again on every call.
 
 To decide who may use MCP at all, for example only subscribers, define an `accessMcp` gate. It covers every tool on a server, and receives the server's key:
 
 ```php
 Gate::define('accessMcp', fn (User $user, string $server): bool => $user->subscribed());
 ```
- A model tool also needs a policy method for each operation. Scopes and abilities are checked when tools are listed and again on every call.
 
 Agents retry and guess, so the package plans for it:
 

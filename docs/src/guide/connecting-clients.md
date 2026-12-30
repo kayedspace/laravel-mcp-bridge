@@ -150,4 +150,4 @@ If a client cannot connect, run:
 php artisan mcp-bridge:doctor
 ```
 
-It reports whether the package is enabled, whether each server has a path and a registered route, whether every `auth:` guard and `throttle:` limiter named in a server's middleware exists, who stdio calls run as when `local` is on, whether every class in `execution.middleware` exists, whether the manifest is compiled, whether the token and audit tables exist and whether anything is switched off. For symptoms, see [troubleshooting](/guide/troubleshooting).
+It reports whether the package is enabled, whether each server has a path and a registered route, whether every `auth:` guard and `throttle:` limiter named in a server's middleware exists, who stdio calls run as when `local` is on, whether every class in `execution.middleware` exists, whether the manifest is compiled, whether the `tokens`, `audit` and `kills` tables exist and whether anything is switched off. For symptoms, see [troubleshooting](/guide/troubleshooting).

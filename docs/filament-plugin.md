@@ -213,7 +213,7 @@ The tool is named `filament_<action>_<model>`, such as `filament_refund_order`. 
 - **Confirmation.** By default, an action that asks for confirmation, is coloured `danger` or deletes a record answers first with a preview and a single-use confirmation handle.
 - **Secrets.** A form with a `password()` field is refused until its entry names the field in `accept_secrets`.
 - **Dependent choices.** A select whose options follow earlier answers is asked through the `options_for` argument, which returns the choices and runs nothing. The record to attach or associate is found the same way, by name, with `search`.
-- **Files.** With `'files' => true`, a `FileUpload` or a `SpatieMediaLibraryFileUpload` takes a file the agent sent first, or one its user sent through a [one-use upload link](https://laravel-mcp-bridge.kayed.dev/guide/uploads#an-upload-link). Filament checks and stores it. Off by default: a form that asks for a file is then served only without that field.
+- **Files.** With `'files' => true`, a `FileUpload` or a `SpatieMediaLibraryFileUpload` takes a file the agent sent first or, with the [upload link](https://laravel-mcp-bridge.kayed.dev/guide/uploads#an-upload-link) switched on, one its user sent through it. Filament checks and stores it. Off by default: a form that asks for a file is then refused unless `withhold_input` names the field.
 
 Bulk actions, wizards and buttons that only open a URL are not served, and `mcp-bridge:lint` says why for each.
 

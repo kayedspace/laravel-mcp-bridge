@@ -19,7 +19,7 @@ All commands are registered when the application runs in the console. Two groups
 | [`mcp-bridge:kill`](#mcp-bridge-kill) | Switch a tool, source, server or everything off. |
 | [`mcp-bridge:prune-audit`](#mcp-bridge-prune-audit) | Delete old audit entries. |
 | [`mcp-bridge:prune-tokens`](#mcp-bridge-prune-tokens) | Delete tokens that stopped working. |
-| [`mcp-bridge:prune-uploads`](#mcp-bridge-prune-uploads) | Delete staged files never used. |
+| [`mcp-bridge:prune-uploads`](#mcp-bridge-prune-uploads) | Delete old staged files. |
 
 ## mcp-bridge:install
 
@@ -152,6 +152,7 @@ Runs these checks and prints `ok` or `look at this` for each:
 - the compiled manifest: fine when the file exists or `discovery.cache` is off. Outside production a missing file is fine too ("compiled on demand; run mcp-bridge:cache in your deploy"); in production it fails until the file is written;
 - `Tools on server [<key>]`: a server with a [`max_tools`](/reference/configuration#servers) holds no more than it;
 - the `tokens`, `audit` and `kills` tables exist ("run migrate");
+- "Upload link columns": while [`uploads.link.enabled`](/guide/uploads#an-upload-link) is on, the table of staged files has the columns a link needs ("run migrate");
 - when `ResolvesTenant` is bound, the tokens table has its `binding` column, without which every token is refused ("run migrate");
 - "Audit rows written": with the `database` audit driver, that Laravel's `InvokeDeferredCallbacks` middleware is global or on each server's route, because without it no row is written, which is usual in an application that kept its `app/Http/Kernel.php` from Laravel 10 ([what to add](/guide/getting-started#install));
 - "Token owner key type": the tokens table's `tokenable_id` can hold the keys of the `mcp-bridge` guard's user model (an integer column for integer keys, a text or `uuid` column for uuids, a text column for ulids), because otherwise every token issued fails; it names the [`database.morph_key_type`](/reference/configuration#database) value to set;
@@ -243,4 +244,4 @@ Deletes tokens that were revoked or expired more than `--days` ago. They are kep
 php artisan mcp-bridge:prune-uploads [--older-than=]
 ```
 
-Deletes staged files, and their rows, that were created longer ago than the window, whether or not a tool claimed them. `--older-than` takes `30s`, `5m`, `2h` or `1d` style durations and defaults to `uploads.ttl`. A file its disk does not delete keeps its row, so the next run tries it again, and the command says how many were kept and exits non-zero once it has been through the rest.
+Deletes staged files, and their rows, older than the window, whether or not a tool claimed them. A file sent through a link counts from when it arrived, and a link that got no file from when it was made. `--older-than` takes `30s`, `5m`, `2h` or `1d` style durations and defaults to `uploads.ttl`. A file its disk does not delete keeps its row, so the next run tries it again, and the command says how many were kept and exits non-zero once it has been through the rest.

@@ -508,7 +508,7 @@ class Checkup
         return new Check(
             'Audit context column',
             $present,
-            $present ? '' : 'run migrate, or republish the migrations: AddsAuditContext is bound, and audit rows have no context column, so its answers are dropped',
+            $present ? '' : 'run migrate, or publish the migrations again and then migrate: AddsAuditContext is bound, and audit rows have no context column, so its answers are dropped',
         );
     }
 
@@ -532,7 +532,7 @@ class Checkup
         return new Check(
             'Upload link columns',
             $present,
-            $present ? '' : 'run migrate, or republish the migrations: uploads.link is on, and the table of staged files has no columns for a link, so none can be made',
+            $present ? '' : 'run migrate, or publish the migrations again and then migrate: uploads.link is on, and the table of staged files has no columns for a link, so none can be made',
         );
     }
 

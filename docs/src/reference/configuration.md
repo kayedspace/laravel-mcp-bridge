@@ -44,7 +44,7 @@ Each entry becomes an MCP endpoint. See [servers and modules](/guide/servers-and
 | `servers.<key>.tools` | `[]` | Your own `laravel/mcp` `Tool` classes, served as they are beside the generated tools. An entry that is not a `Tool` is dropped. Call time. |
 | `servers.<key>.resources` | `[]` | Your own `laravel/mcp` `Resource` classes, served as they are. An entry that is not a `Resource` is dropped. Call time. |
 | `servers.<key>.page_size` | `null` | How many tools, resources or prompts one page of the server's lists has, from 1 to 50. `null` is `laravel/mcp`'s 15. A client that asks for a size of its own gets that one, up to 50. See [the size of a page](/guide/servers-and-modules#the-size-of-a-page). Call time. |
-| `servers.<key>.max_tools` | `null` | The most tools this server may hold. Past it `mcp-bridge:lint` reports an error and `mcp-bridge:doctor` fails, and every tool is still served. `null` is no limit, and a value that is not a whole number fails both. See [a limit on the number of tools](/guide/servers-and-modules#a-limit-on-the-number-of-tools). |
+| `servers.<key>.max_tools` | `null` | The most tools this server may hold. Past it `mcp-bridge:lint` reports an error and `mcp-bridge:doctor` fails, and every tool is still served. `null` is no limit, and a value that is not a whole number fails both. See [a limit on the number of tools](/guide/servers-and-modules#a-limit-on-the-number-of-tools). Command. |
 | `servers.<key>.oauth` | `null` | The server's own OAuth sign-in through Passport: `['guard' => 'staff', 'login' => '/staff/login']`, the session guard a person approves a client on, required, and the route name or address a guest is sent to, `null` for the application's own sign-in page. A token approved here works on this server only, and the server takes no OAuth token approved elsewhere. Needs `passport.guard` set to `null` and `EnsureMcpAccess` in `passport.middleware`. `null` keeps Passport's one sign-in. See [a sign-in per server](/guide/users-agents#a-sign-in-per-server). Call time. |
 
 ## discovery
@@ -352,7 +352,7 @@ See [file uploads](/guide/uploads).
 | --- | --- | --- |
 | `uploads.enabled` | `true` | Offers the `upload_file` tool where a tool takes a file. Call time. |
 | `uploads.disk` | `local` | Disk staged files are written to. Call time. |
-| `uploads.max_kb` | `10240` | Largest accepted file, in kilobytes. Call time. |
+| `uploads.max_kb` | `10240` | Largest file `upload_file` takes, in kilobytes. Call time. |
 | `uploads.ttl` | `24h` | How long a staged file waits to be used. Call time, and by `mcp-bridge:prune-uploads`. |
 | `uploads.link.enabled` (`MCP_BRIDGE_UPLOAD_LINK`) | `false` | Offers the `request_upload` tool where a tool takes a file, and registers the page behind its links; off, neither exists. Boot: with a cached route table, run `route:cache` after changing it. |
 | `uploads.link.path` | `mcp-bridge/upload` | Where the page is. Boot. |

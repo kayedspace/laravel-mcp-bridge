@@ -26,6 +26,8 @@ The guard reads the token's owner through your user model. With the tenant alrea
 
 If your application sets a middleware priority list (`$middleware->priority()` in `bootstrap/app.php`), put the tenancy middleware ahead of `Authenticate` there too, because Laravel sorts the middleware it lists by that order.
 
+An [upload link](/guide/uploads#an-upload-link) opens a page outside the MCP servers, so add your tenancy middleware to [that page](/guide/uploads#its-address-and-its-page) too.
+
 ### OAuth on a tenant's host
 
 With [OAuth](/guide/users-agents#oauth-with-passport), the person signs in and approves the client on the tenant's own host, and the client registers and trades its code for a token there too, so the tenant has to be identified on those routes as on the servers. Passport puts `passport.middleware` on every one of its routes; `Mcp::oauthRoutes()` registers the discovery and registration routes wherever it is called, so call it inside a group:

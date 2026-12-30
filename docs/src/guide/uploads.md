@@ -11,7 +11,7 @@ There are two ways to stage one:
 
 ## How it works
 
-1. A route tool whose FormRequest has a `file`, `image`, `mimes`, `mimetypes`, `extensions` or `dimensions` rule, or one of Laravel's `File` rules, gets an input described as "The upload_id of a file uploaded first, never the file itself", marked with the JSON Schema format `mcp-upload`. The rules stay in the description, a size with its unit, so the agent still reads the type and size constraint. A file inside a group, such as `details.scan`, and a list of files, such as `photos.*`, are inputs like any other.
+1. A route tool whose FormRequest has a `file`, `image`, `mimes`, `mimetypes`, `extensions`, `dimensions` or `encoding` rule, or one of Laravel's `File` rules, gets an input described as "The upload_id of a file uploaded first, never the file itself", marked with the JSON Schema format `mcp-upload`. The rules stay in the description, a size with its unit, so the agent still reads the type and size constraint. A file inside a group, such as `details.scan`, and a list of files, such as `photos.*`, are inputs like any other.
 2. The server adds a tool called `upload_file`, taking `name` (with its extension) and `contents` (base64). It returns an `upload_id`, the `name`, the `size` and an `expires_at`.
 3. The agent calls the real tool with that id. The package claims the staged file and attaches it to the sub-request where a browser upload would have put it, so **your FormRequest's own rules run unchanged**.
 
@@ -29,7 +29,9 @@ MCP_BRIDGE_UPLOAD_LINK=true
 
 or `uploads.link.enabled` in `config/mcp-bridge.php`. The server then adds `request_upload` wherever a tool takes a file. Run `php artisan migrate` first, and `route:cache` again if you cache routes.
 
-1. The agent calls `request_upload` with the `tool` and the `field` the file is for. It gets an `upload_id`, a `url`, when the link ends as `expires_at`, the largest file as `max_bytes`, and the types as `accept`.
+A published `config/mcp-bridge.php` without a `link` block under `uploads` does not read the variable. Copy the block from `vendor/kayedspace/laravel-mcp-bridge/config/mcp-bridge.php` first.
+
+1. The agent calls `request_upload` with the `tool` and, when more than one of its inputs takes a file, the `field`. It gets an `upload_id`, a `url`, when the link ends as `expires_at`, the largest file as `max_bytes`, and, when your rules name types, those types as `accept`.
 2. The user opens the link and sends the file. An agent with a shell sends it itself, `curl -F "file=@report.pdf" "<url>"`, and reads JSON.
 3. The agent calls the tool with the `upload_id`. Before the file has arrived the answer is `MCP_BRIDGE_UPLOAD_PENDING`, and nothing runs.
 
@@ -54,7 +56,7 @@ To take the file only from the person themselves, name the guard they sign in on
 
 Someone who is not signed in is sent to your sign-in page, and anyone else is refused. A shell has nobody signed in, so the agent is not told of `curl` then.
 
-A link stops taking a file when the tool, `request_upload` or `upload` as a source is [switched off](/guide/operations#the-kill-switch), and when the `accessMcp` gate no longer lets the person in.
+A link stops taking a file when the [kill switch](/guide/operations#the-kill-switch) turns off `request_upload` or the tool the file is for, by name, source, server or all at once, and when the `accessMcp` gate no longer lets the person in.
 
 ### Its address and its page
 
@@ -102,7 +104,7 @@ A staged file belongs to whoever staged it. Claiming checks the owner as well as
 
 A tool that asks for a confirmation names each file in it by its input, name and size, since an id tells the person who agrees nothing.
 
-Files are stored on `uploads.disk` under `mcp-bridge/uploads/`, with a row in `mcp_bridge_uploads`. They expire after `uploads.ttl` (default `24h`) and are limited to `uploads.max_kb` (default 10240, so 10 MB). Expiry stops a file being claimed; it does not delete it. Delete old files and rows:
+Files are stored on `uploads.disk` under `mcp-bridge/uploads/`, with a row in `mcp_bridge_uploads`. They expire after `uploads.ttl` (default `24h`). `upload_file` takes at most `uploads.max_kb` (default 10240, so 10 MB) and a link `uploads.link.max_kb`. Expiry stops a file being claimed; it does not delete it. Delete old files and rows:
 
 ```bash
 php artisan mcp-bridge:prune-uploads
@@ -117,7 +119,7 @@ Schedule it; see [operating in production](/guide/operations#scheduling).
 | --- | --- | --- |
 | `uploads.enabled` | `true` | Whether the `upload_file` tool is offered. |
 | `uploads.disk` | `local` | The filesystem disk staged files are written to. |
-| `uploads.max_kb` | `10240` | Largest accepted file, in kilobytes. |
+| `uploads.max_kb` | `10240` | Largest file `upload_file` takes, in kilobytes. |
 | `uploads.ttl` | `24h` | How long a staged file waits to be used. |
 | `uploads.link.enabled` | `false` | Whether the `request_upload` tool is offered. |
 | `uploads.link.guard` | `null` | The guard the person must be signed in on to send a file. |

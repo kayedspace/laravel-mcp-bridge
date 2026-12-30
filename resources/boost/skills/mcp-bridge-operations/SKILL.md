@@ -75,8 +75,10 @@ on a declaration that will not work.
 The manifest is what goes stale. Rebuild after any change to a declaration
 or to compile-time configuration (`mode`, a source's `enabled`, `naming`,
 `servers`) and after upgrading the package. Token scopes, revocation, the
-kill switch and `security.*`, `output.*` and `audit.*` values are read at
-call time and need no rebuild.
+kill switch, `output.*` and `audit.*` are read at call time and need no
+rebuild. Of `security.*`, a change to `destructive`, `default_scopes`,
+`require_policy`, `require_scope_for_non_http`, `fill_from_auth`, or to
+`redact` and `withhold`, which shape model and Filament schemas, needs one.
 
 ## What production needs
 

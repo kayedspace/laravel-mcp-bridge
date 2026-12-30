@@ -146,7 +146,7 @@ With the [Filament plugin](/guide/filament#oauth-connections) on, the person see
 
 `laravel/mcp`'s flow grants each token the single scope `mcp:use`, and the consent screen says only "Use MCP server". Route tools without `#[McpScope]` work as they are. A tool that declares a scope is refused, because the token holds none, until you bind [`GrantsMcpScopes`](/guide/security#scope-levels): then a token holding only `mcp:use` holds whatever the signed-in person holds, asked at every call. Add [`security.default_scopes`](/guide/security#scope-levels) and the route tools without a scope ask for a read or a write one too, so a person who may only read is held to reading.
 
-Any client can register itself through the dynamic registration endpoint, so treat the person's answer as what they may do through any agent. Turn people on with the [`accessMcp` gate](#decide-who-may-connect): an OAuth user it turns away sees no tool and is refused every call, the `upload_file` tool included.
+Any client can register itself through the dynamic registration endpoint, so treat the person's answer as what they may do through any agent. Turn people on with the [`accessMcp` gate](#decide-who-may-connect): an OAuth user it turns away sees no tool and is refused every call, the `upload_file` and `request_upload` tools included.
 
 ### A sign-in per server
 

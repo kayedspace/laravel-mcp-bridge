@@ -12,14 +12,14 @@ These explain why a candidate was found and not exposed. They show in `mcp-bridg
 | --- | --- |
 | `MCP_BRIDGE_NOT_EXPOSED` | Not opted in. "Add #[McpTool] to opt it in." Deliberate, and only shown by the lint with `--all`. |
 | `MCP_BRIDGE_IGNORED` | The candidate carries `#[McpIgnore]`, or your documentation excludes it. |
-| `MCP_BRIDGE_SOURCE_REFUSED` | A source or the authority rule refused it. The message names the cause: a missing scope or ability, a denied command, a command outside the allowed namespaces, a model with no policy or a silent policy, a signature that cannot be built from JSON, or a Filament action whose shape an agent cannot drive, whose form asks for a secret its entry does not accept, or whose Filament lacks a member running it relies on, or a list of related records whose page or relationship does not exist. The lint reports it as an error, or a warning for an action `expose = all` found whose form asks for a secret or cannot be built for a blank record. |
+| `MCP_BRIDGE_SOURCE_REFUSED` | A source or the authority rule refused it. The message names the cause: a missing scope or ability, a denied command, a command outside the allowed namespaces, a model with no policy or a silent policy, a signature that cannot be built from JSON, or a Filament action whose shape an agent cannot drive, whose form asks for a secret its entry does not accept, or whose Filament lacks a member running it relies on, or a list of related records whose page or relationship does not exist. [The lint](#lint-findings) says whether it is an error, a warning or a note. |
 | `MCP_BRIDGE_NAME_TAKEN` | An earlier candidate already holds the tool name this one compiles to. The message names the holder and the fix: give it `#[McpTool(name: ...)]`, or a route override. The build succeeds and every other tool is served. The lint reports the collision as `MCP_BRIDGE_LINT_COLLISION`. See [collisions](/concepts/naming#collisions). |
 | `MCP_BRIDGE_INVALID_DEFAULT_SCOPES` | The tool declares no scope and `security.default_scopes`, which would give it one, is set without a non-empty `read` and `write`. Not served, because served it would ask for no scope at all. The lint reports it as an error. |
 | `MCP_BRIDGE_INVALID_RATE_LIMIT` | The rate limit the tool would run with cannot be read, so the tool is not served rather than served with no limit. The message names the value and where it was set: `routes.<name>.rate_limit`, `#[McpRateLimit]`, `sources.<key>.rate_limit`, or its `.read` or `.write` member. Asked only of a candidate nothing else refused. The lint reports it as an error. |
 
 ## Refusals at call time
 
-Returned by the gate before the source runs.
+Returned before the source runs.
 
 | Code | Meaning |
 | --- | --- |
@@ -30,7 +30,8 @@ Returned by the gate before the source runs.
 | `MCP_BRIDGE_FORBIDDEN` | The Gate denied a declared ability. Also used when a route, action or model policy answers 403. "Do not retry." |
 | `MCP_BRIDGE_RATE_LIMITED` | The per-tool limit was hit. Includes the seconds to wait. Also used for a 429 from a route. |
 | `MCP_BRIDGE_INVALID_RATE_LIMIT` | The tool's rate limit cannot be read. Only a manifest built before the compiler refused such a tool can carry one; rebuild it. "Do not retry." |
-| `MCP_BRIDGE_UNKNOWN_ARGUMENT` | An argument no field of the tool declares. The message names the arguments the tool accepts, so the agent can correct the call. Checked after the gate, so only a caller allowed to run the tool learns them. A tool that declares no inputs lets everything through, because a remote tool with a free-form schema looks the same as one with none. |
+| `MCP_BRIDGE_UNKNOWN_ARGUMENT` | An argument no field of the tool declares. The message names the arguments the tool accepts, so the agent can correct the call. Checked before the gate, so a destructive call with a typo is refused before anyone is asked to confirm it, and only for a caller who can see the tool, so nobody else learns the names. A tool that declares no inputs lets everything through, because a remote tool with a free-form schema looks the same as one with none. |
+| `MCP_BRIDGE_UPLOAD_PENDING` | The call names an upload whose file has not arrived yet, so nothing was done. Make the same call again once the file was sent through its [link](/guide/uploads#an-upload-link). Checked before the gate, for a caller who can see the tool. |
 | `MCP_BRIDGE_CONFIRMATION_REQUIRED` | Not an error. A destructive tool answered with a preview and a handle. `isError` is `false`. |
 | `MCP_BRIDGE_CONFIRMATION_EXPIRED` | The handle was already used, has expired, was forged, or the arguments, tool or actor changed. Call again without it. |
 
@@ -48,8 +49,7 @@ Returned after a source ran, mapped by `ErrorMapper`.
 
 | Code | Meaning |
 | --- | --- |
-| `MCP_BRIDGE_UPLOAD_PENDING` | The call names an upload whose file has not arrived yet, so nothing was done. Make the same call again once it was sent through its [link](/guide/uploads#an-upload-link). |
-| `MCP_BRIDGE_VALIDATION` | Validation failed (422). The message lists `field: message` lines and the structured content carries `errors`. |
+| `MCP_BRIDGE_VALIDATION` | Validation failed (422). The message lists `field: message` lines and the structured content carries `errors`. An `upload_id` the caller cannot use is answered with it too, before the source runs. |
 | `MCP_BRIDGE_UNAUTHENTICATED` | The route answered 401. |
 | `MCP_BRIDGE_UNAVAILABLE` | The route answered 503, which is maintenance mode holding the sub-request as it holds any request. Retry later. |
 | `MCP_BRIDGE_NOT_FOUND` | A missing record (404), or a path value that would lead a route tool to a route other than its own. A tool that takes a record's key (a route parameter or a model key) adds a hint to use the matching list tool. |

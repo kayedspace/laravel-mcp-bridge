@@ -60,9 +60,11 @@ use KayedSpace\McpBridge\Doctor\Diagnostics\KillSwitchIsClear;
 use KayedSpace\McpBridge\Doctor\Diagnostics\ManifestIsCurrent;
 use KayedSpace\McpBridge\Doctor\Diagnostics\PackageIsEnabled;
 use KayedSpace\McpBridge\Doctor\Diagnostics\RateLimitersAreDefined;
+use KayedSpace\McpBridge\Doctor\Diagnostics\SchemaFallbackIsRead;
 use KayedSpace\McpBridge\Doctor\Diagnostics\ServersAreRouted;
 use KayedSpace\McpBridge\Doctor\Diagnostics\StdioActorResolves;
 use KayedSpace\McpBridge\Doctor\Diagnostics\TablesExist;
+use KayedSpace\McpBridge\Doctor\Diagnostics\ToolsFitTheirLimits;
 use KayedSpace\McpBridge\Execution\FilamentExecutor;
 use KayedSpace\McpBridge\Execution\RouteExecutor;
 use KayedSpace\McpBridge\Http\Controllers\ApiActivityController;
@@ -253,9 +255,7 @@ class McpBridgeServiceProvider extends ServiceProvider
 
             // Published copies get fresh timestamps, so an application that
             // takes them must also call McpBridgeManager::ignoreMigrations().
-            $this->publishesMigrations([
-                __DIR__.'/../database/migrations' => $this->app->databasePath('migrations'),
-            ], ['mcp-bridge', 'mcp-bridge-migrations']);
+            $this->publishesMigrations($this->unpublishedMigrations(), ['mcp-bridge', 'mcp-bridge-migrations']);
 
             $this->commands([
                 CacheCommand::class,
@@ -276,6 +276,30 @@ class McpBridgeServiceProvider extends ServiceProvider
                 DescribeCommand::class,
             ]);
         }
+    }
+
+    /**
+     * The migrations the application has no copy of yet, by name without the
+     * date. Laravel gives a published copy a new date each time and so finds
+     * none of them again: publishing for the one a release adds wrote a
+     * second copy of each, and `migrate` stopped at a table that exists.
+     *
+     * @return array<string, string>
+     */
+    protected function unpublishedMigrations(): array
+    {
+        $directory = $this->app->databasePath('migrations');
+        $undated = fn (string $path): string => (string) preg_replace('/^\d{4}_\d{2}_\d{2}_\d{6}_/', '', basename($path));
+        $published = array_map($undated, glob($directory.'/*.php') ?: []);
+        $migrations = [];
+
+        foreach (glob(__DIR__.'/../database/migrations/*.php') ?: [] as $migration) {
+            if (! in_array($undated($migration), $published, true)) {
+                $migrations[$migration] = $directory.'/'.basename($migration);
+            }
+        }
+
+        return $migrations;
     }
 
     /**
@@ -374,8 +398,10 @@ class McpBridgeServiceProvider extends ServiceProvider
             StdioActorResolves::class,
             FilamentSourceIsReady::class,
             CacheStoreIsShared::class,
+            SchemaFallbackIsRead::class,
             CallMiddlewareExists::class,
             ManifestIsCurrent::class,
+            ToolsFitTheirLimits::class,
             TablesExist::class,
             AuditRowsAreWritten::class,
             KillSwitchIsClear::class,

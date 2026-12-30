@@ -137,7 +137,7 @@ Read by: `JobExecutor`, and `JobSource`, whose description says when a job runs 
 ### McpParam
 
 ```php
-#[McpParam(string $name, ?string $description = null, mixed $example = null, array $enum = [], ?string $type = null, bool $hidden = false, ?bool $fromAuth = null, bool $withhold = false)]
+#[McpParam(string $name, ?string $description = null, mixed $example = null, array $enum = [], ?string $type = null, bool $hidden = false, ?bool $fromAuth = null, bool $withhold = false, bool $auditMask = false)]
 ```
 
 Targets: class, method; repeatable. Describes, retypes, constrains, hides or fills one input field by its dot path, on every source; on a route it can also add one. The most specific layer of the schema merge, so it beats rules, route parameters and documentation attributes alike.

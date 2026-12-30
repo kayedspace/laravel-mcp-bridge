@@ -31,7 +31,7 @@ A cached manifest is the thing most often out of date. The symptoms: a new route
 - **Reload long-lived processes.** Under Octane, run `php artisan octane:reload` after `mcp-bridge:cache`; restart a stdio server.
 - **Go back to compiling on demand** with `php artisan mcp-bridge:clear`, which removes the file. That is the comfortable setting locally.
 
-What does **not** need a rebuild: token scopes and revocation, the kill switch, `security.*` values read at call time (`confirm_handle_ttl`, `expose_error_details`, and `redact` for output and the audit), `output.*` and `audit.*`. `redact` also shapes the model source's schema, which does need a rebuild. The [configuration reference](/reference/configuration) marks every key read at call time.
+What does **not** need a rebuild: token scopes and revocation, the kill switch, `security.confirm_handle_ttl`, `security.expose_error_details`, `output.*` and `audit.*`. `security.redact` and `security.withhold` apply to answers on the next call, `redact` to the audit trail too, but both also shape the schema of model and Filament tools, which does need a rebuild. The [configuration reference](/reference/configuration) marks every key read at call time.
 
 `mcp-bridge:tools`, `mcp-bridge:call` and `mcp-bridge:describe` read what the server reads. `mcp-bridge:tools --refused`, `mcp-bridge:lint` and `mcp-bridge:export` compile fresh, so they show what a rebuild would produce.
 

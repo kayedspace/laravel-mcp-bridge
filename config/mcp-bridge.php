@@ -35,7 +35,7 @@ return [
             // approves a client on (required) and the route name or URL a guest is sent to. A token
             // approved here works on this server only, and this server takes no OAuth token
             // approved elsewhere. Needs passport.guard null and EnsureMcpAccess in
-            // passport.middleware. null is Passport's one sign-in, as before.
+            // passport.middleware. null is Passport's one sign-in.
             'oauth' => null,
         ],
 

@@ -62,6 +62,8 @@ php artisan mcp-bridge:cache    # production: locally, tools compile on demand
 
 ::: tip Own your migrations
 To publish the migrations and edit them, run `php artisan vendor:publish --tag=mcp-bridge-migrations`, then call `KayedSpace\McpBridge\McpBridgeManager::ignoreMigrations()` in a service provider so the package's own copies stop loading.
+
+To get a migration a later release adds, publish again: only the ones you have no copy of are written.
 :::
 
 ## Expose one endpoint
@@ -200,7 +202,7 @@ The Sanctum guard does not read package tokens, so `mcp-bridge:token` is not for
 php artisan mcp-bridge:connect claude --token=mcpb_your_token_here
 ```
 
-It prints the client setup ready to paste, for `claude`, `cursor`, `vscode`, `chatgpt` or `n8n`, with whichever token you pass. For Claude Code it is a single line:
+It prints the client setup ready to paste, for `claude`, `codex`, `cursor`, `vscode`, `chatgpt` and [other clients](/guide/connecting-clients), with whichever token you pass. For Claude Code it is a single line:
 
 ```bash
 claude mcp add --transport http my-app https://my-app.test/mcp \

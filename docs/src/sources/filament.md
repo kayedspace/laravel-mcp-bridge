@@ -303,7 +303,7 @@ The fields are read once, when the manifest compiles, and stored as names: no Fi
 | Toggled hidden by default: `->toggleable(isToggledHiddenByDefault: true)` | A field a list returns [when asked for it](#narrowing-a-list-as-its-table-does), since the person can show it |
 | A repeatable entry: `RepeatableEntry::make('replies')->schema([TextEntry::make('body')])` | The field `replies.body`, a list with one value per related record |
 | Named after a relation itself: `TextEntry::make('author')` | A field that is always empty, because its value would be the whole related record |
-| An image: `ImageColumn`, `ImageEntry`, and the image columns and entries built on them | Left out, as a form's file upload is, so an image's address never reaches an agent |
+| An image: `ImageColumn`, `ImageEntry`, and the image columns and entries built on them | Left out, so an image's address never reaches an agent |
 
 ### Who sees a field
 
