@@ -872,17 +872,31 @@ describe('an answer to one field of a form', function (): void {
             ->and($saved())->toBe(['title' => 'Train', 'meta' => ['seat' => 'Car 7']]);
     });
 
-    it('is refused for a value the form held when another answer hides its field, which would lose it', function (): void {
+    it('is refused for a value the form held when another answer closes its field, which would lose it', function (Closure $seat, string $says): void {
         serveExpenseForm(fn (): array => [
             TextInput::make('title'),
-            Section::make()->statePath('meta')->schema([TextInput::make('note'), TextInput::make('seat')->visible(fn (Get $get): bool => $get('../title') !== 'Cab')]),
+            Section::make()->statePath('meta')->schema([TextInput::make('note'), $seat(TextInput::make('seat'))]),
         ]);
         $this->expense->update(['meta' => ['note' => 'Late', 'seat' => '4A']]);
         $send = fn (array $answers): ToolResult => ($this->send)('filament_save_expense', false, $answers);
 
-        expect($send(['title' => 'Cab', 'meta' => ['seat' => '4A']])->structured['errors']['meta.seat'][0] ?? '')->toContain('does not show')
+        expect($send(['title' => 'Cab', 'meta' => ['seat' => '4A']])->structured['errors']['meta.seat'][0] ?? '')->toContain($says)
             ->and($this->expense->refresh()->meta)->toEqual(['note' => 'Late', 'seat' => '4A'])
             ->and($send(['title' => 'Bus', 'meta' => ['seat' => '4A']])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->meta)->toEqual(['note' => 'Late', 'seat' => '4A']);
+    })->with([
+        'hides it' => [fn (TextInput $seat): TextInput => $seat->visible(fn (Get $get): bool => $get('../title') !== 'Cab'), 'does not show'],
+        'disables it' => [fn (TextInput $seat): TextInput => $seat->disabled(fn (Get $get): bool => $get('../title') === 'Cab'), 'is disabled'],
+    ]);
+
+    it('is taken for a field another answer disables when the form saves it all the same', function (): void {
+        serveExpenseForm(fn (): array => [
+            TextInput::make('title'),
+            Section::make()->statePath('meta')->schema([TextInput::make('note'), TextInput::make('seat')->disabled(fn (Get $get): bool => $get('../title') === 'Cab')->dehydrated()]),
+        ]);
+        $this->expense->update(['meta' => ['note' => 'Late', 'seat' => '4A']]);
+
+        expect(($this->send)('filament_save_expense', false, ['title' => 'Cab', 'meta' => ['seat' => '4A']])->isError)->toBeFalse()
             ->and($this->expense->refresh()->meta)->toEqual(['note' => 'Late', 'seat' => '4A']);
     });
 
@@ -897,21 +911,29 @@ describe('an answer to one field of a form', function (): void {
         'single values' => [fn (): Repeater => Repeater::make('lines')->simple(TextInput::make('id')), ['a', 'b'], ['a', 'b']],
         'single values keyed by their field' => [fn (): Repeater => Repeater::make('lines')->simple(TextInput::make('id')), ['a', 'b'], [['id' => 'a'], ['id' => 'b']]],
         'without a field the form holds empty' => [fn (): Repeater => Repeater::make('lines')->schema([TextInput::make('name'), TagsInput::make('tags')]), [['name' => 'Ride', 'tags' => []]], [['name' => 'Ride']]],
+        'without a group the form holds empty' => [
+            fn (): Repeater => Repeater::make('lines')->schema([TextInput::make('name'), Group::make([TextInput::make('en'), Group::make([TagsInput::make('tags')])->statePath('more')])->statePath('text')]),
+            [['name' => 'Ride', 'text' => ['en' => null, 'more' => ['tags' => []]]]],
+            [['name' => 'Ride']],
+        ],
     ]);
 
-    it('is refused for a field a list\'s item does not show, unless it is empty', function (Closure $list, Closure $as): void {
-        serveExpenseForm(fn (): array => $list([TextInput::make('kind'), TextInput::make('size')->visible(fn (Get $get): bool => $get('kind') === 'box')]));
+    it('is refused for a field a list\'s item closes, unless it is empty', function (Closure $list, Closure $as, Closure $size, string $says): void {
+        serveExpenseForm(fn (): array => $list([TextInput::make('kind'), $size(TextInput::make('size'))]));
         $send = fn (array $items): ToolResult => ($this->send)('filament_save_expense', false, ['lines' => $as($items)]);
         $errors = $send([['kind' => 'bag', 'size' => 3]])->structured['errors'] ?? [];
 
         expect(array_keys($errors)[0] ?? '')->toStartWith('lines.0.')->toEndWith('.size')
-            ->and($errors[array_key_first($errors)][0] ?? '')->toContain('does not show')
+            ->and($errors[array_key_first($errors)][0] ?? '')->toContain($says)
             ->and($send([['kind' => 'box', 'size' => 3], ['kind' => 'bag', 'size' => null]])->isError)->toBeFalse()
             ->and($this->expense->refresh()->lines)->toEqual($as([['kind' => 'box', 'size' => 3], ['kind' => 'bag']]))
             // The size another item had is no reason to lose this one's.
             ->and($send([['kind' => 'bag', 'size' => 3]])->isError)->toBeTrue()
             ->and($this->expense->refresh()->lines)->toEqual($as([['kind' => 'box', 'size' => 3], ['kind' => 'bag']]));
-    })->with('lists');
+    })->with('lists')->with([
+        'by hiding it' => [fn (TextInput $size): TextInput => $size->visible(fn (Get $get): bool => $get('kind') === 'box'), 'does not show'],
+        'by disabling it' => [fn (TextInput $size): TextInput => $size->disabled(fn (Get $get): bool => $get('kind') !== 'box'), 'is disabled'],
+    ]);
 
     it('leaves one filled from the signed-in person as it is on a record, and its group\'s others to the agent', function (): void {
         config()->set('mcp-bridge.security.fill_from_auth', ['meta.minutes']);

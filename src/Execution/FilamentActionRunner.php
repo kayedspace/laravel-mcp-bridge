@@ -177,7 +177,7 @@ class FilamentActionRunner
         FormField::class => ['$hint', '$hintIcon', '$helperTextSchema', 'helperText'],
         Section::class => ['$heading'],
         HasLabel::class => ['$label'],
-        Component::class => ['$childComponents', 'evaluate', 'getStatePath', 'getRawState', 'getContainer', 'isDisabled', '$isDisabled', 'getChildSchema', 'getChildSchemas', 'getDefaultChildComponents', 'getDefaultState', 'isHidden', '$isHidden', '$isVisible', '$hiddenJs', '$visibleJs', '$afterStateHydrated', 'state', 'rawState', 'saveRelationshipsUsing', 'saveRelationshipsBeforeChildrenUsing'],
+        Component::class => ['$childComponents', 'evaluate', 'getStatePath', 'getRawState', 'getContainer', 'isDehydrated', 'isDisabled', '$isDisabled', 'getChildSchema', 'getChildSchemas', 'getDefaultChildComponents', 'getDefaultState', 'isHidden', '$isHidden', '$isVisible', '$hiddenJs', '$visibleJs', '$afterStateHydrated', 'state', 'rawState', 'saveRelationshipsUsing', 'saveRelationshipsBeforeChildrenUsing'],
         // What a form does to a file nobody sends, so a run can leave it be.
         BaseFileUpload::class => ['configureUsing', 'fetchFileInformation', 'reorderUploadedFilesUsing'],
         Fieldset::class => ['getLabel'],
@@ -1645,12 +1645,12 @@ class FilamentActionRunner
 
         $state = $schema->getRawState();
         $held = [$state instanceof Arrayable ? $state->toArray() : $state];
-        $shown = array_keys(array_filter($this->answerable($schema, $prefix), $this->isShown(...)));
+        $open = array_keys(array_filter($this->answerable($schema, $prefix), $this->isFillable(...)));
         $this->answer($livewire, $schema, $prefix, $data, $held);
 
         // One filled from the signed-in person is this package's own answer.
         $this->refuseAnswers($prefix, array_filter(
-            $this->unanswerable($schema, $prefix, $this->sent($data, $call), $held, $shown),
+            $this->unanswerable($schema, $prefix, $this->sent($data, $call), $held, $open),
             fn (int|string $path): bool => ! $this->filledFromAuth($call, (string) $path),
             ARRAY_FILTER_USE_KEY,
         ));
@@ -1697,10 +1697,10 @@ class FilamentActionRunner
      *
      * @param  array<array-key, mixed>  $sent
      * @param  array<array-key, mixed>  $before  what was there: the form's state, or each item of the list
-     * @param  list<int|string>|null  $shown  the fields the form showed before the answers; null for an item of a list, which is new
+     * @param  list<int|string>|null  $open  the fields a person could fill before the answers; null for an item of a list, which is new
      * @return array<string, string>
      */
-    protected function unanswerable(Schema $schema, string $prefix, array $sent, array $before, ?array $shown = null): array
+    protected function unanswerable(Schema $schema, string $prefix, array $sent, array $before, ?array $open = null): array
     {
         $fields = $this->answerable($schema, $prefix);
         $refused = [];
@@ -1710,11 +1710,12 @@ class FilamentActionRunner
             $hidden = $field !== null && ! $field instanceof Hidden && ! $this->isShown($field);
 
             if ($field !== null && ($this->isFillable($field) || match (true) {
-                ! $hidden => $this->hadBefore($before, $field, $value, (string) $path),
-                // A new item loses what it does not show, unless it is an old one, sent back whole.
-                $shown === null => $this->isNothing($value) || array_filter($before, fn (mixed $one): bool => $this->isSame($one, $sent)) !== [],
-                // One of these answers hid it, so what it held is about to be lost.
-                default => $this->hadBefore($before, $field, $value, (string) $path, orNothing: true) && ($this->isNothing($value) || ! in_array($path, $shown, true)),
+                // Saved as the form holds it, such as a total it works out.
+                ! $hidden && $field->isDehydrated() => $this->hadBefore($before, $field, $value, (string) $path),
+                // A new item loses what it does not save, unless it is an old one, sent back whole.
+                $open === null => $this->isNothing($value) || array_filter($before, fn (mixed $one): bool => $this->isSame($one, $sent)) !== [],
+                // One of these answers closed it, so what it held is about to be lost.
+                default => $this->hadBefore($before, $field, $value, (string) $path, orNothing: true) && ($this->isNothing($value) || ! in_array($path, $open, true)),
             })) {
                 continue;
             }
@@ -1904,10 +1905,12 @@ class FilamentActionRunner
         return false;
     }
 
-    /** Whether a value is what a form holds for a field nobody filled. */
+    /** Whether a value is what a form holds for a field nobody filled, or for a group of them. */
     protected function isNothing(mixed $value): bool
     {
-        return in_array($value, [null, '', [], false], true);
+        return is_array($value)
+            ? array_filter($value, fn (mixed $one): bool => ! $this->isNothing($one)) === []
+            : in_array($value, [null, '', false], true);
     }
 
     /**
