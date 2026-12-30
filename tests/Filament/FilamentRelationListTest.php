@@ -29,6 +29,7 @@ use KayedSpace\McpBridge\Tests\Fixtures\Filament\PersonResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Project;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\ProjectResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\ProjectResource\RelationManagers\MembersRelationManager;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\ProjectResource\RelationManagers\TasksRelationManager;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Task;
 
 /** The authority every tool here gets, unless a test says otherwise. */
@@ -214,6 +215,40 @@ describe('discovery', function (): void {
         'a destructive one where none is served' => [['view:tasks:dissociate' => PROJECT_AUTHORITY], false, 'deny'],
         'one on the rows of another relationship' => [['view:members:detach' => PROJECT_AUTHORITY], false],
     ]);
+
+    it('names it for a relationship of two words, as the action takes it', function (): void {
+        $relationship = new ReflectionProperty(TasksRelationManager::class, 'relationship');
+        $relationship->setValue(null, 'openTasks');
+
+        try {
+            serveRelations([ProjectResource::class => ['view:openTasks' => PROJECT_AUTHORITY]]);
+            serveRelatedActions([ProjectResource::class => ['view:openTasks:dissociate' => PROJECT_AUTHORITY]]);
+
+            expect($this->mcpTool('filament_list_project_related_open_tasks')->description)->toContain('takes its id as open_task_id.')
+                ->and($this->mcpTool('filament_dissociate_project_open_tasks')->input->fields)->toHaveKey('open_task_id');
+
+            $project = Project::query()->create(['name' => 'Bridge']);
+            $task = Task::query()->create(['title' => 'Paint', 'project_id' => $project->id, 'done' => false]);
+            $result = $this->confirmMcpTool('filament_dissociate_project_open_tasks', ['id' => $project->id, 'open_task_id' => $task->id], projectAgent());
+
+            expect($result->isError)->toBeFalse($result->text)
+                ->and($task->refresh()->project_id)->toBeNull();
+        } finally {
+            $relationship->setValue(null, 'tasks');
+        }
+    });
+
+    it('names it on a page that manages related records', function (): void {
+        $authority = ['scopes' => ['orders:write'], 'abilities' => ['see-projects']];
+        config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => $authority]);
+        serveRelations([OrderResource::class => ['notes:table' => $authority]]);
+
+        expect($this->mcpTool('filament_list_order_related_notes')->description)->not->toContain('note_id');
+
+        serveRelatedActions([OrderResource::class => ['notes:table:pin' => $authority]]);
+
+        expect($this->mcpTool('filament_list_order_related_notes')->description)->toContain('takes its id as note_id.');
+    });
 
     it('names a row\'s key as every other input is named', function (): void {
         expect(FilamentActionRunner::relatedKeyName('slotRules', new Person))->toBe('slot_rule_id')

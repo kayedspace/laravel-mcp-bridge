@@ -30,4 +30,14 @@ class Project extends Model
     {
         return $this->hasMany(Task::class);
     }
+
+    /**
+     * A relationship whose name is two words.
+     *
+     * @return HasMany<Task, $this>
+     */
+    public function openTasks(): HasMany
+    {
+        return $this->tasks()->where('done', false);
+    }
 }
