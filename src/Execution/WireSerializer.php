@@ -124,34 +124,6 @@ class WireSerializer
     }
 
     /**
-     * The fields that carry a staged file rather than a value, as path => id.
-     *
-     * They are kept out of the body: the executor turns each id into a real
-     * UploadedFile and attaches it where the application's own file rules
-     * will find it.
-     *
-     * @return array<string, string>
-     */
-    public function uploads(ToolCall $call): array
-    {
-        $uploads = [];
-
-        foreach ($call->definition->input->fields as $field) {
-            if ($field->format !== Uploads::FORMAT || $field->hidden) {
-                continue;
-            }
-
-            $value = $call->argument($field->path);
-
-            if (is_string($value) && $value !== '') {
-                $uploads[$field->path] = $value;
-            }
-        }
-
-        return $uploads;
-    }
-
-    /**
      * @return array<array-key, mixed>
      */
     protected function collect(ToolCall $call, WireIn $in): array
@@ -205,11 +177,6 @@ class WireSerializer
                 continue;
             }
 
-            // A staged file travels as a file, not as the id the agent sent.
-            if ($field->format === Uploads::FORMAT) {
-                continue;
-            }
-
             $value = $call->argument($field->path);
 
             if ($value === null) {
@@ -218,6 +185,9 @@ class WireSerializer
 
             Arr::set($values, $field->path, $this->value($field, $this->bounded($field, $value)));
         }
+
+        // A staged file travels as a file, not as the id the agent sent.
+        Arr::forget($values, array_keys(Uploads::in($call)));
 
         return $values;
     }

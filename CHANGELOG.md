@@ -19,6 +19,8 @@ Each entry says what it means for an application that upgrades and does nothing:
 - **Breaking: answers that a Filament form dropped without a word are now saved**: the fields of a layout with `relationship()`, which are written to the related record, a `CheckboxList` with `relationship()` on a record that exists, an empty list for a multiple `Select` with `relationship()`, and the rows of a `Repeater` with `relationship()` for a record that has none. Name a field in `withhold_input` to keep agents from filling it.
 - **Breaking: a Filament form refuses by name what it dropped before**: a name that the form does not have inside a group or a list's items, a `Hidden` field there, a field the form does not show for the record or the other answers, `null` for a whole group, and a `Repeater` with `relationship()` for a record that has rows already. An item that is sent back with the `Hidden` values it was read with is taken, and so is a field that is not shown or is disabled and is sent as the form holds it.
 - **Breaking: a field the form disables is no longer an input.** One disabled for every record, by `disabled()`, `disabledOn('edit')` or a disabled section around it, goes from the tool. One that a closure disables for some records stays, and is refused by name when it is disabled for the record of the call, unless it is sent as the record has it. Remove `disabled()` for a field that agents should fill.
+- Run `php artisan migrate`: the table of staged files has new columns. An application that published the migrations publishes them again first, with `--tag=mcp-bridge-migrations`.
+- **A staged file that cannot be used is refused before the tool runs.** An `upload_id` that is not the caller's, has expired or never was answers `MCP_BRIDGE_VALIDATION` on its input. Before, the file was left out and the call went on, so a tool whose file is optional ran without it and said nothing.
 - Rebuild the manifest with `php artisan mcp-bridge:cache` (or `optimize`). A manifest an earlier release cached is ignored until then, so each process compiles its own.
 
 ### Added
@@ -27,6 +29,12 @@ Each entry says what it means for an application that upgrades and does nothing:
 
 ### Fixed
 
+- A file input is no longer held to its size limit as if that were a number of characters: `max:20` on a file, which means 20 KB, told the agent that the id could have 20 characters. The limit is said in words with its unit.
+- A tool takes a file inside a group, such as `details.scan`, and a list of files, such as `photos.*`, and its FormRequest gets them where a browser would put them. Before, neither reached it.
+- A file is asked for where the request says so with `extensions` or one of Laravel's `File` rules, as with `file` and `image`. Before, the input read as text.
+- A staged file on a remote disk, such as S3, reaches the tool. Before, only a local disk worked.
+- A confirmation names each file the call sends, by its input, name and size. Before, it showed only the id.
+- An input of a re-exported tool that takes an upload of its own application no longer adds `upload_file` to the server: the id would mean nothing there.
 - **A Filament save no longer changes fields the agent did not send.** Sending one field of a group, such as `{"address": {"city": "Cairo"}}` for a `Section` with `statePath('address')`, emptied the group's other fields, though the tool says the rest keep their values. On a create page they lost their defaults. A group is now opened at every level, in an edit page's form, an action's and one built per record alike.
 - **A field with `formatStateUsing()` is no longer formatted twice.** Any call that filled a form changed such a field even when it was not sent: a price kept as `1000` cents and shown as `10` pounds was saved as `10` cents after an agent changed the title. Inside a group or a list's items, one that was sent was formatted as well.
 - **A field inside a group, or inside a list's items, is answered as one at the top is**: it takes the value as sent and its `afterStateUpdated()` runs. Before, a hook there never ran, so a field that writes another when it changes did nothing.

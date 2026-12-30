@@ -13,7 +13,7 @@ use KayedSpace\McpBridge\Enums\WireIn;
  *
  * @phpstan-import-type WireArray from Wire
  *
- * @phpstan-type FieldArray array{path: string, type: string, required: bool, nullable: bool, description: string|null, format: string|null, pattern: string|null, enum: list<string>, min: int|float|null, max: int|float|null, default: mixed, examples: list<mixed>, hidden: bool, filled_from: string|null, wire: WireArray|null, origin: list<string>, unexpressible: list<string>}
+ * @phpstan-type FieldArray array{path: string, type: string, required: bool, nullable: bool, description: string|null, format: string|null, pattern: string|null, enum: list<string>, min: int|float|null, max: int|float|null, default: mixed, examples: list<mixed>, hidden: bool, filled_from: string|null, wire: WireArray|null, origin: list<string>, unexpressible: list<string>, file: list<string>}
  */
 final readonly class Field
 {
@@ -22,6 +22,7 @@ final readonly class Field
      * @param  list<mixed>  $examples
      * @param  list<string>  $origin  every layer that set a value here, in order
      * @param  list<string>  $unexpressible  constraints kept as prose only
+     * @param  list<string>  $file  the rules of the file an input takes the upload id of; none when it takes no file
      */
     public function __construct(
         public string $path,
@@ -41,12 +42,13 @@ final readonly class Field
         public ?Wire $wire = null,
         public array $origin = [],
         public array $unexpressible = [],
+        public array $file = [],
     ) {}
 
     /**
      * A copy with some values changed, which is the only way a readonly field
      * is ever modified. Every layer of the schema pipeline needs this, and
-     * each one writing out all seventeen arguments is how a new one gets
+     * each one writing out all eighteen arguments is how a new one gets
      * forgotten.
      *
      * A null means "leave it alone", so a value cannot be cleared through
@@ -57,6 +59,7 @@ final readonly class Field
      * @param  list<mixed>|null  $examples
      * @param  list<string>|null  $origin
      * @param  list<string>|null  $unexpressible
+     * @param  list<string>|null  $file
      */
     public function with(
         ?FieldType $type = null,
@@ -75,6 +78,7 @@ final readonly class Field
         ?Wire $wire = null,
         ?array $origin = null,
         ?array $unexpressible = null,
+        ?array $file = null,
     ): self {
         return new self(
             path: $this->path,
@@ -94,6 +98,7 @@ final readonly class Field
             wire: $wire ?? $this->wire,
             origin: $origin ?? $this->origin,
             unexpressible: $unexpressible ?? $this->unexpressible,
+            file: $file ?? $this->file,
         );
     }
 
@@ -108,7 +113,8 @@ final readonly class Field
             required: $other->required || $this->required,
             nullable: $other->nullable || $this->nullable,
             description: $other->description,
-            format: $other->format,
+            // Documentation calls a file binary, and an agent sends its id.
+            format: $this->file === [] ? $other->format : null,
             pattern: $other->pattern,
             enum: $other->enum ?: null,
             min: $other->min,
@@ -123,6 +129,7 @@ final readonly class Field
             wire: $this->wire?->in === WireIn::Path ? null : $other->wire,
             origin: [...$this->origin, ...$other->origin],
             unexpressible: [...$this->unexpressible, ...$other->unexpressible],
+            file: $other->file ?: null,
         );
     }
 
@@ -171,6 +178,7 @@ final readonly class Field
             'wire' => $this->wire?->toArray(),
             'origin' => $this->origin,
             'unexpressible' => $this->unexpressible,
+            'file' => $this->file,
         ];
     }
 
@@ -195,6 +203,7 @@ final readonly class Field
             wire: $data['wire'] === null ? null : Wire::fromArray($data['wire']),
             origin: $data['origin'],
             unexpressible: $data['unexpressible'],
+            file: $data['file'],
         );
     }
 }

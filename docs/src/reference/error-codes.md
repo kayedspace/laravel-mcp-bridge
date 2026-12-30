@@ -48,6 +48,7 @@ Returned after a source ran, mapped by `ErrorMapper`.
 
 | Code | Meaning |
 | --- | --- |
+| `MCP_BRIDGE_UPLOAD_PENDING` | The call names an upload whose file has not arrived yet, so nothing was done. Make the same call again once it was sent. |
 | `MCP_BRIDGE_VALIDATION` | Validation failed (422). The message lists `field: message` lines and the structured content carries `errors`. |
 | `MCP_BRIDGE_UNAUTHENTICATED` | The route answered 401. |
 | `MCP_BRIDGE_UNAVAILABLE` | The route answered 503, which is maintenance mode holding the sub-request as it holds any request. Retry later. |

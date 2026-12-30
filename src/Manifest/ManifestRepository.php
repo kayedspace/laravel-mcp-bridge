@@ -31,7 +31,7 @@ class ManifestRepository
      * key of a Filament relationship's row is in snake case, and a call looks
      * it up by that name, which a tool stored before does not take.
      */
-    public const VERSION = 6;
+    public const VERSION = 7;
 
     /** @var array<string, ToolDefinition>|null */
     protected ?array $definitions = null;

@@ -7,21 +7,26 @@ namespace KayedSpace\McpBridge\Uploads;
 use Illuminate\Config\Repository;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Filesystem\Factory as FilesystemFactory;
+use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use KayedSpace\McpBridge\Contracts\ResolvesTenant;
+use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\Exceptions\UploadRefused;
 use KayedSpace\McpBridge\Models\McpUpload;
 use KayedSpace\McpBridge\Support\Duration;
 use RuntimeException;
+use WeakMap;
 
 /**
  * Where a staged file lives between being uploaded and being used.
  *
  * Two steps rather than one: the agent stages a file and gets an id, then
- * passes that id to whichever tool wants it. Base64 inside a tool's arguments
- * would spend the agent's context on bytes it cannot read and break outright
- * on anything large.
+ * passes that id to whichever tool wants it. A file arrives as base64 in a
+ * tool's arguments, which suits only a small one, or through a link made for
+ * it, which keeps the bytes out of the agent's context altogether.
  *
  * A staged file belongs to whoever staged it. One agent must not be able to
  * attach another's upload to its own call by guessing an id, so claiming
@@ -29,9 +34,15 @@ use RuntimeException;
  */
 class UploadStore
 {
+    protected const DIRECTORY = 'mcp-bridge/uploads';
+
+    /** @var WeakMap<UploadedFile, resource>|null the local copies of files on a remote disk, each gone with its file and not with this store */
+    protected static ?WeakMap $copies = null;
+
     public function __construct(
         protected FilesystemFactory $filesystem,
         protected Repository $config,
+        protected Application $app,
     ) {}
 
     /** The file an agent sent, decoded and put somewhere a tool can reach it. */
@@ -54,7 +65,7 @@ class UploadStore
 
         $disk = $this->config->string('mcp-bridge.uploads.disk', 'local');
         $id = (string) Str::uuid();
-        $path = 'mcp-bridge/uploads/'.$id.'.'.$this->extension($name);
+        $path = self::DIRECTORY.'/'.$id.'.'.$this->extension($name);
 
         // A disk answers false rather than throwing unless its `throw` is on,
         // and an id for a file that is not there fails only when it is used.
@@ -62,23 +73,142 @@ class UploadStore
             throw new RuntimeException("The [{$disk}] disk could not store the file.");
         }
 
-        $upload = new McpUpload;
-        $upload->forceFill([
+        return $this->save([
             'id' => $id,
-            'uploader_type' => $actor::class,
-            'uploader_id' => $actor->getAuthIdentifier(),
             'disk' => $disk,
             'path' => $path,
             'name' => $name,
             'mime_type' => $this->mimeType($disk, $path),
             'size' => strlen($contents),
-            'expires_at' => Date::now()->addSeconds(
-                Duration::seconds($this->config->get('mcp-bridge.uploads.ttl'), 86400),
-            ),
-        ]);
-        $upload->save();
+            'expires_at' => $this->waitsUntil(),
+        ], $actor);
+    }
 
-        return $upload;
+    /**
+     * A link's row, before its file: who it is for, and the tool and field
+     * it was asked for. It names the path a file would take, so that nothing
+     * that reads a row finds an empty one.
+     */
+    public function await(Authenticatable $actor, string $server, string $tool, string $field): McpUpload
+    {
+        $id = (string) Str::uuid();
+
+        return $this->save([
+            'id' => $id,
+            'disk' => $this->config->string('mcp-bridge.uploads.disk', 'local'),
+            'path' => self::DIRECTORY.'/'.$id,
+            'name' => '',
+            'size' => 0,
+            'server' => $server,
+            'tenant' => $this->tenant(),
+            'tool' => $tool,
+            'field' => $field,
+            'expires_at' => Date::now()->addSeconds(
+                Duration::seconds($this->config->get('mcp-bridge.uploads.link.ttl'), 1800),
+            ),
+        ], $actor);
+    }
+
+    /**
+     * The one file a link takes. False when another arrived first or the
+     * link ended meanwhile: whoever changes the row from awaited to received
+     * is the one whose file is kept, however many were sent at once.
+     */
+    public function receive(McpUpload $upload, UploadedFile $file): bool
+    {
+        $disk = $this->filesystem->disk($upload->disk);
+        $name = $file->getClientOriginalName();
+        $path = self::DIRECTORY.'/'.$upload->id.'-'.Str::random(8).'.'.$this->extension($name);
+        $stream = fopen($file->getPathname(), 'r');
+
+        if ($stream === false || $disk->put($path, $stream) === false) {
+            throw new RuntimeException("The [{$upload->disk}] disk could not store the file.");
+        }
+
+        $kept = McpUpload::query()
+            ->whereKey($upload->id)
+            ->whereNull('received_at')
+            ->where('expires_at', '>', Date::now())
+            ->update([
+                'path' => $path,
+                'name' => $name,
+                'mime_type' => $file->getMimeType(),
+                'size' => (int) $file->getSize(),
+                'received_at' => Date::now(),
+                'expires_at' => $this->waitsUntil(),
+            ]);
+
+        if ($kept === 0) {
+            $disk->delete($path);
+
+            return false;
+        }
+
+        $upload->refresh();
+
+        return true;
+    }
+
+    /**
+     * The uploads a call names, by the path of each, its file arrived or
+     * not. Null for one that is not this caller's to use here.
+     *
+     * Asked before the call runs, where a link's tenant is asked as well: a
+     * call can enter a tenant of its own in the application's middleware.
+     *
+     * @return array<string, McpUpload|null>
+     */
+    public function sent(ToolCall $call): array
+    {
+        $uploads = Uploads::in($call);
+
+        if ($uploads === []) {
+            return [];
+        }
+
+        $tenant = $this->tenant();
+
+        return array_map(function (string $id) use ($call, $tenant): ?McpUpload {
+            $upload = $this->find($id, $call->actor, $call->definition->server);
+
+            return $upload?->server === null || $upload->tenant === $tenant ? $upload : null;
+        }, $uploads);
+    }
+
+    /**
+     * The files a call names, by the path of each.
+     *
+     * @return array<string, UploadedFile>
+     *
+     * @throws ValidationException when one has gone since the call was let in
+     */
+    public function claimed(ToolCall $call): array
+    {
+        $files = array_map(
+            fn (string $id): ?UploadedFile => $this->claim($id, $call->actor, $call->definition->server),
+            Uploads::in($call),
+        );
+        $gone = array_diff_key($files, $files = array_filter($files));
+
+        if ($gone !== []) {
+            throw ValidationException::withMessages(array_map(fn (): array => [Uploads::UNKNOWN], $gone));
+        }
+
+        return $files;
+    }
+
+    /**
+     * An upload this caller may use on this server. Not theirs, ended, for
+     * another server and never made all answer null, so that an id tells
+     * nobody whose it is.
+     */
+    protected function find(string $id, Authenticatable $actor, string $server): ?McpUpload
+    {
+        $upload = Str::isUuid($id) ? McpUpload::query()->find($id) : null;
+
+        return $upload === null || $upload->hasExpired() || ! $this->belongsTo($upload, $actor) || ($upload->server ?? $server) !== $server
+            ? null
+            : $upload;
     }
 
     /**
@@ -86,26 +216,57 @@ class UploadStore
      * `image`, `mimes` and `dimensions` rules run exactly as they would for a
      * browser upload.
      */
-    public function claim(string $id, Authenticatable $actor): ?UploadedFile
+    public function claim(string $id, Authenticatable $actor, string $server): ?UploadedFile
     {
-        $upload = McpUpload::query()->find($id);
+        $upload = $this->find($id, $actor, $server);
 
-        if ($upload === null || $upload->hasExpired() || ! $this->belongsTo($upload, $actor)) {
+        if ($upload === null || $upload->isAwaited()) {
             return null;
         }
 
         $disk = $this->filesystem->disk($upload->disk);
         $path = $disk->path($upload->path);
+        $copy = null;
 
+        // An UploadedFile reads a path on this machine, which a file on a
+        // remote disk has not.
         if (! is_file($path)) {
-            return null;
+            $stream = $disk->exists($upload->path) ? $disk->readStream($upload->path) : null;
+            $copy = $stream === null ? false : tmpfile();
+
+            if ($stream === null || $copy === false || stream_copy_to_stream($stream, $copy) === false) {
+                return null;
+            }
+
+            $path = stream_get_meta_data($copy)['uri'] ?? '';
         }
 
         $upload->forceFill(['claimed_at' => Date::now()])->saveQuietly();
 
         // test: true, because the file is already on disk and PHP never saw an
         // HTTP upload for it; without it isValid() fails on a real path.
-        return new UploadedFile($path, $upload->name, $upload->mime_type, test: true);
+        $file = new UploadedFile($path, $upload->name, $upload->mime_type, test: true);
+
+        if ($copy !== null) {
+            self::$copies ??= new WeakMap;
+            self::$copies[$file] = $copy;
+        }
+
+        return $file;
+    }
+
+    /** @param array<string, mixed> $values */
+    protected function save(array $values, Authenticatable $actor): McpUpload
+    {
+        $upload = new McpUpload;
+        $upload->forceFill([
+            ...$values,
+            'uploader_type' => $actor::class,
+            'uploader_id' => $actor->getAuthIdentifier(),
+        ]);
+        $upload->save();
+
+        return $upload;
     }
 
     protected function belongsTo(McpUpload $upload, Authenticatable $actor): bool
@@ -117,6 +278,19 @@ class UploadStore
             && is_scalar($owner)
             && is_scalar($caller)
             && (string) $owner === (string) $caller;
+    }
+
+    protected function tenant(): ?string
+    {
+        $tenant = $this->app->bound(ResolvesTenant::class) ? $this->app->make(ResolvesTenant::class)->current() : null;
+
+        return $tenant === null ? null : (string) $tenant;
+    }
+
+    /** How long a file that is here waits to be used. */
+    protected function waitsUntil(): \DateTimeInterface
+    {
+        return Date::now()->addSeconds(Duration::seconds($this->config->get('mcp-bridge.uploads.ttl'), 86400));
     }
 
     protected function mimeType(string $disk, string $path): ?string

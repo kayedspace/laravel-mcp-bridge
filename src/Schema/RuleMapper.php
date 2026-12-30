@@ -8,8 +8,10 @@ use BackedEnum;
 use Illuminate\Config\Repository;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rules\Dimensions;
 use Illuminate\Validation\Rules\Enum as EnumRule;
 use Illuminate\Validation\Rules\Exists as ExistsRule;
+use Illuminate\Validation\Rules\File as FileRule;
 use Illuminate\Validation\Rules\In as InRule;
 use Illuminate\Validation\Rules\NotIn as NotInRule;
 use Illuminate\Validation\Rules\Unique as UniqueRule;
@@ -19,6 +21,7 @@ use KayedSpace\McpBridge\Data\Wire;
 use KayedSpace\McpBridge\Enums\FieldType;
 use KayedSpace\McpBridge\Enums\WireIn;
 use KayedSpace\McpBridge\Uploads\Uploads;
+use ReflectionMethod;
 use ReflectionProperty;
 use Throwable;
 use UnitEnum;
@@ -41,6 +44,12 @@ class RuleMapper
         'ip' => 'ipv4',
         'date' => 'date',
     ];
+
+    /** The rules only a file passes. */
+    protected const FILE = ['file', 'image', 'mimes', 'mimetypes', 'extensions', 'dimensions', 'encoding'];
+
+    /** The rules that count a file's kilobytes, where they count a text's characters. */
+    protected const SIZE = ['min', 'max', 'size', 'between'];
 
     /** @var list<MapsRules>|null */
     protected ?array $mappers = null;
@@ -87,6 +96,17 @@ class RuleMapper
         return $this->mappers = $mappers;
     }
 
+    protected function mapper(mixed $rule): ?MapsRules
+    {
+        foreach ($this->mappers() as $mapper) {
+            if ($mapper->handles($rule)) {
+                return $mapper;
+            }
+        }
+
+        return null;
+    }
+
     /**
      * This mapper for the fields of one form, so a rule that compares a field
      * with another names the other by its label, and never by the state path
@@ -109,23 +129,46 @@ class RuleMapper
     public function map(string $path, string|array $rules, WireIn $in): Field
     {
         $parsed = $this->normalise($rules);
+        $file = $this->file($parsed);
 
-        $type = $this->type($path, $parsed);
+        // The id of a staged upload, never the file.
+        $type = $file === [] ? $this->type($path, $parsed) : FieldType::String;
 
         $field = new Field(
             path: $path,
             type: $type,
             required: ($this->has($parsed, 'required') || $this->has($parsed, 'present')) && ! $this->has($parsed, 'sometimes'),
             nullable: $this->has($parsed, 'nullable'),
+            format: $file === [] ? null : Uploads::FORMAT,
             wire: new Wire(in: $in, name: $this->wireName($path, $in)),
             origin: ['rules'],
+            file: $file,
         );
 
         foreach ($parsed as $rule) {
             $field = $this->apply($field, $rule, $type);
         }
 
-        return $field;
+        // A mapper of the application's own can say that its rule takes one.
+        return $field->format === Uploads::FORMAT && $field->file === [] ? $field->with(file: ['file']) : $field;
+    }
+
+    /**
+     * What a file is held to, as the rules say it, when they ask for one:
+     * their own words are for the agent, and these are for whoever receives
+     * the file before the application does.
+     *
+     * @param  list<mixed>  $rules
+     * @return list<string>
+     */
+    protected function file(array $rules): array
+    {
+        $named = fn (array $names): array => array_values(array_filter(
+            $rules,
+            fn (mixed $rule): bool => is_string($rule) && in_array(Str::before($rule, ':'), $names, true),
+        ));
+
+        return $named(self::FILE) === [] ? [] : array_values(array_unique(['file', ...$named([...self::FILE, ...self::SIZE])]));
     }
 
     /**
@@ -138,7 +181,35 @@ class RuleMapper
             return array_values(array_filter(explode('|', $rules)));
         }
 
-        return array_values($rules);
+        $normalised = [];
+
+        foreach (array_values($rules) as $rule) {
+            array_push($normalised, ...match (true) {
+                $this->mapper($rule) !== null => [$rule],
+                $rule instanceof FileRule => $this->fileRules($rule),
+                $rule instanceof Dimensions => [(string) $rule],
+                default => [$rule],
+            });
+        }
+
+        return $normalised;
+    }
+
+    /**
+     * The rules a `File` rule stands for. It gives them to nobody but the
+     * validator it makes for itself.
+     *
+     * @return list<mixed>
+     */
+    protected function fileRules(FileRule $rule): array
+    {
+        try {
+            $rules = (new ReflectionMethod($rule, 'buildValidationRules'))->invoke($rule);
+        } catch (Throwable) {
+            $rules = [];
+        }
+
+        return ['file', ...array_filter($this->normalise(is_array($rules) ? array_values($rules) : []), fn (mixed $rule): bool => $rule !== 'file')];
     }
 
     /** @param list<mixed> $rules */
@@ -190,10 +261,10 @@ class RuleMapper
         // Asked first, so an application can say what its own rule means and
         // can also correct how one of Laravel's is read, without replacing
         // the mapping for everything else.
-        foreach ($this->mappers() as $mapper) {
-            if ($mapper->handles($rule)) {
-                return $mapper->map($field, $rule);
-            }
+        $mapper = $this->mapper($rule);
+
+        if ($mapper !== null) {
+            return $mapper->map($field, $rule);
         }
 
         if ($rule instanceof InRule) {
@@ -224,6 +295,12 @@ class RuleMapper
         $name = Str::before($rule, ':');
         $argument = Str::contains($rule, ':') ? Str::after($rule, ':') : null;
 
+        // The rule itself is said, because an agent that knows it picks a
+        // file that passes.
+        if ($field->file !== [] && in_array($rule, $field->file, true)) {
+            return $this->unexpressible($field, $this->kilobytes($name, $this->csv($argument)) ?? $rule);
+        }
+
         return match ($name) {
             'email', 'url', 'uuid', 'ulid', 'ip', 'date' => $this->withFormat($field, self::FORMATS[$name]),
             'in' => $this->withEnum($field, $this->csv($argument)),
@@ -233,7 +310,6 @@ class RuleMapper
             'between' => $this->between($field, $type, $argument),
             'regex' => $this->withPattern($field, $argument),
             'exists' => $this->exists($field, $argument),
-            'file', 'image', 'mimes', 'mimetypes', 'dimensions' => $this->upload($field, $rule),
             // Never the rule itself: its argument may be a Livewire state path.
             'confirmed', 'required_if', 'required_unless', 'required_with', 'required_with_all',
             'required_without', 'required_without_all', 'required_if_accepted', 'required_if_declined',
@@ -383,20 +459,20 @@ class RuleMapper
     }
 
     /**
-     * A file input takes the id of a staged upload, not the file.
+     * A limit on a file's size with its unit, which the rule leaves out.
      *
-     * The rule itself stays in the description, because the application's own
-     * size and mime limits still apply once the id becomes a real
-     * UploadedFile, and an agent that knows them picks a file that will pass.
+     * @param  list<string>  $sizes
      */
-    protected function upload(Field $field, string $rule): Field
+    protected function kilobytes(string $rule, array $sizes): ?string
     {
-        return $this->unexpressible($field, $rule)->with(
-            type: FieldType::String,
-            format: Uploads::FORMAT,
-            description: $field->description
-                ?? 'The id of a file staged with the upload_file tool.',
-        );
+        return match (true) {
+            $rule === 'between' && count($sizes) === 2 => "between {$sizes[0]} and {$sizes[1]} KB",
+            count($sizes) !== 1 => null,
+            $rule === 'min' => "at least {$sizes[0]} KB",
+            $rule === 'max' => "at most {$sizes[0]} KB",
+            $rule === 'size' => "exactly {$sizes[0]} KB",
+            default => null,
+        };
     }
 
     protected function unexpressible(Field $field, string $rule): Field

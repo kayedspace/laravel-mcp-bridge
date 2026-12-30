@@ -6,6 +6,8 @@ namespace KayedSpace\McpBridge\Tests\Fixtures;
 
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Arr;
 use KayedSpace\McpBridge\Attributes\McpConfirm;
 use KayedSpace\McpBridge\Attributes\McpDeprecated;
 use KayedSpace\McpBridge\Attributes\McpIgnore;
@@ -95,6 +97,24 @@ class CourseController
             'name' => $file?->getClientOriginalName(),
             'size' => $file?->getSize(),
             'caption' => $request->input('caption'),
+        ]]);
+    }
+
+    /** Takes a list of files, and one inside a group. */
+    #[McpTool(description: 'Attach an album to a course.')]
+    public function album(CourseAlbumRequest $request): JsonResponse
+    {
+        $names = fn (UploadedFile|array|null $files): array => array_map(
+            fn (UploadedFile $file): string => $file->getClientOriginalName(),
+            array_filter(Arr::wrap($files)),
+        );
+
+        return new JsonResponse(['data' => [
+            'photos' => $names($request->validated('photos')),
+            'scan' => $names($request->file('details.scan')),
+            'caption' => $request->validated('details.caption'),
+            // What a browser never sends beside its files.
+            'ids' => array_filter([...Arr::wrap($request->input('photos')), $request->input('details.scan')], is_string(...)),
         ]]);
     }
 

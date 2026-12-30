@@ -23,9 +23,12 @@ use KayedSpace\McpBridge\Data\ToolResult;
 use KayedSpace\McpBridge\Enums\Outcome;
 use KayedSpace\McpBridge\Events\ToolCalled;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
+use KayedSpace\McpBridge\Models\McpUpload;
 use KayedSpace\McpBridge\Output\ErrorMapper;
 use KayedSpace\McpBridge\Output\OutputShaper;
 use KayedSpace\McpBridge\Sources\SourceRegistry;
+use KayedSpace\McpBridge\Uploads\Uploads;
+use KayedSpace\McpBridge\Uploads\UploadStore;
 use Throwable;
 
 /**
@@ -57,6 +60,7 @@ class ToolRunner
         protected Repository $config,
         protected ExceptionHandler $exceptions,
         protected Redactor $redactor,
+        protected UploadStore $uploads,
     ) {}
 
     public function run(ToolCall $call): ToolResult
@@ -76,19 +80,24 @@ class ToolRunner
         // Before the gate, so a destructive call with a typo is refused
         // outright instead of being previewed, confirmed by the user and then
         // refused after the handle was spent. Only for a caller the gate
-        // would list the tool for, so nobody else learns a field name.
-        $unknown = $this->gate->visible($definition, $call->actor) ? $this->unknownArguments($call) : null;
+        // would list the tool for, so nobody else learns a field name. A
+        // file that is not there is found here for the same reason.
+        $mistaken = $this->gate->visible($definition, $call->actor) ? $this->unknownArguments($call) ?? $this->missingFiles($call) : null;
 
-        if ($unknown !== null) {
-            $this->record($call, $unknown, $this->elapsed($started), Outcome::Refused);
+        if ($mistaken !== null) {
+            $this->record($call, $mistaken, $this->elapsed($started), Outcome::Refused);
 
-            return $unknown;
+            return $mistaken;
         }
 
         $refused = $this->gate->check($call);
 
         if ($refused?->errorCode === 'MCP_BRIDGE_CONFIRMATION_REQUIRED' && $source instanceof PreviewsCalls) {
             $refused = $this->previewed($source, $call, $refused);
+        }
+
+        if ($refused?->errorCode === 'MCP_BRIDGE_CONFIRMATION_REQUIRED') {
+            $refused = $this->withFiles($call, $refused);
         }
 
         if ($refused !== null) {
@@ -246,6 +255,70 @@ class ToolRunner
             $call->definition->name,
             $visible === [] ? 'no arguments' : implode(', ', array_keys($visible)),
         ));
+    }
+
+    /**
+     * An upload the call names that it cannot use: one that is not there
+     * for this caller, or a link its file has not arrived through. A call
+     * that only asks a field's choices uses none.
+     */
+    protected function missingFiles(ToolCall $call): ?ToolResult
+    {
+        if ($call->asksOptions()) {
+            return null;
+        }
+
+        try {
+            $uploads = $this->uploads->sent($call);
+        } catch (Throwable $exception) {
+            $this->exceptions->report($exception);
+
+            return $this->errors->map(SourceResult::failed(500, null, $exception), $call->definition);
+        }
+
+        $unknown = array_filter($uploads, is_null(...));
+
+        if ($unknown !== []) {
+            return $this->errors->map(SourceResult::failed(422, [
+                'message' => 'The input was not valid.',
+                'errors' => array_map(fn (): array => [Uploads::UNKNOWN], $unknown),
+            ]), $call->definition);
+        }
+
+        $awaited = array_filter($uploads, fn (?McpUpload $upload): bool => $upload?->isAwaited() === true);
+
+        return $awaited === [] ? null : ToolResult::error('MCP_BRIDGE_UPLOAD_PENDING', sprintf(
+            'No file has arrived yet for [%s], so nothing was done. Once it was sent through its upload link, make the same call again.',
+            implode(', ', array_keys($awaited)),
+        ));
+    }
+
+    /**
+     * The confirmation, naming each file by its name and size: an upload id
+     * tells the person who agrees nothing.
+     */
+    protected function withFiles(ToolCall $call, ToolResult $confirmation): ToolResult
+    {
+        $files = [];
+
+        foreach ($this->uploads->sent($call) as $input => $upload) {
+            $files[] = ['input' => $input, 'name' => $upload?->name, 'size' => $upload?->size];
+        }
+
+        if ($files === []) {
+            return $confirmation;
+        }
+
+        $structured = $confirmation->structured ?? [];
+        $structured['confirmation'] = [...(is_array($structured['confirmation'] ?? null) ? $structured['confirmation'] : []), 'files' => $files];
+
+        return new ToolResult(
+            text: 'It sends these files, each size in bytes: '.json_encode($files, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE).'. '.$confirmation->text,
+            structured: $structured,
+            isError: $confirmation->isError,
+            errorCode: $confirmation->errorCode,
+            meta: $confirmation->meta,
+        );
     }
 
     /**

@@ -37,6 +37,17 @@ class PruneUploadsCommand extends Command
         // can reach any more is just a slow disk leak, and once its row is
         // gone nothing knows the file is there, so a file that stays keeps it.
         foreach (McpUpload::query()->where('created_at', '<', $before)->cursor() as $upload) {
+            // A link's file waits from when it arrived.
+            if ($upload->received_at?->greaterThanOrEqualTo($before) === true) {
+                continue;
+            }
+
+            if ($upload->isAwaited()) {
+                $upload->delete();
+
+                continue;
+            }
+
             try {
                 $problem = $filesystem->disk($upload->disk)->delete($upload->path) ? null : 'the disk did not delete it.';
             } catch (Throwable $exception) {

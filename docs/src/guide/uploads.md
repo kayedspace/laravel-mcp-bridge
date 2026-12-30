@@ -4,7 +4,7 @@ An agent cannot attach a file to a request the way a browser does, and base64 in
 
 ## How it works
 
-1. A route tool whose FormRequest has a `file`, `image`, `mimes`, `mimetypes` or `dimensions` rule gets an input described as "The id of a file staged with the upload_file tool", marked with the JSON Schema format `mcp-upload`. The rule itself stays in the description, so the agent still reads the type and size constraint.
+1. A route tool whose FormRequest has a `file`, `image`, `mimes`, `mimetypes`, `extensions` or `dimensions` rule, or one of Laravel's `File` rules, gets an input described as "The upload_id of a file uploaded first, never the file itself", marked with the JSON Schema format `mcp-upload`. The rules stay in the description, a size with its unit, so the agent still reads the type and size constraint. A file inside a group, such as `details.scan`, and a list of files, such as `photos.*`, are inputs like any other.
 2. The server adds a tool called `upload_file`, taking `name` (with its extension) and `contents` (base64). It returns an `upload_id`, the `name`, the `size` and an `expires_at`.
 3. The agent calls the real tool with that id. The package claims the staged file and attaches it to the sub-request where a browser upload would have put it, so **your FormRequest's own rules run unchanged**.
 
@@ -36,7 +36,9 @@ The agent calls `upload_file` with `name` and `contents`, then `attach_course_co
 
 ## Ownership and lifetime
 
-A staged file belongs to whoever staged it. Claiming checks the owner as well as the id, so one agent cannot attach another's upload to its own call by guessing an id. An id that is not the actor's, has expired or was never staged does not arrive, and your `required` rule says so in the validation error.
+A staged file belongs to whoever staged it. Claiming checks the owner as well as the id, so one agent cannot attach another's upload to its own call by guessing an id. An id that is not the actor's, has expired or was never staged is refused with `MCP_BRIDGE_VALIDATION` on its input, in the same words for each, before anything runs and before anyone is asked to confirm.
+
+A tool that asks for a confirmation names each file in it by its input, name and size, since an id tells the person who agrees nothing.
 
 Files are stored on `uploads.disk` under `mcp-bridge/uploads/`, with a row in `mcp_bridge_uploads`. They expire after `uploads.ttl` (default `24h`) and are limited to `uploads.max_kb` (default 10240, so 10 MB). Expiry stops a file being claimed; it does not delete it. Delete old files and rows:
 

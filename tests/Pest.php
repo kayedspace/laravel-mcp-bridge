@@ -112,6 +112,7 @@ function createUploadsTable(): void
 {
     (require __DIR__.'/../database/migrations/2026_01_01_000002_create_mcp_bridge_uploads_table.php')->up();
     (require __DIR__.'/../database/migrations/2026_12_14_000000_set_mcp_bridge_owner_key_type.php')->up();
+    (require __DIR__.'/../database/migrations/2026_12_30_000000_add_link_to_mcp_bridge_uploads_table.php')->up();
 }
 
 /** The fixture API that discovery runs against. */
