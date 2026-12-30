@@ -35,6 +35,12 @@ final readonly class FilamentActionTarget implements Target
         public array $withholdInput = [],
     ) {}
 
+    /** Its key under `sources.filament.actions.<resource>`. */
+    public function entry(): string
+    {
+        return implode(':', array_filter([$this->page, $this->relation, $this->action], fn (?string $part): bool => $part !== null));
+    }
+
     public function type(): string
     {
         return 'filament_action';

@@ -12,6 +12,7 @@ use Filament\Support\Facades\FilamentTimezone;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -33,6 +34,7 @@ use KayedSpace\McpBridge\Execution\FilamentExecutor;
 use KayedSpace\McpBridge\Lint\Linter;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
+use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Schema\JsonSchemaCompiler;
 use KayedSpace\McpBridge\Sources\SourceRegistry;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\AccountResource;
@@ -1372,6 +1374,22 @@ describe('secret inputs', function (): void {
 
         expect($this->callMcpTool('filament_unlock_order', ['id' => $live->id, 'data' => ['note' => 'x', 'pin' => '1234']], $owner)->isError)->toBeFalse();
     });
+
+    it('writes no secret an agent sent to the audit trail, accepted or refused', function (string $tool, array $entry, array $sent, bool $refused, array $written): void {
+        $this->withoutDefer();
+        configureOrderActions(['edit:'.$tool => [...ORDER_AUTHORITY, ...$entry]]);
+        $owner = orderAgent();
+
+        $result = $this->callMcpTool("filament_{$tool}_order", ['id' => order($owner, ['status' => 'live'])->id, ...$sent], $owner);
+
+        expect($result->isError)->toBe($refused)
+            ->and(Arr::except(McpAuditEntry::query()->sole()->arguments, 'id'))->toBe($written);
+    })->with([
+        'accepted' => ['invite', ['accept_secrets' => ['passphrase']], ['email' => 'a@example.com', 'passphrase' => 'open sesame'], false, ['email' => 'a@example.com', 'passphrase' => '[redacted]']],
+        'kept out of the form' => ['invite', ['withhold_input' => ['passphrase']], ['email' => 'a@example.com', 'passphrase' => 'open sesame'], true, ['email' => 'a@example.com', 'passphrase' => '[redacted]']],
+        'accepted in a form built for the record' => ['unlock', ['accept_secrets' => ['pin']], ['data' => ['note' => 'x', 'pin' => '1234']], false, ['data' => ['note' => 'x', 'pin' => '[redacted]']]],
+        'refused in a form built for the record' => ['unlock', [], ['data' => ['note' => 'x', 'pin' => '1234']], true, ['data' => ['note' => 'x', 'pin' => '[redacted]']]],
+    ]);
 });
 
 describe('fields an agent never fills', function (): void {

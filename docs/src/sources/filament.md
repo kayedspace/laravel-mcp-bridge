@@ -655,6 +655,8 @@ To serve the action anyway, name the field in the entry's `accept_secrets`:
 
 The same check runs again on every call, against the form built for the record: a form built per record may grow a secret field the blank form had none of, and a manifest compiled before this check refuses the field until it is rebuilt. `accept_secrets` is read when called, so taking a name out of it takes effect at once.
 
+The [audit trail](/guide/audit-and-events) writes `[redacted]` for the value of a field `accept_secrets` names, whatever the field is called, and for a secret an agent sent that the call refused.
+
 #### Fields an agent never fills
 
 `withhold` keeps a field out of what an agent reads. To keep one out of what it writes as well, such as a meeting link only staff set, name it in `withhold_input`, on the action's entry or on the resource for every action of it:

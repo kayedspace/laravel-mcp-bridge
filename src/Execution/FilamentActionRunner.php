@@ -556,9 +556,8 @@ class FilamentActionRunner
     /** @return array<array-key, mixed> the target's own entry under `actions` */
     protected function settings(FilamentActionTarget $target): array
     {
-        $entry = implode(':', array_filter([$target->page, $target->relation, $target->action], fn (?string $part): bool => $part !== null));
         $configured = $this->container->make('config')->get('mcp-bridge.sources.filament.actions');
-        $settings = is_array($configured) && is_array($configured[$target->resource] ?? null) ? ($configured[$target->resource][$entry] ?? null) : null;
+        $settings = is_array($configured) && is_array($configured[$target->resource] ?? null) ? ($configured[$target->resource][$target->entry()] ?? null) : null;
 
         return is_array($settings) ? $settings : [];
     }
@@ -1016,9 +1015,28 @@ class FilamentActionRunner
             return $data;
         }
 
-        return $this->withheldSent($schema, $prefix, $data, $call, $perRecord ? 'data.' : '')
-            ?? $this->secretsSent($schema, $prefix, $data, $call, $perRecord ? 'data.' : '')
+        return $this->refusedAnswers($schema, $prefix, $data, $call, $perRecord ? 'data.' : '')
             ?? $this->call($livewire, $action, $schema, $prefix, $data, $call, $preview);
+    }
+
+    /**
+     * An answer no agent may give, refused with the form's secrets named for
+     * the audit trail: what was sent for one is not written down either.
+     *
+     * @param  array<string, mixed>  $sent
+     */
+    protected function refusedAnswers(?Schema $schema, string $prefix, array $sent, ToolCall $call, string $keyedAs): ?SourceResult
+    {
+        $refused = $this->withheldSent($schema, $prefix, $sent, $call, $keyedAs)
+            ?? $this->secretsSent($schema, $prefix, $sent, $call, $keyedAs);
+
+        if ($refused === null || $schema === null) {
+            return $refused;
+        }
+
+        return SourceResult::failed($refused->status, $refused->payload, meta: [
+            'audit_mask' => array_map(fn (string $path): string => $keyedAs.$path, array_keys($this->secrets($schema, $prefix))),
+        ]);
     }
 
     /**
@@ -1246,7 +1264,7 @@ class FilamentActionRunner
             $schema = $schema instanceof Schema ? $schema : null;
             $data = $this->data($call, $key === null);
 
-            if (($refused = $this->withheldSent($schema, 'data.', $data, $call, '') ?? $this->secretsSent($schema, 'data.', $data, $call, '')) !== null) {
+            if (($refused = $this->refusedAnswers($schema, 'data.', $data, $call, '')) !== null) {
                 return $refused;
             }
 
