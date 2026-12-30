@@ -820,3 +820,74 @@ describe('an answer to one field of a form', function (): void {
             ->and($this->expense->refresh()->meta)->toEqual($this->saved['meta']);
     });
 });
+
+describe('a field the form disables', function (): void {
+    /** One the form always disables, saved all the same, as a total its own code works out is. */
+    function totalField(): TextInput
+    {
+        return TextInput::make('answer')->disabled()->dehydrated();
+    }
+
+    beforeEach(function (): void {
+        $this->expense = Expense::query()->create(['title' => 'Taxi', 'answer' => '10', 'meta' => ['size' => 'M', 'note' => 'Late']]);
+        $this->send = fn (array $answers): ToolResult => $this->callMcpTool('filament_save_expense', ['id' => $this->expense->id, ...$answers], expenseAgent());
+    });
+
+    it('is not an input, and is refused by name when sent', function (Closure $form, array $answers, string $path): void {
+        serveExpenseForm($form);
+
+        expect($this->mcpTool('filament_save_expense')->input->get($path)?->hidden)->toBeTrue()
+            ->and($this->mcpTool('filament_save_expense')->input->get('title')?->hidden)->toBeFalse();
+
+        $result = ($this->send)($answers);
+
+        expect(array_keys($result->structured['errors'] ?? []))->toBe([$path])
+            ->and($result->structured['errors'][$path][0])->toContain('disabled')
+            ->and($this->expense->refresh()->only(['title', 'answer', 'meta']))->toEqual(['title' => 'Taxi', 'answer' => '10', 'meta' => ['size' => 'M', 'note' => 'Late']])
+            ->and(($this->send)(['title' => 'Bus'])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->only(['title', 'answer', 'meta']))->toEqual(['title' => 'Bus', 'answer' => '10', 'meta' => ['size' => 'M', 'note' => 'Late']]);
+    })->with([
+        'itself' => [fn (): array => [TextInput::make('title'), totalField()], ['answer' => '99'], 'answer'],
+        'on this page' => [fn (): array => [TextInput::make('title'), TextInput::make('answer')->disabledOn('edit')], ['title' => 'Bus', 'answer' => '99'], 'answer'],
+        'with what is around it' => [fn (): array => [TextInput::make('title'), Section::make()->disabled()->schema([TextInput::make('answer')])], ['answer' => '99'], 'answer'],
+        'in a group' => [fn (): array => [TextInput::make('title'), Group::make([TextInput::make('size')->disabled()->dehydrated(), TextInput::make('note')])->statePath('meta')], ['meta' => ['size' => 'L']], 'meta.size'],
+        'a list' => [fn (): array => [TextInput::make('title'), TagsInput::make('lines')->disabled()], ['lines' => ['a']], 'lines'],
+    ]);
+
+    it('is an input when only some records disable it, and says so', function (): void {
+        serveExpenseForm(fn (): array => [TextInput::make('title'), TextInput::make('answer')->disabled(fn (?Expense $record): bool => $record?->title === 'Taxi')->dehydrated()]);
+
+        expect(described($this->mcpTool('filament_save_expense')->input->get('answer')))->toContain('it can be disabled, depending on the record or the other answers')
+            ->and(array_keys(($this->send)(['answer' => '99'])->structured['errors'] ?? []))->toBe(['answer'])
+            ->and($this->expense->refresh()->answer)->toBe('10');
+
+        $this->expense->update(['title' => 'Bus']);
+
+        expect(($this->send)(['answer' => '99'])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->answer)->toBe('99');
+    });
+
+    it('is still filled from the signed-in person, and by the form on a create page', function (): void {
+        config()->set('mcp-bridge.security.fill_from_auth', ['title']);
+        serveExpenseForm(fn (): array => [TextInput::make('title')->required()->disabled()->dehydrated(), totalField()->required()->default('0'), TextInput::make('receipt')]);
+        $agent = expenseAgent();
+
+        $result = $this->callMcpTool('filament_create_expense', ['receipt' => 'r'], $agent);
+
+        expect($result->isError)->toBeFalse($result->text)
+            ->and(Expense::query()->latest('id')->first())->title->toBe((string) $agent->id)->answer->toBe('0');
+    });
+
+    it('is not named for a form built per record, and is refused there too', function (): void {
+        ExpenseResource::$form = fn (): array => [];
+        ExpenseResource::$actions = fn (): array => [
+            Action::make('adjust')
+                ->schema(fn (?Expense $record): array => $record?->title === 'None' ? [] : [TextInput::make('title'), totalField()])
+                ->action(fn (array $data, Expense $record) => $record->update($data)),
+        ];
+        config()->set('mcp-bridge.sources.filament.actions', [ExpenseResource::class => ['edit:adjust' => ['scopes' => ['expenses:write'], 'abilities' => ['change-expenses']]]]);
+
+        expect($this->mcpTool('filament_adjust_expense')->input->get('data')?->description)->toContain('they are: title.')
+            ->and(array_keys($this->callMcpTool('filament_adjust_expense', ['id' => $this->expense->id, 'data' => ['answer' => '99']], expenseAgent())->structured['errors'] ?? []))->toBe(['data.answer']);
+    });
+});

@@ -1219,6 +1219,15 @@ class FilamentActionReader
                 $described[0] = $described[0]->with(required: true);
             }
 
+            $disabled = $this->disabled($component);
+
+            if ($disabled === null) {
+                $described[0] = $described[0]->with(unexpressible: [...$described[0]->unexpressible, 'it can be disabled, depending on the record or the other answers']);
+            } elseif ($disabled) {
+                // Nobody changes it in the panel, whether or not it is saved.
+                $described = array_map(fn (Field $field): Field => $field->hidden('filament:disabled'), $described);
+            }
+
             $fields = [...$fields, ...$described];
 
             if (($group = $this->group($component)) !== null) {
@@ -1372,6 +1381,26 @@ class FilamentActionReader
         }
 
         return $made instanceof Unique || $made instanceof Exists ? $made : null;
+    }
+
+    /**
+     * Whether the form disables a field, itself or with a layout around it,
+     * for every record: null when a closure decides it for the record or
+     * the other answers.
+     */
+    protected function disabled(FormField $component): ?bool
+    {
+        try {
+            for ($node = $component; $node !== null; $node = $node->getContainer()->getParentComponent()) {
+                if ($this->undecided($this->setting($node, 'isDisabled')) || $this->undecided($this->setting($node->getContainer(), 'isDisabled'))) {
+                    return null;
+                }
+            }
+
+            return $component->isDisabled();
+        } catch (Throwable) {
+            return null;
+        }
     }
 
     /** Whether a field with no record behind it is required, as far as asking tells. */

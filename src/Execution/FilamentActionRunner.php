@@ -175,7 +175,7 @@ class FilamentActionRunner
         FormField::class => ['$hint', '$hintIcon', '$helperTextSchema', 'helperText'],
         Section::class => ['$heading'],
         HasLabel::class => ['$label'],
-        Component::class => ['$childComponents', 'evaluate', 'getStatePath', 'getContainer', 'getChildSchema', 'getChildSchemas', 'getDefaultChildComponents', 'getDefaultState', 'isHidden', '$isHidden', '$isVisible', '$hiddenJs', '$visibleJs', '$afterStateHydrated', 'state', 'rawState', 'saveRelationshipsUsing', 'saveRelationshipsBeforeChildrenUsing'],
+        Component::class => ['$childComponents', 'evaluate', 'getStatePath', 'getContainer', 'isDisabled', '$isDisabled', 'getChildSchema', 'getChildSchemas', 'getDefaultChildComponents', 'getDefaultState', 'isHidden', '$isHidden', '$isVisible', '$hiddenJs', '$visibleJs', '$afterStateHydrated', 'state', 'rawState', 'saveRelationshipsUsing', 'saveRelationshipsBeforeChildrenUsing'],
         // What a form does to a file nobody sends, so a run can leave it be.
         BaseFileUpload::class => ['configureUsing', 'fetchFileInformation', 'reorderUploadedFilesUsing'],
         Fieldset::class => ['getLabel'],
@@ -1341,26 +1341,51 @@ class FilamentActionRunner
      */
     protected function data(ToolCall $call, bool $recordless): array
     {
-        $fields = [];
         $visible = $call->visibleArguments();
 
-        foreach ($call->definition->input->fields as $field) {
-            if (! in_array('filament:form', $field->origin, true)) {
-                continue;
-            }
-
-            $top = explode('.', $field->path, 2)[0];
-            $fields[$top] = true;
-
-            // An action on a record leaves a field filled from the actor
-            // alone: what allowed it was asked "may update", never "may
-            // reassign". Only a record being made is filled with the actor.
-            if (! $recordless && $field->filledFrom === 'auth') {
-                unset($visible[$top]);
+        // An action on a record leaves a field filled from the actor alone:
+        // what allowed it was asked "may update", never "may reassign". Only
+        // a record being made is filled with the actor.
+        foreach ($recordless ? [] : $call->definition->input->fields as $field) {
+            if ($field->filledFrom === 'auth' && in_array('filament:form', $field->origin, true)) {
+                unset($visible[explode('.', $field->path, 2)[0]]);
             }
         }
 
-        return array_intersect_key($visible, $fields);
+        return $this->ofForm($visible, $call);
+    }
+
+    /**
+     * The form's answers with what the agent sent for a field it is never
+     * offered, which data() leaves out, so that it is refused by name.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    protected function sent(array $data, ToolCall $call): array
+    {
+        return in_array('filament:data', $call->definition->input->get('data')->origin ?? [], true)
+            ? $data
+            : $this->ofForm($call->arguments, $call);
+    }
+
+    /**
+     * The arguments that are for a field of the form, or a group of them.
+     *
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    protected function ofForm(array $arguments, ToolCall $call): array
+    {
+        $fields = [];
+
+        foreach ($call->definition->input->fields as $field) {
+            if (in_array('filament:form', $field->origin, true)) {
+                $fields[explode('.', $field->path, 2)[0]] = true;
+            }
+        }
+
+        return array_intersect_key($arguments, $fields);
     }
 
     /** Whether the field at a path is filled from the signed-in person, whatever an agent sends for it. */
@@ -1616,8 +1641,9 @@ class FilamentActionRunner
 
         if ($data !== []) {
             $this->answer($livewire, $schema, $prefix, $data);
-            $this->refuseUnanswerable($schema, $prefix, $data, $call);
         }
+
+        $this->refuseUnanswerable($schema, $prefix, $this->sent($data, $call), $call);
 
         // The list around a file first, whose items the next ones are in.
         foreach ($files as $path => $state) {
@@ -1653,23 +1679,30 @@ class FilamentActionRunner
     /**
      * Refuses by name what was sent for no field an agent can fill, which
      * Filament would drop while the call said it saved: one the form does
-     * not have, and a Hidden one, whose value is the form's own. Asked once
-     * the answers are given, since one of them can bring a field into the
-     * form.
+     * not have, a Hidden one, whose value is the form's own, and one the
+     * form disables, which nobody changes in the panel. Asked once the
+     * answers are given, since one of them can bring a field into the form
+     * or disable it.
      *
-     * @param  array<string, mixed>  $data
+     * @param  array<array-key, mixed>  $sent
      */
-    protected function refuseUnanswerable(Schema $schema, string $prefix, array $data, ToolCall $call): void
+    protected function refuseUnanswerable(Schema $schema, string $prefix, array $sent, ToolCall $call): void
     {
         $fields = $this->answerable($schema, $prefix);
         $errors = [];
 
-        foreach (array_keys($this->answers($fields, $data)) as $path) {
+        foreach (array_keys($this->answers($fields, $sent)) as $path) {
             $field = $fields[$path] ?? null;
 
             // One filled from the signed-in person is this package's answer.
-            if (($field === null || $field instanceof Hidden) && ! $this->filledFromAuth($call, (string) $path)) {
+            if ($this->filledFromAuth($call, (string) $path)) {
+                continue;
+            }
+
+            if ($field === null || $field instanceof Hidden) {
                 $errors[$prefix.$path] = ["This form has no [{$path}] field an agent can fill."];
+            } elseif (! $field->isHidden() && $field->isDisabled()) {
+                $errors[$prefix.$path] = ["[{$path}] is disabled in this form, so it cannot be changed here; leave it out."];
             }
         }
 
