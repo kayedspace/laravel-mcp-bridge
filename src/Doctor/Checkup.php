@@ -393,7 +393,7 @@ class Checkup
             }
         }
 
-        return array_values(array_filter([...$checks, $this->tokenBinding(), $this->auditContext(), $this->uploadLinks(), $this->ownerKeyType()]));
+        return array_values(array_filter([...$checks, $this->tokenBinding(), $this->auditContext(), $this->uploadColumns(), $this->ownerKeyType()]));
     }
 
     /**
@@ -513,26 +513,29 @@ class Checkup
     }
 
     /**
-     * Links on and no columns to keep what each is for: no link can be made.
-     * Null while links are off, when the columns are not needed.
+     * No columns to keep what server, tenant and link a staged file is of:
+     * nothing can be staged. Null for an application that never made the
+     * table, which takes no files, unless links are on.
      */
-    public function uploadLinks(): ?Check
+    public function uploadColumns(): ?Check
     {
-        if (! UploadLinks::enabled($this->config)) {
+        try {
+            $upload = new McpUpload;
+            $schema = $upload->getConnection()->getSchemaBuilder();
+
+            if (! $schema->hasTable($upload->getTable()) && ! UploadLinks::enabled($this->config)) {
+                return null;
+            }
+
+            $present = $schema->hasColumn($upload->getTable(), 'received_at');
+        } catch (Throwable) {
             return null;
         }
 
-        try {
-            $upload = new McpUpload;
-            $present = $upload->getConnection()->getSchemaBuilder()->hasColumn($upload->getTable(), 'received_at');
-        } catch (Throwable) {
-            $present = false;
-        }
-
         return new Check(
-            'Upload link columns',
+            'Upload columns',
             $present,
-            $present ? '' : 'run migrate, or publish the migrations again and then migrate: uploads.link is on, and the table of staged files has no columns for a link, so none can be made',
+            $present ? '' : 'run migrate, or publish the migrations again and then migrate: the table of staged files is missing, or has no columns for the server and tenant of each, so no file can be staged',
         );
     }
 

@@ -27,8 +27,8 @@ use KayedSpace\McpBridge\Models\Concerns\OnBridgeConnection;
  * @property int $size
  * @property string $uploader_type
  * @property int|string $uploader_id
- * @property string|null $server the server a link was made on, and the only one its file is used on
- * @property string|null $tenant the tenant a link was made in
+ * @property string|null $server the only server the file is used on; null for one any server takes
+ * @property string|null $tenant the tenant it was made in
  * @property string|null $tool the tool a link was made for; null for a file sent as base64
  * @property string|null $field
  * @property CarbonInterface|null $received_at when the file arrived through its link

@@ -113,7 +113,7 @@ class UploadTool extends Tool
         }
 
         try {
-            $upload = $this->uploads->stage($name, $contents, $actor);
+            $upload = $this->uploads->stage($name, $contents, $actor, $this->keys->current());
         } catch (UploadRefused $exception) {
             return Response::error($exception->getMessage());
         } catch (Throwable $exception) {

@@ -139,7 +139,7 @@ class RequestUploadTool extends Tool
         $ends = $upload->expires_at?->toIso8601String();
         $accept = $this->links->accept($field);
         // A shell has nobody signed in to the application.
-        $shell = is_string($this->config->get('mcp-bridge.uploads.link.guard'))
+        $shell = UploadLinks::guard($this->config) !== null
             ? ''
             : ' With a shell that has the file, send it with: curl -F "file=@<path>" "'.$url.'".';
 

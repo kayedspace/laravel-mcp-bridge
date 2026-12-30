@@ -39,7 +39,7 @@ What does **not** need a rebuild: token scopes and revocation, the kill switch, 
 
 1. **Authentication on every server.** `middleware` on each server in `config/mcp-bridge.php` names a guard you have defined (`php artisan mcp-bridge:doctor` checks).
 2. **A shared cache.** Confirmation handles are spent through `Cache::add`, idempotency keys are claimed and job statuses kept in the cache, and each of those holds only in a store every worker shares. Use Redis, the database or Memcached, never the `array` or `null` driver. `mcp-bridge:doctor` fails while `cache.default` resolves to either.
-3. **The migrations run.** Tokens, the audit trail, staged uploads and the kill switch each have a table. `mcp-bridge:doctor` checks the `tokens`, `audit` and `kills` tables, and the upload links' columns while links are on.
+3. **The migrations run.** Tokens, the audit trail, staged uploads and the kill switch each have a table. `mcp-bridge:doctor` checks the `tokens`, `audit` and `kills` tables, and the columns of the uploads table.
 4. **A worker for the agent queue.** Job tools dispatch to `sources.job.queue` (`mcp-bridge`). Without a worker for that queue, jobs are accepted and never run. In Horizon, give it its own supervisor so agent work is visible and bounded.
 5. **Narrow namespaces.** Set `sources.command.namespaces` when commands are exposed.
 6. **Scoped tokens.** Issue tokens with only the scopes an agent needs and an expiry. Do not leave the 90-day default in place for something that needs a day.

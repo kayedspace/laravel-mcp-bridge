@@ -46,10 +46,10 @@ class RuleMapper
     ];
 
     /** The rules only a file passes. */
-    protected const FILE = ['file', 'image', 'mimes', 'mimetypes', 'extensions', 'dimensions', 'encoding'];
+    protected const FILE = ['file', 'image', 'mimes', 'mimetypes', 'extensions', 'dimensions'];
 
-    /** The rules that count a file's kilobytes, where they count a text's characters. */
-    protected const SIZE = ['min', 'max', 'size', 'between'];
+    /** The rules that hold a file as they hold a text, whose characters the sizes count where they count a file's kilobytes. */
+    protected const SHARED = ['min', 'max', 'size', 'between', 'encoding'];
 
     /** @var list<MapsRules>|null */
     protected ?array $mappers = null;
@@ -168,7 +168,7 @@ class RuleMapper
             fn (mixed $rule): bool => is_string($rule) && in_array(Str::before($rule, ':'), $names, true),
         ));
 
-        return $named(self::FILE) === [] ? [] : array_values(array_unique(['file', ...$named([...self::FILE, ...self::SIZE])]));
+        return $named(self::FILE) === [] ? [] : array_values(array_unique(['file', ...$named([...self::FILE, ...self::SHARED])]));
     }
 
     /**

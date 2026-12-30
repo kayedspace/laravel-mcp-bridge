@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Database\QueryException;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\UploadedFile;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\Support\Defer\DeferredCallbackCollection;
@@ -19,6 +20,7 @@ use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\ToolDefinition;
 use KayedSpace\McpBridge\Enums\WireIn;
+use KayedSpace\McpBridge\Execution\ToolRunner;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Models\McpUpload;
 use KayedSpace\McpBridge\Schema\JsonSchemaCompiler;
@@ -31,15 +33,17 @@ use KayedSpace\McpBridge\Tests\Fixtures\Course;
 use KayedSpace\McpBridge\Tests\Fixtures\CourseAlbumRequest;
 use KayedSpace\McpBridge\Tests\Fixtures\CourseController;
 use KayedSpace\McpBridge\Tests\Fixtures\CourseCoverRequest;
+use KayedSpace\McpBridge\Tests\Fixtures\Tenancy\Tenancy;
+use KayedSpace\McpBridge\Tests\Fixtures\Tenancy\TenantResolver;
 use KayedSpace\McpBridge\Tests\Fixtures\TestUser;
 use KayedSpace\McpBridge\Tests\Fixtures\TokenUser;
 use KayedSpace\McpBridge\Uploads\Uploads;
 use KayedSpace\McpBridge\Uploads\UploadStore;
 use Laravel\Mcp\Request;
 
-function stage(string $name = 'cover.txt', string $contents = 'a cover', ?TestUser $as = null): McpUpload
+function stage(string $name = 'cover.txt', string $contents = 'a cover', ?TestUser $as = null, string $on = 'default'): McpUpload
 {
-    return app(UploadStore::class)->stage($name, base64_encode($contents), $as ?? new TestUser);
+    return app(UploadStore::class)->stage($name, base64_encode($contents), $as ?? new TestUser, $on);
 }
 
 beforeEach(function (): void {
@@ -69,7 +73,7 @@ describe('staging', function (): void {
     });
 
     it('refuses contents that are not base64 at all', function (): void {
-        expect(fn () => app(UploadStore::class)->stage('cover.txt', 'not base64!!', new TestUser))
+        expect(fn () => app(UploadStore::class)->stage('cover.txt', 'not base64!!', new TestUser, 'default'))
             ->toThrow(RuntimeException::class, 'not valid base64');
     });
 });
@@ -81,6 +85,15 @@ it('stages nothing when the disk does not take the file', function (): void {
 
     expect(fn () => stage())->toThrow(RuntimeException::class, '[local] disk could not store the file')
         ->and(McpUpload::query()->count())->toBe(0);
+});
+
+it('leaves no file behind when its row cannot be written', function (): void {
+    $upload = awaited();
+    Schema::table('mcp_bridge_uploads', fn (Blueprint $table) => $table->renameColumn('mime_type', 'type'));
+
+    expect(fn () => stage())->toThrow(QueryException::class)
+        ->and(fn () => app(UploadStore::class)->receive($upload, UploadedFile::fake()->createWithContent('cover.txt', 'a cover')))->toThrow(QueryException::class)
+        ->and(Storage::disk('local')->allFiles())->toBe([]);
 });
 
 /** A link made for the cover of a course, before its file. */
@@ -208,6 +221,7 @@ describe('the schema', function (): void {
         'extensions alone' => ['extensions:txt', ['file', 'extensions:txt'], ['extensions:txt']],
         'sizes' => ['file|min:1|size:5|between:2,9', ['file', 'min:1', 'size:5', 'between:2,9'], ['file', 'at least 1 KB', 'exactly 5 KB', 'between 2 and 9 KB']],
         'a File rule' => [fn (): array => [File::types(['pdf'])->max(5)], ['file', 'mimes:pdf', 'max:5'], ['file', 'mimes:pdf', 'at most 5 KB']],
+        'an encoding beside a file' => ['file|encoding:utf-8', ['file', 'encoding:utf-8'], ['file', 'encoding:utf-8']],
         'an image with its dimensions' => [
             fn (): array => ['nullable', File::image()->dimensions(Rule::dimensions()->maxWidth(100))],
             ['file', 'image', 'dimensions:max_width=100'],
@@ -215,6 +229,12 @@ describe('the schema', function (): void {
         ],
         'a check of the application\'s own beside it' => [fn (): array => ['image', fn () => null], ['file', 'image'], ['image', 'further checks run when it is sent']],
     ]);
+
+    it('is not taken for one by a rule that a text can pass', function (): void {
+        $field = app(RuleMapper::class)->map('note', 'string|encoding:utf-8', WireIn::Body);
+
+        expect($field->file)->toBe([])->and($field->format)->toBeNull();
+    });
 
     it('is not taken for one when another application says it', function (): void {
         $field = app(JsonSchemaReader::class)->read(['properties' => ['cover' => ['type' => 'string', 'format' => 'mcp-upload']]]);
@@ -279,6 +299,15 @@ describe('calling a tool with a staged file', function (): void {
             });
             $upload = awaited();
             app(ResolvesTenant::class)::$tenant = 'south';
+
+            return $upload->id;
+        }],
+        'staged on another server' => [fn (): string => stage(on: 'ops')->id],
+        'staged in another tenant' => [function (): string {
+            Tenancy::$current = 'north';
+            app()->bind(ResolvesTenant::class, TenantResolver::class);
+            $upload = stage();
+            Tenancy::$current = 'south';
 
             return $upload->id;
         }],
@@ -371,11 +400,21 @@ describe('pruning', function (): void {
         $late = awaited();
         app(UploadStore::class)->receive($late, UploadedFile::fake()->create('late.txt', 1));
         $late->forceFill(['created_at' => Date::now()->subDays(3)])->save();
-        awaited()->forceFill(['created_at' => Date::now()->subDays(3)])->save();
+        awaited()->forceFill(['created_at' => Date::now()->subDays(3), 'expires_at' => Date::now()->subDays(2)])->save();
 
         $this->artisan('mcp-bridge:prune-uploads --older-than=24h')->expectsOutputToContain('Deleted 0 staged files')->assertSuccessful();
 
         expect(McpUpload::query()->pluck('name')->all())->toBe(['late.txt']);
+    });
+
+    it('leaves a link that is still open, however short a file is kept', function (): void {
+        $open = awaited();
+        awaited()->forceFill(['expires_at' => Date::now()->subMinute()])->save();
+        $this->travel(10)->minutes();
+
+        $this->artisan('mcp-bridge:prune-uploads --older-than=5m')->assertSuccessful();
+
+        expect(McpUpload::query()->pluck('id')->all())->toBe([$open->id]);
     });
 
     it('keeps the row of a file its disk does not delete, says so, and goes on to the next', function (Closure $delete): void {
@@ -466,4 +505,16 @@ it('records a staged upload in the audit trail, without the file in it', functio
         ->and($entry?->getAttribute('source'))->toBe('upload')
         // The whole point: a name and a size, never the bytes.
         ->and($entry?->arguments)->toBe(['name' => 'cover.txt', 'size' => 7]);
+});
+
+it('keeps the file out of the trail when the call that carries it is refused as unknown', function (): void {
+    createAuditTable();
+    $contents = base64_encode('a cover');
+
+    app(ToolRunner::class)->refuseUnknown('upload_file', 'default', new TestUser, ['name' => 'cover.txt', 'contents' => $contents], 'pest');
+    app(DeferredCallbackCollection::class)->invoke();
+
+    expect(McpAuditEntry::query()->sole())
+        ->tool->toBe('upload_file')
+        ->arguments->toBe(['name' => '[redacted]', 'contents' => '[redacted]']);
 });

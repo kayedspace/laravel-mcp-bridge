@@ -18,9 +18,9 @@ class PruneUploadsCommand extends Command
     use ReadsInput;
 
     protected $signature = 'mcp-bridge:prune-uploads
-        {--older-than= : How long an unused file is kept, such as 24h; defaults to uploads.ttl}';
+        {--older-than= : How long a staged file is kept, such as 24h; defaults to uploads.ttl}';
 
-    protected $description = 'Delete staged files that were never used';
+    protected $description = 'Delete staged files, used or not, and the upload links that ended with none';
 
     public function handle(FilesystemFactory $filesystem, Repository $config): int
     {
@@ -43,7 +43,9 @@ class PruneUploadsCommand extends Command
             }
 
             if ($upload->isAwaited()) {
-                $upload->delete();
+                // Asked again in the query, since its file can arrive now:
+                // a link still open is not dropped, nor one that has its file.
+                McpUpload::query()->whereKey($upload->id)->whereNull('received_at')->where('expires_at', '<=', Date::now())->delete();
 
                 continue;
             }

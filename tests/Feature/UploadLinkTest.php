@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Doctor\Check;
 use KayedSpace\McpBridge\Doctor\Checkup;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
@@ -24,6 +25,8 @@ use KayedSpace\McpBridge\Server\Instructions;
 use KayedSpace\McpBridge\Server\RequestUploadTool;
 use KayedSpace\McpBridge\Tests\Fixtures\CourseController;
 use KayedSpace\McpBridge\Tests\Fixtures\Member;
+use KayedSpace\McpBridge\Tests\Fixtures\Tenancy\Tenancy;
+use KayedSpace\McpBridge\Tests\Fixtures\Tenancy\TenantResolver;
 use KayedSpace\McpBridge\Uploads\UploadLinks;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\ResponseFactory;
@@ -101,16 +104,23 @@ it('has no address and no tool until links are switched on', function (): void {
     expect(app(Instructions::class)->for('default'))->toContain('request_upload')->not->toContain('upload_file');
 });
 
-it('is a finding of doctor\'s while its columns are missing', function (): void {
-    $problems = fn (): array => array_map(fn (Check $check): string => $check->label, array_filter(app(Checkup::class)->tables(), fn (Check $check): bool => ! $check->ok));
+it('is a finding of doctor\'s while the table a file is staged in has not its columns', function (): void {
+    $found = fn (): bool => collect(app(Checkup::class)->tables())->contains(fn (Check $check): bool => $check->label === 'Upload columns' && ! $check->ok);
+
+    expect($found())->toBeFalse();
 
     Schema::table('mcp_bridge_uploads', fn (Blueprint $table) => $table->dropColumn('received_at'));
 
-    expect($problems())->not->toContain('Upload link columns');
+    expect($found())->toBeTrue();
+
+    // An application that takes no files may never have made the table.
+    Schema::drop('mcp_bridge_uploads');
+
+    expect($found())->toBeFalse();
 
     enableUploadLinks();
 
-    expect($problems())->toContain('Upload link columns');
+    expect($found())->toBeTrue();
 });
 
 describe('the page', function (): void {
@@ -229,6 +239,27 @@ describe('who may send a file', function (): void {
             Gate::define('accessMcp', fn (Member $member): bool => true);
             test()->member->delete();
         }],
+        'a person who is gone, with no gate to ask about them' => [fn () => test()->member->delete()],
+    ]);
+
+    it('takes none in another tenant, where the same id can be another person', function (?string $guard, ?string $opened, int $status): void {
+        Tenancy::$current = 'north';
+        app()->bind(ResolvesTenant::class, TenantResolver::class);
+        enableUploadLinks(['guard' => $guard]);
+        $link = coverLink();
+        Tenancy::$current = $opened;
+
+        $this->actingAs($this->member, 'web');
+
+        sendTo($link, cover())->assertStatus($status);
+    })->with([
+        'its own' => [null, 'north', 200],
+        'another' => [null, 'south', 403],
+        // Whoever holds the link may send the file, wherever its page is served.
+        'none, for a link anyone may open' => [null, null, 200],
+        'its own, signed in' => ['web', 'north', 200],
+        'another, signed in' => ['web', 'south', 403],
+        'none, signed in' => ['web', null, 403],
     ]);
 
     it('asks for the owner to be signed in where a guard is set', function (): void {

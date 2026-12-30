@@ -49,14 +49,16 @@ class AuditRecorder
 
     /**
      * A call to a name no tool has. There is no definition, so the name as
-     * sent stands in for one, cut to fit, under the source `unknown`.
+     * sent stands in for one, cut to fit, under the source `unknown`. Nothing
+     * says which argument is a secret or a whole file either, as with
+     * `upload_file` while it is switched off, so only their names are kept.
      *
      * @param  array<string, mixed>  $arguments
      */
     public function recordUnknown(string $name, string $server, Authenticatable $actor, array $arguments, ?string $client, string $requestId, ToolResult $result): void
     {
         if ($this->enabled()) {
-            $this->store->record($this->entry(mb_substr($name, 0, 255), 'unknown', $server, $actor, $arguments, $client, $requestId, Outcome::Refused, $result));
+            $this->store->record($this->entry(mb_substr($name, 0, 255), 'unknown', $server, $actor, array_fill_keys(array_keys($arguments), '[redacted]'), $client, $requestId, Outcome::Refused, $result));
         }
     }
 

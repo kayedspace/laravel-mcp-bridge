@@ -11,7 +11,7 @@ There are two ways to stage one:
 
 ## How it works
 
-1. A route tool whose FormRequest has a `file`, `image`, `mimes`, `mimetypes`, `extensions`, `dimensions` or `encoding` rule, or one of Laravel's `File` rules, gets an input described as "The upload_id of a file uploaded first, never the file itself", marked with the JSON Schema format `mcp-upload`. The rules stay in the description, a size with its unit, so the agent still reads the type and size constraint. A file inside a group, such as `details.scan`, and a list of files, such as `photos.*`, are inputs like any other.
+1. A route tool whose FormRequest has a `file`, `image`, `mimes`, `mimetypes`, `extensions` or `dimensions` rule, or one of Laravel's `File` rules, gets an input described as "The upload_id of a file uploaded first, never the file itself", marked with the JSON Schema format `mcp-upload`. The rules stay in the description, a size with its unit, so the agent still reads the type and size constraint. A file inside a group, such as `details.scan`, and a list of files, such as `photos.*`, are inputs like any other.
 2. The server adds a tool called `upload_file`, taking `name` (with its extension) and `contents` (base64). It returns an `upload_id`, the `name`, the `size` and an `expires_at`.
 3. The agent calls the real tool with that id. The package claims the staged file and attaches it to the sub-request where a browser upload would have put it, so **your FormRequest's own rules run unchanged**.
 
@@ -40,7 +40,7 @@ The file is checked before it is stored, against the tool's own file rules and `
 ### Who can send a file
 
 ::: warning Whoever holds the link can send the file
-The address is signed and is the only secret. It takes one file, ends after `uploads.link.ttl`, and is never written to the audit trail. The page shows the name of the person it was made for and what the file is for, and never shows a file. The file belongs to that person, on that server and in that tenant, and it does nothing until their agent calls the tool, which is checked as always.
+The address is signed and is the only secret. It takes one file, ends after `uploads.link.ttl`, and is never written to the audit trail. The page shows the name of the person it was made for and what the file is for, and never shows a file. The file belongs to that person, and it does nothing until their agent calls the tool, which is checked as always.
 :::
 
 To take the file only from the person themselves, name the guard they sign in on:
@@ -54,9 +54,9 @@ To take the file only from the person themselves, name the guard they sign in on
 ],
 ```
 
-Someone who is not signed in is sent to your sign-in page, and anyone else is refused. A shell has nobody signed in, so the agent is not told of `curl` then.
+Someone who is not signed in is sent to your sign-in page, and anyone else is refused. On a multi-tenant application the page then has to know the tenant, so add your tenancy middleware to `uploads.link.middleware`: a link opened outside its own tenant is refused. A shell has nobody signed in, so the agent is not told of `curl` then.
 
-A link stops taking a file when the [kill switch](/guide/operations#the-kill-switch) turns off `request_upload` or the tool the file is for, by name, source, server or all at once, and when the `accessMcp` gate no longer lets the person in.
+A link stops taking a file when the [kill switch](/guide/operations#the-kill-switch) turns off `request_upload` or the tool the file is for, by name, source, server or all at once, when the `accessMcp` gate no longer lets the person in, and when the person is no longer there.
 
 ### Its address and its page
 
@@ -100,7 +100,7 @@ The agent calls `upload_file` with `name` and `contents`, or `request_upload` fo
 
 ## Ownership and lifetime
 
-A staged file belongs to whoever staged it. Claiming checks the owner as well as the id, so one agent cannot attach another's upload to its own call by guessing an id. An id that is not the actor's, has expired or was never staged is refused with `MCP_BRIDGE_VALIDATION` on its input, in the same words for each, before anything runs and before anyone is asked to confirm.
+A staged file belongs to whoever staged it, on the server it was staged on and in the tenant [`ResolvesTenant`](/guide/multi-tenancy#binding-tokens-to-a-tenant) named then. Claiming checks all three as well as the id, so one agent cannot attach another's upload to its own call by guessing an id. An id that is not the actor's to use there, has expired or was never staged is refused with `MCP_BRIDGE_VALIDATION` on its input, in the same words for each, before anything runs and before anyone is asked to confirm.
 
 A tool that asks for a confirmation names each file in it by its input, name and size, since an id tells the person who agrees nothing.
 

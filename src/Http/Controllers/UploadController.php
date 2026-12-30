@@ -10,6 +10,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\Factory as Auth;
 use Illuminate\Contracts\Routing\ResponseFactory;
 use Illuminate\Contracts\Validation\Factory as ValidationFactory;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Str;
@@ -113,6 +114,12 @@ final class UploadController
 
         $owner = $link->owner();
 
+        // The gate asks nothing about nobody, so a person who was deleted is
+        // turned away here. One who is not a model cannot be looked up.
+        if ($owner === null && is_a($link->uploader_type, Model::class, true)) {
+            return 'refused';
+        }
+
         foreach ([[RequestUploadTool::NAME, 'upload'], [$tool->name, $tool->source]] as [$name, $source]) {
             if ($this->gate->turnedAway($name, $source, $tool->server, $owner) !== null) {
                 return 'refused';
@@ -123,15 +130,19 @@ final class UploadController
     }
 
     /**
-     * Whether the person at the page is the one the link was made for, asked
-     * only where a guard is named. Nobody signed in is sent to sign in, the
-     * way the application sends any guest.
+     * Whether the page is one the link opens on, and the person at it the
+     * one it was made for, asked only where a guard is named. Nobody signed
+     * in is sent to sign in, the way the application sends any guest.
      */
     protected function isTheirs(McpUpload $link): bool
     {
-        $guard = $this->config->get('mcp-bridge.uploads.link.guard');
+        $guard = UploadLinks::guard($this->config);
 
-        if (! is_string($guard) || $guard === '') {
+        if (! $this->uploads->opensHere($link, signedIn: $guard !== null)) {
+            return false;
+        }
+
+        if ($guard === null) {
             return true;
         }
 

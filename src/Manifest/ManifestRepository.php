@@ -27,9 +27,9 @@ class ManifestRepository
 {
     /**
      * Bumped whenever the stored shape changes, or what a stored value means,
-     * so a file another release wrote is ignored rather than misread. 6: the
-     * key of a Filament relationship's row is in snake case, and a call looks
-     * it up by that name, which a tool stored before does not take.
+     * so a file another release wrote is ignored rather than misread. 7: a
+     * field says what a file is held to, by which a call knows the inputs
+     * that take one, and a tool stored before does not say it.
      */
     public const VERSION = 7;
 

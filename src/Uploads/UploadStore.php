@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KayedSpace\McpBridge\Uploads;
 
+use Closure;
 use Illuminate\Config\Repository;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Filesystem\Factory as FilesystemFactory;
@@ -18,6 +19,7 @@ use KayedSpace\McpBridge\Exceptions\UploadRefused;
 use KayedSpace\McpBridge\Models\McpUpload;
 use KayedSpace\McpBridge\Support\Duration;
 use RuntimeException;
+use Throwable;
 use WeakMap;
 
 /**
@@ -45,8 +47,15 @@ class UploadStore
         protected Application $app,
     ) {}
 
-    /** The file an agent sent, decoded and put somewhere a tool can reach it. */
-    public function stage(string $name, string $base64, Authenticatable $actor): McpUpload
+    /**
+     * The file an agent sent, decoded and put somewhere a tool can reach it.
+     *
+     * Used on the server it was sent to and in its tenant, as a link's is:
+     * an owner is a class and an id, which another tenant's user can share.
+     * Code that stages a file for an agent itself may name no server, and
+     * any of them takes it then.
+     */
+    public function stage(string $name, string $base64, Authenticatable $actor, ?string $server = null): McpUpload
     {
         $contents = base64_decode($base64, strict: true);
 
@@ -73,15 +82,16 @@ class UploadStore
             throw new RuntimeException("The [{$disk}] disk could not store the file.");
         }
 
-        return $this->save([
+        return $this->keeping($disk, $path, fn (): McpUpload => $this->save([
             'id' => $id,
             'disk' => $disk,
             'path' => $path,
             'name' => $name,
             'mime_type' => $this->mimeType($disk, $path),
             'size' => strlen($contents),
+            'server' => $server,
             'expires_at' => $this->waitsUntil(),
-        ], $actor);
+        ], $actor));
     }
 
     /**
@@ -100,7 +110,6 @@ class UploadStore
             'name' => '',
             'size' => 0,
             'server' => $server,
-            'tenant' => $this->tenant(),
             'tool' => $tool,
             'field' => $field,
             'expires_at' => Date::now()->addSeconds(
@@ -126,7 +135,7 @@ class UploadStore
             throw new RuntimeException("The [{$upload->disk}] disk could not store the file.");
         }
 
-        $kept = McpUpload::query()
+        $kept = $this->keeping($upload->disk, $path, fn (): int => McpUpload::query()
             ->whereKey($upload->id)
             ->whereNull('received_at')
             ->where('expires_at', '>', Date::now())
@@ -137,7 +146,7 @@ class UploadStore
                 'size' => (int) $file->getSize(),
                 'received_at' => Date::now(),
                 'expires_at' => $this->waitsUntil(),
-            ]);
+            ]));
 
         if ($kept === 0) {
             $disk->delete($path);
@@ -151,29 +160,41 @@ class UploadStore
     }
 
     /**
+     * Whether an upload is of the tenant this request is in. One made before
+     * tenants were kept, which has no server either, is of any.
+     */
+    public function isOfThisTenant(McpUpload $upload): bool
+    {
+        return ($upload->server === null && $upload->tenant === null) || $upload->tenant === $this->tenant();
+    }
+
+    /**
+     * Whether an upload's link may be opened here. An address is a secret of
+     * its own, so a page served where no tenant is known takes its file. Not
+     * for a guard, which tells one person from another by a class and an id
+     * that another tenant's user can share.
+     */
+    public function opensHere(McpUpload $upload, bool $signedIn): bool
+    {
+        return $this->isOfThisTenant($upload) || (! $signedIn && ($upload->tenant === null || $this->tenant() === null));
+    }
+
+    /**
      * The uploads a call names, by the path of each, its file arrived or
      * not. Null for one that is not this caller's to use here.
      *
-     * Asked before the call runs, where a link's tenant is asked as well: a
-     * call can enter a tenant of its own in the application's middleware.
+     * Asked before the call runs, where the tenant is asked as well: a call
+     * can enter a tenant of its own in the application's middleware.
      *
      * @return array<string, McpUpload|null>
      */
     public function sent(ToolCall $call): array
     {
-        $uploads = Uploads::in($call);
-
-        if ($uploads === []) {
-            return [];
-        }
-
-        $tenant = $this->tenant();
-
-        return array_map(function (string $id) use ($call, $tenant): ?McpUpload {
+        return array_map(function (string $id) use ($call): ?McpUpload {
             $upload = $this->find($id, $call->actor, $call->definition->server);
 
-            return $upload?->server === null || $upload->tenant === $tenant ? $upload : null;
-        }, $uploads);
+            return $upload !== null && $this->isOfThisTenant($upload) ? $upload : null;
+        }, Uploads::in($call));
     }
 
     /**
@@ -256,12 +277,33 @@ class UploadStore
         return $file;
     }
 
+    /**
+     * What a row says of the file at a path, the file gone when no row can:
+     * nothing else knows that it is there.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $write
+     * @return T
+     */
+    protected function keeping(string $disk, string $path, Closure $write): mixed
+    {
+        try {
+            return $write();
+        } catch (Throwable $exception) {
+            $this->filesystem->disk($disk)->delete($path);
+
+            throw $exception;
+        }
+    }
+
     /** @param array<string, mixed> $values */
     protected function save(array $values, Authenticatable $actor): McpUpload
     {
         $upload = new McpUpload;
         $upload->forceFill([
             ...$values,
+            'tenant' => $this->tenant(),
             'uploader_type' => $actor::class,
             'uploader_id' => $actor->getAuthIdentifier(),
         ]);

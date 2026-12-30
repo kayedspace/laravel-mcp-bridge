@@ -42,6 +42,14 @@ class UploadLinks
         return $config->boolean('mcp-bridge.uploads.link.enabled', false);
     }
 
+    /** The guard a link's page asks who is signed in on, or null where whoever holds the link may send its file. */
+    public static function guard(Repository $config): ?string
+    {
+        $guard = $config->get('mcp-bridge.uploads.link.guard');
+
+        return is_string($guard) && $guard !== '' ? $guard : null;
+    }
+
     public function make(Authenticatable $actor, ToolDefinition $tool, string $field): McpUpload
     {
         return $this->uploads->await($actor, $tool->server, $tool->name, $field);
