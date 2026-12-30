@@ -4,11 +4,13 @@ Every release of `kayedspace/laravel-mcp-bridge`, newest first, in the shape of 
 
 Each entry says what it means for an application that upgrades and does nothing: a new setting keeps today's behaviour unless the entry says it fixes a bug or a security weakness.
 
-## [Unreleased]
+## [0.2.60] - 2026-12-30
 
 An agent finds more of a Filament panel as a person does: related records, nested resources, rows a filter shows, and the values and forms that were left out or refused. Several security weaknesses are fixed too, most of them outside Filament: look for "Security weakness" under Fixed.
 
 ### Upgrading
+
+This is a patch release with breaking changes, so `composer update` brings it to an application that requires `^0.2`. Read the lines marked "Breaking" before you do.
 
 - **Breaking: `sources.filament.expose = all` serves more.** Each relation manager on a view or edit page, and each page that extends `ManageRelatedRecords`, now has a tool that lists what it shows, behind `scopes.read` and an answer for both ends: the `viewAny` of the owner's policy and of the related model's, or with `authority = resource` the resource's own check and the relation manager's. One without such an answer is refused, and `mcp-bridge:lint` warns of it. Run `php artisan mcp-bridge:tools` to see what was added, and switch a list off with `'exclude' => true` under `sources.filament.relations`, or `#[McpIgnore]` on the relation manager. With `expose = listed` no list is added.
 - **An attach or associate action you serve now names the records it can take**, as its dropdown does, to an agent that may run it. Before, the agent had to know the key. Name the title in the related resource's `withhold` to keep it back.
@@ -419,6 +421,7 @@ Filament resources and actions as tools, multi-tenant token binding, person-leve
 
 The first release: routes, Artisan commands, jobs, actions, models, resources, remote MCP servers and OpenAPI documents as MCP tools on top of `laravel/mcp`, with scopes and abilities checked at listing and at call, confirmation for destructive work, rate limits, an audit trail, package tokens, a token panel at `/mcp-bridge`, and the `mcp-bridge:*` commands.
 
+[0.2.60]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.59...v0.2.60
 [0.2.59]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.58...v0.2.59
 [0.2.58]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.57...v0.2.58
 [0.2.57]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.56...v0.2.57
