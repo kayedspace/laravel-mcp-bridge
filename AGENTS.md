@@ -125,9 +125,9 @@ is declared on it, with the attributes a resource takes.
 
 Exempt, on purpose: remote and OpenAPI settings (no PHP code to carry an
 attribute), a Filament panel's own entry under `sources.filament.panel`
-(`expose`, `authority`, `scopes`, `rate_limit`, `prefix`, `group` and
-`tenancy` are the source's defaults said for one panel, and a tool's
-attribute or entry still beats them), a Filament resource's `panel` (the
+(`expose`, `authority`, `scopes`, `rate_limit`, `confirm_changes`,
+`prefix`, `group` and `tenancy` are the source's defaults said for one
+panel, and a tool's attribute or entry still beats them), a Filament resource's `panel` (the
 panel is where the resource is found) and `preview`, `allow_denied`, `accept_secrets`,
 `discovery.include`, `discovery.exclude` and `sources.command.deny`
 (allowlists and escape hatches are not liftable from the code they keep

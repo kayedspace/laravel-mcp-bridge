@@ -211,6 +211,7 @@ What a panel's entry leaves out is what `sources.filament` says, so a panel writ
 | `authority` | [`sources.filament.authority`](#authority-from-the-resource) for this panel. Any value but `resource` is `policy`. |
 | `scopes` | `read` and `write` for this panel's tools under `expose = all`. A kind left out is the source's. |
 | `rate_limit` | A limit for this panel's tools, or one for `read` and one for `write`. A tool's own entry or `#[McpRateLimit]` beats it, and it beats `sources.filament.rate_limit`. Anything that is neither refuses the panel's tools. |
+| `confirm_changes` | [`sources.filament.confirm_changes`](#every-change-asks-first) for this panel, so one panel's changes can ask while another's do not. |
 | `prefix` | The word this panel's tool names carry: `desk` names `filament_list_desk_orders`. An empty string names them bare, as the first panel's are. Unset, it is the panel's id for a panel after the first and nothing for the first. |
 | `group` | A group, or a list of groups, every tool of this panel is in, beside what its resource declares with `#[McpGroup]`. A server whose `groups` names it serves the panel: see [where a tool lands](/guide/servers-and-modules#where-a-tool-lands). |
 | `tenancy` | `true` serves [a panel with tenancy](#a-panel-with-tenancy). Read from the panel's own entry only. |
@@ -467,6 +468,7 @@ Under `expose = all`, each parent has to answer for the person as well as the re
 | `sources.filament.actions` | `[]` | Resource classes, each with the `'<page>:<action>'` entries to serve and their `scopes` and `abilities`, or `#[McpAction]` on the resource class. See [actions](#actions). |
 | `sources.filament.authority` | `'policy'` | Under `expose = all`, what the default ability asks: the model policy, or with `resource` the resource itself. See [authority from the resource](#authority-from-the-resource). |
 | `sources.filament.rate_limit` | `null` | A rate limit for every Filament tool whose entry sets none, such as `30/minute`, or one for reads and one for changes: `['read' => '60/minute', 'write' => '10/minute']`. |
+| `sources.filament.confirm_changes` | `false` | Every create, edit and action asks for a confirmation before it runs. See [every change asks first](#every-change-asks-first). |
 | `sources.filament.modal_in_confirmation` | `false` | A confirmation also states the action's own modal heading and description. See [destructive actions](#destructive-actions). |
 
 The shipped `ops` server lists `filament` among its sources, so these tools land on `/mcp/ops`, behind `auth:mcp-bridge`. Set `sources.filament.server` to place them elsewhere; the full order is in [where a tool lands](/guide/servers-and-modules#where-a-tool-lands).
@@ -569,9 +571,28 @@ Filament's `requiresConfirmation()` is a modal in the browser and never reaches 
 
 An entry's `confirm` overrides this in either direction, and its `preview` puts the record's title and the fields it names in front of the person agreeing.
 
-A preview field is the stored value: an amount kept in minor units reads `50000` where the panel's modal says "500.00 EGP". With `sources.filament.modal_in_confirmation` set to `true`, the confirmation also carries what the modal says. The action is mounted as its modal opens, for the record and as the caller, and a custom `modalHeading()` and the `modalDescription()` go into the confirmation as `heading` and `description`, and at the start of its text. Filament's own defaults, the action's label and its "Are you sure" line, are left out. Mounting runs the action's `mountUsing()` and form-filling hooks, as opening the modal does, and an action this person may not run for this record is answered at that first call instead of a handle. An action whose form has a time field is mounted for its confirmation whatever this setting says, only to name the zone each time is read in, as `time_zones`; the modal's words are still left out, and a form that fails to open leaves the confirmation as it was.
+A preview field is the stored value: an amount kept in minor units reads `50000` where the panel's modal says "500.00 EGP". With `sources.filament.modal_in_confirmation` set to `true`, the confirmation also carries what the modal says. The action is mounted as its modal opens, for the record and as the caller, and a custom `modalHeading()` and the `modalDescription()` go into the confirmation as `heading` and `description`, and at the start of its text. Filament's own defaults, the action's label and its "Are you sure" line, are left out. Mounting runs the action's `mountUsing()` and form-filling hooks, as opening the modal does, and an action this person may not run for this record is answered at that first call instead of a handle. An action, a create or an edit whose form has a time field is mounted for its confirmation whatever this setting says, only to name the zone each time is read in, as `time_zones`; the modal's words are still left out, and a form that fails to open leaves the confirmation as it was.
 
 It is off by default because the heading and description are the application's own sentences: `withhold` and `redact` work on fields and cannot reach a sentence, so a heading that names a withheld field would carry it to the agent. Turn it on when the modals say only what the person running the action may read.
+
+### Every change asks first
+
+Only a destructive action asks by default. Set `sources.filament.confirm_changes` to `true` and every tool that changes something asks: a page's create and save, and every action, a relation manager's included. A list, a get and a list of related records never do.
+
+```php
+'filament' => [
+    'enabled' => true,
+    'expose' => 'all',
+    'confirm_changes' => true,
+    'actions' => [
+        OrderResource::class => [
+            'table:flag' => ['confirm' => false], // this one runs unasked
+        ],
+    ],
+],
+```
+
+An entry or `#[McpAction]` that says `confirm` either way beats it, and a panel's [own entry](#a-panel-s-own-settings) may set it for that panel. The tools ask whatever `security.destructive` says, and are not marked destructive for it. A confirmation holds the agent back only as far as its client shows the preview to the person: see [the security model](/guide/security#destructive-calls-and-confirmation).
 
 ### The form comes from the action
 

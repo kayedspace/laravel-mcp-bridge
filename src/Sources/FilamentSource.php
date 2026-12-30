@@ -1243,19 +1243,22 @@ class FilamentSource implements PreviewsCalls, Source
                 'unfillable' => $unfillable,
                 'problems' => $problems,
             ],
-            declared: $this->declared($settings, fallback: is_string($limit) ? $limit : null),
+            // Any value that is not empty asks, so a typo never runs unasked.
+            declared: $this->declared($settings, fallback: is_string($limit) ? $limit : null, asks: (bool) $this->executor->setting($panel, 'confirm_changes')),
             consequence: $read['consequence'],
         );
     }
 
     /**
      * What one entry says of its tool, beside the fields it shows, and the
-     * message an #[McpConfirm] on its resource asks with.
+     * message an #[McpConfirm] on its resource asks with. `$asks` is what
+     * the source or the panel says of every tool of this kind, which an
+     * entry or an attribute that says either way beats.
      *
      * @param  array<array-key, mixed>  $settings
      * @param  list<string>  $outputFields
      */
-    protected function declared(array $settings, array $outputFields = [], ?string $confirmMessage = null, ?string $fallback = null): Declared
+    protected function declared(array $settings, array $outputFields = [], ?string $confirmMessage = null, ?string $fallback = null, bool $asks = false): Declared
     {
         // The tool's own limit, else its panel's; the source's is the compiler's to apply.
         $rateLimit = is_string($settings['rate_limit'] ?? null) && $settings['rate_limit'] !== '' ? $settings['rate_limit'] : $fallback;
@@ -1263,7 +1266,7 @@ class FilamentSource implements PreviewsCalls, Source
         return new Declared(
             scopes: $this->strings($settings['scopes'] ?? null),
             abilities: $this->strings($settings['abilities'] ?? null),
-            confirm: is_bool($settings['confirm'] ?? null) ? $settings['confirm'] : null,
+            confirm: is_bool($settings['confirm'] ?? null) ? $settings['confirm'] : ($asks ?: null),
             confirmMessage: $confirmMessage,
             rateLimit: is_string($rateLimit) && $rateLimit !== '' ? $rateLimit : null,
             outputFields: $outputFields,

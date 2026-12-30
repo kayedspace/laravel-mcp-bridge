@@ -642,7 +642,7 @@ class FilamentActionRunner
             // Nothing to find first: the page's own mount asks whether the
             // person may create, or see the list.
             if ($target->page === 'create') {
-                return $preview ? SourceResult::ok([]) : $this->onForm($page, null, $call);
+                return $this->onForm($page, null, $call, $preview);
             }
 
             if ($target->page === 'index') {
@@ -669,7 +669,7 @@ class FilamentActionRunner
             return match (true) {
                 is_subclass_of($page, ManageRelatedRecords::class) => $this->onRelatedPage($target, $page, $key, $call, $preview),
                 $target->relation !== null => $this->onRelation($target, $resource, $page, $key, $call, $preview),
-                $target->page === 'edit' && $target->action === 'save' => $preview ? SourceResult::ok([]) : $this->onForm($page, $key, $call),
+                $target->page === 'edit' && $target->action === 'save' => $this->onForm($page, $key, $call, $preview),
                 default => $this->onPage($target, $page, $key, $call, $preview),
             };
         } finally {
@@ -1210,11 +1210,13 @@ class FilamentActionRunner
      * or Save button does. An edit fills the agent's answers over the
      * record's, so a call names only what it changes. Filament catches a
      * halt inside create() and save() itself, so success is the saved event
-     * for this page and nothing else.
+     * for this page and nothing else. A preview is filled and not submitted:
+     * a page has no modal whose words it could state, only the zones its
+     * times are read in.
      *
      * @param  class-string<Page>  $class
      */
-    protected function onForm(string $class, int|string|null $key, ToolCall $call): SourceResult
+    protected function onForm(string $class, int|string|null $key, ToolCall $call, bool $preview = false): SourceResult
     {
         $page = $this->mount($class, $key === null ? [] : ['record' => $key]);
 
@@ -1257,6 +1259,11 @@ class FilamentActionRunner
             }
 
             $zones = $this->zones($schema, 'data.', '');
+
+            if ($preview) {
+                return SourceResult::ok($zones === [] ? [] : ['time_zones' => $zones]);
+            }
+
             $page instanceof CreateRecord ? $page->create() : $page->save();
         } catch (Halt|Cancel) {
             return $this->stopped($notifications);

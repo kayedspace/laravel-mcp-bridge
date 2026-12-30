@@ -120,6 +120,7 @@ return [
             //     'expose' => 'all', 'authority' => 'resource',
             //     'scopes' => ['read' => 'support:read', 'write' => 'support:write'],
             //     'rate_limit' => '30/minute',
+            //     'confirm_changes' => true,
             //     'prefix' => 'desk',    // the word its tool names carry: filament_list_desk_orders
             //     'group' => 'support',  // a group a server's `groups` can claim
             //     'tenancy' => true,     // serve a panel with tenancy, inside the tenant ResolvesTenant names
@@ -191,6 +192,9 @@ return [
                 // #[McpAction('edit:save', withholdInput: ['status'], confirm: true, rateLimit: '10/minute', preview: ['status'])]
             ],
             'rate_limit' => null, // for every Filament tool whose entry sets none; or ['read' => '60/minute', 'write' => '10/minute']
+            // Every create, edit and action asks for a confirmation, not only a destructive
+            // one; an entry's `'confirm' => false` lets one run unasked. Reads never ask.
+            'confirm_changes' => false,
             // A confirmation also states the action's own modalHeading() and
             // modalDescription(), worked out for the record. Off by default:
             // they are the application's sentences, which withhold and redact

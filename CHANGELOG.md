@@ -28,6 +28,7 @@ An agent reads what a record's relation managers show, and finds by name the rec
 - Creates, edits, actions and lists of related records of a [nested](https://filamentphp.com/docs/5.x/resources/nesting) Filament resource, listed like any other. A form field that has the name of a parent's key refuses the form.
 - `options_for: recordId` with `search` on a tool that runs an `AttachAction` or `AssociateAction`: the records its dropdown offers for that text. Not offered when the title or a column it searches is withheld or redacted.
 
+- `sources.filament.confirm_changes`, also in a panel's own entry: every create, edit and action of the Filament source asks for a confirmation, and no read does. An entry or `#[McpAction]` that says `confirm` either way still wins. Off by default.
 - `servers.<key>.page_size`: how many tools one page of a server's list has, from 1 to 50. Unset, it is `laravel/mcp`'s 15, as before.
 - `mcp-bridge:doctor`, and `php artisan doctor`, fail when audit rows would be lost: the `database` driver writes them after the response, which needs Laravel's `InvokeDeferredCallbacks` middleware, and an application upgraded from Laravel 10 with its own `app/Http/Kernel.php` usually lacks it. The check names what to add.
 
@@ -42,6 +43,7 @@ An agent reads what a record's relation managers show, and finds by name the rec
 
 ### Fixed
 
+- The confirmation of a create or an edit page's form did not name the zone its times are read in, as an action's does.
 - A Filament action or page form that caught its exception, sent `Notification::make()->danger()` and returned was answered with `status: success`. The answer now says that the action reported a problem, and to read the notifications and check the record before trying again. It is not an error, since a client retries one and part of the work may be saved, and a retry with the same idempotency key is given this answer rather than run again.
 - A file field named in `withhold_input` still had its whole form refused, with "asks for a file in [receipt]". The form is served without it, and the record keeps the file it has: a call writes neither the column nor the field's relationship, even when the file is missing from the disk, which in the panel empties the field. A form with no record that requires the file stays refused.
 - A form with no record was served when a list `withhold_input` names starts with an item that requires an answer, and every call to it failed validation. It is refused, naming the list.

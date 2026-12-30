@@ -822,6 +822,61 @@ describe('expose = all', function (): void {
             ->and($this->mcpTools()->names())->toContain('filament_list_orders', 'filament_archive_order');
     });
 
+    it('asks first for every change and no read once confirm_changes says so, and an entry that says no still wins', function (): void {
+        config()->set('mcp-bridge.sources.filament.confirm_changes', true);
+        config()->set('mcp-bridge.sources.filament.actions', [OrderResource::class => ['table:touch' => ['confirm' => false]]]);
+
+        $asks = collect($this->mcpTools()->definitions)->mapWithKeys(fn (ToolDefinition $tool): array => [$tool->name => $tool->authority->confirm]);
+
+        expect($asks['filament_create_order'])->toBeTrue()
+            ->and($asks['filament_save_order'])->toBeTrue()
+            ->and($asks['filament_publish_order'])->toBeTrue()
+            ->and($asks['filament_archive_order'])->toBeTrue()
+            ->and($asks['filament_create_order_notes'])->toBeTrue()
+            ->and($asks['filament_touch_order'])->toBeFalse()
+            ->and($asks->filter(fn (bool $asks, string $name): bool => $asks && (str_starts_with($name, 'filament_list_') || str_starts_with($name, 'filament_get_')))->all())->toBe([])
+            // It asks; it is no more destructive for that.
+            ->and($this->mcpTool('filament_publish_order')->safety->destructive)->toBeFalse();
+    });
+
+    it('asks as before while confirm_changes is unset, and for one panel when only its entry sets it', function (): void {
+        expect($this->mcpTool('filament_publish_order')->authority->confirm)->toBeFalse()
+            ->and($this->mcpTool('filament_archive_order')->authority->confirm)->toBeTrue();
+
+        app(PanelRegistry::class)->register(Panel::make()->id('back')->path('back')->resources([DeclaredOrderResource::class]));
+        config()->set('mcp-bridge.sources.filament.panel', ['desk', 'back' => ['confirm_changes' => true]]);
+        $this->refreshMcpTools();
+
+        expect($this->mcpTool('filament_publish_order')->authority->confirm)->toBeFalse()
+            ->and($this->mcpTool('filament_publish_back_order')->authority->confirm)->toBeTrue();
+    });
+
+    it('runs nothing of a create or an edit until it is confirmed, and names the zone its times are read in', function (): void {
+        config()->set('mcp-bridge.sources.filament.confirm_changes', true);
+        OrderResource::$timed = true;
+
+        try {
+            $agent = orderAgent(scopes: ['panel:write']);
+            $order = order($agent);
+            $create = ['title' => 'Asked for', 'created_at' => '2027-01-04T09:00:00'];
+            $asked = $this->callMcpTool('filament_create_order', $create, $agent);
+            $edit = $this->callMcpTool('filament_save_order', ['id' => $order->id, 'title' => 'Renamed'], $agent);
+
+            expect($asked->errorCode)->toBe('MCP_BRIDGE_CONFIRMATION_REQUIRED')
+                ->and($asked->structured['confirmation']['time_zones'] ?? null)->toBe(['created_at' => 'Africa/Cairo'])
+                ->and($edit->structured['confirmation']['time_zones'] ?? null)->toBe(['created_at' => 'Africa/Cairo'])
+                ->and(Order::query()->where('title', 'Asked for')->exists())->toBeFalse()
+                ->and($order->fresh()?->title)->toBe('Order');
+
+            $this->confirmMcpTool('filament_create_order', $create, $agent);
+
+            // Nine in Cairo, kept in UTC.
+            expect(Order::query()->where('title', 'Asked for')->value('created_at')?->toDateTimeString())->toBe('2027-01-04 07:00:00');
+        } finally {
+            OrderResource::$timed = false;
+        }
+    });
+
     it('takes an entry\'s own scopes and abilities over the defaults', function (): void {
         config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => ['scopes' => ['orders:read'], 'abilities' => ['view-orders']]]);
         config()->set('mcp-bridge.sources.filament.actions', [OrderResource::class => ['edit:publish' => ORDER_AUTHORITY]]);
