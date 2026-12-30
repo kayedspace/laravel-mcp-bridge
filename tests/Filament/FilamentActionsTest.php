@@ -1060,6 +1060,16 @@ describe('every shape a person can drive', function (): void {
             ->and($this->order->fresh()?->user_id)->toBe($this->owner->id);
     });
 
+    it('serves a record action of a relation manager whose form asks for the related record', function (): void {
+        configureOrderActions(['edit:notes:reword' => ORDER_AUTHORITY]);
+        $note = OrderNote::query()->create(['order_id' => $this->order->id, 'body' => 'Call the courier']);
+        $reword = fn (array $data): ToolResult => $this->callMcpTool('filament_reword_order_notes', ['id' => $this->order->id, 'note_id' => $note->id, 'data' => $data], $this->owner);
+
+        expect($this->mcpTool('filament_reword_order_notes')->input->get('data')?->description)->toContain('body', 'reason')
+            ->and($reword(['body' => 'Wait'])->isError)->toBeFalse()
+            ->and($note->refresh()->body)->toBe('Wait');
+    });
+
     it('runs a relation manager\'s header and record actions, on the owner\'s page, for a person it shows them to', function (): void {
         configureOrderActions(['edit:notes:create' => ORDER_AUTHORITY, 'edit:notes:delete' => ORDER_AUTHORITY]);
 

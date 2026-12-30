@@ -52,6 +52,7 @@ use Filament\Schemas\Components\Text;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\Column;
+use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Filters\QueryBuilder;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TernaryFilter;
@@ -88,7 +89,8 @@ use UnitEnum;
  *
  * The page is built but never mounted, because mounting asks the page's own
  * access check about a person. A record page gets a blank record of the
- * resource's model, which is all an action's form needs to be built.
+ * resource's model, and a table's record action a blank row, which is all an
+ * action's form needs to be built.
  *
  * What is read is a best effort, and safe to be one: Filament validates the
  * real form again when the action runs, so a field described loosely here
@@ -794,6 +796,17 @@ class FilamentActionReader
 
         $livewire->bootedInteractsWithActions();
         $context = $table ? ['table' => true] : [];
+        // A relationship's table's header action, which takes no related record.
+        $tableHeader = $header && ($livewire instanceof RelationManager || $livewire instanceof ManageRelatedRecords) && $this->isHeaderAction($livewire, $name);
+        // One from the list page's header or a relationship's table's.
+        $recordless = ($livewire instanceof ListRecords && ! $table) || $tableHeader;
+
+        // Opened on a row, so its form is built for a blank one, as a record
+        // page's is for a blank record.
+        if ($table && ! $recordless && $livewire instanceof HasTable) {
+            $model = $livewire instanceof RelationManager || $livewire instanceof ManageRelatedRecords ? $livewire->getRelationship()->getModel()::class : $resource::getModel();
+            $livewire->getTable()->getAction($name)?->record(new $model);
+        }
 
         $thrown = null;
 
@@ -818,10 +831,6 @@ class FilamentActionReader
         $problems = $this->unsupported($action, $resource, $livewire);
         $configured = $this->setting($action, 'schema');
         $perRecord = $configured instanceof Closure && $this->perRecord($configured);
-        // A relationship's table's header action, which takes no related record.
-        $tableHeader = $header && ($livewire instanceof RelationManager || $livewire instanceof ManageRelatedRecords) && $this->isHeaderAction($livewire, $name);
-        // One from the list page's header or a relationship's table's.
-        $recordless = ($livewire instanceof ListRecords && ! $table) || $tableHeader;
         $fields = [];
         $secrets = [];
         $unfillable = [];
@@ -1645,11 +1654,12 @@ class FilamentActionReader
 
     /**
      * Takes out of a form the words a closure works out from the record,
-     * which here is blank or none: "Remaining 0.00" would be told of every
-     * record, and a closure that fails without one would cost the action its
-     * tool, since walking a form asks for its help texts, hints and headings.
-     * Not for a form with no record of its own, which fails in a browser too,
-     * nor for a closure given to `belowContent()`, which can hold a field.
+     * which here is blank: "Remaining 0.00" would be told of every record, and
+     * a closure that fails on a blank one would cost the action its tool,
+     * since walking a form asks for its help texts, hints and headings. Not
+     * for a form with no record of its own, which fails in a browser too, nor
+     * for a closure that gives components, as `afterHeader()` takes, since one
+     * of them can be a field.
      */
     protected function leaveUnsaid(Schema $schema): void
     {

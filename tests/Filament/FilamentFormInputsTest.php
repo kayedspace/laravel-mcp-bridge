@@ -28,6 +28,7 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rules\Unique;
 use KayedSpace\McpBridge\Data\Field;
+use KayedSpace\McpBridge\Data\ToolResult;
 use KayedSpace\McpBridge\Lint\Linter;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Schema\JsonSchemaCompiler;
@@ -266,13 +267,18 @@ describe('words that ask for the record', function (): void {
         }
     });
 
-    it('still refuse a form that has no record in the panel either, or whose closure may hold a field', function (): void {
+    it('still refuse a form that has no record in the panel either', function (): void {
         serveExpenseForm(fn (): array => [TextInput::make('answer')->helperText(fn (Expense $record): string => "Remaining {$record->title}")]);
         $this->assertToolRefused('filament:'.ExpenseResource::class.':create:create', 'MCP_BRIDGE_SOURCE_REFUSED');
 
-        serveExpenseWords(fn (): array => [TextInput::make('answer')->belowContent(fn (Expense $record): array => [TextInput::make('more')])]);
-        $this->refreshMcpTools();
-        $this->assertToolRefused('filament:'.ExpenseResource::class.':table:pay', 'MCP_BRIDGE_SOURCE_REFUSED');
+    });
+
+    it('keep a field that a closure puts beside a heading', function (): void {
+        serveExpenseWords(fn (): array => [Section::make('Payment')->afterHeader(fn (Expense $record): array => [TextInput::make('more')])->schema([TextInput::make('answer')])]);
+
+        foreach (['filament_pay_expense', 'filament_refund_expense', 'filament_save_expense'] as $tool) {
+            expect($this->mcpTool($tool)->input->fields)->toHaveKeys(['answer', 'more']);
+        }
     });
 
     it('hide neither a secret nor a file beside them', function (Closure $field, string $message): void {
@@ -300,6 +306,56 @@ describe('words that ask for the record', function (): void {
     });
 });
 
+describe('a table row\'s form that asks for the record', function (): void {
+    beforeEach(function (): void {
+        $authority = ['scopes' => ['expenses:write'], 'abilities' => ['change-expenses']];
+        config()->set('mcp-bridge.sources.filament.actions', [ExpenseResource::class => ['table:pay' => $authority]]);
+        $this->paid = [];
+    });
+
+    it('is served, and held to the form of the row it acts on', function (): void {
+        ExpenseResource::$recordActions = fn (): array => [
+            Action::make('pay')
+                ->schema(fn (Expense $record): array => $record->title === 'Taxi' ? [TextInput::make('fare')] : [TextInput::make('answer')])
+                ->action(function (array $data): void {
+                    $this->paid[] = $data;
+                }),
+        ];
+        $taxi = Expense::query()->create(['title' => 'Taxi']);
+        $pay = fn (array $data): ToolResult => $this->callMcpTool('filament_pay_expense', ['id' => $taxi->id, 'data' => $data], expenseAgent());
+
+        expect($this->mcpTool('filament_pay_expense')->input->get('data')?->description)->toContain('answer')
+            ->and($pay(['answer' => '9'])->structured['errors'] ?? [])->toHaveKey('data.answer')
+            ->and($pay(['fare' => '9'])->isError)->toBeFalse()
+            ->and($this->paid)->toBe([['fare' => '9']]);
+    });
+
+    it('is served with a field only some rows show, whose answer the others never get', function (): void {
+        ExpenseResource::$recordActions = fn (): array => [
+            Action::make('pay')
+                ->schema([TextInput::make('answer'), TextInput::make('fare')->visible(fn (Expense $record): bool => $record->title === 'Taxi')])
+                ->action(function (array $data): void {
+                    $this->paid[] = $data;
+                }),
+        ];
+        $pay = fn (string $title): ToolResult => $this->callMcpTool('filament_pay_expense', ['id' => Expense::query()->create(['title' => $title])->id, 'fare' => '9'], expenseAgent());
+
+        expect($this->mcpTool('filament_pay_expense')->input->get('fare')?->description)->toContain('Asked for only under some conditions.')
+            ->and($pay('Taxi')->isError)->toBeFalse()
+            ->and($pay('Hotel')->isError)->toBeFalse()
+            ->and($this->paid)->toBe([['answer' => null, 'fare' => '9'], ['answer' => null]]);
+    });
+
+    it('is refused for a secret or a file the row\'s form asks for', function (Closure $field, string $message): void {
+        ExpenseResource::$recordActions = fn (): array => [Action::make('pay')->schema(fn (Expense $record): array => [$field()])->action(fn () => null)];
+
+        expect(app(ManifestCompiler::class)->compile()->refusals['filament:'.ExpenseResource::class.':table:pay'][0]->message)->toContain($message);
+    })->with([
+        'a secret' => [fn (): TextInput => TextInput::make('pin')->password(), 'its form asks for a secret'],
+        'a file' => [fn (): FileUpload => FileUpload::make('receipt'), 'its form asks for a file in [receipt]'],
+    ]);
+});
+
 describe('a form that cannot be built without its record', function (): void {
     it('is a warning when expose = all found it, and says what stopped it', function (Closure $schema): void {
         Gate::policy(Expense::class, get_class(new class
@@ -320,13 +376,13 @@ describe('a form that cannot be built without its record', function (): void {
         $found = $findings->firstWhere('subject', 'filament:'.ExpenseResource::class.':table:pay');
 
         expect($found?->level)->toBe('warning')
-            ->and($found?->message)->toContain('cannot be read without a request', 'Argument #1 ($record)')->not->toContain('has no [pay]')
+            ->and($found?->message)->toContain('cannot be read without a request', 'on null')->not->toContain('has no [pay]')
             ->and($found?->hint)->toContain('exclude')
             // A link is the panel being a panel, shown with --all alone.
             ->and($findings->pluck('subject')->all())->not->toContain('filament:'.ExpenseResource::class.':table:visit');
     })->with([
-        'its fields' => [fn (Expense $record): array => [TextInput::make('answer')->placeholder((string) $record->title)]],
-        'whether a field shows' => [fn (): array => [TextInput::make('answer')->visible(fn (Expense $record): bool => $record->title === null)]],
+        'its fields' => [fn (Expense $record): array => [TextInput::make('answer')->placeholder($record->created_at->format('Y'))]],
+        'whether a field shows' => [fn (): array => [TextInput::make('answer')->visible(fn (Expense $record): bool => $record->created_at->isToday())]],
     ]);
 });
 
