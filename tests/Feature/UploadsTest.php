@@ -22,11 +22,15 @@ use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Models\McpUpload;
 use KayedSpace\McpBridge\Schema\JsonSchemaCompiler;
 use KayedSpace\McpBridge\Schema\JsonSchemaReader;
+use KayedSpace\McpBridge\Schema\ModelSchema;
 use KayedSpace\McpBridge\Schema\RuleMapper;
 use KayedSpace\McpBridge\Security\KillSwitch;
 use KayedSpace\McpBridge\Server\UploadTool;
+use KayedSpace\McpBridge\Tests\Fixtures\Course;
 use KayedSpace\McpBridge\Tests\Fixtures\CourseController;
+use KayedSpace\McpBridge\Tests\Fixtures\CourseCoverRequest;
 use KayedSpace\McpBridge\Tests\Fixtures\TestUser;
+use KayedSpace\McpBridge\Tests\Fixtures\TokenUser;
 use KayedSpace\McpBridge\Uploads\Uploads;
 use KayedSpace\McpBridge\Uploads\UploadStore;
 use Laravel\Mcp\Request;
@@ -307,6 +311,40 @@ describe('calling a tool with a staged file', function (): void {
         expect($this->callMcpTool('cover_course', ['cover' => $id], as: new TestUser)->errorCode)->toBe('MCP_BRIDGE_SERVER_ERROR');
         Exceptions::assertReported(QueryException::class);
     });
+});
+
+describe('an action with a staged file', function (): void {
+    beforeEach(function (): void {
+        config([
+            'mcp-bridge.sources.action.enabled' => true,
+            'mcp-bridge.sources.action.paths' => [__DIR__.'/../Fixtures/Actions'],
+        ]);
+        Gate::define('publish-courses', fn (): bool => true);
+        $this->agent = new TokenUser(['courses:write'], 9);
+        $this->file = fn (string $name, string $contents = 'text'): string => app(UploadStore::class)->stage($name, base64_encode($contents), $this->agent)->id;
+    });
+
+    it('is given the file where its rules ask for one, and held to them', function (): void {
+        $attached = $this->callMcpTool('attach_materials', ['materials' => [($this->file)('one.txt'), ($this->file)('two.txt')], 'note' => 'Read both'], as: $this->agent);
+        $refused = $this->callMcpTool('attach_materials', ['cover' => ($this->file)('cover.txt')], as: $this->agent);
+
+        expect($attached->structured['data'])->toMatchArray(['materials' => ['one.txt', 'two.txt'], 'note' => 'Read both'])
+            ->and($refused->errorCode)->toBe('MCP_BRIDGE_VALIDATION')
+            ->and(array_keys($refused->structured['errors']))->toBe(['cover']);
+    });
+
+    it('is given it through the FormRequest it names', function (): void {
+        $covered = $this->callMcpTool('action_cover_course', ['cover' => ($this->file)('cover.txt'), 'caption' => 'Ours'], as: $this->agent);
+
+        expect($covered->structured['data'])->toMatchArray(['cover' => 'cover.txt', 'caption' => 'Ours'])
+            ->and($this->callMcpTool('action_cover_course', ['cover' => ($this->file)('cover.pdf', '%PDF-1.4')], as: $this->agent)->errorCode)->toBe('MCP_BRIDGE_VALIDATION');
+    });
+});
+
+it('asks for no file where a model is written, which would keep the id as the value', function (): void {
+    $schema = new ReflectionMethod(ModelSchema::class, 'fromRules');
+
+    expect(array_keys($schema->invoke(app(ModelSchema::class), Course::class, CourseCoverRequest::class)->fields))->toBe(['caption']);
 });
 
 describe('pruning', function (): void {

@@ -234,7 +234,11 @@ class ModelSchema
         $schema = InputSchema::empty();
 
         foreach ($this->requests->rulesFor($rules, [Str::snake(class_basename($model)) => $model]) as $path => $rule) {
-            $schema = $schema->with($this->rules->map((string) $path, $rule, WireIn::Body));
+            $field = $this->rules->map((string) $path, $rule, WireIn::Body);
+
+            // Filled as it is sent, so a file's column would keep the id of
+            // an upload: storing a file is work for a route or an action.
+            $schema = $field->file === [] ? $schema->with($field) : $schema;
         }
 
         return $schema->sorted();

@@ -33,6 +33,8 @@ Each entry says what it means for an application that upgrades and does nothing:
 - A file input is no longer held to its size limit as if that were a number of characters: `max:20` on a file, which means 20 KB, told the agent that the id could have 20 characters. The limit is said in words with its unit.
 - A tool takes a file inside a group, such as `details.scan`, and a list of files, such as `photos.*`, and its FormRequest gets them where a browser would put them. Before, neither reached it.
 - A file is asked for where the request says so with `extensions` or one of Laravel's `File` rules, as with `file` and `image`. Before, the input read as text.
+- An action whose `rules()`, or the FormRequest its `#[McpInput]` names, ask for a file is given the file. Before, it was given the upload's id, which its own rule refused.
+- A model tool described by a FormRequest leaves out the fields that are files. Before, it offered them and wrote the upload's id in the column.
 - A staged file on a remote disk, such as S3, reaches the tool. Before, only a local disk worked.
 - A confirmation names each file the call sends, by its input, name and size. Before, it showed only the id.
 - An input of a re-exported tool that takes an upload of its own application no longer adds `upload_file` to the server: the id would mean nothing there.
