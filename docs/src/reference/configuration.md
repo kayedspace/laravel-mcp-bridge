@@ -200,7 +200,7 @@ See [modules](/guide/servers-and-modules#modules).
 | `modules.locators` | `['nwidart', 'path-repositories', 'directories']` | Which locators to ask; `*` is all, `[]` is none. Compile time. |
 | `modules.directories` | `[]` | Globs of directories that are each a module. Compile time. |
 | `modules.only` | `['*']` | Restricts to these modules; `*` is every module found, `[]` is none. Compile time. |
-| `modules.except` | `[]` | Skips these modules. Compile time. |
+| `modules.except` | `[]` | Skips these modules; `*` skips them all. Compile time. |
 | `modules.grouping` | `module` | `module` labels a tool with its module as a group; `none` adds no group. A `#[McpGroup]` on the tool replaces the module group. Compile time. |
 | `modules.per_module_servers` | `false` | Gives each module its own server, named after the lower-cased module. Compile time. |
 | `modules.always_prefix_module` | `false` | Prefixes every module tool's name with the snake-cased module name. Compile time. |

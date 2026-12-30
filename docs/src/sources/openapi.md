@@ -49,7 +49,7 @@ A document with `listInvoices`, `createInvoice`, `getInvoice` and `voidInvoice` 
 | `headers` | Extra headers, as a name to value map. |
 | `timeout` | Request timeout in seconds. Defaults to `sources.openapi.timeout`, and to `30` when that is unset. |
 | `scopes`, `abilities` | The authority an actor of this application needs. Required. |
-| `only`, `except` | `operationId`s, or `METHOD /path` entries such as `DELETE /invoices/{id}`. `only` is an allowlist: `*`, or leaving it out, exposes every operation, and an empty list exposes none. `except` removes from that. |
+| `only`, `except` | `operationId`s, or `METHOD /path` entries such as `DELETE /invoices/{id}`. `only` is an allowlist: `*`, or leaving it out, exposes every operation, and an empty list exposes none. `except` removes from that, and `*` in it removes everything. |
 | `prefix` | Prepended to every name, snake-cased. Defaults to the document key. An empty string means no prefix. |
 
 ## The schema comes from the document

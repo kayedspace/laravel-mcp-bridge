@@ -84,6 +84,7 @@ describe('discovery', function (): void {
         expect(compileOpenApi(['only' => ['listInvoices']])->names())->toBe(['billing_list_invoices'])
             ->and(compileOpenApi(['only' => ['DELETE /invoices/{id}']])->names())->toBe(['billing_void_invoice'])
             ->and(compileOpenApi(['except' => ['voidInvoice']])->names())->not->toContain('billing_void_invoice')
+            ->and(compileOpenApi(['except' => ['*']])->names())->not->toContain('billing_list_invoices')
             ->and(compileOpenApi(['only' => []])->names())->not->toContain('billing_list_invoices');
     });
 

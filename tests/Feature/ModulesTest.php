@@ -106,11 +106,11 @@ it('gives each module its own server when asked', function (): void {
     expect(toolNamed('list_invoices', compileModular())->server)->toBe('billing');
 });
 
-it('ignores a module the application excluded', function (): void {
-    config()->set('mcp-bridge.modules.except', ['Billing']);
+it('ignores a module the application excluded', function (string $except): void {
+    config()->set('mcp-bridge.modules.except', [$except]);
 
     expect(toolNamed('list_invoices', compileModular())->module)->toBeNull();
-});
+})->with(['by name' => 'Billing', 'with every other' => '*']);
 
 it('finds no module from an empty only list', function (): void {
     config()->set('mcp-bridge.modules.only', []);
