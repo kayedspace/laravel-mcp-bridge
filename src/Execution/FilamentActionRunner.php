@@ -1722,14 +1722,16 @@ class FilamentActionRunner
 
         foreach ($exception->errors() as $path => $messages) {
             $name = str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path;
-            $choices = $schema === null ? null : $this->choices($schema, $prefix, $name, $perRecord, records: $this->offers($call, $perRecord ? "data.{$name}" : $name));
+            // A form built per record takes its answers under `data`.
+            $sent = $perRecord && $name !== $path ? "data.{$name}" : $name;
+            $choices = $schema === null ? null : $this->choices($schema, $prefix, $name, $perRecord, records: $this->offers($call, $sent));
 
             if (is_array($messages) && $choices !== null && $choices !== []) {
                 $shown = array_map(fn (array $choice): string => $choice['label'] === '' || $choice['label'] === $choice['value'] ? $choice['value'] : "{$choice['value']} ({$choice['label']})", array_slice($choices, 0, 50));
                 $messages = [...$messages, 'For the answers given it offers: '.implode(', ', $shown).(count($choices) > 50 ? ', and '.(count($choices) - 50).' more.' : '.')];
             }
 
-            $errors[$name] = $messages;
+            $errors[$sent] = $messages;
         }
 
         return self::refusedInputs($errors);
