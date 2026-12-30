@@ -421,6 +421,9 @@ class Linter
             return [];
         }
 
+        // What a list takes, as its source names it, beside the fields it shows.
+        $inputs = array_filter(array_keys($omitted), fn (int|string $name): bool => preg_match('/^(search|table|(sort|filter)\..+)$/', (string) $name) === 1);
+
         // Said once per reason, with every field it covers: a resource
         // whose fields share one reason would otherwise repeat it per field.
         $byReason = [];
@@ -449,7 +452,10 @@ class Linter
             'MCP_BRIDGE_LINT_FIELDS_OMITTED',
             $candidate->id,
             implode(' ', $sentences),
-            'A field hidden from everyone, hidden by JavaScript, or computed by a closure never reaches an agent. Give it a plain attribute, and a hidden() or visible() closure where only some people may see it, which is asked on every call.',
+            implode(' ', array_filter([
+                count($inputs) === count($omitted) ? null : 'A field hidden from everyone, hidden by JavaScript, or computed by a closure never reaches an agent. Give it a plain attribute, and a hidden() or visible() closure where only some people may see it, which is asked on every call.',
+                $inputs === [] ? null : 'A list takes a filter that has a form field an agent can fill, and a search, sort or filter only on what an agent may read. Without it the list answers all the same, not narrowed by it.',
+            ])),
         )];
     }
 

@@ -296,3 +296,20 @@ it('says each reason a field was left out once, with every field it covers, in t
         .' Left out as a sort on a withheld, redacted or hidden field: sort.secret, sort.code.',
     );
 });
+
+it('advises on what was left out: a field, an input of a list, or both', function (array $omitted, array $says, array $never): void {
+    $candidate = new ToolCandidate(source: 'filament', id: 'filament:Tickets:list', target: new ClassTarget('Tickets'), meta: ['omitted' => $omitted]);
+
+    $hint = (string) (fn (): array => $this->omittedFields($candidate))->call(app(Linter::class))[0]->hint;
+
+    expect($hint)->toContain(...$says);
+
+    foreach ($never as $words) {
+        expect($hint)->not->toContain($words);
+    }
+})->with([
+    'a field' => [['summary' => 'its value is computed by a closure'], ['Give it a plain attribute'], ['form field']],
+    'a filter' => [['filter.mine' => 'its form has no field an agent can fill'], ['form field'], ['Give it a plain attribute']],
+    'the search' => [['search' => 'the table searches a withheld, redacted or hidden field'], ['form field'], ['Give it a plain attribute']],
+    'both' => [['summary' => 'its value is computed by a closure', 'sort.secret' => 'a sort on a withheld, redacted or hidden field'], ['Give it a plain attribute', 'form field'], []],
+]);

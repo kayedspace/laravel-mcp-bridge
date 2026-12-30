@@ -19,7 +19,7 @@ Each entry says what it means for an application that upgrades and does nothing:
 - `mcp-bridge:doctor`, and `php artisan doctor`, fail when the installed Filament or Livewire lacks a member the Filament source relies on. Before, they passed while no action or list of related records was served. The check names the member, the installed versions and what to update.
 - `mcp-bridge:lint` reports the same once, as `MCP_BRIDGE_LINT_FILAMENT_UNSUPPORTED`, and says that lists have no `search`, `sort`, `tab` or `filter` there, which nothing said before. An action or a list of related records that you list is still an error of its own, and its advice is to update Filament. Before, it was to change the configuration, which could not help.
 - `mcp-bridge:lint` warns of an action that `sources.filament.expose = all` found and that is not served because its form cannot be built without a record, with the closure that failed. Before, only `--all` showed it, so an action you use in the panel could be missing without a word, and some such refusals said the table has no action of that name. A warning does not fail the lint.
-- `mcp-bridge:lint` names a Filament list's filter that has no input because its form has no field an agent can fill, such as one of your own whose form is only text. Before, it was left out without a word.
+- `mcp-bridge:lint` names a Filament list's filter that has no input because its form has no field an agent can fill, such as one of your own whose form is only text. Before, it was left out without a word. Its advice for a filter, a sort or a search that was left out is about those now, where it was about table columns.
 
 ## [0.2.60] - 2026-12-30
 
