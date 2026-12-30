@@ -6,7 +6,7 @@ Each entry says what it means for an application that upgrades and does nothing:
 
 ## [Unreleased]
 
-An agent reads what a record's relation managers show, and finds by name the record it is to attach.
+An agent finds more of a Filament panel as a person does: related records, nested resources, rows a filter shows, and the values and forms that were left out or refused. Several security weaknesses are fixed too, most of them outside Filament: look for "Security weakness" under Fixed.
 
 ### Upgrading
 
@@ -29,7 +29,6 @@ An agent reads what a record's relation managers show, and finds by name the rec
 - `sources.filament.relations`: a read tool per table of related records, `filament_list_<model>_related_<relationship>`, with the `search`, `sort`, `tab`, `filter` and `fields` of any Filament list, for one owner's records alone. A relation manager, or a page that manages related records, can declare its own with `#[McpTool]`, `#[McpScope]`, `#[McpAbility]`, `#[McpOutput(withhold:)]`, `#[McpConfirm]`, `#[McpRateLimit]`, `#[McpGroup]` and `#[McpIgnore]`.
 - Creates, edits, actions and lists of related records of a [nested](https://filamentphp.com/docs/5.x/resources/nesting) Filament resource, listed like any other. A form field that has the name of a parent's key refuses the form.
 - `options_for: recordId` with `search` on a tool that runs an `AttachAction` or `AssociateAction`: the records its dropdown offers for that text. Not offered when the title or a column it searches is withheld or redacted.
-
 - `sources.filament.confirm_changes`, also in a panel's own entry: every create, edit and action of the Filament source asks for a confirmation, and no read does. An entry or `#[McpAction]` that says `confirm` either way still wins. Off by default.
 - `McpBridgePlugin::make()->issueForOthers(false)`: administrators see and revoke everyone's tokens and cannot issue one that acts as someone else. On by default, as before.
 - `mcp-bridge:prune-tokens --unused-clients=<days>` also deletes the OAuth clients that registered themselves and were never used, and `--pretend` lists them first. Off unless given.
@@ -41,7 +40,6 @@ An agent reads what a record's relation managers show, and finds by name the rec
 - A confirmation of a table's record action answers `MCP_BRIDGE_NOT_FOUND` for a row the table does not show as the call narrows it. Before, it asked, and the confirmed call was then not found.
 - A destructive tool's description says "Deletes data." only when it does: a `DELETE` route or OpenAPI operation, a model tool's delete, Filament's `DeleteAction` and `ForceDeleteAction`. A detach or dissociate says "Removes the link, not the record.", and any other, such as a command or a Filament action that records a payment, "May make a change that is hard to undo." Which tools are destructive and ask first has not changed. A source of your own can say it with `ToolCandidate::$consequence`.
 - The server's `instructions` describe the confirmation handshake when a tool asks for one, whether or not it is destructive, and not when `security.destructive` is `allow` and nothing asks.
-
 - `GrantsMcpScopes` is asked once for a list of tools, not once per tool. It is asked again for each call that runs, and nothing is kept for the next message, so a lowered level still narrows the next call in a stdio process or an Octane worker.
 - A call asks only the tool it names whether the person may see it. Before, every tool of the server was asked its scope, policy and panel first.
 
