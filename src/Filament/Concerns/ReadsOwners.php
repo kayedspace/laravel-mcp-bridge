@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Concerns\HasUlids;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection as SupportCollection;
 use Illuminate\Support\Str;
 use RuntimeException;
@@ -138,8 +139,27 @@ trait ReadsOwners
 
         return match (true) {
             in_array(HasUlids::class, $traits, true) => Str::isUlid($value),
-            in_array(HasUuids::class, $traits, true), $model->getKeyType() !== 'int' => Str::isUuid($value),
-            default => $value !== '' && ctype_digit($value),
+            in_array(HasUuids::class, $traits, true) => Str::isUuid($value),
+            $model->getKeyType() === 'int' => ctype_digit($value),
+            default => $this->fitsKeyColumn($value, $model),
+        };
+    }
+
+    /**
+     * For a key a model only calls a string, which says nothing of its form:
+     * a staff number, a uuid without Laravel's trait, or a number too long
+     * for a script. The column's own type decides what it can be compared
+     * with, and one not known here takes a uuid alone.
+     */
+    protected function fitsKeyColumn(string $value, Model $model): bool
+    {
+        $columns = $model->getConnection()->getSchemaBuilder()->getColumns($model->getTable());
+        $type = strtolower(Arr::first($columns, fn (array $column): bool => $column['name'] === $model->getKeyName())['type_name'] ?? '');
+
+        return match (true) {
+            str_contains($type, 'char'), str_contains($type, 'text') => $value !== '',
+            str_contains($type, 'int') => ctype_digit($value),
+            default => Str::isUuid($value),
         };
     }
 
