@@ -123,6 +123,7 @@ return [
             //     'scopes' => ['read' => 'support:read', 'write' => 'support:write'],
             //     'rate_limit' => '30/minute',
             //     'confirm_changes' => true,
+            //     'files' => true,       // agents may send files to its forms
             //     'prefix' => 'desk',    // the word its tool names carry: filament_list_desk_orders
             //     'group' => 'support',  // a group a server's `groups` can claim
             //     'tenancy' => true,     // serve a panel with tenancy, inside the tenant ResolvesTenant names
@@ -197,6 +198,9 @@ return [
             // Every create, edit and action asks for a confirmation, not only a destructive
             // one; an entry's `'confirm' => false` lets one run unasked. Reads never ask.
             'confirm_changes' => false,
+            // The file fields of a form take the id of a file sent first, through upload_file or
+            // an upload link. Off, a form that asks for one is served only when withhold_input names it.
+            'files' => false,
             // A confirmation also states the action's own modalHeading() and
             // modalDescription(), worked out for the record. Off by default:
             // they are the application's sentences, which withhold and redact

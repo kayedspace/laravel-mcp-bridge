@@ -212,6 +212,7 @@ What a panel's entry leaves out is what `sources.filament` says, so a panel writ
 | `scopes` | `read` and `write` for this panel's tools under `expose = all`. A kind left out is the source's. |
 | `rate_limit` | A limit for this panel's tools, or one for `read` and one for `write`. A tool's own entry or `#[McpRateLimit]` beats it, and it beats `sources.filament.rate_limit`. Anything that is neither refuses the panel's tools. |
 | `confirm_changes` | [`sources.filament.confirm_changes`](#every-change-asks-first) for this panel, so one panel's changes can ask while another's do not. |
+| `files` | [`sources.filament.files`](#files) for this panel, so agents may send files to one panel's forms and not another's. |
 | `prefix` | The word this panel's tool names carry: `desk` names `filament_list_desk_orders`. An empty string names them bare, as the first panel's are. Unset, it is the panel's id for a panel after the first and nothing for the first. |
 | `group` | A group, or a list of groups, every tool of this panel is in, beside what its resource declares with `#[McpGroup]`. A server whose `groups` names it serves the panel: see [where a tool lands](/guide/servers-and-modules#where-a-tool-lands). |
 | `tenancy` | `true` serves [a panel with tenancy](#a-panel-with-tenancy). Read from the panel's own entry only. |
@@ -469,6 +470,7 @@ Under `expose = all`, each parent has to answer for the person as well as the re
 | `sources.filament.authority` | `'policy'` | Under `expose = all`, what the default ability asks: the model policy, or with `resource` the resource itself. See [authority from the resource](#authority-from-the-resource). |
 | `sources.filament.rate_limit` | `null` | A rate limit for every Filament tool whose entry sets none, such as `30/minute`, or one for reads and one for changes: `['read' => '60/minute', 'write' => '10/minute']`. |
 | `sources.filament.confirm_changes` | `false` | Every create, edit and action asks for a confirmation before it runs. See [every change asks first](#every-change-asks-first). |
+| `sources.filament.files` | `false` | A form's file fields take the id of a file sent first. See [files](#files). |
 | `sources.filament.modal_in_confirmation` | `false` | A confirmation also states the action's own modal heading and description. See [destructive actions](#destructive-actions). |
 
 The shipped `ops` server lists `filament` among its sources, so these tools land on `/mcp/ops`, behind `auth:mcp-bridge`. Set `sources.filament.server` to place them elsewhere; the full order is in [where a tool lands](/guide/servers-and-modules#where-a-tool-lands).
@@ -696,13 +698,32 @@ On a relation manager or a page that manages related records, the related resour
 
 A form with no record to fill the field from, a create page or a create button, cannot be submitted when it requires the field. Such an action is refused, naming the field; `mcp-bridge:lint` reports it as an error when the action is listed and a warning when `expose = all` found it. An action on a record is served, since the record may fill the field; one whose form does not fill it answers Filament's own validation error. `withhold_input` is read again on every call, so adding a name takes effect at once.
 
-A file field is named the same way, and has to be for its form to be served, since an agent has no file to send. Its record keeps the file it has:
+A file field is named the same way, and has to be for its form to be served, unless [agents may send files](#files) and the field can take one. Its record keeps the file it has:
 
 ```php
 'edit:save' => ['scopes' => ['expenses:write'], 'abilities' => ['edit-expenses'], 'withhold_input' => ['receipt', 'lines.*.scan']],
 ```
 
 A call saves neither the field's column nor what the field saves through a relationship, as `SpatieMediaLibraryFileUpload` does. In the panel, a stored path whose file is missing from the disk comes up as an empty field, and saving the form writes `null` over it; a call leaves the path in place, and hands it to the action's own code in `$data`. A hook of the form that clears the file, such as another field's `afterStateUpdated()`, does not clear it here either. A list with a file in its items is withheld whole, as any list with a withheld field is. On a form with no record, that list is also refused when it starts with an item (`defaultItems()` is 1 unless you change it) that requires an answer.
+
+#### Files
+
+A form's file fields are not inputs until you switch them on, for every panel or in [one panel's entry](#a-panel-s-own-settings):
+
+```php
+'filament' => [
+    'files' => true,
+],
+```
+
+`FileUpload`, `SpatieMediaLibraryFileUpload` and any other field built on Filament's `BaseFileUpload` then takes the `upload_id` of a file sent first, with [`upload_file` or an upload link](/guide/uploads). Under `expose = all` this also serves the forms that were refused only for asking for a file, so read the new list with `php artisan mcp-bridge:tools`.
+
+- **The file is checked and stored by Filament**, as one a person uploads is: the field's types, size and number of files, its disk, directory, visibility and file names, and what it saves through a relationship. Livewire's own rule for uploads, 12 MB unless you change `temporary_file_upload.rules`, holds as well, and the input names the smaller limit.
+- **A field of one file** takes the new file in place of the one that is there, and a `multiple()` field **adds** the files to the ones it has. An agent cannot remove a file: an empty value leaves the field as it is.
+- **Only an upload's id is taken**, of a file this person sent. The path of a file that is on the disk already is refused.
+- **What was not sent a file is left alone**, as a [withheld](#fields-an-agent-never-fills) one is. `withhold_input` keeps any one file field out while files are on.
+
+A confirmation names each file with its name and size. Two kinds of field still take no file, and their form is served only when `withhold_input` names them: one inside a list, a `Repeater` or a `Builder`, since a list is replaced whole and would lose the files its items have, and one in a [form built per record](#forms-built-per-record). A page whose field is disabled or hidden for the record refuses the file by name.
 
 #### Forms built per record
 
@@ -722,7 +743,7 @@ A form built per record or from its own state, `schema(fn (Order $record) => [..
 | A button Filament turns into a link: one with its own `url()`; a create, edit or view button when the resource has that page (an edit button on the edit page and a view button on the view page excepted); and a relation manager's or related page's create, edit or view button when its related resource has that page. A button that is a `modal()`, keeps its click handler with `livewireClickHandlerEnabled()`, or is set to a model other than that resource's is not a link | Filament never runs a link on the server. List `create:create` or `edit:save` to serve the page's form; `get` reads what a view page shows. |
 | A button that only shows something: no action closure, and its modal's submit turned off, such as a `ViewAction` | It changes nothing; `get` reads the record. |
 | A wizard, in a modal or on a create or edit page | Its steps validate one at a time in the browser. |
-| A form with a file upload that `withhold_input` does not name | An agent has no file to send. Name the field and the form is served [without it](#fields-an-agent-never-fills), unless a form with no record requires the file. |
+| A form with a file upload that `withhold_input` does not name, while [files](#files) are off, or inside a list or a form built per record | No agent sends a file there. Name the field and the form is served [without it](#fields-an-agent-never-fills), unless a form with no record requires the file. |
 | A form field named like the record key, the related key, the key of a [parent](#nested-resources), `confirm`, `idempotency_key`, `options_for`, or `search` where the tool offers it | The tool already takes an argument by that name. |
 | A form field marked `password()`, or named by `security.redact` or `security.withhold`, that the entry's `accept_secrets` does not name | An agent's answers pass through the company that runs it. See [secret fields](#secret-fields). |
 | A form with no record whose required field `withhold_input` names, or one a closure requires of a blank record or fails to say | Nothing would ever fill the field, so the form could never be submitted. See [fields an agent never fills](#fields-an-agent-never-fills). |

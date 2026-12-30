@@ -55,6 +55,7 @@ use KayedSpace\McpBridge\Tests\Fixtures\Filament\PanelUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\UnverifiedPanelUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Voucher;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\VoucherResource;
+use KayedSpace\McpBridge\Uploads\UploadStore;
 use Livewire\LivewireManager;
 use Livewire\Mechanisms\DataStore;
 
@@ -2104,7 +2105,7 @@ describe('entering a panel that requires a verified email', function (): void {
 /** Stand in a release that renamed one member, as the next one may. */
 function breakFilamentContract(): void
 {
-    app()->bind(FilamentActionRunner::class, fn ($app) => new class($app->make(LivewireManager::class), $app->make(DataStore::class), $app, $app->make('events'), $app->make(Redactor::class), $app->make(FilamentFieldReader::class)) extends FilamentActionRunner
+    app()->bind(FilamentActionRunner::class, fn ($app) => new class($app->make(LivewireManager::class), $app->make(DataStore::class), $app, $app->make('events'), $app->make(Redactor::class), $app->make(FilamentFieldReader::class), $app->make(UploadStore::class)) extends FilamentActionRunner
     {
         protected function contract(): array
         {

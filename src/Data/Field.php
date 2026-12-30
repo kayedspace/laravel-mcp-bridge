@@ -13,7 +13,7 @@ use KayedSpace\McpBridge\Enums\WireIn;
  *
  * @phpstan-import-type WireArray from Wire
  *
- * @phpstan-type FieldArray array{path: string, type: string, required: bool, nullable: bool, description: string|null, format: string|null, pattern: string|null, enum: list<string>, min: int|float|null, max: int|float|null, default: mixed, examples: list<mixed>, hidden: bool, filled_from: string|null, wire: WireArray|null, origin: list<string>, unexpressible: list<string>, file: list<string>}
+ * @phpstan-type FieldArray array{path: string, type: string, required: bool, nullable: bool, description: string|null, format: string|null, pattern: string|null, enum: list<string>, min: int|float|null, max: int|float|null, default: mixed, examples: list<mixed>, hidden: bool, filled_from: string|null, wire: WireArray|null, origin: list<string>, unexpressible: list<string>, file?: list<string>}
  */
 final readonly class Field
 {
@@ -178,7 +178,8 @@ final readonly class Field
             'wire' => $this->wire?->toArray(),
             'origin' => $this->origin,
             'unexpressible' => $this->unexpressible,
-            'file' => $this->file,
+            // Only when set, so an export taken before it existed still diffs clean.
+            ...($this->file === [] ? [] : ['file' => $this->file]),
         ];
     }
 
@@ -203,7 +204,7 @@ final readonly class Field
             wire: $data['wire'] === null ? null : Wire::fromArray($data['wire']),
             origin: $data['origin'],
             unexpressible: $data['unexpressible'],
-            file: $data['file'],
+            file: $data['file'] ?? [],
         );
     }
 }

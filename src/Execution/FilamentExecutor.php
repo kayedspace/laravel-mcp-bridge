@@ -45,6 +45,7 @@ use KayedSpace\McpBridge\Data\SourceResult;
 use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\Discovery\FilamentFieldReader;
 use KayedSpace\McpBridge\McpBridgeManager;
+use KayedSpace\McpBridge\Uploads\Uploads;
 use Throwable;
 use WeakMap;
 
@@ -382,7 +383,7 @@ class FilamentExecutor implements ExecutesTools
         }
 
         try {
-            return $this->entered($call->actor, $panel, $resource, function () use ($call, $target, $resource, $work): SourceResult {
+            return $this->entered($call->actor, $panel, $resource, function () use ($call, $target, $resource, $work, $panel): SourceResult {
                 // What every page of the resource asks on mount, before its
                 // own check, of each resource it is nested under as well. It
                 // is canViewAny() unless the resource says otherwise. Asked
@@ -392,6 +393,17 @@ class FilamentExecutor implements ExecutesTools
                     if (! $asked::canAccess()) {
                         throw new AuthorizationException;
                     }
+                }
+
+                // Asked on the call too, so switching files off holds before
+                // the manifest is built again.
+                $files = $this->setting($panel, 'files') === true ? [] : Uploads::in($call);
+
+                if ($files !== []) {
+                    return SourceResult::failed(422, [
+                        'message' => 'The input was not valid.',
+                        'errors' => array_map(fn (): array => ['This form takes no file from an agent any more; leave it out.'], $files),
+                    ]);
                 }
 
                 return $this->actions->underParents($resource, $call, fn (): SourceResult => $work($target, $resource));

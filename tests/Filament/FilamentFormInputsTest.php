@@ -37,13 +37,18 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rules\Unique;
 use KayedSpace\McpBridge\Data\Field;
+use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\Data\ToolResult;
+use KayedSpace\McpBridge\Execution\ToolRunner;
 use KayedSpace\McpBridge\Lint\Linter;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
+use KayedSpace\McpBridge\Models\McpUpload;
 use KayedSpace\McpBridge\Schema\JsonSchemaCompiler;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Expense;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\ExpenseResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\PanelUser;
+use KayedSpace\McpBridge\Uploads\UploadStore;
+use Livewire\Features\SupportFileUploads\FileUploadConfiguration;
 
 /*
  * What a form asks an agent for, one form per test: the limits it publishes
@@ -1195,5 +1200,217 @@ describe('a field the form disables', function (): void {
 
         expect($this->mcpTool('filament_adjust_expense')->input->get('data')?->description)->toContain('they are: title.')
             ->and(array_keys($this->callMcpTool('filament_adjust_expense', ['id' => $this->expense->id, 'data' => ['answer' => '99']], expenseAgent())->structured['errors'] ?? []))->toBe(['data.answer']);
+    });
+});
+
+describe('a file an agent sends', function (): void {
+    /** One file, several, one in a group, and two the agent is never sent for. */
+    function formOfFiles(): Closure
+    {
+        $file = fn (string $name): FileUpload => FileUpload::make($name)->disk('receipts');
+
+        return fn (): array => [
+            TextInput::make('title'),
+            $file('receipt')->acceptedFileTypes(['text/plain', 'application/pdf'])->maxSize(20),
+            $file('lines')->multiple()->maxFiles(3),
+            Group::make([TextInput::make('note'), $file('photo'), $file('scan')])->statePath('meta'),
+            // As the media library's field saves: nothing in the data, everything
+            // through the relationship, and each saved file its state has no key of is deleted.
+            $file('media')->multiple()->dehydrated(false)
+                ->loadStateFromRelationshipsUsing(fn (FileUpload $component) => $component->rawState(['saved-1' => 'm.txt']))
+                ->saveRelationshipsUsing(function (FileUpload $component): void {
+                    test()->saves = [...test()->saves, array_keys($component->getRawState())];
+                }),
+        ];
+    }
+
+    /** @return list<string> what a run left behind of the files it handed Livewire */
+    function livewireFiles(): array
+    {
+        return FileUploadConfiguration::storage()->allFiles();
+    }
+
+    beforeEach(function (): void {
+        createUploadsTable();
+        Storage::fake('local');
+        Storage::fake('receipts');
+
+        foreach (['r.txt', 'a.txt', 'b.txt', 'p.txt', 's.txt'] as $file) {
+            Storage::disk('receipts')->put($file, 'saved');
+        }
+
+        config()->set('mcp-bridge.sources.filament.files', true);
+        serveExpenseForm(formOfFiles(), ['withhold_input' => ['meta.scan', 'media']]);
+        $this->saves = [];
+        $this->agent = expenseAgent();
+        $this->saved = ['title' => 'Taxi', 'receipt' => 'r.txt', 'lines' => ['a.txt', 'b.txt'], 'meta' => ['note' => 'Late', 'photo' => 'p.txt', 'scan' => 's.txt']];
+        $this->expense = Expense::query()->create($this->saved);
+        $this->upload = fn (string $name = 'new.txt', string $contents = 'new'): string => app(UploadStore::class)->stage($name, base64_encode($contents), $this->agent)->id;
+        $this->send = fn (array $answers, string $tool = 'filament_save_expense'): ToolResult => $this->callMcpTool($tool, [...($tool === 'filament_create_expense' ? [] : ['id' => $this->expense->id]), ...$answers], $this->agent);
+        $this->held = fn (): array => $this->expense->refresh()->only(array_keys($this->saved));
+    });
+
+    afterEach(function (): void {
+        expect(livewireFiles())->toBe([]);
+    });
+
+    it('is asked for only where files are switched on, for the source or for the panel', function (): void {
+        $input = $this->mcpTool('filament_save_expense')->input;
+
+        expect($input->get('receipt'))->file->toBe(['file', 'mimetypes:text/plain,application/pdf', 'max:20'])->format->toBe('mcp-upload')->required->toBeFalse()
+            ->and(described($input->get('receipt')))->toContain('Receipt.', 'upload_id', 'at most 20 KB', 'takes the place of')
+            ->and($input->get('lines')?->type->value)->toBe('array')
+            ->and($input->get('lines')?->max)->toBe(3)
+            ->and(described($input->get('lines')))->toContain('added to')
+            // Livewire's own limit, which the panel's upload meets first.
+            ->and($input->get('lines.*')?->file)->toBe(['file', 'max:12288'])
+            ->and($input->get('meta.photo')?->file)->not->toBe([])
+            ->and($input->get('meta.scan')?->hidden)->toBeTrue();
+
+        $refusal = fn (): string => app(ManifestCompiler::class)->compile()->refusals['filament:'.ExpenseResource::class.':edit:save'][0]->message ?? '';
+        config()->set('mcp-bridge.sources.filament.files', false);
+
+        expect($refusal())->toContain('asks for a file in [receipt]', 'sources.filament.files');
+
+        config()->set('mcp-bridge.sources.filament.panel', ['desk' => ['files' => true]]);
+
+        expect($refusal())->toBe('');
+    });
+
+    it('is stored as a browser\'s is, on a create and in place of the one a record has', function (string $tool): void {
+        $result = ($this->send)(['title' => 'Bus', 'receipt' => ($this->upload)('ticket.txt', 'ticket'), 'meta' => ['photo' => ($this->upload)('photo.txt', 'photo')]], $tool);
+        $expense = Expense::query()->latest('id')->first();
+
+        expect($result->isError)->toBeFalse($result->text)
+            ->and($expense?->title)->toBe('Bus')
+            ->and($expense?->receipt)->not->toBe('r.txt')
+            ->and(Storage::disk('receipts')->get((string) $expense?->receipt))->toBe('ticket')
+            ->and(Storage::disk('receipts')->get($expense?->meta['photo']))->toBe('photo')
+            // The ones it was not sent, and the ones it never is.
+            ->and($expense?->lines ?? [])->toBe($tool === 'filament_create_expense' ? [] : ['a.txt', 'b.txt'])
+            ->and($expense?->meta['scan'] ?? null)->toBe($tool === 'filament_create_expense' ? null : 's.txt')
+            ->and($this->saves)->toBe([]);
+    })->with(['filament_create_expense', 'filament_save_expense']);
+
+    it('is added to the ones a field of several has', function (): void {
+        $result = ($this->send)(['lines' => [($this->upload)('c.txt', 'third')]]);
+        $files = $this->expense->refresh()->lines;
+
+        expect($result->isError)->toBeFalse($result->text)
+            ->and(array_slice($files, 0, 2))->toBe(['a.txt', 'b.txt'])
+            ->and($files)->toHaveCount(3)
+            ->and(Storage::disk('receipts')->get($files[2]))->toBe('third')
+            ->and(($this->held)())->toEqual([...$this->saved, 'lines' => $files]);
+    });
+
+    it('is left as it is when nothing is sent for it', function (array $nothing): void {
+        $result = ($this->send)(['title' => 'Bus', ...$nothing]);
+
+        expect($result->isError)->toBeFalse($result->text)
+            ->and(($this->held)())->toEqual([...$this->saved, 'title' => 'Bus']);
+    })->with([
+        'left out' => [[]],
+        'null' => [['receipt' => null, 'lines' => null, 'meta' => ['photo' => null]]],
+        'empty' => [['receipt' => '', 'lines' => []]],
+    ]);
+
+    it('is held to the form\'s limits and Livewire\'s, and can be sent again', function (Closure $answers, string $path, string $says): void {
+        config()->set('livewire.temporary_file_upload.rules', ['required', 'file', 'max:30']);
+        $sent = $answers->call($this);
+        $files = Storage::disk('receipts')->allFiles();
+
+        $result = ($this->send)(['title' => 'Bus', ...$sent]);
+
+        expect(array_keys($result->structured['errors'] ?? []))->toBe([$path])
+            ->and($result->structured['errors'][$path][0])->toContain($says)
+            ->and(($this->held)())->toEqual($this->saved)
+            ->and(Storage::disk('receipts')->allFiles())->toBe($files)
+            ->and(McpUpload::query()->get()->every(fn (McpUpload $upload): bool => Storage::disk('local')->exists($upload->path)))->toBeTrue();
+    })->with([
+        'another type' => [fn (): array => ['receipt' => ($this->upload)('page.html', '<html><body>x</body></html>')], 'receipt', 'type'],
+        'too large for the field' => [fn (): array => ['receipt' => ($this->upload)('long.txt', str_repeat('x', 21 * 1024))], 'receipt', '20'],
+        'too large for Livewire' => [fn (): array => ['meta' => ['photo' => ($this->upload)('long.txt', str_repeat('x', 31 * 1024))]], 'meta.photo', '30'],
+        'more than the field takes' => [fn (): array => ['lines' => [($this->upload)(), ($this->upload)()]], 'lines', '3'],
+    ]);
+
+    it('is never taken as a path, another person\'s upload or an answer to a field nobody fills', function (Closure $answers, string $path): void {
+        $result = ($this->send)($answers->call($this));
+
+        expect(array_keys($result->structured['errors'] ?? []))->toBe([$path])
+            ->and(($this->held)())->toEqual($this->saved)
+            ->and($this->saves)->toBe([]);
+    })->with([
+        'a path on the disk' => [fn (): array => ['receipt' => 's.txt'], 'receipt'],
+        'a path among several' => [fn (): array => ['lines' => ['s.txt']], 'lines.0'],
+        'another\'s upload' => [fn (): array => ['receipt' => app(UploadStore::class)->stage('x.txt', base64_encode('x'), expenseAgent())->id], 'receipt'],
+        'a withheld one' => [fn (): array => ['meta' => ['scan' => ($this->upload)()]], 'meta.scan'],
+        'a withheld one at the top' => [fn (): array => ['media' => ($this->upload)()], 'media'],
+    ]);
+
+    it('is refused for a field the form disables or does not show', function (Closure $field, string $says): void {
+        serveExpenseForm(fn (): array => [TextInput::make('title'), $field(FileUpload::make('receipt')->disk('receipts'))]);
+
+        expect(($this->send)(['receipt' => ($this->upload)()])->structured['errors']['receipt'][0] ?? '')->toContain($says)
+            ->and($this->expense->refresh()->receipt)->toBe('r.txt')
+            ->and(($this->send)(['title' => 'Bus', 'receipt' => null])->isError)->toBeFalse();
+    })->with([
+        'disabled' => [fn (FileUpload $field): FileUpload => $field->disabled(fn (?Expense $record): bool => $record?->title === 'Taxi'), 'disabled'],
+        'hidden' => [fn (FileUpload $field): FileUpload => $field->visible(fn (Get $get): bool => $get('title') === 'Bus'), 'does not show'],
+    ]);
+
+    it('is saved through its relationship when the field keeps it there, and no other field is', function (): void {
+        serveExpenseForm(formOfFiles(), ['withhold_input' => ['meta.scan']]);
+
+        expect(($this->send)(['title' => 'Bus'])->isError)->toBeFalse()
+            ->and($this->saves)->toBe([])
+            ->and(($this->send)(['media' => [($this->upload)()]])->isError)->toBeFalse()
+            ->and($this->saves)->toHaveCount(1)
+            ->and($this->saves[0])->toHaveCount(2)->toContain('saved-1')
+            ->and(($this->held)())->toEqual([...$this->saved, 'title' => 'Bus']);
+    });
+
+    it('is taken by an action\'s form, named in its confirmation, and untouched until it is confirmed', function (): void {
+        $entry = ['scopes' => ['expenses:write'], 'abilities' => ['change-expenses'], 'confirm' => true];
+        config()->set('mcp-bridge.sources.filament.actions', [ExpenseResource::class => ['edit:settle' => $entry]]);
+        ExpenseResource::$form = fn (): array => [];
+        ExpenseResource::$actions = fn (): array => [
+            Action::make('settle')
+                ->schema([FileUpload::make('receipt')->disk('receipts')->preserveFilenames()->required()])
+                ->modalDescription(fn (): string => 'Kept with the expense.')
+                ->action(fn (array $data, Expense $record) => $record->update($data)),
+        ];
+        $answers = ['receipt' => ($this->upload)('signed.txt', 'signed')];
+        $asked = ($this->send)($answers, 'filament_settle_expense');
+
+        expect($asked->errorCode)->toBe('MCP_BRIDGE_CONFIRMATION_REQUIRED')
+            ->and($asked->structured['confirmation']['files'])->toBe([['input' => 'receipt', 'name' => 'signed.txt', 'size' => 6]])
+            ->and(livewireFiles())->toBe([])
+            ->and($this->expense->refresh()->receipt)->toBe('r.txt')
+            ->and($this->confirmMcpTool('filament_settle_expense', ['id' => $this->expense->id, ...$answers], $this->agent)->isError)->toBeFalse()
+            ->and($this->expense->refresh()->receipt)->toBe('signed.txt')
+            ->and(Storage::disk('receipts')->get('signed.txt'))->toBe('signed');
+    });
+
+    it('is still refused in a list\'s items and in a form built per record', function (): void {
+        $refusals = fn (): array => array_map(fn (array $refusals): string => $refusals[0]->message, app(ManifestCompiler::class)->compile()->refusals);
+        serveExpenseForm(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name'), FileUpload::make('scan')])]);
+
+        expect($refusals()['filament:'.ExpenseResource::class.':edit:save'] ?? '')->toContain('asks for a file in [lines]');
+
+        ExpenseResource::$form = fn (): array => [];
+        ExpenseResource::$actions = fn (): array => [Action::make('settle')->schema(fn (?Expense $record): array => [TextInput::make('title'), FileUpload::make('receipt')])->action(fn () => null)];
+        config()->set('mcp-bridge.sources.filament.actions', [ExpenseResource::class => ['edit:settle' => ['scopes' => ['expenses:write'], 'abilities' => ['change-expenses']]]]);
+
+        expect($refusals()['filament:'.ExpenseResource::class.':edit:settle'] ?? '')->toContain('asks for a file in [receipt]');
+    });
+
+    it('is refused once files are switched off, by a manifest from before', function (): void {
+        $definition = $this->mcpTool('filament_save_expense');
+        config()->set('mcp-bridge.sources.filament.files', false);
+
+        $result = app(ToolRunner::class)->run(new ToolCall($definition, ['id' => $this->expense->id, 'receipt' => ($this->upload)()], $this->agent, 'r1'));
+
+        expect(array_keys($result->structured['errors'] ?? []))->toBe(['receipt'])
+            ->and(($this->held)())->toEqual($this->saved);
     });
 });

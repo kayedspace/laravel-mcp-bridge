@@ -89,6 +89,15 @@ exposure is opt-in and authority is explicit:
   the company that runs it. It is refused at compile and again on every call,
   and what an agent sent for one the entry accepts, or the form refuses, is
   masked in the audit trail.
+- A file reaches a tool only as an upload's id, checked against its owner,
+  its server and its end on every call and refused before the tool runs. An
+  upload link takes one file at an address whose signature is the secret, so
+  the address is never written down. Filament's file fields are inputs only
+  where `sources.filament.files` says so, asked again on every call. A file
+  field holds what the form held and files this package was sent, never a
+  text an agent wrote, since Filament saves a text there as a path. One that
+  was sent no file is left alone: neither its column nor what it saves
+  through a relationship is written.
 - A Filament column or entry a `hidden()` or `visible()` closure decides is a
   field, asked on every call as the actor, of the record and on the page
   Filament would ask it on. What the closure hides, or fails to answer, is
@@ -127,7 +136,7 @@ is declared on it, with the attributes a resource takes.
 
 Exempt, on purpose: remote and OpenAPI settings (no PHP code to carry an
 attribute), a Filament panel's own entry under `sources.filament.panel`
-(`expose`, `authority`, `scopes`, `rate_limit`, `confirm_changes`,
+(`expose`, `authority`, `scopes`, `rate_limit`, `confirm_changes`, `files`,
 `prefix`, `group` and `tenancy` are the source's defaults said for one
 panel, and a tool's attribute or entry still beats them), a Filament resource's `panel` (the
 panel is where the resource is found) and `preview`, `allow_denied`, `accept_secrets`,

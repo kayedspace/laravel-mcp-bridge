@@ -1155,7 +1155,7 @@ class FilamentSource implements PreviewsCalls, Source
 
                 $relatedTo = $managed ?? $relation;
                 $relatedModel = $relatedTo === null ? null : $this->relationship($model, $relatedTo)?->getRelated();
-                $read = $this->actions->read($resource, $page, $action, $relation, $withheld, $relatedTo === null ? null : fn (array $columns): bool => $this->searchable(
+                $read = $this->actions->takingFiles($this->executor->setting($panel, 'files') === true)->read($resource, $page, $action, $relation, $withheld, $relatedTo === null ? null : fn (array $columns): bool => $this->searchable(
                     $columns,
                     ['withhold' => $this->withheldRelated($resource, $page, $relation ?? 'table', $relatedTo, $panel)],
                     $relatedModel ?? $model,

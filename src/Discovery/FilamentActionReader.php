@@ -19,6 +19,7 @@ use Filament\Actions\EditAction;
 use Filament\Actions\Exceptions\ActionNotResolvableException;
 use Filament\Actions\ForceDeleteAction;
 use Filament\Actions\ViewAction;
+use Filament\Forms\Components\BaseFileUpload;
 use Filament\Forms\Components\Builder;
 use Filament\Forms\Components\Checkbox;
 use Filament\Forms\Components\CheckboxList;
@@ -56,11 +57,13 @@ use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Filters\QueryBuilder;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TernaryFilter;
+use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Exists;
 use Illuminate\Validation\Rules\Unique;
@@ -74,6 +77,7 @@ use KayedSpace\McpBridge\Execution\FilamentActionRunner;
 use KayedSpace\McpBridge\Execution\FilamentExecutor;
 use KayedSpace\McpBridge\Execution\IdempotencyKeys;
 use KayedSpace\McpBridge\Schema\RuleMapper;
+use Livewire\Features\SupportFileUploads\FileUploadConfiguration;
 use ReflectionClass;
 use ReflectionFunction;
 use ReflectionMethod;
@@ -126,10 +130,22 @@ class FilamentActionReader
     /** The state path Filament gives the first mounted action's form. */
     protected const PREFIX = 'mountedActions.0.data.';
 
+    /** Whether a form's file fields are inputs, as `sources.filament.files` says. */
+    protected bool $files = false;
+
     public function __construct(
         protected RuleMapper $rules,
         protected FilamentActionRunner $runner,
     ) {}
+
+    /** This reader for a panel whose agents may send files, or may not. */
+    public function takingFiles(bool $takes): static
+    {
+        $reader = clone $this;
+        $reader->files = $takes;
+
+        return $reader;
+    }
 
     /**
      * @param  class-string<resource>  $resource
@@ -1200,20 +1216,30 @@ class FilamentActionReader
         $kept = array_map(Field::unstarred(...), $withheld);
 
         foreach ($components as $path => $component) {
+            $inside = $this->insideAnother($path, array_keys($components));
+            $isFile = $component instanceof BaseFileUpload && ! $inside && ! $perRecord;
+
             // One an agent never fills is left as the record has it.
-            if ($this->runner->holdsFile($component) && ! $this->runner->keptOut($kept, $path)) {
-                $problems[] = "its form asks for a file in [{$path}], and a file reaches a Filament form only through a browser upload";
+            if ($this->runner->holdsFile($component) && ! $this->runner->keptOut($kept, $path) && ! ($isFile && $this->files)) {
+                $problems[] = "its form asks for a file in [{$path}], ".($isFile
+                    ? 'which an agent sends only where sources.filament.files is on: switch it on, or leave the field out with withhold_input'
+                    : 'inside a list or a form built per record, where an agent never sends one: leave it out with withhold_input');
 
                 continue;
             }
 
             // A field inside another one, a Repeater's item or a Builder's
             // block, is described by its parent.
-            if ($component instanceof Hidden || $this->insideAnother($path, array_keys($components))) {
+            if ($component instanceof Hidden || $inside) {
                 continue;
             }
 
             $described = $this->field($path, $component, $rules[$path] ?? [], $perRecord, $mapper);
+
+            if ($component instanceof BaseFileUpload && $isFile) {
+                $described = $this->file($described[0], $component);
+            }
+
             $undecidedHere = $undecided[$path] ?? [];
 
             if ($undecidedHere !== []) {
@@ -1382,6 +1408,69 @@ class FilamentActionReader
         }
 
         return $made instanceof Unique || $made instanceof Exists ? $made : null;
+    }
+
+    /**
+     * A file field as the input that takes the upload id of its file, or a
+     * list of them, held to what the field asks of a file and what Livewire
+     * asks of every upload before it. Only limits that are written down: one
+     * a closure sets is said, and Filament checks it on the call.
+     *
+     * @return non-empty-list<Field>
+     */
+    protected function file(Field $field, BaseFileUpload $component): array
+    {
+        $most = [$this->setting($component, 'maxSize')];
+        $rules = ['file'];
+        $types = $this->setting($component, 'acceptedFileTypes');
+        $types = $types instanceof Arrayable ? $types->toArray() : $types;
+        $least = $this->setting($component, 'minSize');
+
+        if (is_array($types) && $types !== []) {
+            $rules[] = 'mimetypes:'.implode(',', array_filter($types, is_string(...)));
+        }
+
+        foreach (Arr::wrap(FileUploadConfiguration::rules()) as $rule) {
+            if (is_string($rule) && str_starts_with($rule, 'max:') && is_numeric(substr($rule, 4))) {
+                $most[] = (int) substr($rule, 4);
+            } elseif (is_string($rule) && ! in_array($rule, ['required', 'file'], true)) {
+                $rules[] = $rule;
+            }
+        }
+
+        $most = array_filter($most, is_int(...));
+        $rules = [...$rules, ...(is_int($least) ? ["min:{$least}"] : []), ...($most === [] ? [] : ['max:'.min($most)])];
+        $says = array_filter([$types, $least, $this->setting($component, 'maxSize')], fn (mixed $limit): bool => $limit instanceof Closure) === []
+            ? []
+            : ['its limits depend on the record or the other answers'];
+        $file = $this->rules->map($field->path, $rules, WireIn::Body);
+
+        if (! $component->isMultiple()) {
+            return [new Field(
+                path: $field->path,
+                type: FieldType::String,
+                required: $field->required,
+                description: $field->description,
+                format: $file->format,
+                wire: $field->wire,
+                origin: $field->origin,
+                unexpressible: [...$file->unexpressible, ...$says, 'it takes the place of the file that is there'],
+                file: $file->file,
+            )];
+        }
+
+        return [
+            $field->with(type: FieldType::Array, unexpressible: ['each file is added to the ones that are there']),
+            new Field(
+                path: "{$field->path}.*",
+                type: FieldType::String,
+                format: $file->format,
+                wire: new Wire(in: WireIn::Body, name: "{$field->path}.*"),
+                origin: ['filament:form'],
+                unexpressible: [...$file->unexpressible, ...$says],
+                file: $file->file,
+            ),
+        ];
     }
 
     /**

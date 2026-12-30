@@ -77,9 +77,12 @@ use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use KayedSpace\McpBridge\Audit\Redactor;
@@ -89,6 +92,10 @@ use KayedSpace\McpBridge\Data\FilamentRelationTarget;
 use KayedSpace\McpBridge\Data\SourceResult;
 use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\Discovery\FilamentFieldReader;
+use KayedSpace\McpBridge\Uploads\Uploads;
+use KayedSpace\McpBridge\Uploads\UploadStore;
+use Livewire\Features\SupportFileUploads\FileUploadConfiguration;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use Livewire\LivewireManager;
 use Livewire\Mechanisms\DataStore;
 
@@ -97,6 +104,7 @@ use function Livewire\trigger;
 use LogicException;
 use ReflectionMethod;
 use ReflectionProperty;
+use RuntimeException;
 use Stringable;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
@@ -178,8 +186,12 @@ class FilamentActionRunner
         Section::class => ['$heading'],
         HasLabel::class => ['$label'],
         Component::class => ['$childComponents', 'evaluate', 'getStatePath', 'getRawState', 'getContainer', 'isDehydrated', 'isDisabled', '$isDisabled', 'getChildSchema', 'getChildSchemas', 'getDefaultChildComponents', 'getDefaultState', 'isHidden', '$isHidden', '$isVisible', '$hiddenJs', '$visibleJs', '$afterStateHydrated', 'state', 'rawState', 'saveRelationshipsUsing', 'saveRelationshipsBeforeChildrenUsing'],
-        // What a form does to a file nobody sends, so a run can leave it be.
-        BaseFileUpload::class => ['configureUsing', 'fetchFileInformation', 'reorderUploadedFilesUsing'],
+        // What a form does to a file nobody sends, so a run can leave it be,
+        // and what it asks of one that is.
+        BaseFileUpload::class => ['configureUsing', 'fetchFileInformation', 'reorderUploadedFilesUsing', 'isMultiple', '$acceptedFileTypes', '$maxSize', '$minSize'],
+        // How a file that is sent reaches Livewire, and so Filament.
+        FileUploadConfiguration::class => ['rules', 'disk', 'storage', 'directory', 'storeTemporaryFile'],
+        TemporaryUploadedFile::class => ['createFromLivewire'],
         Fieldset::class => ['getLabel'],
         Text::class => ['getContent'],
         Select::class => ['$isMultiple', '$relationship', '$options', '$getSearchResultsUsing', 'getEnabledOptions', 'getSearchResults', 'getOptionsLimit'],
@@ -220,6 +232,7 @@ class FilamentActionRunner
         protected Dispatcher $events,
         protected Redactor $redactor,
         protected FilamentFieldReader $fields,
+        protected UploadStore $uploads,
     ) {}
 
     /**
@@ -1090,14 +1103,15 @@ class FilamentActionRunner
         $lists = [];
 
         $withheld = $call->definition->target instanceof FilamentActionTarget ? $this->withheldInput($call->definition->target) : [];
+        $files = $this->filePaths($call);
 
         foreach ($schema?->getFlatFields(withHidden: true) ?? [] as $component) {
             $path = (string) $component->getStatePath();
             $lists[] = $path = str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path;
 
             // A list whose items turn out to hold a file for this record.
-            if (! $this->keptOut($withheld, $path) && Arr::has($sent, $path) && $this->holdsFile($component)) {
-                $errors[$keyedAs.$path] = ["[{$path}] holds a file, which reaches a Filament form only through a browser upload; leave [{$path}] out."];
+            if (! $this->keptOut($withheld, $path) && Arr::has($sent, $path) && $this->holdsFile($component) && ! ($component instanceof BaseFileUpload && in_array($path, $files, true))) {
+                $errors[$keyedAs.$path] = ["[{$path}] holds a file, which no agent sends here; leave [{$path}] out."];
             }
         }
 
@@ -1260,6 +1274,7 @@ class FilamentActionRunner
         $this->events->listen(RecordSaved::class, $listener);
 
         $schema = null;
+        $files = [];
 
         try {
             $schema = $page->getSchema('form');
@@ -1271,7 +1286,8 @@ class FilamentActionRunner
             }
 
             if ($schema !== null) {
-                $this->fill($page, $schema, 'data.', $data, $call);
+                $files = $preview ? [] : $this->files($call);
+                $this->fill($page, $schema, 'data.', $data, $call, $files);
             }
 
             if ($call->asksOptions()) {
@@ -1290,6 +1306,7 @@ class FilamentActionRunner
         } catch (ValidationException $exception) {
             return $this->invalid($exception, 'data.', $schema, $call);
         } finally {
+            $this->discard($files);
             $this->forget($listener, RecordSaved::class);
 
             if ($mailbox !== null) {
@@ -1421,6 +1438,7 @@ class FilamentActionRunner
         $mailbox = class_exists(NotificationMailbox::class) ? $this->container->make(NotificationMailbox::class) : null;
         $notifications = $mailbox === null ? null : $this->captureNotifications();
         $this->events->listen(ActionCalled::class, $listener);
+        $files = [];
 
         try {
             $hasSchema = $schema !== null && $schema->getComponents() !== [];
@@ -1438,7 +1456,8 @@ class FilamentActionRunner
             }
 
             if ($schema !== null) {
-                $this->fill($page, $schema, $prefix, $data, $call);
+                $files = $preview ? [] : $this->files($call);
+                $this->fill($page, $schema, $prefix, $data, $call, $files);
             }
 
             if ($call->asksOptions()) {
@@ -1467,6 +1486,7 @@ class FilamentActionRunner
         } catch (ValidationException $exception) {
             return $this->invalid($exception, $prefix, $schema, $call);
         } finally {
+            $this->discard($files);
             $this->forget($listener, ActionCalled::class);
 
             if ($mailbox !== null) {
@@ -1628,60 +1648,168 @@ class FilamentActionRunner
      * it has formatted already, and a relationship would load its saved
      * choices over the ones just answered.
      *
-     * A file is nobody's answer: whatever a hook makes of it meanwhile, it
-     * goes into the save as the form first held it.
+     * A file field nobody sent a file for is nobody's answer: whatever a hook
+     * makes of it meanwhile, it goes into the save as the form first held it.
      *
      * @param  array<string, mixed>  $data
+     * @param  array<string, list<TemporaryUploadedFile>>  $files  what was sent for each file field, by its path
      */
-    protected function fill(Page|RelationManager $livewire, Schema $schema, string $prefix, array $data, ToolCall $call): void
+    protected function fill(Page|RelationManager $livewire, Schema $schema, string $prefix, array $data, ToolCall $call, array $files = []): void
     {
-        $files = [];
+        $kept = [];
 
         foreach ($schema->getFlatFields(withHidden: true) as $component) {
             if ($this->holdsFile($component)) {
-                $files[(string) $component->getStatePath()] = $component->getRawState();
+                $kept[(string) $component->getStatePath()] = $component->getRawState();
             }
         }
 
         $state = $schema->getRawState();
         $held = [$state instanceof Arrayable ? $state->toArray() : $state];
         $open = array_keys(array_filter($this->answerable($schema, $prefix), $this->isFillable(...)));
+        $sent = $this->sent($data, $call);
+
+        // An upload's id is never a field's value: a file field saves any
+        // text it holds as the path of a file. Nothing sent for one is no
+        // answer either, so an empty input never drops the file there is.
+        foreach ($this->filePaths($call) as $path) {
+            Arr::forget($data, $path);
+
+            if (isset($files[$path])) {
+                Arr::set($data, $path, $files[$path]);
+            } elseif (in_array(Arr::get($sent, $path), [null, '', []], true)) {
+                Arr::forget($sent, $path);
+            }
+        }
+
         $this->answer($livewire, $schema, $prefix, $data, $held);
 
         // One filled from the signed-in person is this package's own answer.
         $this->refuseAnswers($prefix, array_filter(
-            $this->unanswerable($schema, $prefix, $this->sent($data, $call), $held, $open),
+            $this->unanswerable($schema, $prefix, $sent, $held, $open),
             fn (int|string $path): bool => ! $this->filledFromAuth($call, (string) $path),
             ARRAY_FILTER_USE_KEY,
         ));
 
+        $received = array_map(fn (string $path): string => $prefix.$path, array_keys($files));
+
         // The list around a file first, whose items the next ones are in.
-        foreach ($files as $path => $state) {
+        foreach (array_diff_key($kept, array_flip($received)) as $path => $state) {
             $component = $livewire;
             data_set($component, $path, $state);
         }
 
-        $this->leaveFiles($schema);
+        $this->leaveFiles($schema, $received);
     }
 
     /**
      * Keeps each file field, and each list holding one, from saving anything
      * of its own: a media library field writes through its relationship, not
-     * the form's data, and drops every file its state does not name.
+     * the form's data, and drops every file its state does not name. Only a
+     * field that was sent a file saves as it does for a person.
+     *
+     * @param  list<string>  $received  the state paths of the fields that were sent one
      */
-    protected function leaveFiles(Schema $schema): void
+    protected function leaveFiles(Schema $schema, array $received): void
     {
         foreach ($schema->getComponents(withActions: false, withHidden: true) as $component) {
-            if ($component instanceof FormField && $this->holdsFile($component)) {
+            $isLeft = $component instanceof FormField && $this->holdsFile($component) && ! in_array($component->getStatePath(), $received, true);
+
+            if ($isLeft) {
                 $component->saveRelationshipsUsing(null)->saveRelationshipsBeforeChildrenUsing(null);
             }
 
-            if ($component instanceof BaseFileUpload) {
+            if ($isLeft && $component instanceof BaseFileUpload) {
                 $component->reorderUploadedFilesUsing(null);
             }
 
             foreach ($component instanceof Component ? $component->getChildSchemas(withHidden: true) : [] as $child) {
-                $this->leaveFiles($child);
+                $this->leaveFiles($child, $received);
+            }
+        }
+    }
+
+    /**
+     * The fields of the form an agent sends files for, by path, a field of
+     * several named as the field and not as its files.
+     *
+     * @return list<string>
+     */
+    protected function filePaths(ToolCall $call): array
+    {
+        return array_map(Field::unstarred(...), array_keys(Uploads::fields($call->definition->input)));
+    }
+
+    /**
+     * The files a call sends, by the path of the field each is for, handed to
+     * Livewire the way a browser's upload reaches it: checked by its rules
+     * and put on its temporary disk, where Filament looks for one.
+     *
+     * @return array<string, list<TemporaryUploadedFile>>
+     *
+     * @throws ValidationException
+     */
+    protected function files(ToolCall $call): array
+    {
+        if ($call->asksOptions()) {
+            return [];
+        }
+
+        $claimed = $this->uploads->claimed($call);
+        $errors = [];
+
+        foreach ($claimed as $path => $file) {
+            $errors = [...$errors, ...array_filter([$path => Validator::make(['file' => $file], ['file' => FileUploadConfiguration::rules()])->errors()->get('file')])];
+        }
+
+        if ($errors !== []) {
+            throw ValidationException::withMessages($errors);
+        }
+
+        $files = [];
+
+        foreach ($this->filePaths($call) as $field) {
+            foreach ($claimed as $path => $file) {
+                if ($path === $field || str_starts_with($path, "{$field}.")) {
+                    $files[$field][] = $this->asLivewires($file);
+                }
+            }
+        }
+
+        return $files;
+    }
+
+    protected function asLivewires(UploadedFile $file): TemporaryUploadedFile
+    {
+        // Its disk, made ready first, as Livewire does for a test.
+        FileUploadConfiguration::storage();
+        $path = FileUploadConfiguration::storeTemporaryFile($file, FileUploadConfiguration::disk());
+
+        if (! is_string($path)) {
+            throw new RuntimeException('The disk of Livewire\'s temporary uploads could not store the file.');
+        }
+
+        $made = TemporaryUploadedFile::createFromLivewire(basename($path));
+
+        return $made instanceof TemporaryUploadedFile ? $made : throw new LogicException('Livewire made something other than its own temporary file.');
+    }
+
+    /**
+     * Livewire's copies, gone with the call that made them: Filament deletes
+     * one it stored, and leaves what Livewire wrote beside it, and all of it
+     * when the save failed. The staged file stays, for the call to be made
+     * again.
+     *
+     * @param  array<string, list<TemporaryUploadedFile>>  $files
+     */
+    protected function discard(array $files): void
+    {
+        $disk = FileUploadConfiguration::disk();
+        $directory = FileUploadConfiguration::directory();
+
+        foreach (Arr::flatten($files) as $file) {
+            if ($file instanceof TemporaryUploadedFile && is_string($disk) && is_string($directory)) {
+                Storage::disk($disk)->delete(["{$directory}/{$file->getFilename()}", "{$directory}/{$file->getFilename()}.json"]);
             }
         }
     }
@@ -1785,6 +1913,18 @@ class FilamentActionRunner
 
                     if ($field instanceof Repeater || $field instanceof BlockList) {
                         $this->answerItems($livewire, $field, $value, array_map(fn (mixed $one): mixed => is_array($one) ? Arr::get($one, $path) : null, $held), $fires);
+                    } elseif ($field instanceof BaseFileUpload) {
+                        // Added to the files a field of several held, which the
+                        // agent is not shown, and in place of the one of any
+                        // other. Each keeps its key: a media library field
+                        // deletes the saved file whose key is not there.
+                        $files = $field->isMultiple() && is_array($held[0] ?? null) ? Arr::wrap(Arr::get($held[0], $path)) : [];
+
+                        foreach (Arr::wrap($value) as $file) {
+                            $files[(string) Str::uuid()] = $file;
+                        }
+
+                        $field->rawState($files);
                     } elseif (is_array($value)) {
                         $field->state($value);
                     } else {
