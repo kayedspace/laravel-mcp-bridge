@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
 use KayedSpace\McpBridge\Contracts\AuthorizesTools;
 use KayedSpace\McpBridge\Contracts\ResolvesTenant;
+use KayedSpace\McpBridge\Data\ToolDefinition;
 use KayedSpace\McpBridge\Execution\FilamentExecutor;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\LedgerResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Order;
@@ -317,6 +318,30 @@ describe('a panel that scopes records to a tenant', function (): void {
         TenantResolver::$answer = $this->member->id;
 
         expect($gate->visible($list, $this->member))->toBeTrue()->and($titles())->toBe(['Mine']);
+    });
+
+    it('looks the tenant up once for all the tools it lists, and again for every call', function (): void {
+        $gate = app(AuthorizesTools::class);
+        $tools = $this->mcpTools()->definitions;
+        $lookups = function (Closure $work): int {
+            DB::flushQueryLog();
+            $work();
+
+            return count(array_filter(DB::getQueryLog(), fn (array $query): bool => str_contains($query['query'], 'from "users"')));
+        };
+        DB::enableQueryLog();
+
+        $listed = $lookups(fn () => expect(count(array_filter($tools, fn (ToolDefinition $tool): bool => $gate->visible($tool, $this->member))))->toBeGreaterThan(3));
+        $call = fn (): int => $lookups(fn () => expect($this->callMcpTool('filament_list_orders', [], $this->member)->isError)->toBeFalse());
+
+        expect($listed)->toBe(1)
+            ->and($call())->toBeGreaterThan(0)
+            ->and($call())->toBe($call());
+
+        // Gone since the list was read, by the person it was read for.
+        PanelUser::query()->whereKey($this->member->id)->delete();
+
+        expect($this->callMcpTool('filament_list_orders', [], $this->member)->isError)->toBeTrue();
     });
 
     it('keeps out someone who belongs to no tenant at all, and puts the tenant back when a call throws', function (): void {

@@ -45,7 +45,7 @@ class ScopeGate implements AuthorizesTools
     {
         return $this->turnedAway($definition->name, $definition->source, $definition->server, $actor) === null
             && $this->missingScope($definition, $actor, listing: true) === null
-            && $this->deniedAbility($definition, $actor) === null
+            && $this->deniedAbility($definition, $actor, listing: true) === null
             && ! $this->barredFromPanel($definition, $actor);
     }
 
@@ -195,15 +195,17 @@ class ScopeGate implements AuthorizesTools
         return $this->scopes->refusalFor($definition->authority->scopes, $actor, 'tool', $definition->server, $listing);
     }
 
-    protected function deniedAbility(ToolDefinition $definition, ?Authenticatable $actor): ?string
+    protected function deniedAbility(ToolDefinition $definition, ?Authenticatable $actor, bool $listing = false): ?string
     {
         $target = $definition->target;
-        $panel = $target instanceof FilamentTarget || $target instanceof FilamentActionTarget || $target instanceof FilamentRelationTarget ? [$target->panel] : [];
+        $panel = $target instanceof FilamentTarget || $target instanceof FilamentActionTarget || $target instanceof FilamentRelationTarget ? [$target->panel, $listing] : [];
 
         foreach ($definition->authority->abilities as $ability) {
             // A resource asked to answer for itself is asked inside the
             // panel this tool is served through, which the ability as
-            // written cannot name: only class names follow its comma.
+            // written cannot name: only class names follow its comma. A list
+            // may find that panel's door as the tool before found it, and a
+            // call never does.
             // An ability somebody wrote about another resource is asked
             // where that resource is, as it always was.
             [$name, $about] = [...explode(',', $ability, 2), null];
@@ -222,7 +224,7 @@ class ScopeGate implements AuthorizesTools
      * asks the Order policy's viewAny. No route binds a model to a tool, so
      * only class names may follow the comma, and anything else denies.
      *
-     * @param  list<string>  $context  what the gate itself adds after them, never read from the ability
+     * @param  list<string|bool>  $context  what the gate itself adds after them, never read from the ability
      */
     public static function allows(Gate $gate, ?Authenticatable $actor, string $ability, array $context = []): bool
     {

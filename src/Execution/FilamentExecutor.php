@@ -80,13 +80,15 @@ class FilamentExecutor implements ExecutesTools
     public const ENTER = 'mcp-bridge.enterPanel';
 
     /**
-     * What each panel answered each person while tools are listed, so a
-     * list of a hundred tools asks canAccessPanel() once per panel. Keyed by
-     * the person's own object, so nothing outlives the request that asked,
-     * and never read by a call. Static, because the Gate builds an executor
-     * for each question it asks.
+     * What each panel answered each person while tools are listed: the
+     * tenant they are let into, null for a panel with none, false for
+     * someone kept out. So a list of a hundred tools asks canAccessPanel()
+     * and looks the tenant up once per panel. Keyed by the person's own
+     * object, so nothing outlives the request that asked, and never read by
+     * a call. Static, because the Gate builds an executor for each question
+     * it asks.
      *
-     * @var WeakMap<Authenticatable, array<string, bool>>|null
+     * @var WeakMap<Authenticatable, array<string, Model|false|null>>|null
      */
     protected static ?WeakMap $doors = null;
 
@@ -219,9 +221,9 @@ class FilamentExecutor implements ExecutesTools
      * in, asked of the resource itself inside its panel, as the panel asks
      * before it shows the resource in its navigation or opens any page of it.
      */
-    public function allowsAccess(Authenticatable $user, string $resource, ?string $panel = null): bool
+    public function allowsAccess(Authenticatable $user, string $resource, ?string $panel = null, bool $listing = false): bool
     {
-        return $this->asks($user, $resource, fn (string $resource): bool => $resource::canAccess(), $panel);
+        return $this->asks($user, $resource, fn (string $resource): bool => $resource::canAccess(), $panel, $listing);
     }
 
     /**
@@ -235,7 +237,7 @@ class FilamentExecutor implements ExecutesTools
 
             return $entered !== null
                 && is_subclass_of($resource, Resource::class)
-                && $this->mayEnter($user, $entered, $this->auth->guard($entered->getAuthGuard()), $resource, remembered: true);
+                && $this->mayEnter($user, $entered, $this->auth->guard($entered->getAuthGuard()), $resource, listing: true);
         } catch (Throwable $exception) {
             $this->exceptions->report($exception);
 
@@ -244,9 +246,9 @@ class FilamentExecutor implements ExecutesTools
     }
 
     /** The Gate ability behind CREATE: ACCESS, and the resource's own canCreate(). */
-    public function allowsCreate(Authenticatable $user, string $resource, ?string $panel = null): bool
+    public function allowsCreate(Authenticatable $user, string $resource, ?string $panel = null, bool $listing = false): bool
     {
-        return $this->asks($user, $resource, fn (string $resource): bool => $resource::canAccess() && $resource::canCreate(), $panel);
+        return $this->asks($user, $resource, fn (string $resource): bool => $resource::canAccess() && $resource::canCreate(), $panel, $listing);
     }
 
     /**
@@ -261,7 +263,7 @@ class FilamentExecutor implements ExecutesTools
      *
      * @param  Closure(class-string<resource>): bool  $question
      */
-    protected function asks(Authenticatable $user, string $resource, Closure $question, ?string $through = null): bool
+    protected function asks(Authenticatable $user, string $resource, Closure $question, ?string $through, bool $listing): bool
     {
         $panel = $through === null ? $this->panelFor($resource) : ($this->panelsFor($resource)[$through] ?? null);
 
@@ -270,7 +272,7 @@ class FilamentExecutor implements ExecutesTools
         }
 
         try {
-            return $this->entered($user, $panel, $resource, fn (): bool => $question($resource)) === true;
+            return $this->entered($user, $panel, $resource, fn (): bool => $question($resource), $listing) === true;
         } catch (Throwable $exception) {
             $this->exceptions->report($exception);
 
@@ -415,9 +417,10 @@ class FilamentExecutor implements ExecutesTools
      *
      * @param  class-string<resource>  $resource
      * @param  Closure(): TReturn  $work
+     * @param  bool  $listing  whether the panel's door and the tenant may be what this list already found
      * @return TReturn|null
      */
-    protected function entered(Authenticatable $actor, Panel $panel, string $resource, Closure $work): mixed
+    protected function entered(Authenticatable $actor, Panel $panel, string $resource, Closure $work, bool $listing = false): mixed
     {
         $guard = $this->auth->guard($panel->getAuthGuard());
         $previousPanel = Filament::getCurrentPanel();
@@ -425,11 +428,11 @@ class FilamentExecutor implements ExecutesTools
         $previousUser = $guard->hasUser() ? $guard->user() : null;
 
         try {
-            if (! $this->mayEnter($actor, $panel, $guard, $resource)) {
+            if (! $this->mayEnter($actor, $panel, $guard, $resource, $listing)) {
                 return null;
             }
 
-            $tenant = $this->tenant($actor, $panel);
+            $tenant = $listing && $actor instanceof FilamentUser ? $this->door($actor, $panel) : $this->tenant($actor, $panel);
 
             if ($tenant === false) {
                 return null;
@@ -556,7 +559,7 @@ class FilamentExecutor implements ExecutesTools
      *
      * @param  class-string<resource>  $resource
      */
-    protected function mayEnter(Authenticatable $actor, Panel $panel, Guard $guard, string $resource, bool $remembered = false): bool
+    protected function mayEnter(Authenticatable $actor, Panel $panel, Guard $guard, string $resource, bool $listing = false): bool
     {
         $provider = method_exists($guard, 'getProvider') ? $guard->getProvider() : null;
 
@@ -572,18 +575,26 @@ class FilamentExecutor implements ExecutesTools
             return $this->app->environment('local');
         }
 
-        if (! $remembered) {
-            return $actor->canAccessPanel($panel);
-        }
+        // With the tenant too, which a list asks of every tool as a call
+        // does of its own.
+        return $listing ? $this->door($actor, $panel) !== false : $actor->canAccessPanel($panel);
+    }
 
+    /**
+     * What the panel answers this person, asked once while their tools are
+     * listed. Remembered under the tenant the request belongs to, so an
+     * answer never outlives it.
+     */
+    protected function door(Authenticatable&FilamentUser $actor, Panel $panel): Model|false|null
+    {
         self::$doors ??= new WeakMap;
         $doors = self::$doors[$actor] ?? [];
-        // With the tenant too, which a list asks of every tool as a call
-        // does of its own. Remembered under the tenant the request
-        // belongs to, so an answer never outlives it.
         $door = $panel->getId().($panel->hasTenancy() && $this->resolvesTenant() ? '@'.$this->app->make(ResolvesTenant::class)->current() : '');
-        $doors[$door] ??= $actor->canAccessPanel($panel) && $this->tenant($actor, $panel) !== false;
-        self::$doors[$actor] = $doors;
+
+        if (! array_key_exists($door, $doors)) {
+            $doors[$door] = $actor->canAccessPanel($panel) ? $this->tenant($actor, $panel) : false;
+            self::$doors[$actor] = $doors;
+        }
 
         return $doors[$door];
     }
