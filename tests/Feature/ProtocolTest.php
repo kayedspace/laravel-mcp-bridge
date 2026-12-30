@@ -13,11 +13,13 @@ use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Security\TokenScopes;
+use KayedSpace\McpBridge\Server\GeneratedServer;
 use KayedSpace\McpBridge\Tests\Fixtures\CoursePrompt;
 use KayedSpace\McpBridge\Tests\Fixtures\HandbookResource;
 use KayedSpace\McpBridge\Tests\Fixtures\TestUser;
 use KayedSpace\McpBridge\Tests\Fixtures\TokenUser;
 use KayedSpace\McpBridge\Tests\Fixtures\WeatherTool;
+use Laravel\Mcp\Server\Transport\FakeTransporter;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 const PROTOCOL = '2026-07-28';
@@ -102,6 +104,35 @@ it('answers a hidden tool exactly as it answers one that does not exist', functi
     expect($hidden['result']['isError'])->toBeTrue()
         ->and($hidden['result']['content'][0]['text'])->toBe('No tool named [list_reports] is available to you. List the tools to see what you can call.')
         ->and(str_replace('no_such_tool', 'list_reports', json_encode($missing)))->toBe(json_encode($hidden));
+});
+
+describe('page_size', function (): void {
+    /** @return array{0: int, 1: bool} how many tools a page has, and whether another follows */
+    $page = function (array $params = [], string $path = '/mcp'): array {
+        test()->actingAs(new TestUser, 'mcp-bridge');
+        $result = rpc('tools/list', $params, path: $path)['result'];
+
+        return [count($result['tools']), isset($result['nextCursor'])];
+    };
+
+    it('sets how many tools one page of a server\'s list has, on that server alone', function () use ($page): void {
+        config(['mcp-bridge.servers.default.page_size' => 3]);
+
+        expect($page())->toBe([3, true])
+            // A client that asks for a size of its own still gets it.
+            ->and($page(['per_page' => 5]))->toBe([5, true]);
+
+        config(['mcp-bridge.servers.default.page_size' => null, 'mcp-bridge.servers.ops.page_size' => 3]);
+
+        expect($page()[0])->toBeGreaterThan(5);
+    });
+
+    it('never makes a page empty or larger than laravel/mcp allows', function (mixed $size, int $expected): void {
+        config(['mcp-bridge.servers.default.page_size' => $size]);
+        $server = app(GeneratedServer::class, ['transport' => new FakeTransporter]);
+
+        expect($server->createContext()->perPage())->toBe($expected);
+    })->with([[0, 1], [-5, 1], ['20', 20], [500, 50], ['many', 15], [null, 15]]);
 });
 
 describe('asking what a person holds', function (): void {

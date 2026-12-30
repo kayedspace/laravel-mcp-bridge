@@ -28,6 +28,7 @@ An agent reads what a record's relation managers show, and finds by name the rec
 - Creates, edits, actions and lists of related records of a [nested](https://filamentphp.com/docs/5.x/resources/nesting) Filament resource, listed like any other. A form field that has the name of a parent's key refuses the form.
 - `options_for: recordId` with `search` on a tool that runs an `AttachAction` or `AssociateAction`: the records its dropdown offers for that text. Not offered when the title or a column it searches is withheld or redacted.
 
+- `servers.<key>.page_size`: how many tools one page of a server's list has, from 1 to 50. Unset, it is `laravel/mcp`'s 15, as before.
 - `mcp-bridge:doctor`, and `php artisan doctor`, fail when audit rows would be lost: the `database` driver writes them after the response, which needs Laravel's `InvokeDeferredCallbacks` middleware, and an application upgraded from Laravel 10 with its own `app/Http/Kernel.php` usually lacks it. The check names what to add.
 
 ### Changed

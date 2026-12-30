@@ -51,6 +51,15 @@ class GeneratedServer extends Server
         $this->name = $config->string("mcp-bridge.servers.{$key}.name", $config->string('app.name', 'Laravel'));
         $this->version = McpBridgeManager::version();
 
+        // Every page asks each tool of the server whether this person may see
+        // it, so a long list costs less in fewer pages. laravel/mcp itself
+        // caps the size.
+        $size = $config->get("mcp-bridge.servers.{$key}.page_size");
+
+        if (is_numeric($size)) {
+            $this->defaultPaginationLength = max(1, (int) $size);
+        }
+
         // Always set, because laravel/mcp's default text describes a server
         // this is not. Empty when the application said to send none.
         $this->instructions = $instructions->for($key);
