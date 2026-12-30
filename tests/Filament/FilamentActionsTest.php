@@ -494,6 +494,21 @@ describe('calling', function (): void {
             ->toBe('MCP_BRIDGE_CONFIRMATION_REQUIRED');
     });
 
+    it('leaves the title out of a confirmation when the model hides it', function (Closure $hide): void {
+        configureOrderActions(['edit:archive' => ORDER_AUTHORITY]);
+        $order = order($this->owner, ['title' => 'Printer']);
+        Order::retrieved($hide);
+
+        $asked = $this->callMcpTool('filament_archive_order', ['id' => $order->id], $this->owner);
+
+        expect($asked->errorCode)->toBe('MCP_BRIDGE_CONFIRMATION_REQUIRED')
+            ->and($asked->structured['confirmation'] ?? [])->not->toHaveKey('subject')
+            ->and($asked->text)->not->toContain('Printer');
+    })->with([
+        'by $hidden' => fn (Order $order) => $order->makeHidden('title'),
+        'by $visible' => fn (Order $order) => $order->setVisible(['id', 'status']),
+    ]);
+
     it('names the record and the preview fields in the confirmation, and never a withheld one', function (): void {
         configureOrderActions([
             'edit:archive' => ORDER_AUTHORITY,

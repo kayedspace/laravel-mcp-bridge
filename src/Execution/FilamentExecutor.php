@@ -841,9 +841,12 @@ class FilamentExecutor implements ExecutesTools
         $titleAttribute = $resource::getRecordTitleAttribute();
 
         // Keyed by the attribute it comes from, so a withheld or redacted
-        // title leaves the preview the way the field itself would. Without
-        // one, Filament's title is the model's label, which names no record.
-        if ($record !== null && $titleAttribute !== null && ! in_array($titleAttribute, $this->withheld($resource, $target), true)) {
+        // title leaves the preview the way the field itself would, and one
+        // the model hides is left out as it is of an answer. Without one,
+        // Filament's title is the model's label, which names no record.
+        if ($record !== null && $titleAttribute !== null
+            && ! $this->hides($record, $titleAttribute)
+            && ! in_array($titleAttribute, $this->withheld($resource, $target), true)) {
             $title = $resource::getRecordTitle($record);
             $subject[$titleAttribute] = trim(strip_tags($title instanceof Htmlable ? $title->toHtml() : (string) $title));
         }
@@ -971,6 +974,14 @@ class FilamentExecutor implements ExecutesTools
         };
     }
 
+    /** Whether the model's `$hidden` or `$visible` keeps the attribute out of what it gives out. */
+    protected function hides(Model $model, string $attribute): bool
+    {
+        $visible = $model->getVisible();
+
+        return in_array($attribute, $model->getHidden(), true) || ($visible !== [] && ! in_array($attribute, $visible, true));
+    }
+
     /**
      * One dotted field, walked the way Filament walks a column name: through
      * relations, across every record of a to-many one, and into an array
@@ -989,9 +1000,7 @@ class FilamentExecutor implements ExecutesTools
             }
 
             if ($value instanceof Model) {
-                $visible = $value->getVisible();
-
-                if (in_array($segment, $value->getHidden(), true) || ($visible !== [] && ! in_array($segment, $visible, true))) {
+                if ($this->hides($value, $segment)) {
                     return null;
                 }
 
