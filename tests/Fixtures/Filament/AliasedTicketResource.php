@@ -6,6 +6,7 @@ namespace KayedSpace\McpBridge\Tests\Fixtures\Filament;
 
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
+use Filament\Tables\Filters\TrashedFilter;
 use Filament\Tables\Table;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\TicketResource\ListAliasedTickets;
 
@@ -22,6 +23,7 @@ class AliasedTicketResource extends TicketResource
             ])
             ->filters([
                 SelectFilter::make('state')->options(['open' => 'Open'])->attribute('tickets.status'),
+                TrashedFilter::make(),
             ]);
     }
 

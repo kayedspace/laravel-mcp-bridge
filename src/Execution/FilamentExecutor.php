@@ -845,7 +845,7 @@ class FilamentExecutor implements ExecutesTools
         // the model hides is left out as it is of an answer. Without one,
         // Filament's title is the model's label, which names no record.
         if ($record !== null && $titleAttribute !== null
-            && ! $this->hides($record, $titleAttribute)
+            && ! self::hides($record, $titleAttribute)
             && ! in_array($titleAttribute, $this->withheld($resource, $target), true)) {
             $title = $resource::getRecordTitle($record);
             $subject[$titleAttribute] = trim(strip_tags($title instanceof Htmlable ? $title->toHtml() : (string) $title));
@@ -975,7 +975,7 @@ class FilamentExecutor implements ExecutesTools
     }
 
     /** Whether the model's `$hidden` or `$visible` keeps the attribute out of what it gives out. */
-    protected function hides(Model $model, string $attribute): bool
+    public static function hides(Model $model, string $attribute): bool
     {
         $visible = $model->getVisible();
 
@@ -1000,7 +1000,7 @@ class FilamentExecutor implements ExecutesTools
             }
 
             if ($value instanceof Model) {
-                if ($this->hides($value, $segment)) {
+                if (self::hides($value, $segment)) {
                     return null;
                 }
 

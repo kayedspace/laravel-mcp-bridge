@@ -284,8 +284,8 @@ it('says each reason a field was left out once, with every field it covers, in t
         'replies_count' => 'its value is an aggregate the panel adds to its own query',
         'notes_count' => 'its value is an aggregate the panel adds to its own query',
         'photo' => 'it shows an image, which never reaches an agent',
-        'sort.secret' => 'a sort on a withheld or redacted field',
-        'sort.code' => 'a sort on a withheld or redacted field',
+        'sort.secret' => 'a sort on a withheld, redacted or hidden field',
+        'sort.code' => 'a sort on a withheld, redacted or hidden field',
     ]]);
 
     $said = (fn (): array => $this->omittedFields($candidate))->call(app(Linter::class))[0]->message;
@@ -293,6 +293,6 @@ it('says each reason a field was left out once, with every field it covers, in t
     expect($said)->toBe(
         'Left out of what the agent is given, because their value is an aggregate the panel adds to its own query: replies_count, notes_count.'
         .' Left out because it shows an image, which never reaches an agent: photo.'
-        .' Left out as a sort on a withheld or redacted field: sort.secret, sort.code.',
+        .' Left out as a sort on a withheld, redacted or hidden field: sort.secret, sort.code.',
     );
 });

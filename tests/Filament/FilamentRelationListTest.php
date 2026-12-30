@@ -164,6 +164,7 @@ afterEach(function (): void {
 
     MembersRelationManager::$twice = false;
     MembersRelationManager::skipAuthorization(false);
+    Person::$hides = [];
     MembersRelationManager::$linkedResource = null;
     NotesRelationManager::$linkedResource = null;
     ManageOrderNotes::$linkedResource = null;
@@ -648,8 +649,9 @@ describe('attaching and associating', function (): void {
             ->and(Task::query()->pluck('project_id', 'title')->all())->toBe(['Open' => $project->id, 'Closed' => $project->id, 'Paint' => null]);
     });
 
-    it('offers no search that would tell a withheld title, nor names one when it refuses', function (array $relations, array $resources, array $everywhere = [], ?string $related = null): void {
+    it('offers no search that would tell a withheld title, nor names one when it refuses', function (array $relations, array $resources, array $everywhere = [], ?string $related = null, array $hidden = []): void {
         MembersRelationManager::$linkedResource = $related;
+        Person::$hides = $hidden;
         config()->set('mcp-bridge.security.withhold', $everywhere);
         $project = project('Ours');
         project('Theirs', ['Ada' => 'lead']);
@@ -669,6 +671,7 @@ describe('attaching and associating', function (): void {
         'by the owner, through the relationship' => [[], [ProjectResource::class => [...PROJECT_AUTHORITY, 'withhold' => ['members.name']]]],
         'by the related resource' => [[], [PersonResource::class => [...PROJECT_AUTHORITY, 'withhold' => ['name']]], [], PersonResource::class],
         'everywhere' => [[], [], ['name']],
+        'by the model' => [[], [], [], null, ['name']],
     ]);
 
     it('leaves a form its own field named search', function (): void {

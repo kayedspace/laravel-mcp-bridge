@@ -1139,10 +1139,12 @@ class FilamentSource implements PreviewsCalls, Source
                 }
 
                 $relatedTo = $managed ?? $relation;
+                $relatedModel = $relatedTo === null ? null : $this->relationship($model, $relatedTo)?->getRelated();
                 $read = $this->actions->read($resource, $page, $action, $relation, $withheld, $relatedTo === null ? null : fn (array $columns): bool => $this->searchable(
                     $columns,
                     ['withhold' => $this->withheldRelated($resource, $page, $relation ?? 'table', $relatedTo, $panel)],
-                ));
+                    $relatedModel ?? $model,
+                ) && ($relatedModel === null || $this->shows($relatedModel, array_values(array_diff($columns, ['*'])))));
                 $problems = $read['problems'];
                 $unfillable = $read['unfillable'];
 
@@ -1321,7 +1323,7 @@ class FilamentSource implements PreviewsCalls, Source
                     [$table, $omitted] = $this->tableInputs(fn (): array => $this->actions->table($resource), [
                         ...$settings,
                         'withhold' => $this->everyName($this->strings($settings['withhold'] ?? null), $model),
-                    ], $panel);
+                    ], $model, $panel);
                     $read['omitted'] = [...$read['omitted'], ...$omitted];
                     $kept = $this->kept($settings);
                     // The key too, which an agent naming its fields is apt
@@ -1460,7 +1462,7 @@ class FilamentSource implements PreviewsCalls, Source
                         ? " One can be here twice, so a tool that acts on one takes the {$name} of its row."
                         : " A tool that acts on one of them takes its {$related->getKeyName()} as {$name}.";
                     $read = $this->fields->readTable($livewire->getTable());
-                    [$table, $omitted] = $this->tableInputs(fn (): array => $this->actions->readTable($livewire), $settings, $panel);
+                    [$table, $omitted] = $this->tableInputs(fn (): array => $this->actions->readTable($livewire), $settings, $related, $panel);
                     $read['omitted'] = [...$read['omitted'], ...$omitted];
                     $kept = $this->kept($settings);
                     $table['fields'] = array_values(array_unique([$related->getKeyName(), ...array_filter($read['fields'], $kept)]));
@@ -1575,13 +1577,14 @@ class FilamentSource implements PreviewsCalls, Source
     /**
      * The table's search, sorts, tabs and filters as a list takes them. A
      * sort on a field kept from agents, or a search across one, would answer
-     * what its value is a row at a time, so neither is offered on one.
+     * what its value is a row at a time, so neither is offered on one, be it
+     * withheld, redacted or hidden by the model whose rows these are.
      *
-     * @param  Closure(): array{search: list<string>, sorts: list<string>, tabs: list<string>, filters: list<FieldArray>, attributes: array<string, list<string>>, models: array<string, class-string<Model>>, omitted: array<string, string>}  $table
+     * @param  Closure(): array{search: list<string>, sorts: list<string>, tabs: list<string>, filters: list<FieldArray>, attributes: array<string, list<string>>, compares: array<string, list<string>>, models: array<string, class-string<Model>>, omitted: array<string, string>}  $table
      * @param  array<array-key, mixed>  $settings
      * @return array{0: array{search: bool, sorts: list<string>, tabs: list<string>, filters: list<FieldArray>}, 1: array<string, string>}
      */
-    protected function tableInputs(Closure $table, array $settings, ?Panel $panel): array
+    protected function tableInputs(Closure $table, array $settings, Model $model, ?Panel $panel): array
     {
         try {
             $read = $table();
@@ -1589,18 +1592,19 @@ class FilamentSource implements PreviewsCalls, Source
             return [['search' => false, 'sorts' => [], 'tabs' => [], 'filters' => []], ['table' => 'cannot be read without a request: '.$exception->getMessage()]];
         }
 
-        $kept = $this->kept($settings);
+        $kept = $this->kept($settings, $model);
         $omitted = $read['omitted'];
-        $sorts = array_values(array_filter($read['sorts'], fn (string $column): bool => array_filter([$column, ...($read['attributes']["sort.{$column}"] ?? [])], fn (string $compared): bool => ! $kept($compared)) === []));
+        $sorts = array_values(array_filter($read['sorts'], fn (string $column): bool => $this->shows($model, $read['compares']["sort.{$column}"] ?? [])
+            && array_filter([$column, ...($read['attributes']["sort.{$column}"] ?? [])], fn (string $compared): bool => ! $kept($compared)) === []));
 
         foreach (array_diff($read['sorts'], $sorts) as $column) {
-            $omitted["sort.{$column}"] = 'a sort on a withheld or redacted field';
+            $omitted["sort.{$column}"] = 'a sort on a withheld, redacted or hidden field';
         }
 
-        $search = $read['search'] !== [] && $this->searchable($read['search'], $settings);
+        $search = $read['search'] !== [] && $this->searchable($read['search'], $settings, $model) && $this->shows($model, $read['compares']['search'] ?? []);
 
         if ($read['search'] !== [] && ! $search) {
-            $omitted['search'] = 'the table searches a withheld or redacted field';
+            $omitted['search'] = 'the table searches a withheld, redacted or hidden field';
         }
 
         // A select or ternary filter on a kept-back attribute is the same
@@ -1610,7 +1614,8 @@ class FilamentSource implements PreviewsCalls, Source
         foreach ($read['filters'] as $field) {
             $name = explode('.', $field['wire']['name'] ?? '', 2)[0];
 
-            if (array_filter([$name, ...($read['attributes'][$name] ?? [])], fn (string $column): bool => ! $kept($column)) === []) {
+            if ($this->shows($model, $read['compares']["filter.{$name}"] ?? [])
+                && array_filter([$name, ...($read['attributes'][$name] ?? [])], fn (string $column): bool => ! $kept($column)) === []) {
                 // A key no tool here lists is one the agent may never come across.
                 if (isset($read['models'][$name]) && ! $this->lists($read['models'][$name], $panel)) {
                     $field['description'] = trim(($field['description'] ?? '').' No tool lists the records it takes, so their keys come only from what other tools return.');
@@ -1618,7 +1623,7 @@ class FilamentSource implements PreviewsCalls, Source
 
                 $filters[] = $field;
             } else {
-                $omitted["filter.{$name}"] = 'a filter on a withheld or redacted field';
+                $omitted["filter.{$name}"] = 'a filter on a withheld, redacted or hidden field';
             }
         }
 
@@ -1647,10 +1652,10 @@ class FilamentSource implements PreviewsCalls, Source
             ? $this->tableInputs(fn (): array => $this->actions->table($resource), [
                 ...$settings,
                 'withhold' => $this->everyName($this->strings($settings['withhold'] ?? null), $model),
-            ], $panel)
+            ], $model, $panel)
             : $this->tableInputs(fn (): array => $this->actions->readTable($livewire), [
                 'withhold' => $this->withheldRelated($resource, $page, $relation ?? 'table', $relationship, $panel),
-            ], $panel);
+            ], $this->relationship($model, $relationship)?->getRelated() ?? $model, $panel);
         $taken = array_map(fn (array $field): string => explode('.', $field['path'], 2)[0], $form);
 
         return array_filter([
@@ -1661,18 +1666,61 @@ class FilamentSource implements PreviewsCalls, Source
 
     /**
      * Whether a column may be offered as an input: not one the resource
-     * withholds, nor one `security.withhold` or `security.redact` names.
+     * withholds, nor one `security.withhold` or `security.redact` names, nor,
+     * for the rows of a model, one its `$hidden` names.
      *
      * @param  array<array-key, mixed>  $settings
      * @return Closure(string): bool
      */
-    protected function kept(array $settings): Closure
+    protected function kept(array $settings, ?Model $model = null): Closure
     {
         $withheld = $this->strings($settings['withhold'] ?? null);
 
         return fn (string $column): bool => ! in_array($column, $withheld, true)
             && ! $this->redactor->isWithheld($column)
-            && ! $this->redactor->isSecret($column);
+            && ! $this->redactor->isSecret($column)
+            && ($model === null || ! $this->hidden($model, $column, fn (Model $model, string $attribute): bool => in_array($attribute, $model->getHidden(), true)));
+    }
+
+    /**
+     * Whether an answer would carry each column an input compares. Asked of
+     * those alone: `$visible` names what a model gives out, so by it the name
+     * of an input that is no attribute, such as `trashed`, would read as hidden.
+     *
+     * @param  list<string>  $compared
+     */
+    protected function shows(Model $model, array $compared): bool
+    {
+        return array_filter($compared, fn (string $column): bool => $this->hidden($model, $column, FilamentExecutor::hides(...))) === [];
+    }
+
+    /**
+     * Whether a model on the way to the column hides it, as the answer finds when it reads the value.
+     *
+     * @param  Closure(Model, string): bool  $hides
+     */
+    protected function hidden(Model $model, string $column, Closure $hides): bool
+    {
+        $path = explode('.', Str::chopStart($column, $model->getTable().'.'));
+        $attribute = array_pop($path);
+
+        // Only what stands before a dot is called as a relationship: a filter
+        // may be named `created` or `delete`, which are methods of any model.
+        foreach ($path as $segment) {
+            if ($hides($model, $segment)) {
+                return true;
+            }
+
+            $relation = $this->relationship($model, $segment);
+
+            if ($relation === null) {
+                return false;
+            }
+
+            $model = $relation->getRelated();
+        }
+
+        return $hides($model, $attribute);
     }
 
     /**
@@ -1683,9 +1731,9 @@ class FilamentSource implements PreviewsCalls, Source
      * @param  list<string>  $columns
      * @param  array<array-key, mixed>  $settings
      */
-    protected function searchable(array $columns, array $settings): bool
+    protected function searchable(array $columns, array $settings, Model $model): bool
     {
-        $kept = $this->kept($settings);
+        $kept = $this->kept($settings, $model);
         $withholds = $this->strings($settings['withhold'] ?? null) !== [] || $this->config->array('mcp-bridge.security.withhold', []) !== [];
 
         return array_filter($columns, fn (string $column): bool => ! $kept($column) || ($column === '*' && $withholds)) === [];
@@ -1713,13 +1761,9 @@ class FilamentSource implements PreviewsCalls, Source
             ...array_map(fn (string $field): string => Str::after($field, "{$relationship}."), $through),
         ]));
 
-        try {
-            $relates = is_subclass_of($resource, Resource::class) ? (new ($resource::getModel()))->{$relationship}() : null;
-        } catch (Throwable) {
-            $relates = null;
-        }
+        $relates = is_subclass_of($resource, Resource::class) ? $this->relationship(new ($resource::getModel()), $relationship) : null;
 
-        if (! $relates instanceof Relation) {
+        if ($relates === null) {
             return $withheld;
         }
 
@@ -1728,6 +1772,22 @@ class FilamentSource implements PreviewsCalls, Source
         // What the link's own model hides too: Filament puts the columns of
         // the link on the related record, whose `$hidden` knows nothing of them.
         return $this->everyName([...$withheld, ...$this->strings($link?->newPivot()->getHidden())], $relates->getRelated(), $link);
+    }
+
+    /**
+     * A model's relationship by name, or null when it has none or it cannot be built here.
+     *
+     * @return Relation<Model, Model, mixed>|null
+     */
+    protected function relationship(Model $model, string $name): ?Relation
+    {
+        try {
+            $relates = $model->isRelation($name) ? $model->{$name}() : null;
+        } catch (Throwable) {
+            return null;
+        }
+
+        return $relates instanceof Relation ? $relates : null;
     }
 
     /**

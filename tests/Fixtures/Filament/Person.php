@@ -19,6 +19,14 @@ class Person extends Model
 
     protected $guarded = [];
 
+    /** @var list<string> what a test adds to `$hidden` */
+    public static array $hides = [];
+
+    public function getHidden(): array
+    {
+        return self::$hides;
+    }
+
     /** @return BelongsToMany<Project, $this> */
     public function projects(): BelongsToMany
     {

@@ -468,11 +468,11 @@ class FilamentActionReader
      * request costs that input, never the list.
      *
      * @param  class-string<resource>  $resource
-     * @return array{search: list<string>, sorts: list<string>, tabs: list<string>, filters: list<FieldArray>, attributes: array<string, list<string>>, models: array<string, class-string<Model>>, omitted: array<string, string>}
+     * @return array{search: list<string>, sorts: list<string>, tabs: list<string>, filters: list<FieldArray>, attributes: array<string, list<string>>, compares: array<string, list<string>>, models: array<string, class-string<Model>>, omitted: array<string, string>}
      */
     public function table(string $resource): array
     {
-        $read = ['search' => [], 'sorts' => [], 'tabs' => [], 'filters' => [], 'attributes' => [], 'models' => [], 'omitted' => []];
+        $read = ['search' => [], 'sorts' => [], 'tabs' => [], 'filters' => [], 'attributes' => [], 'compares' => ['search' => []], 'models' => [], 'omitted' => []];
         $class = FilamentActionRunner::pageClass($resource, 'table');
 
         if ($class === null || $this->runner->missing() !== null) {
@@ -541,17 +541,18 @@ class FilamentActionReader
      * What a table lets a person narrow and order it by, whichever page
      * shows it.
      *
-     * @return array{search: list<string>, sorts: list<string>, tabs: list<string>, filters: list<FieldArray>, attributes: array<string, list<string>>, models: array<string, class-string<Model>>, omitted: array<string, string>}
+     * @return array{search: list<string>, sorts: list<string>, tabs: list<string>, filters: list<FieldArray>, attributes: array<string, list<string>>, compares: array<string, list<string>>, models: array<string, class-string<Model>>, omitted: array<string, string>}
      */
     public function readTable(ListRecords|RelationManager|ManageRelatedRecords $page): array
     {
-        $read = ['search' => [], 'sorts' => [], 'tabs' => [], 'filters' => [], 'attributes' => [], 'models' => [], 'omitted' => []];
+        $read = ['search' => [], 'sorts' => [], 'tabs' => [], 'filters' => [], 'attributes' => [], 'compares' => ['search' => []], 'models' => [], 'omitted' => []];
         $table = $page->getTable();
 
         try {
             foreach ($table->getColumns() as $name => $column) {
                 if ($column->isGloballySearchable()) {
                     array_push($read['search'], $name, ...$this->compared($column, $name, 'searchColumns'));
+                    array_push($read['compares']['search'], ...$this->compares($column, $name, 'searchColumns', 'searchQuery'));
                 }
 
                 // Filament ignores a sort on a column the person has not
@@ -561,17 +562,17 @@ class FilamentActionReader
                 } elseif ($column->isSortable()) {
                     $read['sorts'][] = $name;
                     $read['attributes']["sort.{$name}"] = $this->compared($column, $name, 'sortColumns');
+                    $read['compares']["sort.{$name}"] = $this->compares($column, $name, 'sortColumns', 'sortQuery');
                 }
             }
 
             // A closure among the extra columns searches what only it knows,
             // so it is named `*`, which no withheld field can be told apart from.
+            $extra = $table->getExtraSearchableColumns();
             $read['search'] = $table->isSearchable()
-                ? array_values(array_unique([...$read['search'], ...array_map(
-                    fn (mixed $column): string => is_string($column) ? $column : '*',
-                    $table->getExtraSearchableColumns(),
-                )]))
+                ? array_values(array_unique([...$read['search'], ...array_map(fn (mixed $column): string => is_string($column) ? $column : '*', $extra)]))
                 : [];
+            array_push($read['compares']['search'], ...array_filter($extra, is_string(...)));
         } catch (Throwable $exception) {
             [$read['search'], $read['sorts']] = [[], []];
             $read['omitted']['sort'] = 'the columns cannot be read without a request: '.$exception->getMessage();
@@ -600,6 +601,8 @@ class FilamentActionReader
 
                 if ($filter instanceof SelectFilter) {
                     $read['attributes'][$name] = [$filter->getAttribute()];
+                    $known = $this->setting($filter, 'modifyQueryUsing') === null;
+                    $read['compares']["filter.{$name}"] = $known ? $read['attributes'][$name] : [];
 
                     // A relationship's filter answers its key a row at a
                     // time: kept back with the relation or its foreign key.
@@ -610,12 +613,14 @@ class FilamentActionReader
                             $read['models'][$name] = $relation->getRelated()::class;
                         }
 
-                        $read['attributes'][$name] = [
-                            ...$read['attributes'][$name],
+                        $title = $filter->getRelationshipTitleAttribute();
+                        $through = [
                             $relationship,
-                            "{$relationship}.{$filter->getRelationshipTitleAttribute()}",
+                            ...(blank($title) ? [] : ["{$relationship}.{$title}"]),
                             ...($relation instanceof BelongsTo ? [$relation->getForeignKeyName()] : []),
                         ];
+                        $read['attributes'][$name] = [...$read['attributes'][$name], ...$through];
+                        $read['compares']["filter.{$name}"] = $known ? $through : [];
                     }
                 }
             } catch (Throwable $exception) {
@@ -658,6 +663,27 @@ class FilamentActionReader
         }
 
         return $compared;
+    }
+
+    /**
+     * What a sort or a search on one column compares, as paths from the
+     * table's model and nothing else: not the column's own name when it was
+     * told other columns, and nothing when a closure of the table's decides.
+     *
+     * @return list<string>
+     */
+    protected function compares(Column $column, string $name, string $setting, string $query): array
+    {
+        if ($this->setting($column, $query) !== null) {
+            return [];
+        }
+
+        $told = $this->setting($column, $setting);
+        $path = str_contains($name, '.') ? Str::beforeLast($name, '.').'.' : '';
+
+        return is_array($told)
+            ? array_values(array_map(fn (string $other): string => $path.$other, array_filter($told, is_string(...))))
+            : [$name];
     }
 
     /**

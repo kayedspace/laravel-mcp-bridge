@@ -25,6 +25,8 @@ use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Tests\Fixtures\AgentUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\AliasedTicketResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\DeclaredTicketResource;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\HidingTicket;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\HidingTicketResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\IgnoredTicketResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\KeyedTicketResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\LoudTicketResource;
@@ -424,6 +426,29 @@ describe('calling', function (): void {
         'what the title is sorted and searched by' => [['notes'], ['author.name', 'created_at', '-author.name', '-created_at'], false, true],
         'what the author is sorted by' => [['author.email'], ['title', 'created_at', '-title', '-created_at'], true, true],
         'what the filter compares' => [['status'], ['title', 'author.name', 'created_at', '-title', '-author.name', '-created_at'], true, false],
+    ]);
+
+    it('takes no sort, search or filter that compares what the model hides, which no row carries', function (array $hides, array $shows, array $authorHides, array $sorts, bool $search, bool $filter): void {
+        [HidingTicket::$hides, HidingTicket::$shows, HidingTicket::$authorHides] = [$hides, $shows, $authorHides];
+        app(PanelRegistry::class)->register(Panel::make()->id('hiding')->path('hiding')->resources([HidingTicketResource::class]));
+        config()->set('mcp-bridge.sources.filament.panel', 'hiding');
+        config()->set('mcp-bridge.sources.filament.resources', [HidingTicketResource::class => ['scopes' => ['tickets:read'], 'abilities' => ['view-tickets']]]);
+
+        $input = $this->mcpTool('filament_list_hiding_tickets')->input->fields;
+
+        // The one filter named after no attribute, so none it could be hidden as.
+        expect($input)->toHaveKey('filter.trashed')
+            ->and(array_values(array_filter($input['sort']->enum ?? [], fn (string $sort): bool => $sort[0] !== '-')))->toBe($sorts)
+            ->and(array_key_exists('search', $input))->toBe($search)
+            ->and(array_key_exists('filter.state', $input))->toBe($filter);
+    })->with([
+        'nothing' => [[], [], [], ['title', 'author.name', 'created_at'], true, true],
+        'what the title is sorted and searched by' => [['notes'], [], [], ['author.name', 'created_at'], false, true],
+        'what the filter compares, by its table' => [['status'], [], [], ['title', 'author.name', 'created_at'], true, false],
+        'the author' => [['author'], [], [], ['title', 'created_at'], true, true],
+        'what the author is sorted by' => [[], [], ['email'], ['title', 'created_at'], true, true],
+        'all it does not name as visible' => [[], ['title', 'created_at'], [], ['created_at'], false, false],
+        'nothing compared, by naming all of it as visible' => [[], ['title', 'notes', 'status', 'author', 'created_at'], [], ['title', 'author.name', 'created_at'], true, true],
     ]);
 
     it('carries in each row the key its get takes, which is not always the model\'s', function (): void {
