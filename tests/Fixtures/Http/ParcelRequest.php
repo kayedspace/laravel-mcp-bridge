@@ -12,7 +12,7 @@ class ParcelRequest extends FormRequest
     /** @return array<string, string> */
     public function rules(): array
     {
-        return ['parcel' => 'required|string', 'note' => 'required|string'];
+        return ['parcel' => 'required|string', 'note' => 'required|string', 'weight' => 'integer|max:100'];
     }
 
     protected function prepareForValidation(): void

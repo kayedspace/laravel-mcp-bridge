@@ -61,6 +61,12 @@ it('passes agent input through to the route as real request input', function () 
     expect($shaped->structured['pagination']['per_page'])->toBe(7);
 });
 
+it('lowers a page size over the most the endpoint gives, so the next page starts where this one ends', function () {
+    [, $shaped] = run('list_courses', ['per_page' => 90]);
+
+    expect($shaped->structured['pagination']['per_page'])->toBe(50);
+});
+
 it('refuses an argument no field declares and names the ones it accepts', function () {
     $result = app(ToolRunner::class)->run(callTool(toolNamed('list_courses'), ['per_page' => 2, 'title' => 'x']));
 

@@ -45,7 +45,7 @@ The rule reader understands the common rules and records what it cannot express,
 | `array`, `list` | `array` maps to a JSON object. `list` maps to a JSON array. |
 | `email`, `url`, `uuid`, `ulid`, `ip`, `date` | A string with the matching `format`. |
 | `in:a,b,c` | An `enum`. |
-| `min`, `max`, `size`, `between` | Bounds, interpreted by the field's type. |
+| `min`, `max`, `size`, `between` | Bounds, interpreted by the field's type. A value outside them is sent as the agent wrote it, and your rule refuses it; only a `per_page` over its maximum is lowered. |
 | `regex` | A `pattern`. |
 | `exists:table,column` | A description: "The id of an existing ...". |
 | `file`, `image`, `mimes`, `mimetypes`, `dimensions` | A staged-upload id. See [file uploads](/guide/uploads). |

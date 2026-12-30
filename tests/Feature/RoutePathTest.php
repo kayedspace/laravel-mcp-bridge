@@ -73,6 +73,16 @@ it('fills the path from a field the request validates under the same name', func
         ->toBe(['parcel' => 'one', 'note' => 'x']);
 });
 
+it('sends a number over its maximum as the agent wrote it, for the request to refuse', function (): void {
+    $tools = pathRoutes(fn () => Route::patch('parcels/{parcel}', ParcelController::class)->name('parcels.update'));
+
+    // Lowered to 100 it would be accepted, and nobody told of the other 50.
+    $answer = callPath($tools, 'parcels.update', ['parcel' => 'one', 'note' => 'x', 'weight' => 150]);
+
+    expect($answer->errorCode)->toBe('MCP_BRIDGE_VALIDATION')
+        ->and($answer->structured['errors'])->toHaveKey('weight');
+});
+
 describe('a path value agents never see', function (): void {
     it('is the signed-in person\'s own id, whatever the agent sends', function (array $arguments, string $method): void {
         $tools = pathRoutes(function (): void {

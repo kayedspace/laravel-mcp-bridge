@@ -133,7 +133,7 @@ class SharedQueryController
 | Sorts | `sort`, a delimited list from the allowed values, ascending and descending (`-field`). The default sort is described. |
 | Includes | `include`, a delimited list. |
 | Fields | `fields[<resource>]`. |
-| Paging | `page` and `per_page` (at most `min(max, output.max_items)`); `page` only when `fixed`; `cursor` when the type is `cursor`. |
+| Paging | `page` and `per_page` (at most `min(max, output.max_items)`, and lowered to that when an agent asks for more); `page` only when `fixed`; `cursor` when the type is `cursor`. |
 
 A filter on a cast attribute is typed from the cast, and one on a backed enum gets the enum's values, so an agent sends `published` rather than guessing. Reading real column types would need a live connection at compile time, which a build box may not have, so casts and enums are what is used.
 

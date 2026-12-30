@@ -9,7 +9,6 @@ use Illuminate\Support\Str;
 use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\RouteTarget;
 use KayedSpace\McpBridge\Data\ToolCall;
-use KayedSpace\McpBridge\Enums\FieldType;
 use KayedSpace\McpBridge\Enums\WireIn;
 use KayedSpace\McpBridge\Uploads\Uploads;
 
@@ -231,13 +230,15 @@ class WireSerializer
     }
 
     /**
-     * The schema's maximum is advice until something holds a value to it.
-     * An integer past it is brought back, so a list the tool caps at five
-     * rows is fetched as five and the next page starts at six.
+     * A page size past the schema's maximum is brought back to it, so a
+     * list the tool caps at five rows is fetched as five and the next page
+     * starts at six. Only that: any other number means something, and an
+     * amount lowered from 150 to 100 is one nobody asked for, answered as
+     * done. The code behind the tool holds those to its own rules.
      */
     protected function bounded(Field $field, mixed $value): mixed
     {
-        if ($field->type !== FieldType::Integer || $field->max === null || ! is_numeric($value)) {
+        if ($field->path !== 'per_page' || $field->max === null || ! is_numeric($value)) {
             return $value;
         }
 
