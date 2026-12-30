@@ -352,6 +352,13 @@ See [file uploads](/guide/uploads).
 | `uploads.disk` | `local` | Disk staged files are written to. Call time. |
 | `uploads.max_kb` | `10240` | Largest accepted file, in kilobytes. Call time. |
 | `uploads.ttl` | `24h` | How long a staged file waits to be used. Call time, and by `mcp-bridge:prune-uploads`. |
+| `uploads.link.enabled` (`MCP_BRIDGE_UPLOAD_LINK`) | `false` | Offers the `request_upload` tool where a tool takes a file, and registers the page behind its links; off, neither exists. Boot: with a cached route table, run `route:cache` after changing it. |
+| `uploads.link.path` | `mcp-bridge/upload` | Where the page is. Boot. |
+| `uploads.link.domain` | `null` | The host the page is on; `null` for the host the agent asked on. Boot. |
+| `uploads.link.middleware` | `['web']` | What the page runs through, always without the CSRF check. Boot. |
+| `uploads.link.guard` | `null` | The guard on which the person the link was made for must be signed in. `null` lets whoever holds the link send the file. Call time. |
+| `uploads.link.ttl` | `30m` | How long a link waits for its file. The file then waits for `uploads.ttl`. Call time. |
+| `uploads.link.max_kb` | `204800` | Largest file a link takes, in kilobytes. The tool's own rules and PHP's limits hold as well. Call time. |
 
 ## audit
 

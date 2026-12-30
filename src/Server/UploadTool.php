@@ -5,20 +5,15 @@ declare(strict_types=1);
 namespace KayedSpace\McpBridge\Server;
 
 use Illuminate\Config\Repository;
-use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
-use Illuminate\Support\Str;
-use KayedSpace\McpBridge\Audit\Redactor;
-use KayedSpace\McpBridge\Contracts\StoresAudit;
-use KayedSpace\McpBridge\Data\AuditEntry;
-use KayedSpace\McpBridge\Enums\Outcome;
 use KayedSpace\McpBridge\Exceptions\UploadRefused;
 use KayedSpace\McpBridge\Security\ActorResolver;
 use KayedSpace\McpBridge\Security\ScopeGate;
 use KayedSpace\McpBridge\Server\Concerns\AsksTheGate;
 use KayedSpace\McpBridge\Server\Concerns\NamesClient;
 use KayedSpace\McpBridge\Uploads\UploadStore;
+use KayedSpace\McpBridge\Uploads\UploadTrail;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
@@ -39,8 +34,7 @@ class UploadTool extends Tool
 
     public function __construct(
         protected UploadStore $uploads,
-        protected StoresAudit $audit,
-        protected Redactor $redactor,
+        protected UploadTrail $trail,
         protected ServerKeyResolver $keys,
         protected ActorResolver $actors,
         protected ScopeGate $gate,
@@ -130,7 +124,9 @@ class UploadTool extends Tool
             return Response::error('The application failed to store the file.'.$detail);
         }
 
-        $this->record($upload->name, $upload->size, $actor, $this->clientName($request));
+        // The server this tool was added to, not a guess: it is attached to
+        // whichever servers accept a file.
+        $this->trail->record($this->name(), $this->keys->current(), $actor::class, $actor->getAuthIdentifier(), ['name' => $upload->name, 'size' => $upload->size], $this->clientName($request));
 
         return Response::make(Response::text(
             "Stored [{$upload->name}] as upload [{$upload->id}]. Pass that id as the file input.",
@@ -140,45 +136,5 @@ class UploadTool extends Tool
             'size' => $upload->size,
             'expires_at' => $upload->expires_at?->toIso8601String(),
         ]);
-    }
-
-    /**
-     * Staging a file is something an agent did, so it belongs in the same
-     * trail as everything else it did. This tool is added to the server
-     * rather than compiled into the manifest, so it has no definition to run
-     * through the normal path and writes its own entry.
-     *
-     * The file itself is never in the entry. `contents` is the whole upload
-     * base64 encoded, and an audit trail that copies every byte an agent
-     * sent is a second place to store the files, not a record of them.
-     */
-    protected function record(string $name, int $size, Authenticatable $actor, ?string $client): void
-    {
-        $id = $actor->getAuthIdentifier();
-
-        $entry = new AuditEntry(
-            tool: $this->name(),
-            source: $this->source(),
-            // The server this tool was added to, not a guess. It is attached
-            // to whichever servers accept a file, so an upload to the
-            // operations surface said `default` and the trail disagreed with
-            // the endpoint it happened on.
-            server: $this->keys->current(),
-            actorType: $actor::class,
-            actorId: is_scalar($id) ? (string) $id : null,
-            client: $client,
-            requestId: (string) Str::uuid(),
-            arguments: $this->redactor->mask(['name' => $name, 'size' => $size]),
-            outcome: Outcome::Allowed,
-        );
-
-        $this->audit->record($entry);
-
-        // No `ToolCalled`, deliberately. That event carries the `ToolCall`
-        // that produced it, and an upload has no definition, no scopes and no
-        // limits: handing a listener an invented one would be worse than the
-        // gap. The trail records it, which is where "what did this agent do"
-        // is answered, and a listener that needs uploads specifically can
-        // decorate `UploadStore`.
     }
 }

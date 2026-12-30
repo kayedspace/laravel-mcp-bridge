@@ -11,6 +11,7 @@ use KayedSpace\McpBridge\Attributes\QueryModel;
 use KayedSpace\McpBridge\Query\ApiQuery;
 use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 use Workbench\App\Http\Requests\CourseStoreRequest;
+use Workbench\App\Http\Requests\CourseSyllabusRequest;
 use Workbench\App\Models\Course;
 
 /**
@@ -36,6 +37,14 @@ class CourseController
     public function store(CourseStoreRequest $request): JsonResponse
     {
         return new JsonResponse(['data' => Course::query()->create($request->validated())], 201);
+    }
+
+    #[McpTool(description: 'Attach the syllabus of a course.')]
+    public function syllabus(CourseSyllabusRequest $request, Course $course): JsonResponse
+    {
+        $file = $request->file('syllabus');
+
+        return new JsonResponse(['data' => ['course' => $course->getKey(), 'syllabus' => $file->getClientOriginalName(), 'size' => $file->getSize()]]);
     }
 
     #[McpTool(description: 'Delete a course for good.')]

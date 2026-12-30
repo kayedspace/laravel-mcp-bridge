@@ -392,6 +392,19 @@ return [
         'disk' => 'local',
         'max_kb' => 10240,
         'ttl' => '24h',   // how long a staged file waits to be used
+
+        // The request_upload tool: a one-use link the user opens to send a
+        // file, so it never passes through the agent. Whoever holds the link
+        // can send it, unless a guard says who has to be signed in.
+        'link' => [
+            'enabled' => env('MCP_BRIDGE_UPLOAD_LINK', false),
+            'path' => 'mcp-bridge/upload',
+            'domain' => null,
+            'middleware' => ['web'],
+            'guard' => null,      // such as 'web': only the person the link was made for
+            'ttl' => '30m',       // how long the link waits for its file
+            'max_kb' => 204800,   // PHP's own upload limits hold as well
+        ],
     ],
 
     'audit' => [

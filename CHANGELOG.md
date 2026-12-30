@@ -25,6 +25,7 @@ Each entry says what it means for an application that upgrades and does nothing:
 
 ### Added
 
+- **A one-use link the user opens to send a file.** Set `uploads.link.enabled`, or `MCP_BRIDGE_UPLOAD_LINK=true`, and a server whose tools take a file offers `request_upload`: the agent gives the user a link, the user sends the file on its page or a shell sends it with `curl`, and the agent passes the `upload_id` on. The file never goes through the agent, so it can be of any size you allow. A file is checked against the tool's own rules before it is stored, and a call made before it arrives answers `MCP_BRIDGE_UPLOAD_PENDING`. Off by default. Whoever holds a link can send its one file, unless `uploads.link.guard` names a guard the person must be signed in on. The page is in English and Arabic, can be published with `--tag=mcp-bridge-upload-page`, and its path, domain and middleware are settings. An application that published `config/mcp-bridge.php` adds the `link` block under `uploads`.
 - `servers.<key>.max_tools`: how many tools a server may hold. Past it, `mcp-bridge:lint` reports `MCP_BRIDGE_LINT_TOO_MANY_TOOLS`, an error, and `mcp-bridge:doctor` and `php artisan doctor` fail, each with the count and the limit. No tool is dropped. Unset, there is no limit, as before.
 
 ### Fixed

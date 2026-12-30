@@ -15,6 +15,8 @@ use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Foundation\Console\AboutCommand;
 use Illuminate\Foundation\Exceptions\Handler;
 use Illuminate\Foundation\Http\Kernel;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
+use Illuminate\Foundation\Http\Middleware\VerifyCsrfToken;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -68,6 +70,7 @@ use KayedSpace\McpBridge\Http\Controllers\ApiConnectionsController;
 use KayedSpace\McpBridge\Http\Controllers\ApiTokensController;
 use KayedSpace\McpBridge\Http\Controllers\PanelActivityController;
 use KayedSpace\McpBridge\Http\Controllers\PanelTokensController;
+use KayedSpace\McpBridge\Http\Controllers\UploadController;
 use KayedSpace\McpBridge\Http\Middleware\Authorize;
 use KayedSpace\McpBridge\Http\Middleware\EnsureMcpAccess;
 use KayedSpace\McpBridge\Http\Middleware\EnsureOAuthServer;
@@ -97,6 +100,7 @@ use KayedSpace\McpBridge\Sources\OpenApiSource;
 use KayedSpace\McpBridge\Sources\RemoteSource;
 use KayedSpace\McpBridge\Sources\RouteSource;
 use KayedSpace\McpBridge\Sources\SourceRegistry;
+use KayedSpace\McpBridge\Uploads\UploadLinks;
 use Laravel\Doctor\Facades\Doctor;
 use Laravel\Mcp\Facades\Mcp;
 use Laravel\Mcp\Server\McpServiceProvider;
@@ -221,6 +225,7 @@ class McpBridgeServiceProvider extends ServiceProvider
         $this->loadTranslationsFrom(__DIR__.'/../resources/lang', 'mcp-bridge');
         $this->registerPanel();
         $this->registerTokenApi();
+        $this->registerUploadLinks();
         $this->registerDiagnostics();
 
         if ($this->app->runningInConsole()) {
@@ -240,6 +245,11 @@ class McpBridgeServiceProvider extends ServiceProvider
             $this->publishes([
                 __DIR__.'/../resources/lang' => $this->app->langPath('vendor/mcp-bridge'),
             ], 'mcp-bridge-translations');
+
+            // The one page the application's own users see.
+            $this->publishes([
+                __DIR__.'/../resources/views/upload.blade.php' => $this->app->resourcePath('views/vendor/mcp-bridge/upload.blade.php'),
+            ], 'mcp-bridge-upload-page');
 
             // Published copies get fresh timestamps, so an application that
             // takes them must also call McpBridgeManager::ignoreMigrations().
@@ -313,6 +323,35 @@ class McpBridgeServiceProvider extends ServiceProvider
                 Route::delete('connections/{connection}', [ApiConnectionsController::class, 'destroy'])->name('connections.destroy');
                 Route::get('activity', [ApiActivityController::class, 'index'])->name('activity');
             });
+    }
+
+    /**
+     * The page behind an upload link, registered only when links are on, as
+     * the token API is: it takes a file from someone who is not signed in.
+     *
+     * Without the CSRF check, whose token a shell has not got. What the
+     * check is for, a request another site made the browser send, needs the
+     * signed address first.
+     */
+    protected function registerUploadLinks(): void
+    {
+        $config = $this->app->make(Repository::class);
+
+        if (! UploadLinks::enabled($config)) {
+            return;
+        }
+
+        $domain = $config->get('mcp-bridge.uploads.link.domain');
+
+        Route::group([
+            'prefix' => $config->string('mcp-bridge.uploads.link.path', 'mcp-bridge/upload'),
+            'middleware' => $config->array('mcp-bridge.uploads.link.middleware', ['web']),
+            'excluded_middleware' => [PreventRequestForgery::class, VerifyCsrfToken::class],
+            ...(is_string($domain) && $domain !== '' ? ['domain' => $domain] : []),
+        ], function (): void {
+            Route::get('{upload}', [UploadController::class, 'show'])->name(UploadLinks::ROUTE)->whereUuid('upload');
+            Route::post('{upload}', [UploadController::class, 'store'])->name(UploadLinks::ROUTE.'.store')->whereUuid('upload');
+        });
     }
 
     /**

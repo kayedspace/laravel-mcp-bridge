@@ -117,7 +117,8 @@ class UploadStore
     public function receive(McpUpload $upload, UploadedFile $file): bool
     {
         $disk = $this->filesystem->disk($upload->disk);
-        $name = $file->getClientOriginalName();
+        // The end of a name too long for its column, where its type is.
+        $name = mb_substr($file->getClientOriginalName(), -255);
         $path = self::DIRECTORY.'/'.$upload->id.'-'.Str::random(8).'.'.$this->extension($name);
         $stream = fopen($file->getPathname(), 'r');
 
@@ -206,7 +207,7 @@ class UploadStore
     {
         $upload = Str::isUuid($id) ? McpUpload::query()->find($id) : null;
 
-        return $upload === null || $upload->hasExpired() || ! $this->belongsTo($upload, $actor) || ($upload->server ?? $server) !== $server
+        return $upload === null || $upload->hasExpired() || ! $upload->belongsToActor($actor) || ($upload->server ?? $server) !== $server
             ? null
             : $upload;
     }
@@ -267,17 +268,6 @@ class UploadStore
         $upload->save();
 
         return $upload;
-    }
-
-    protected function belongsTo(McpUpload $upload, Authenticatable $actor): bool
-    {
-        $owner = $upload->getAttribute('uploader_id');
-        $caller = $actor->getAuthIdentifier();
-
-        return $upload->getAttribute('uploader_type') === $actor::class
-            && is_scalar($owner)
-            && is_scalar($caller)
-            && (string) $owner === (string) $caller;
     }
 
     protected function tenant(): ?string

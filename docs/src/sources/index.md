@@ -24,11 +24,12 @@ Route tools land on `default` (`/mcp`, behind `auth:mcp-bridge`) and every other
 
 ## Built-in tools
 
-A few tools come from no source. The server adds them itself when they are needed, outside the compiled manifest. `upload_file` and `job_status` are listed and answered only while the [kill switch](/guide/operations#the-kill-switch) and the [`accessMcp` gate](/guide/security#who-may-use-mcp-at-all) allow it, as every other tool is.
+A few tools come from no source. The server adds them itself when they are needed, outside the compiled manifest. `upload_file`, `request_upload` and `job_status` are listed and answered only while the [kill switch](/guide/operations#the-kill-switch) and the [`accessMcp` gate](/guide/security#who-may-use-mcp-at-all) allow it, as every other tool is.
 
 | Tool | Appears on | What it does |
 | --- | --- | --- |
 | `upload_file` | A server with at least one tool that takes a file, while `uploads.enabled` is on | Stages a file sent as base64 and returns an id to pass as that tool's file input. See [file uploads](/guide/uploads). |
+| `request_upload` | The same, while `uploads.link.enabled` is on | Makes a one-use link the user opens to send the file, and returns the same kind of id. See [an upload link](/guide/uploads#an-upload-link). |
 | `job_status` | A server with at least one job tool | Answers what became of a job a tool queued: `queued`, `running`, `done` or `failed`. See [what became of it](/sources/job#what-became-of-it). |
 | `search_tools`, `execute_tools` | A server holding more than `tool_search_threshold` tools (default `40`) | `laravel/mcp`'s `ToolSearch` pair. They replace the flat list: the agent searches the catalogue, then runs what it found. See [tool search](/guide/servers-and-modules#tool-search). |
 

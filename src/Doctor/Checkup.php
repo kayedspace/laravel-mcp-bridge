@@ -29,12 +29,14 @@ use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Models\McpKill;
 use KayedSpace\McpBridge\Models\McpToken;
+use KayedSpace\McpBridge\Models\McpUpload;
 use KayedSpace\McpBridge\Schema\OpenApiFallback;
 use KayedSpace\McpBridge\Security\ActorResolver;
 use KayedSpace\McpBridge\Security\KillSwitch;
 use KayedSpace\McpBridge\Security\OAuthServers;
 use KayedSpace\McpBridge\Security\ScopeRepository;
 use KayedSpace\McpBridge\Server\GeneratedServer;
+use KayedSpace\McpBridge\Uploads\UploadLinks;
 use ReflectionFunction;
 use Throwable;
 
@@ -391,7 +393,7 @@ class Checkup
             }
         }
 
-        return array_values(array_filter([...$checks, $this->tokenBinding(), $this->auditContext(), $this->ownerKeyType()]));
+        return array_values(array_filter([...$checks, $this->tokenBinding(), $this->auditContext(), $this->uploadLinks(), $this->ownerKeyType()]));
     }
 
     /**
@@ -507,6 +509,30 @@ class Checkup
             'Audit context column',
             $present,
             $present ? '' : 'run migrate, or republish the migrations: AddsAuditContext is bound, and audit rows have no context column, so its answers are dropped',
+        );
+    }
+
+    /**
+     * Links on and no columns to keep what each is for: no link can be made.
+     * Null while links are off, when the columns are not needed.
+     */
+    public function uploadLinks(): ?Check
+    {
+        if (! UploadLinks::enabled($this->config)) {
+            return null;
+        }
+
+        try {
+            $upload = new McpUpload;
+            $present = $upload->getConnection()->getSchemaBuilder()->hasColumn($upload->getTable(), 'received_at');
+        } catch (Throwable) {
+            $present = false;
+        }
+
+        return new Check(
+            'Upload link columns',
+            $present,
+            $present ? '' : 'run migrate, or republish the migrations: uploads.link is on, and the table of staged files has no columns for a link, so none can be made',
         );
     }
 
