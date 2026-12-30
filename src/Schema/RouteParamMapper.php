@@ -4,53 +4,63 @@ declare(strict_types=1);
 
 namespace KayedSpace\McpBridge\Schema;
 
+use Closure;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Routing\Route;
+use Illuminate\Routing\Router;
 use Illuminate\Support\Str;
 use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\InputSchema;
 use KayedSpace\McpBridge\Data\Wire;
 use KayedSpace\McpBridge\Enums\FieldType;
 use KayedSpace\McpBridge\Enums\WireIn;
+use KayedSpace\McpBridge\Query\ModelHints;
 use ReflectionNamedType;
 use ReflectionParameter;
 use Throwable;
 
 /**
- * Route parameters as inputs, typed from route model binding and from the
- * route's own constraints.
+ * Route parameters as inputs, typed from route model binding, from the enums
+ * the action takes and from the route's own constraints.
  */
 class RouteParamMapper
 {
+    public function __construct(protected Router $router) {}
+
     public function map(Route $route): InputSchema
     {
         $schema = InputSchema::empty();
         $models = $this->boundModels($route);
+        $enums = $this->boundEnums($route);
 
         foreach ($route->parameterNames() as $name) {
             if (! is_string($name)) {
                 continue;
             }
 
-            $schema = $schema->with($this->field($route, $name, $models[$name] ?? null));
+            $schema = $schema->with($this->field($route, $name, $models[$name] ?? null, $enums[$name] ?? []));
         }
 
         return $schema;
     }
 
-    /** @param class-string<Model>|null $model */
-    protected function field(Route $route, string $name, ?string $model): Field
+    /**
+     * @param  class-string<Model>|null  $model
+     * @param  list<string>  $cases
+     */
+    protected function field(Route $route, string $name, ?string $model, array $cases): Field
     {
         $where = $this->constraint($route, $name);
+        $cases = $this->matching($cases, $where);
         $optional = Str::contains($route->uri(), '{'.$name.'?}');
 
         return new Field(
             path: $name,
-            type: $this->type($where, $model),
+            type: $cases === [] ? $this->type($where, $model) : FieldType::String,
             required: ! $optional,
             description: $this->description($model),
             pattern: $this->pattern($where),
-            enum: $this->enum($where),
+            enum: $cases === [] ? $this->enum($where) : $cases,
             wire: new Wire(in: WireIn::Path, name: $name),
             origin: ['route-param'],
         );
@@ -96,6 +106,21 @@ class RouteParamMapper
         }
 
         return array_values(array_filter(explode('|', $where)));
+    }
+
+    /**
+     * The values the route's own path lets through, so none is offered that
+     * the route could never be reached with. Without a constraint that is
+     * any text but an empty one or one with a slash.
+     *
+     * @param  list<string>  $values
+     * @return list<string>
+     */
+    protected function matching(array $values, ?string $where): array
+    {
+        $pattern = '{^(?:'.($where ?? '[^/]+').')$}Du';
+
+        return array_values(array_filter($values, fn (string $value): bool => preg_match($pattern, $value) === 1));
     }
 
     protected function isAlternation(string $where): bool
@@ -170,5 +195,43 @@ class RouteParamMapper
         }
 
         return $models;
+    }
+
+    /**
+     * The values of each parameter the controller signature types as an enum.
+     * Laravel answers every other value with a 404, and binds only an enum
+     * backed by strings. One the application binds itself is left out, since
+     * that binding decides which values it takes.
+     *
+     * @return array<string, list<string>>
+     */
+    protected function boundEnums(Route $route): array
+    {
+        try {
+            $parameters = $route->signatureParameters(['backedEnum' => true]);
+        } catch (Throwable) {
+            return [];
+        }
+
+        $enums = [];
+
+        foreach ($parameters as $parameter) {
+            $type = $parameter instanceof ReflectionParameter ? $parameter->getType() : null;
+
+            if (! $type instanceof ReflectionNamedType || ! enum_exists($type->getName())) {
+                continue;
+            }
+
+            // Laravel looks for the name as it is written, then in snake case.
+            $name = in_array($parameter->getName(), $route->parameterNames(), true)
+                ? $parameter->getName()
+                : Str::snake($parameter->getName());
+
+            if (! $this->router->getBindingCallback($name) instanceof Closure) {
+                $enums[$name] = ModelHints::valuesOf($type->getName());
+            }
+        }
+
+        return $enums;
     }
 }

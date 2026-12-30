@@ -155,6 +155,8 @@ class CourseController extends Controller
 
 With routes named `api.courses.index`, `api.courses.store`, `api.courses.show` and `api.courses.destroy`, this compiles to `list_courses`, `create_course`, `get_course` and `delete_course`. `list_courses` offers the `title` and `status` filters and the two sorts, and `ApiQuery` applies the same declaration to the real query, so the two cannot drift. The `store` schema is the rules of `CourseStoreRequest`, `show` takes a typed `course` id, and `destroy` asks for confirmation before it runs.
 
+A path parameter the action types as a string-backed enum, such as `CourseStatus $status` for `{status}`, lists the enum's values, so an agent sends `published` rather than guessing. A `where` constraint that lets fewer values through shortens the list, and so does `#[McpParam('status', enum: ['draft', 'published'])]`. That attribute changes what the agent is told, not what the route accepts. A parameter the application binds itself with `Route::bind()` has no list, since its binding decides which values it takes.
+
 A FormRequest whose rules read the bound model or the user, such as an update request that ignores its own row in a `unique` rule, is read on its route with blank models and a blank user; see [rules that need request state](/concepts/schema#rules-that-need-request-state). A controller parameter typed as a user model is a route-bound record like any other, under the route's own authorisation, so the [user parameter](/sources/action#user-parameters) rule of jobs and actions does not apply.
 
 Customising what the agent sees, with the attributes that apply to routes:

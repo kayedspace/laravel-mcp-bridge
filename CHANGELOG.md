@@ -41,6 +41,7 @@ An agent finds more of a Filament panel as a person does: related records, neste
 
 ### Changed
 
+- A route tool lists the values of a string-backed enum its action takes from the path, such as `draft` and `published` for `CourseStatus $status`. Before, the input was plain text and the agent had to guess. The route accepts what it did before. If an agent should not read every value, name the ones it may with `#[McpParam('status', enum: [...])]`.
 - A confirmation of a table's record action answers `MCP_BRIDGE_NOT_FOUND` for a row the table does not show as the call narrows it. Before, it asked, and the confirmed call was then not found.
 - A destructive tool's description says "Deletes data." only when it does: a `DELETE` route or OpenAPI operation, a model tool's delete, Filament's `DeleteAction` and `ForceDeleteAction`. A detach or dissociate says "Removes the link, not the record.", and any other, such as a command or a Filament action that records a payment, "May make a change that is hard to undo." Which tools are destructive and ask first has not changed. A source of your own can say it with `ToolCandidate::$consequence`.
 - The server's `instructions` describe the confirmation handshake when a tool asks for one, whether or not it is destructive, and not when `security.destructive` is `allow` and nothing asks.
