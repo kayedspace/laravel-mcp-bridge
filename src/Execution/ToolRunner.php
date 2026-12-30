@@ -116,7 +116,8 @@ class ToolRunner
         $replayed = $key === null ? null : $this->idempotency->claim($key, $call);
 
         if ($replayed !== null) {
-            $this->record($call, $replayed, $this->elapsed($started), Outcome::Allowed);
+            // An error here is the claim of a call that has not answered: this one was turned away.
+            $this->record($call, $replayed, $this->elapsed($started), $replayed->isError ? Outcome::Refused : Outcome::Allowed);
 
             return $replayed;
         }

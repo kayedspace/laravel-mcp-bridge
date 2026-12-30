@@ -17,6 +17,7 @@ use KayedSpace\McpBridge\Data\RouteTarget;
 use KayedSpace\McpBridge\Data\SourceResult;
 use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\Data\ToolResult;
+use KayedSpace\McpBridge\Enums\Outcome;
 use KayedSpace\McpBridge\Events\ToolCalled;
 use KayedSpace\McpBridge\Exceptions\InvalidQueryInput;
 use KayedSpace\McpBridge\Execution\IdempotencyKeys;
@@ -761,6 +762,29 @@ describe('idempotency keys', function () {
         $keys->record($key, ToolResult::ok('Done.'));
 
         expect($keys->claim($key, $call)?->meta['replayed'] ?? false)->toBeTrue();
+    });
+
+    it('records a retry of a call still running as refused, and a replay as allowed', function () {
+        $call = new ToolCall(
+            definition: toolNamed('create_course'),
+            arguments: ['title' => 'Immunology', 'status' => 'draft'],
+            actor: new TestUser,
+            requestId: 'r',
+            idempotencyKey: 'recorded',
+        );
+        $outcomes = [];
+        Event::listen(ToolCalled::class, function (ToolCalled $event) use (&$outcomes): void {
+            $outcomes[] = $event->outcome;
+        });
+
+        $keys = app(IdempotencyKeys::class);
+        $key = (string) $keys->key($call);
+        $keys->claim($key, $call);
+        app(ToolRunner::class)->run($call);
+        $keys->record($key, ToolResult::ok('Done.'));
+        app(ToolRunner::class)->run($call);
+
+        expect($outcomes)->toBe([Outcome::Refused, Outcome::Allowed]);
     });
 
     it('treats the same key on another tool as another operation', function () {
