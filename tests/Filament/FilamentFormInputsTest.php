@@ -28,6 +28,7 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rules\Unique;
 use KayedSpace\McpBridge\Data\Field;
+use KayedSpace\McpBridge\Lint\Linter;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Schema\JsonSchemaCompiler;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Expense;
@@ -297,6 +298,36 @@ describe('words that ask for the record', function (): void {
         expect($this->mcpTool('filament_settle_expense')->description)->toContain('Run the "Settle" action')->not->toContain('Pays')
             ->and($this->mcpTool('filament_close_expense')->description)->toContain('Nothing can be added after.');
     });
+});
+
+describe('a form that cannot be built without its record', function (): void {
+    it('is a warning when expose = all found it, and says what stopped it', function (Closure $schema): void {
+        Gate::policy(Expense::class, get_class(new class
+        {
+            public function viewAny(): bool
+            {
+                return true;
+            }
+        }));
+        ExpenseResource::$recordActions = fn (): array => [
+            Action::make('pay')->schema($schema)->action(fn () => null),
+            Action::make('visit')->url('https://example.com'),
+        ];
+        config()->set('mcp-bridge.sources.filament.expose', 'all');
+        config()->set('mcp-bridge.sources.filament.scopes', ['read' => 'panel:read', 'write' => 'panel:write']);
+
+        $findings = collect(app(Linter::class)->lint(only: 'filament'))->where('code', 'MCP_BRIDGE_SOURCE_REFUSED');
+        $found = $findings->firstWhere('subject', 'filament:'.ExpenseResource::class.':table:pay');
+
+        expect($found?->level)->toBe('warning')
+            ->and($found?->message)->toContain('cannot be read without a request', 'Argument #1 ($record)')->not->toContain('has no [pay]')
+            ->and($found?->hint)->toContain('exclude')
+            // A link is the panel being a panel, shown with --all alone.
+            ->and($findings->pluck('subject')->all())->not->toContain('filament:'.ExpenseResource::class.':table:visit');
+    })->with([
+        'its fields' => [fn (Expense $record): array => [TextInput::make('answer')->placeholder((string) $record->title)]],
+        'whether a field shows' => [fn (): array => [TextInput::make('answer')->visible(fn (Expense $record): bool => $record->title === null)]],
+    ]);
 });
 
 describe('a file an agent never sends', function (): void {

@@ -1106,6 +1106,7 @@ class FilamentSource implements PreviewsCalls, Source
         $key = null;
         $secrets = [];
         $unfillable = [];
+        $unreadable = false;
         // What the attributes alone withhold, which the call is given in
         // its target, since it reads no attributes.
         $declaredInput = $this->strings($this->declaredOn($resource)['actions'][$entry]['withhold_input'] ?? null);
@@ -1147,6 +1148,7 @@ class FilamentSource implements PreviewsCalls, Source
                 ) && ($relatedModel === null || $this->shows($relatedModel, array_values(array_diff($columns, ['*'])))));
                 $problems = $read['problems'];
                 $unfillable = $read['unfillable'];
+                $unreadable = $read['unreadable'];
 
                 if ($unfillable !== []) {
                     $problems[] = 'its form requires '.implode(', ', array_map(fn (string $path): string => "[{$path}]", $unfillable)).', which withhold_input keeps an agent from filling, and with no record to fill it from the form could never be submitted';
@@ -1179,6 +1181,7 @@ class FilamentSource implements PreviewsCalls, Source
                 }
             } catch (Throwable $exception) {
                 $problems[] = 'cannot be read without a request: '.$exception->getMessage();
+                $unreadable = true;
             }
         }
 
@@ -1243,6 +1246,7 @@ class FilamentSource implements PreviewsCalls, Source
                 'excluded' => $excluded,
                 'secrets' => array_keys($secrets),
                 'unfillable' => $unfillable,
+                'unreadable' => $unreadable,
                 'problems' => $problems,
             ],
             // Any value that is not empty asks, so a typo never runs unasked.

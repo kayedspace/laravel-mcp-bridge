@@ -310,6 +310,14 @@ class Linter
                         $refusal->message,
                         'sources.filament.expose is all, and this action would be served but for a field withhold_input names that its form requires. Leave the action out with exclude, or take the field out of withhold_input.',
                     );
+                } elseif (($candidate->meta['unreadable'] ?? false) === true) {
+                    // An action that works in the panel, lost to one closure.
+                    $findings[] = Finding::warning(
+                        $refusal->code,
+                        $candidate->id,
+                        $refusal->message,
+                        'sources.filament.expose is all, and this action is not served because its form cannot be built when the manifest compiles, with nobody signed in and no real record. Let the closure the message names answer without them, with a parameter that may be null and what to say then, or leave the action out with exclude.',
+                    );
                 } elseif ($all) {
                     $findings[] = Finding::note($refusal->code, $candidate->id, $refusal->message);
                 }

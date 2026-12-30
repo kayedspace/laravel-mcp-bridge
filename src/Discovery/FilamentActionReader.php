@@ -16,6 +16,7 @@ use Filament\Actions\DeleteAction;
 use Filament\Actions\DetachAction;
 use Filament\Actions\DissociateAction;
 use Filament\Actions\EditAction;
+use Filament\Actions\Exceptions\ActionNotResolvableException;
 use Filament\Actions\ForceDeleteAction;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\Builder;
@@ -134,14 +135,15 @@ class FilamentActionReader
      *                                            `related` names the key of a related record a relation manager's
      *                                            record action takes, or is null, `secrets` names each field
      *                                            that would hand over a secret, with why, and `unfillable` each
-     *                                            field `withhold_input` names that a form with no record requires.
+     *                                            field `withhold_input` names that a form with no record requires,
+     *                                            and `unreadable` says that asking for the form failed.
      * @param  list<string>  $withheld  the fields `withhold_input` keeps out of the input, by path
      * @param  (Closure(list<string>): bool)|null  $searchable  whether a related record may be searched for by these columns, and named by them
-     * @return array{problems: list<string>, fields: list<FieldArray>, destructive: bool, consequence: string|null, label: string|null, description: string|null, record: bool, related: array{name: string, type: string}|null, perRecord: bool, secrets: array<string, string>, options: list<string>, unfillable: list<string>}
+     * @return array{problems: list<string>, fields: list<FieldArray>, destructive: bool, consequence: string|null, label: string|null, description: string|null, record: bool, related: array{name: string, type: string}|null, perRecord: bool, secrets: array<string, string>, options: list<string>, unfillable: list<string>, unreadable: bool}
      */
     public function read(string $resource, string $page, string $name, ?string $relation = null, array $withheld = [], ?Closure $searchable = null): array
     {
-        $read = ['problems' => [], 'fields' => [], 'destructive' => true, 'consequence' => null, 'label' => null, 'description' => null, 'record' => ! in_array($page, ['index', 'create'], true), 'related' => null, 'perRecord' => false, 'secrets' => [], 'options' => [], 'unfillable' => []];
+        $read = ['problems' => [], 'fields' => [], 'destructive' => true, 'consequence' => null, 'label' => null, 'description' => null, 'record' => ! in_array($page, ['index', 'create'], true), 'related' => null, 'perRecord' => false, 'secrets' => [], 'options' => [], 'unfillable' => [], 'unreadable' => false];
         $unsupported = $this->runner->unsupported();
 
         if ($unsupported !== null) {
@@ -185,7 +187,7 @@ class FilamentActionReader
                 default => $this->action($resource, $class, $page, $name, $withheld),
             }];
         } catch (Throwable $exception) {
-            return [...$read, 'problems' => ['cannot be read without a request: '.$exception->getMessage()]];
+            return [...$read, 'problems' => ['cannot be read without a request: '.$exception->getMessage()], 'unreadable' => true];
         }
     }
 
@@ -797,7 +799,8 @@ class FilamentActionReader
 
         try {
             $action = $livewire->getAction([['name' => $name, 'context' => $context]]);
-        } catch (Throwable $exception) {
+        } catch (ActionNotResolvableException $exception) {
+            // No such action. Anything else thrown is its form's own failure.
             $action = null;
             $thrown = $exception->getMessage();
         }
