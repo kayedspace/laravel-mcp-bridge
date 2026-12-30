@@ -132,6 +132,12 @@ it is answered as a tool error saying no such tool is available, exactly as
 for a name that does not exist. To see what one person gets, run
 `mcp-bridge:tools --as=<user> --scopes=<scopes>`.
 
+A route or an action whose rules ask for a file takes the `upload_id` of one
+sent first: `upload_file` takes a small file as base64, and with
+`uploads.link.enabled` on `request_upload` gives a one-use link the user opens
+to send any other. A Filament form's file fields take one only with
+`sources.filament.files` on.
+
 A name collision does not fail the build: the later candidate is refused with
 `MCP_BRIDGE_NAME_TAKEN`, and `mcp-bridge:tools --refused` shows it. Give one
 of them `#[McpTool(name: ...)]`.

@@ -118,6 +118,8 @@ The mode applies to routes only. Commands, jobs, actions and models stay opt-in 
 
 List endpoints come out typed. Allowed filters, sorts, includes and fields become structured inputs, read from attributes, from route model binding, or from an existing Spatie Query Builder chain by static analysis. Scramble and Scribe attributes feed the same schema.
 
+An endpoint, an action or a Filament form that asks for a file takes one from an agent too. It sends a small file itself, or gives its user a [one-use upload link](https://laravel-mcp-bridge.kayed.dev/guide/uploads), and your own file rules decide what is accepted.
+
 ## Authorization
 
 A route arrives already protected, so a route tool inherits everything: middleware, guard, FormRequest and policy. A tool can take permissions away, never add one.
