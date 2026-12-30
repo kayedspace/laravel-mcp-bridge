@@ -117,6 +117,9 @@ class FilamentActionReader
         'minValue', 'maxValue', 'rangePadding', 'step', 'isNumeric', 'isInteger', 'minDate', 'maxDate',
     ];
 
+    /** What a component only says, beside its help text, which Filament keeps apart. */
+    protected const WORDS = ['label', 'heading', 'hint', 'hintIcon'];
+
     /** The state path Filament gives the first mounted action's form. */
     protected const PREFIX = 'mountedActions.0.data.';
 
@@ -341,6 +344,11 @@ class FilamentActionReader
 
         $schema = $livewire instanceof CreateRecord || $livewire instanceof EditRecord ? $livewire->getSchema('form') : null;
         $problems = [];
+
+        if ($schema instanceof Schema && $livewire instanceof EditRecord) {
+            $this->leaveUnsaid($schema);
+        }
+
         $fields = $schema instanceof Schema ? $this->fields($schema, $problems, 'data.', withheld: $withheld) : [];
         [$fields, $unfillable] = $this->withholdInput($fields, $withheld, $page === 'create');
 
@@ -809,6 +817,8 @@ class FilamentActionReader
         $perRecord = $configured instanceof Closure && $this->perRecord($configured);
         // A relationship's table's header action, which takes no related record.
         $tableHeader = $header && ($livewire instanceof RelationManager || $livewire instanceof ManageRelatedRecords) && $this->isHeaderAction($livewire, $name);
+        // One from the list page's header or a relationship's table's.
+        $recordless = ($livewire instanceof ListRecords && ! $table) || $tableHeader;
         $fields = [];
         $secrets = [];
         $unfillable = [];
@@ -818,6 +828,11 @@ class FilamentActionReader
             // the fields it usually has, and one that cannot be built that
             // way is refused with what stopped it.
             $schema = (new ReflectionMethod($livewire, 'getMountedActionSchema'))->invokeArgs($livewire, ['mountedAction' => $action]);
+
+            if ($schema instanceof Schema && ! $recordless) {
+                $this->leaveUnsaid($schema);
+            }
+
             $fields = $schema instanceof Schema ? $this->fields($schema, $problems, perRecord: $perRecord, withheld: $withheld) : [];
             $secrets = $schema instanceof Schema ? $this->asSecrets($this->runner->secrets($schema, self::PREFIX), $withheld) : [];
 
@@ -825,9 +840,8 @@ class FilamentActionReader
                 $fields = $this->withRecordSearch($action, $schema, $fields, $perRecord, $searchable);
             }
 
-            // An action with no record, from the list page's header or a
-            // relationship's table's, fills its form from defaults alone.
-            [$fields, $unfillable] = $this->withholdInput($fields, $withheld, ($livewire instanceof ListRecords && ! $table) || $tableHeader);
+            // An action with no record fills its form from defaults alone.
+            [$fields, $unfillable] = $this->withholdInput($fields, $withheld, $recordless);
         }
 
         // A form built per record takes its answers under `data`.
@@ -842,8 +856,8 @@ class FilamentActionReader
             'fields' => array_map(fn (Field $field): array => $field->toArray(), $fields),
             'destructive' => $this->destructive($action),
             'consequence' => $this->consequence($action),
-            'label' => $this->text(fn (): mixed => $action->getLabel()),
-            'description' => $this->text(fn (): mixed => $action->getModalDescription()),
+            'label' => ! $recordless && $this->asksForRecord($this->setting($action, 'label')) ? null : $this->text(fn (): mixed => $action->getLabel()),
+            'description' => ! $recordless && $this->asksForRecord($this->setting($action, 'modalDescription')) ? null : $this->text(fn (): mixed => $action->getModalDescription()),
             'perRecord' => $perRecord,
             'header' => $tableHeader,
             'secrets' => $secrets,
@@ -1624,6 +1638,86 @@ class FilamentActionReader
         }
 
         return null;
+    }
+
+    /**
+     * Takes out of a form the words a closure works out from the record,
+     * which here is blank or none: "Remaining 0.00" would be told of every
+     * record, and a closure that fails without one would cost the action its
+     * tool, since walking a form asks for its help texts, hints and headings.
+     * Not for a form with no record of its own, which fails in a browser too,
+     * nor for a closure given to `belowContent()`, which can hold a field.
+     */
+    protected function leaveUnsaid(Schema $schema): void
+    {
+        foreach ($schema->getComponents(withActions: false, withHidden: true) as $component) {
+            if (! $component instanceof Component) {
+                continue;
+            }
+
+            foreach (self::WORDS as $words) {
+                if ($this->unsayable($component, $this->setting($component, $words))) {
+                    // Without a label a field takes its name's words, and a tab, which needs one, none.
+                    (new ReflectionProperty($component, $words))->setValue($component, $component instanceof FormField && $words === 'label' ? null : '');
+                }
+            }
+
+            $help = $this->setting($component, 'helperTextSchema');
+            $written = $this->setting($component, 'childComponents');
+
+            // Only while the help text is what is written there still.
+            if (method_exists($component, 'helperText') && is_array($written) && $help === ($written[FormField::BELOW_CONTENT_SCHEMA_KEY] ?? null) && $this->unsayable($component, $help)) {
+                $component->helperText(null);
+            }
+
+            foreach ($component->getChildSchemas(withHidden: true) as $child) {
+                $this->leaveUnsaid($child);
+            }
+        }
+    }
+
+    /** Whether a closure asks for the record, or fails without one. */
+    protected function unsayable(Component $component, mixed $words): bool
+    {
+        if (! $words instanceof Closure) {
+            return false;
+        }
+
+        if ($this->asksForRecord($words)) {
+            return true;
+        }
+
+        try {
+            $component->evaluate($words);
+
+            return false;
+        } catch (Throwable) {
+            return true;
+        }
+    }
+
+    /**
+     * Whether a closure takes the record, or is one of Filament's own around
+     * one that does, as `helperText(fn (Order $record) => ...)` leaves behind.
+     */
+    protected function asksForRecord(mixed $setting): bool
+    {
+        if (! $setting instanceof Closure) {
+            return false;
+        }
+
+        $closure = new ReflectionFunction($setting);
+
+        foreach ($closure->getParameters() as $parameter) {
+            $type = $parameter->getType();
+
+            if ($parameter->getName() === 'record' || ($type instanceof ReflectionNamedType && is_a($type->getName(), Model::class, true))) {
+                return true;
+            }
+        }
+
+        return str_starts_with((string) $closure->getClosureScopeClass()?->getName(), 'Filament\\')
+            && array_filter($closure->getClosureUsedVariables(), $this->asksForRecord(...)) !== [];
     }
 
     /** A label or description as plain text, or null when it cannot be read without a request. */

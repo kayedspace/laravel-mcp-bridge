@@ -14,7 +14,11 @@ use Filament\Forms\Components\ToggleButtons;
 use Filament\Panel;
 use Filament\PanelRegistry;
 use Filament\Schemas\Components\Component;
+use Filament\Schemas\Components\FusedGroup;
 use Filament\Schemas\Components\Group;
+use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Tabs;
+use Filament\Schemas\Components\Tabs\Tab;
 use Filament\Schemas\Components\Utilities\Set;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Schema\Blueprint;
@@ -102,7 +106,7 @@ afterEach(function (): void {
         return;
     }
 
-    ExpenseResource::$form = ExpenseResource::$actions = null;
+    ExpenseResource::$form = ExpenseResource::$actions = ExpenseResource::$recordActions = null;
 });
 
 describe('the limits a form publishes', function (): void {
@@ -211,6 +215,88 @@ describe('the limits a form publishes', function (): void {
         'not required of a blank record' => [fn (?Expense $record): bool => $record !== null, true],
         'fails without a record' => [fn (): bool => throw new RuntimeException('Asked without a record.'), false],
     ]);
+});
+
+describe('words that ask for the record', function (): void {
+    /** Serves one form three ways: as a row action's, as an edit page action's and as the edit page's own. */
+    function serveExpenseWords(Closure $form): void
+    {
+        $authority = ['scopes' => ['expenses:write'], 'abilities' => ['change-expenses']];
+        $pay = fn (): Action => Action::make('pay')->schema($form())->action(fn () => null);
+        ExpenseResource::$form = $form;
+        ExpenseResource::$actions = fn (): array => [$pay()->name('refund')];
+        ExpenseResource::$recordActions = fn (): array => [$pay()];
+
+        config()->set('mcp-bridge.sources.filament.actions', [ExpenseResource::class => ['table:pay' => $authority, 'edit:refund' => $authority, 'edit:save' => $authority]]);
+    }
+
+    dataset('words', [
+        'a help text' => [fn (Closure $words): array => [TextInput::make('answer')->helperText($words)]],
+        'a help text around two fields' => [fn (Closure $words): array => [FusedGroup::make([TextInput::make('answer'), TextInput::make('title')])->helperText($words)]],
+        'a hint' => [fn (Closure $words): array => [TextInput::make('answer')->hint($words)]],
+        'a hint\'s icon' => [fn (Closure $words): array => [TextInput::make('answer')->hintIcon($words)]],
+        'a label' => [fn (Closure $words): array => [TextInput::make('answer')->label($words)]],
+        'a section\'s heading' => [fn (Closure $words): array => [Section::make($words)->schema([TextInput::make('answer')])]],
+        'a tab\'s label' => [fn (Closure $words): array => [Tabs::make()->tabs([Tab::make($words)->schema([TextInput::make('answer')])])]],
+    ]);
+
+    it('cost an action of a record nothing, and are never said of a blank one', function (Closure $form): void {
+        foreach ([
+            'asked for' => fn (Expense $record): string => 'Remaining '.strlen((string) $record->title),
+            'failing without one' => fn (): string => throw new RuntimeException('Asked without a record.'),
+        ] as $words) {
+            serveExpenseWords(fn (): array => $form($words));
+            $this->refreshMcpTools();
+
+            foreach (['filament_pay_expense', 'filament_refund_expense', 'filament_save_expense'] as $tool) {
+                expect($this->mcpTool($tool)->input->get('answer'))->not->toBeNull()
+                    ->and((string) $this->mcpTool($tool)->input->get('answer')?->description)->not->toContain('Remaining');
+            }
+        }
+    })->with('words');
+
+    it('are said when the closure asks for no record', function (): void {
+        serveExpenseWords(fn (): array => [
+            TextInput::make('answer')->label(fn (): string => 'Amount')->helperText(fn (string $operation): string => 'In pounds.'),
+        ]);
+
+        foreach (['filament_pay_expense', 'filament_refund_expense', 'filament_save_expense'] as $tool) {
+            expect($this->mcpTool($tool)->input->get('answer')?->description)->toBe('Amount. In pounds.');
+        }
+    });
+
+    it('still refuse a form that has no record in the panel either, or whose closure may hold a field', function (): void {
+        serveExpenseForm(fn (): array => [TextInput::make('answer')->helperText(fn (Expense $record): string => "Remaining {$record->title}")]);
+        $this->assertToolRefused('filament:'.ExpenseResource::class.':create:create', 'MCP_BRIDGE_SOURCE_REFUSED');
+
+        serveExpenseWords(fn (): array => [TextInput::make('answer')->belowContent(fn (Expense $record): array => [TextInput::make('more')])]);
+        $this->refreshMcpTools();
+        $this->assertToolRefused('filament:'.ExpenseResource::class.':table:pay', 'MCP_BRIDGE_SOURCE_REFUSED');
+    });
+
+    it('hide neither a secret nor a file beside them', function (Closure $field, string $message): void {
+        serveExpenseWords(fn (): array => [TextInput::make('answer')->helperText(fn (Expense $record): string => "Remaining {$record->title}"), $field()]);
+
+        expect(app(ManifestCompiler::class)->compile()->refusals['filament:'.ExpenseResource::class.':table:pay'][0]->message)->toContain($message);
+    })->with([
+        'a secret' => [fn (): TextInput => TextInput::make('pin')->password(), 'its form asks for a secret'],
+        'a file' => [fn (): FileUpload => FileUpload::make('receipt'), 'its form asks for a file in [receipt]'],
+    ]);
+
+    it('leave the action\'s own words out of the tool\'s description', function (): void {
+        ExpenseResource::$actions = fn (): array => [
+            Action::make('settle')
+                ->label(fn (Expense $record): string => "Settle {$record->title} now")
+                ->modalDescription(fn (Expense $record): string => 'Pays '.number_format(strlen((string) $record->title), 2).' pounds.')
+                ->action(fn () => null),
+            Action::make('close')->modalDescription(fn (): string => 'Nothing can be added after.')->action(fn () => null),
+        ];
+        $authority = ['scopes' => ['expenses:write'], 'abilities' => ['change-expenses']];
+        config()->set('mcp-bridge.sources.filament.actions', [ExpenseResource::class => ['edit:settle' => $authority, 'edit:close' => $authority]]);
+
+        expect($this->mcpTool('filament_settle_expense')->description)->toContain('Run the "Settle" action')->not->toContain('Pays')
+            ->and($this->mcpTool('filament_close_expense')->description)->toContain('Nothing can be added after.');
+    });
 });
 
 describe('a file an agent never sends', function (): void {

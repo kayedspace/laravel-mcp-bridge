@@ -15,7 +15,7 @@ use KayedSpace\McpBridge\Tests\Fixtures\Filament\ExpenseResource\CreateExpense;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\ExpenseResource\EditExpense;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\ExpenseResource\ListExpenses;
 
-/** A resource whose form, and whose edit page's actions, are the test's own to write. */
+/** A resource whose form, and whose edit page's and table's actions, are the test's own to write. */
 class ExpenseResource extends Resource
 {
     protected static ?string $model = Expense::class;
@@ -26,6 +26,9 @@ class ExpenseResource extends Resource
     /** @var (Closure(): array<Action>)|null */
     public static ?Closure $actions = null;
 
+    /** @var (Closure(): array<Action>)|null */
+    public static ?Closure $recordActions = null;
+
     public static function form(Schema $schema): Schema
     {
         return $schema->components(self::$form === null ? [] : (self::$form)());
@@ -33,7 +36,9 @@ class ExpenseResource extends Resource
 
     public static function table(Table $table): Table
     {
-        return $table->columns([TextColumn::make('title')]);
+        return $table
+            ->columns([TextColumn::make('title')])
+            ->recordActions(self::$recordActions === null ? [] : (self::$recordActions)());
     }
 
     public static function getPages(): array
