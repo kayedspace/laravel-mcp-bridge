@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace KayedSpace\McpBridge\Data;
 
 use KayedSpace\McpBridge\Enums\FieldType;
+use KayedSpace\McpBridge\Enums\WireIn;
 
 /**
  * One input field in the intermediate representation, before it is compiled
@@ -116,7 +117,10 @@ final readonly class Field
             examples: $other->examples ?: null,
             hidden: $other->hidden || $this->hidden,
             filledFrom: $other->filledFrom,
-            wire: $other->wire,
+            // The path has to be filled whatever else reads the value: a
+            // request that validates its own route parameter would otherwise
+            // take it into the body and leave a hole in the address.
+            wire: $this->wire?->in === WireIn::Path ? null : $other->wire,
             origin: [...$this->origin, ...$other->origin],
             unexpressible: [...$this->unexpressible, ...$other->unexpressible],
         );

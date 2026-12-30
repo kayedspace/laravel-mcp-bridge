@@ -229,6 +229,15 @@ describe('calling', function (): void {
     });
 });
 
+it('refuses an operation whose path needs a value that is hidden, since nothing here can fill it', function (): void {
+    config()->set('mcp-bridge.security.fill_from_auth', ['id']);
+
+    $result = compileOpenApi();
+
+    expect($result->names())->not->toContain('billing_get_invoice')
+        ->and($result->refusals['openapi:billing:GET /invoices/{id}'][0]->message)->toContain('its path needs [id]');
+});
+
 it('drops a hidden field rather than sending this application\'s user id to the API', function (): void {
     config()->set('mcp-bridge.security.fill_from_auth', ['customer_id']);
     Http::fake(['https://billing.test/api/*' => Http::response(['id' => 7], 201)]);

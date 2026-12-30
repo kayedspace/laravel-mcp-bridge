@@ -67,6 +67,8 @@ A document with `listInvoices`, `createInvoice`, `getInvoice` and `voidInvoice` 
 
 A path value that is missing or empty, or that has a `.` or `..` segment (`..`, `7/../reports`), answers `MCP_BRIDGE_VALIDATION` and nothing is sent. Such a value names another path of the API, to which your token would go for an operation you may not have exposed. Any other value is encoded, slashes included.
 
+An operation is refused when its path needs a parameter that `security.fill_from_auth` hides, `user_id` by default: it means a person of this application there, and the API has never heard of them. If agents should name one in the API, take that name off the list and hide it per tool with `#[McpParam(fromAuth: true)]` where you need it.
+
 The status comes back as the API answered it, so a `404` or a `422` is mapped like a route's. An API that cannot be reached answers `MCP_BRIDGE_REMOTE_UNAVAILABLE` (HTTP 502), and one that answers something other than JSON answers `MCP_BRIDGE_NON_JSON`. The gate still runs: scopes, abilities, the rate limit, the kill switch and the audit trail apply as to any tool.
 
 ## Safety is inferred from the verb

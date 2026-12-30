@@ -94,7 +94,10 @@ class WireSerializer
     }
 
     /**
-     * The value of each path parameter that has one.
+     * The value of each path parameter that has one. One the application
+     * fills is the actor's id on every method, not only where a body
+     * creates: here it says whose address this is, and there is no request
+     * without it.
      *
      * @return array<string, string>
      */
@@ -107,7 +110,11 @@ class WireSerializer
                 continue;
             }
 
-            $value = $call->argument($field->path);
+            $value = match (true) {
+                $field->filledFrom === 'auth' => $call->filledFromActor(),
+                $field->hidden => null,
+                default => $call->argument($field->path),
+            };
 
             if ($value !== null) {
                 $values[$field->path] = is_scalar($value) ? (string) $value : '';

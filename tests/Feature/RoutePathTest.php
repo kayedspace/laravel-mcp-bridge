@@ -13,9 +13,11 @@ use Illuminate\Support\Facades\Route;
 use KayedSpace\McpBridge\Data\ToolDefinition;
 use KayedSpace\McpBridge\Data\ToolResult;
 use KayedSpace\McpBridge\Execution\ToolRunner;
+use KayedSpace\McpBridge\Lint\Linter;
 use KayedSpace\McpBridge\Manifest\CompileResult;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Tests\Fixtures\Http\EchoRouteController;
+use KayedSpace\McpBridge\Tests\Fixtures\Http\ParcelController;
 
 /** Routes that answer their own name, each made a tool. */
 function pathRoutes(Closure $routes): CompileResult
@@ -63,6 +65,39 @@ it('calls nothing when a path value is missing, rather than send the hole in the
     expect($answer->errorCode)->toBe('MCP_BRIDGE_VALIDATION')
         ->and($answer->structured['errors'])->toHaveKey('parcel');
 })->with(['not sent' => [[]], 'empty' => [['parcel' => '']]]);
+
+it('fills the path from a field the request validates under the same name', function (): void {
+    $tools = pathRoutes(fn () => Route::patch('parcels/{parcel}', ParcelController::class)->name('parcels.update'));
+
+    expect(callPath($tools, 'parcels.update', ['parcel' => 'one', 'note' => 'x'])->structured['data'])
+        ->toBe(['parcel' => 'one', 'note' => 'x']);
+});
+
+describe('a path value agents never see', function (): void {
+    it('is the signed-in person\'s own id, whatever the agent sends', function (array $arguments, string $method): void {
+        $tools = pathRoutes(function (): void {
+            Route::get('people/{user_id}/things', EchoRouteController::class)->name('things.get');
+            Route::patch('people/{user_id}', EchoRouteController::class)->name('people.patch');
+        });
+
+        expect(callPath($tools, $method, $arguments)->structured['data']['with'])->toBe(['user_id' => '1']);
+    })->with(['nothing sent' => [[]], 'another person' => [['user_id' => 999]]])->with(['things.get', 'people.patch']);
+
+    it('refuses the tool when nothing fills it', function (): void {
+        config(['mcp-bridge.routes' => ['api.parcels.show' => ['tool' => true, 'withhold_input' => ['parcel']], 'api.reports.year' => ['withhold_input' => ['year']]]]);
+
+        $tools = pathRoutes(function (): void {
+            Route::get('parcels/{parcel}', EchoRouteController::class)->name('parcels.show');
+            Route::get('reports/{year?}', EchoRouteController::class)->name('reports.year');
+        });
+
+        expect($tools->refusals['route:api.parcels.show:GET'][0]->message)->toContain('its path needs [parcel]')
+            // One the route can do without is only left out.
+            ->and(callPath($tools, 'reports.year')->structured['data']['with'])->toBe([])
+            ->and(collect(app(Linter::class)->lint())->where('subject', 'route:api.parcels.show:GET')->pluck('code')->all())
+            ->toContain('MCP_BRIDGE_SOURCE_REFUSED');
+    });
+});
 
 it('runs its own route when an optional value is left out, and no other', function (): void {
     $tools = pathRoutes(function (): void {
