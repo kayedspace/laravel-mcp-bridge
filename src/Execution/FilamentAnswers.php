@@ -931,9 +931,10 @@ class FilamentAnswers
         $withheld = array_values(array_filter($this->withheld, $isInside))[0] ?? null;
         // The items a list replaces are somebody's already, and the ones that
         // take their place would be the caller's or nobody's.
-        $actors = array_values(array_filter($this->actors, fn (string $one): bool => $isInside($one) && ($isList
-            ? ! $this->recordless && isset($fields[$one])
-            : is_array($value) && Arr::has($value, substr($one, strlen($name) + 1)))))[0] ?? null;
+        $actors = match (true) {
+            $isList => $this->recordless ? null : $this->runner->heldInItems($fields, array_values(array_filter($this->actors, $isInside)))[0] ?? null,
+            default => array_values(array_filter($this->actors, fn (string $one): bool => $isInside($one) && is_array($value) && Arr::has($value, substr($one, strlen($name) + 1))))[0] ?? null,
+        };
 
         return match (true) {
             ($why = $this->barsName($name)) !== null => $why,

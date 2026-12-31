@@ -215,6 +215,19 @@ describe('a field filled from the signed-in person', function (): void {
             ->and($offered('filament_create_expense'))->toBe(['lines', 'lines.*.name']);
     });
 
+    it('stays as a record has it where the items of a list hold it as a key', function (): void {
+        config()->set('mcp-bridge.security.fill_from_auth', ['lines.*.tags.owner']);
+        ($this->serve)(fn (): array => [TextInput::make('title'), Repeater::make('lines')->schema([TextInput::make('name'), KeyValue::make('tags')])]);
+        $this->expense->update(['lines' => $lines = [['name' => 'Pen', 'tags' => ['owner' => '2', 'colour' => 'red']]]]);
+
+        $sent = ['lines' => [['name' => 'Pen', 'tags' => ['colour' => 'blue']]]];
+
+        expect(array_filter($this->mcpTool('filament_save_expense')->input->fields, fn (Field $field): bool => ! $field->hidden && str_starts_with($field->path, 'lines')))->toBe([])
+            ->and(($this->save)($sent)->structured['errors'] ?? [])->toHaveKey('lines')
+            ->and(($this->adjust)($sent)->structured['errors'] ?? [])->toHaveKey('data.lines')
+            ->and($this->expense->refresh()->lines)->toBe($lines);
+    });
+
     it('is the person\'s own where a record is made, in every item of a list', function (): void {
         $made = ($this->create)(['title' => 'Bus', 'meta' => ['owner' => 99], 'lines' => [['name' => 'Ink', 'owner' => 99], ['name' => 'Cap']]]);
 

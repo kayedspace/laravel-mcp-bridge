@@ -1277,6 +1277,25 @@ class FilamentActionRunner
         ]));
     }
 
+    /**
+     * Those of these names a list's items hold, each a field of its own or a
+     * key of one that holds several, such as a KeyValue.
+     *
+     * @param  array<string, Component>  $fields  the list and what is written inside it, by path
+     * @param  list<string>  $names
+     * @return list<string>
+     */
+    public function heldInItems(array $fields, array $names): array
+    {
+        $isHeld = fn (string $name): bool => isset($fields[$name]) || array_filter(
+            $fields,
+            fn (Component $field, string $path): bool => ! $field instanceof Repeater && ! $field instanceof BlockList && str_starts_with($name, "{$path}."),
+            ARRAY_FILTER_USE_BOTH,
+        ) !== [];
+
+        return array_values(array_filter($names, $isHeld));
+    }
+
     /** @return list<string> the names `security.fill_from_auth` gives, without list stars */
     public function filledFromActor(): array
     {

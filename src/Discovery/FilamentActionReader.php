@@ -966,7 +966,7 @@ class FilamentActionReader
         foreach ($schema->getFlatFields(withHidden: true) as $component) {
             $path = Str::after((string) $component->getStatePath(), $prefix);
 
-            if (($component instanceof Repeater || $component instanceof Builder) && array_intersect(array_keys($this->runner->fieldsIn($component, $path)), $this->runner->filledFromActor()) !== []) {
+            if (($component instanceof Repeater || $component instanceof Builder) && $this->runner->heldInItems($this->runner->fieldsIn($component, $path), $this->runner->filledFromActor()) !== []) {
                 $lists[] = $path;
             }
         }
