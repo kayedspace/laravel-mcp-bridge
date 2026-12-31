@@ -82,7 +82,9 @@ class ToolRunner
         // refused after the handle was spent. Only for a caller the gate
         // would list the tool for, so nobody else learns a field name. A
         // file that is not there is found here for the same reason.
-        $mistaken = $this->gate->visible($definition, $call->actor) ? $this->unknownArguments($call) ?? $this->missingFiles($call) : null;
+        $mistaken = $this->gate->visible($definition, $call->actor)
+            ? $this->unknownArguments($call) ?? ($this->idempotency->knows($call) ? null : $this->missingFiles($call))
+            : null;
 
         if ($mistaken !== null) {
             $this->record($call, $mistaken, $this->elapsed($started), Outcome::Refused);

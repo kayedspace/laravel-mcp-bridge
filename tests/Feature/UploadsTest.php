@@ -19,6 +19,7 @@ use Illuminate\Validation\Rules\File;
 use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\ToolDefinition;
+use KayedSpace\McpBridge\Data\ToolResult;
 use KayedSpace\McpBridge\Enums\WireIn;
 use KayedSpace\McpBridge\Execution\ToolRunner;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
@@ -339,6 +340,19 @@ describe('calling a tool with a staged file', function (): void {
             ->and($asked->structured['confirmation']['files'])->toBe([['input' => 'cover', 'name' => 'cover.txt', 'size' => 7]])
             ->and($asked->text)->toContain('"name":"cover.txt"')
             ->and($this->callMcpTool('cover_course', ['cover' => $upload->id], new TestUser, $asked->structured['confirmation']['handle'])->isError)->toBeFalse();
+    });
+
+    it('answers a call that is sent again what the first one was answered, though its file is gone since', function (): void {
+        $upload = stage();
+        $send = fn (string $key): ToolResult => $this->callMcpTool('cover_course', ['cover' => $upload->id], as: new TestUser, idempotencyKey: $key);
+        $first = $send('one');
+        $upload->forceFill(['expires_at' => Date::now()->subMinute()])->save();
+
+        expect($first->isError)->toBeFalse()
+            ->and($send('one'))
+            ->isError->toBeFalse()
+            ->structured->toBe($first->structured)
+            ->and($send('two')->structured['errors'] ?? null)->toBe(['cover' => [Uploads::UNKNOWN]]);
     });
 
     it('answers a store that cannot be read as a failure of the application', function (): void {

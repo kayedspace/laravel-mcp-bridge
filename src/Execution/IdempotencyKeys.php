@@ -119,6 +119,19 @@ class IdempotencyKeys
     }
 
     /**
+     * Whether a call with this key was made already, so nothing it needs is
+     * asked for again: a file it used may be gone by the time it is retried.
+     */
+    public function knows(ToolCall $call): bool
+    {
+        try {
+            return ($key = $this->key($call)) !== null && $this->cache->has($key);
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    /**
      * Record what the call answered, so a retry can be given the same thing.
      *
      * Only a success is kept. A failure is not an answer worth repeating: an
