@@ -925,6 +925,38 @@ describe('a list a person changes in the panel', function (): void {
             ->and(($this->save)(['lines' => [[...$pen, 'name' => 'Ink', 'note' => 'mine']]])->structured['errors'] ?? [])->toHaveKey('lines.0.note');
     });
 
+    it('loses nothing of the others for an item that only a hook makes one the form takes', function (Closure $title, Closure $name): void {
+        ($this->serve)(fn (): array => [$title(), Repeater::make('lines')->schema([
+            Hidden::make('key'),
+            Hidden::make('kind'),
+            $name(),
+            TextInput::make('note')->disabled(fn (Get $get): bool => $get('../../title') !== 'Open' && $get('open') !== true),
+            TextInput::make('seat'),
+            TextInput::make('stop')->disabled(fn (Get $get): bool => $get('kind') === 'late' && $get('name') !== 'Tram')->dehydrated(),
+            TextInput::make('price')->default('5')->disabled()->dehydrated(),
+        ])]);
+        $line = fn (string $key, ?string $kind, string $name, string $seat): array => ['key' => $key, 'kind' => $kind, 'name' => $name, 'note' => null, 'seat' => $seat, 'stop' => 'Giza', 'price' => '5'];
+        $this->expense->update(['lines' => [$line('k1', null, 'Tea', '1'), $line('k2', 'late', 'Tram', '2'), $line('k3', 'trip', 'Boat', '3')]]);
+
+        $result = ($this->save)(['title' => 'Bus', 'lines' => [
+            ['key' => 'k1', 'name' => 'Ink', 'note' => 'mine', 'price' => '5'],
+            // As the second its stop would be closed, so it is the third.
+            ['name' => 'Bus', 'seat' => '2', 'stop' => 'Cairo', 'price' => '5'],
+        ]]);
+
+        expect($result->isError)->toBeFalse($result->text)
+            ->and(array_column($this->expense->refresh()->lines, 'key'))->toBe(['k1', 'k3'])
+            // Nor is it that one twice.
+            ->and(($this->save)(['title' => 'Bus', 'lines' => [
+                ['key' => 'k1', 'name' => 'Pen', 'note' => 'mine', 'price' => '5'],
+                ['key' => 'k1', 'name' => 'Cap', 'seat' => '9', 'note' => 'mine', 'price' => '5'],
+            ]])->isError)->toBeTrue()
+            ->and(array_column($this->expense->refresh()->lines, 'key'))->toBe(['k1', 'k3']);
+    })->with([
+        'its own' => [fn (): Component => TextInput::make('title'), fn (): Component => TextInput::make('name')->afterStateUpdated(fn (Set $set) => $set('open', true))],
+        'one of another field' => [fn (): Component => TextInput::make('title')->afterStateUpdated(fn (Set $set) => $set('title', 'Open')), fn (): Component => TextInput::make('name')],
+    ]);
+
     it('loses nothing of its items without a word where none can be deleted', function (): void {
         ($this->serve)(fn (): array => [Repeater::make('lines')->deletable(false)->schema([Hidden::make('key'), TextInput::make('name'), TextInput::make('price')->disabled()->dehydrated()])]);
         $this->expense->update(['lines' => $lines = [['key' => 'k1', 'name' => 'A', 'price' => '5'], ['key' => 'k2', 'name' => 'B', 'price' => '5']]]);

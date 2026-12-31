@@ -667,11 +667,13 @@ class FilamentAnswers
             $could[$key] = $this->could($list, $schemas[$key], $key, $name, $answers[$key], array_filter($saved, fn (array $one): bool => $one['type'] === $type), $here, $isFixed, $isPinned);
         }
 
-        // One the form takes neither as any of them nor as a new one is
-        // refused, and the whole call with it, so each other is only tried
-        // as the one it is nearest to: a list that is all wrong would be
-        // tried as many times as it is long for every item.
+        // Once the form takes one neither as any of them nor as a new one,
+        // each other it does not take as a new one is only tried as the one
+        // it is nearest to: a list that is all wrong would be tried as many
+        // times as it is long for every item. The call is refused then, but
+        // for what a hook opens, and the nearest is what it is even so.
         $isRefused = false;
+        $isNew = fn (int|string $key): bool => $this->stage($list, $schemas[$key], $key, $name, $answers[$key], null) === [];
         $isLost = function (int|string $key) use ($list, $schemas, $name, $answers, $could, $saved): bool {
             foreach ($could[$key] as $place => $one) {
                 if ($this->stage($list, $schemas[$key], $key, $name, $answers[$key], $saved[$place]['data'], $one[2] < 0) === []) {
@@ -679,7 +681,7 @@ class FilamentAnswers
                 }
             }
 
-            return $this->stage($list, $schemas[$key], $key, $name, $answers[$key], null) !== [];
+            return true;
         };
 
         while (true) {
@@ -731,22 +733,23 @@ class FilamentAnswers
 
                 foreach ($keys as $key) {
                     foreach (array_intersect_key($could[$key], $free, $those) as $place => $one) {
-                        // The form refuses it as this one: a value this one
-                        // had closes a field that was sent.
-                        if ($this->stage($list, $schemas[$key], $key, $name, $answers[$key], $saved[$place]['data'], $one[2] < 0) !== []) {
-                            unset($could[$key][$place]);
-                            $isRefused = $isRefused || (! isset($tried[$key]) && $isLost($key));
-                            $could[$key] = $isRefused ? [] : $could[$key];
+                        $had = $saved[$place]['data'];
+
+                        // A value this one had closes a field that was sent.
+                        if ($this->stage($list, $schemas[$key], $key, $name, $answers[$key], $had, $one[2] < 0) !== []) {
+                            $isFirst = ! isset($tried[$key]);
                             $tried[$key] ??= $place;
 
-                            if ($isRefused) {
-                                break;
+                            if ($isNew($key) || ! ($isRefused = $isRefused || ($isFirst && $isLost($key)))) {
+                                unset($could[$key][$place]);
+
+                                continue;
                             }
 
-                            continue;
+                            $this->stage($list, $schemas[$key], $key, $name, $answers[$key], $had, $one[2] < 0);
                         }
 
-                        $matched[$key] = ['place' => $place, 'had' => $saved[$place]['data'], 'told' => true];
+                        $matched[$key] = ['place' => $place, 'had' => $had, 'told' => true];
                         unset($free[$place]);
 
                         break;
@@ -782,16 +785,17 @@ class FilamentAnswers
 
             // A new one after all, or else refused as the first one it was
             // tried as, which says more.
-            if (($open === [] && ! isset($tried[$key])) || $this->stage($list, $schemas[$key], $key, $name, $answers[$key], null) === []) {
+            if (($open === [] && ! isset($tried[$key])) || $isNew($key)) {
                 continue;
             }
 
             $isRefused = true;
 
-            if (isset($tried[$key])) {
+            if (isset($tried[$key]) && isset(($free + $kept)[$tried[$key]])) {
                 $had = $saved[$tried[$key]]['data'];
                 $this->stage($list, $schemas[$key], $key, $name, $answers[$key], $had);
                 $matched[$key] = ['place' => $tried[$key], 'had' => $had, 'told' => true];
+                unset($free[$tried[$key]], $kept[$tried[$key]]);
             }
         }
 
