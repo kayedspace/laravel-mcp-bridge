@@ -75,7 +75,7 @@ Every server that carries a job tool also carries `job_status`, because a tool t
 
 - **How it is kept current.** The record is written at dispatch and moved along by middleware the job carries, outermost, so a job refused in the worker by the [re-authorisation check](#authority-outlives-dispatch) is recorded as `failed` with the reason rather than left `queued`.
 - **When there is none.** A job that cannot carry middleware returns no `id`, and there is nothing to ask.
-- **Who may read it.** Only the actor who queued the job, on the server they queued it on and in the tenant [`ResolvesTenant`](/guide/multi-tenancy#binding-tokens-to-a-tenant) named then. Any other id reads the same as one that never existed.
+- **Who may read it.** Only the actor who queued the job, on the server they queued it on and in the tenant [`ResolvesTenant`](/guide/multi-tenancy#binding-tokens-to-a-tenant) named then. With an [`execution.middleware`](/guide/multi-tenancy#calls-made-outside-http), which can enter a tenant around the job and not around the question, a question that names no tenant is answered as well. Any other id reads the same as one that never existed.
 - **What a failure says.** A failure's message names the application's internals, so it is in `error` only when `security.expose_error_details` is on. Otherwise the text says the application log has the detail.
 - **How long it lasts.** The record lives in the cache for `sources.job.status_ttl` (default `24h`), not in a table: the question is asked within minutes of the dispatch, and a row nobody reads twice is not worth pruning.
 

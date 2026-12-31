@@ -29,6 +29,7 @@ use KayedSpace\McpBridge\Tests\Fixtures\Jobs\RecalculateCourse;
 use KayedSpace\McpBridge\Tests\Fixtures\Jobs\RemindAuthor;
 use KayedSpace\McpBridge\Tests\Fixtures\Jobs\RemindMember;
 use KayedSpace\McpBridge\Tests\Fixtures\Jobs\SendDigestNow;
+use KayedSpace\McpBridge\Tests\Fixtures\Middleware\EntersTenant;
 use KayedSpace\McpBridge\Tests\Fixtures\PassportAgentUser;
 use KayedSpace\McpBridge\Tests\Fixtures\SanctumAgentUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Tenancy\Tenancy;
@@ -498,8 +499,24 @@ describe('what became of it', function (): void {
         expect($ask())->toBeFalse();
     })->with([
         'another tenant' => [fn () => Tenancy::$current = 'south'],
+        'no tenant' => [fn () => Tenancy::$current = null],
         'another server' => [fn () => ServerKeyResolver::serving('default')],
     ]);
+
+    it('answers where no tenant is known when a call middleware is what enters one', function (): void {
+        Tenancy::$current = 'north';
+        app()->bind(ResolvesTenant::class, TenantResolver::class);
+        config()->set('mcp-bridge.execution.middleware', [EntersTenant::class]);
+        $actor = new TokenUser(['ops:write'], 7);
+        $record = app(JobStatuses::class)->find(app(JobStatuses::class)->queued(callTool(toolNamed('recalculate_course', compileJobs()), actor: $actor), RecalculateCourse::class));
+        $asks = function (?string $tenant) use ($record, $actor): bool {
+            Tenancy::$current = $tenant;
+
+            return app(JobStatuses::class)->belongsTo($record, $actor, $record['server']);
+        };
+
+        expect($asks(null))->toBeTrue()->and($asks('north'))->toBeTrue()->and($asks('south'))->toBeFalse();
+    });
 
     it('is hidden and refused while it is switched off, or to an account the accessMcp gate turns away', function (Closure $close, string $said): void {
         createKillsTable();

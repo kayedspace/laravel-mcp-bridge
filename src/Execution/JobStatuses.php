@@ -117,22 +117,24 @@ class JobStatuses
      * an id that does not exist and one that is somebody else's, so an agent
      * cannot tell the two apart by probing.
      *
-     * A tenant counts where both are known. `execution.middleware` can enter
-     * one around the job, and nothing enters it around the question.
+     * One that is known on one side alone is another tenant, unless
+     * `execution.middleware` can have entered it around the job: nothing
+     * enters it around the question.
      *
-     * @param  JobRecord  $record  without a server when an earlier release wrote it
+     * @param  JobRecord  $record  without a server and a tenant when an earlier release wrote it
      */
     public function belongsTo(array $record, Authenticatable $actor, string $server): bool
     {
         $identifier = $actor->getAuthIdentifier();
         $tenant = $this->tenant();
-        $queuedIn = $record['tenant'] ?? null;
+        $queuedIn = array_key_exists('tenant', $record) ? $record['tenant'] : $tenant;
+        $isEntered = $this->config->array('mcp-bridge.execution.middleware', []) !== [];
 
         return $record['actor_type'] === $actor::class
             && is_scalar($identifier)
             && $record['actor_id'] === (string) $identifier
             && ($record['server'] ?? $server) === $server
-            && ($tenant === null || $queuedIn === null || $queuedIn === $tenant);
+            && ($queuedIn === $tenant || ($isEntered && ($tenant === null || $queuedIn === null)));
     }
 
     protected function tenant(): ?string
