@@ -288,14 +288,16 @@ class ModelExecutor implements ExecutesTools
      * The attributes of an update with what an agent is never offered, such
      * as a file or the owner inside a group, as the record has it: a column
      * that holds a group is written whole. A list's items carry no key to
-     * find theirs by, so a list that holds one is refused.
+     * find theirs by, so a list that holds one is kept whole, and refused
+     * when it is sent.
      *
      * @param  array<string, mixed>  $attributes
      * @return array<string, mixed>
      */
     protected function withHeld(Model $record, ToolCall $call, array $attributes): array
     {
-        $saved = $record->attributesToArray();
+        // Whether or not the model shows them, which says nothing of a write.
+        $saved = (clone $record)->setVisible([])->setHidden([])->setAppends([])->attributesToArray();
         $errors = [];
 
         foreach ($call->definition->input->fields as $field) {
@@ -305,14 +307,14 @@ class ModelExecutor implements ExecutesTools
                 continue;
             }
 
-            if (str_contains($field->path, '*')) {
-                $list = Str::before($field->path, '.*');
+            $path = Str::before($field->path, '.*');
 
-                if (data_get($attributes, $list) !== null && data_get($saved, $list, []) !== []) {
-                    $errors[$list] = ["[{$list}] holds [{$field->path}], which is never taken from an agent, so a list sent would lose what is saved there; leave [{$list}] out."];
+            if ($path !== $field->path && Arr::get($attributes, $path) !== null) {
+                if (Arr::get($saved, $path, []) !== []) {
+                    $errors[$path] = ["[{$path}] holds [{$field->path}], which is never taken from an agent, so a list sent would lose what is saved there; leave [{$path}] out."];
                 }
-            } elseif (Arr::has($saved, $field->path)) {
-                Arr::set($attributes, $field->path, Arr::get($saved, $field->path));
+            } elseif (Arr::has($saved, $path)) {
+                Arr::set($attributes, $path, Arr::get($saved, $path));
             }
         }
 

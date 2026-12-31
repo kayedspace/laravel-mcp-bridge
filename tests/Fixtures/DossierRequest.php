@@ -13,6 +13,7 @@ class DossierRequest extends FormRequest
     {
         return [
             'meta' => 'array', 'meta.label' => 'string', 'meta.owner' => 'integer', 'meta.photo' => 'image',
+            'meta.pages' => 'list', 'meta.pages.*' => 'array', 'meta.pages.*.title' => 'string', 'meta.pages.*.scan' => 'image',
             'lines' => 'list', 'lines.*' => 'array', 'lines.*.name' => 'string', 'lines.*.owner' => 'integer',
         ];
     }

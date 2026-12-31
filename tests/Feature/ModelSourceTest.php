@@ -527,6 +527,23 @@ describe('what an agent never sends inside a group or a list', function (): void
             ->and(array_keys($refused->payload['errors']))->toBe(['lines'])
             ->and($dossier->refresh()->lines)->toEqual([['name' => 'x', 'owner' => 9]]);
     });
+
+    it('stays in a list the update leaves out, and in a column the model shows nobody', function (bool $hides): void {
+        if ($hides) {
+            Dossier::retrieved(fn (Dossier $dossier) => $dossier->setHidden(['meta', 'lines']));
+        }
+
+        $pages = [['title' => 'one', 'scan' => 's.png']];
+        $dossier = Dossier::query()->create(['meta' => ['label' => 'a', 'owner' => 9, 'photo' => 'p.png', 'pages' => $pages], 'lines' => [['name' => 'x', 'owner' => 9]]]);
+        $update = fn (array $sent): SourceResult => runModel('model_update_dossier', ['id' => $dossier->getKey(), ...$sent]);
+
+        expect($update(['meta' => ['label' => 'b']])->status)->toBe(200)
+            ->and($update(['meta' => ['pages' => [['title' => 'two']]]])->status)->toBe(422)
+            ->and($update(['lines' => [['name' => 'z']]])->status)->toBe(422)
+            ->and($dossier->refresh())
+            ->meta->toEqual(['label' => 'b', 'owner' => 9, 'photo' => 'p.png', 'pages' => $pages])
+            ->lines->toEqual([['name' => 'x', 'owner' => 9]]);
+    })->with(['shown' => false, 'hidden' => true]);
 });
 
 describe('runtime caps', function (): void {
