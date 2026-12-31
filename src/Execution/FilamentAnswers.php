@@ -56,6 +56,9 @@ class FilamentAnswers
     /** @var array<string, array<array-key, mixed>> what the form held around each list when its items were answered, by the list's state path */
     protected array $around = [];
 
+    /** @var array<string, true> the lists whose items have a Hidden field of a name no agent sends */
+    protected array $guarded = [];
+
     /** @var array<string, mixed> what each list held before it was answered, by its state path */
     protected array $lists = [];
 
@@ -374,7 +377,9 @@ class FilamentAnswers
                 $isList = $field instanceof Repeater || $field instanceof BlockList;
                 $value = $this->keyed($field, $isList ? $value : $this->withActors($field, $name, self::mapped($field, $value), self::mapped($field, $was)));
 
-                if ($held !== null && Arr::has($held, $path) && $this->isSame($was, $value) && $this->isSame($field->getRawState(), $value)) {
+                // Not a list with a Hidden secret, which is refused by name in
+                // an item, right or not.
+                if ($held !== null && ! isset($this->guarded[$name]) && Arr::has($held, $path) && $this->isSame($was, $value) && $this->isSame($field->getRawState(), $value)) {
                     $same[$path] = true;
                     $stood += $isList ? [] : [$path => $field->getRawState()];
 
@@ -726,6 +731,15 @@ class FilamentAnswers
                 $schemas[$key]->rawState([])->clearCachedChildSchemas();
                 $schemas[$key]->fill();
                 $new = self::values($schemas[$key]);
+
+                // What a new record's items start with can be made up anew
+                // each time, such as a key, and says nothing of which it is.
+                if ($this->recordless) {
+                    $schemas[$key]->rawState([])->clearCachedChildSchemas();
+                    $schemas[$key]->fill();
+                    $again = self::values($schemas[$key]);
+                    $closed = array_filter($closed, fn (string $path): bool => $this->isSame(Arr::get($new, $path), Arr::get($again, $path)), ARRAY_FILTER_USE_KEY);
+                }
             }
 
             $own = array_filter($closed, function (mixed $value, string|int $path) use ($new): bool {
@@ -868,8 +882,9 @@ class FilamentAnswers
         $could = $matched = $torn = $tried = $kept = $lost = [];
         $free = $saved;
         $isFixed = $allowed !== null && ! ($allowed['add'] && $allowed['delete']);
-        // As many as there were, of which none can go, so none was added.
-        $isPinned = $allowed !== null && ! $allowed['delete'] && ! $allowed['move'] && count($items) === count($saved);
+        // As many as there were, where none can go or none can come, so they
+        // are the same ones.
+        $isPinned = $isFixed && ! $allowed['move'] && count($items) === count($saved);
 
         $heres = array_flip(array_keys($schemas));
 
@@ -983,7 +998,8 @@ class FilamentAnswers
             $given = $this->answers($fields, $answers[$key], "{$name}.");
             // One that was sent with all that is its own loses nothing by
             // it, whichever it is, so those come first.
-            $isWhole = fn (int $place): bool => array_diff_key($saved[$place]['own'], $given) === [];
+            $closed = $this->closed($schemas[$key]);
+            $isWhole = fn (int $place): bool => array_diff_key(array_intersect_key($saved[$place]['own'], $closed), $given) === [];
             $open = array_intersect_key($places, $free + $kept);
             $open = array_filter($open, $isWhole, ARRAY_FILTER_USE_KEY) + $open;
 
@@ -1284,6 +1300,7 @@ class FilamentAnswers
         foreach ($fields as $path => $one) {
             $reason = $this->runner->secret($one, $path);
             $this->masked += $reason === null ? [] : [$path => true];
+            $this->guarded += $one instanceof Hidden && $this->barsName($path) !== null ? [$name => true] : [];
             $secret ??= in_array($path, $this->accepted, true) || $this->runner->keptOut($this->withheld, $path) ? null : $reason;
         }
 
@@ -1341,7 +1358,7 @@ class FilamentAnswers
 
             foreach (self::answerable($item, $item->getStatePath().'.') as $at => $field) {
                 $within = self::name("{$name}.", (string) $at);
-                $fields += $field instanceof Repeater || $field instanceof BlockList ? $this->listed($field, $within) : [$within => $field];
+                $fields = $this->runner->beside($fields, $field instanceof Repeater || $field instanceof BlockList ? $this->listed($field, $within) : [$within => $field]);
             }
         }
 
@@ -1492,22 +1509,27 @@ class FilamentAnswers
     /**
      * Whether a value sent is the one that is held. A form holds a number as
      * text or with its decimals, a toggle that is off as nothing, a list's
-     * items under keys of its own, and every field of an item, those nobody
-     * filled included.
+     * items under keys of its own, a single value among them keyed by its
+     * field, keys and values as rows, and every field of an item, those
+     * nobody filled included.
      */
     protected function isSame(mixed $held, mixed $sent): bool
     {
         $held = $held instanceof BackedEnum ? $held->value : $held;
 
         if (is_array($held) && is_array($sent)) {
+            // Only a KeyValue holds a list for what is sent as a map.
+            $held = $sent !== [] && ! array_is_list($sent) && array_is_list($held) ? (new KeyValueStateCast)->get($held) : $held;
+            $isItems = Str::isUuid(array_key_first($held));
             // Two lists the form holds each have keys it made up.
-            $isList = array_is_list($sent) || (Str::isUuid(array_key_first($held)) && Str::isUuid(array_key_first($sent)));
+            $isList = array_is_list($sent) || ($isItems && Str::isUuid(array_key_first($sent)));
             [$held, $sent] = $isList ? [array_values($held), array_values($sent)] : [$held, $sent];
 
             foreach (array_keys($held + $sent) as $key) {
                 $isBoth = array_key_exists($key, $held) && array_key_exists($key, $sent);
+                $isSingle = $isItems && $isBoth && ! is_array($sent[$key]) && is_array($held[$key]) && count($held[$key]) === 1;
 
-                if ($isBoth ? ! $this->isSame($held[$key], $sent[$key]) : ($isList || ! $this->isNothing($held[$key] ?? $sent[$key] ?? null))) {
+                if ($isBoth ? ! $this->isSame($isSingle ? reset($held[$key]) : $held[$key], $sent[$key]) : ($isList || ! $this->isNothing($held[$key] ?? $sent[$key] ?? null))) {
                     return false;
                 }
             }

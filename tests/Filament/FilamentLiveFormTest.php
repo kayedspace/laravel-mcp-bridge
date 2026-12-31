@@ -26,6 +26,7 @@ use Illuminate\Support\Defer\DeferredCallbackCollection;
 use Illuminate\Support\Facades\Storage;
 use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\ToolResult;
+use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Expense;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\ExpenseResource;
@@ -124,6 +125,41 @@ describe('a field another answer brings into the form', function (): void {
         }
 
         expect($this->expense->refresh()->meta)->toBe(['note' => 'Late'])->and($this->expense->lines)->toBe([]);
+    });
+
+    it('is held to the secret or the file of any block or item, though another has a field of its name', function (): void {
+        $blocks = fn (): array => [TextInput::make('title'), Builder::make('lines')->blocks([
+            Block::make('text')->schema([TextInput::make('value')]),
+            Block::make('code')->schema([TextInput::make('value')->password()]),
+            Block::make('note')->schema([TextInput::make('value')]),
+        ])];
+        ($this->serve)($blocks);
+        expect(app(ManifestCompiler::class)->compile()->refusals['filament:'.ExpenseResource::class.':edit:save'][0]->message)->toContain('its form asks for a secret')->toContain('lines.value');
+
+        ($this->serve)($blocks, ['accept_secrets' => ['lines.value']]);
+        $this->expense->update(['lines' => $lines = [['type' => 'text', 'data' => ['value' => 'open']], ['type' => 'code', 'data' => ['value' => 'hunter2']]]]);
+        expect(($this->save)(['title' => 'Bus', 'lines' => $lines])->isError)->toBeFalse()
+            ->and(json_encode(($this->trail)()))->not->toContain('hunter2');
+
+        // Each item has the field its own answer brings.
+        Storage::fake('receipts');
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([
+            TextInput::make('kind'),
+            Group::make(fn (Get $get): array => [$get('kind') === 'file' ? FileUpload::make('value')->disk('receipts') : TextInput::make('value')]),
+        ])]);
+        $this->expense->update(['lines' => $lines = [['kind' => 'file', 'value' => 'mine.pdf'], ['kind' => 'text', 'value' => 'open']]]);
+        expect(($this->save)(['lines' => [['kind' => 'text', 'value' => 'shut']]])->structured['errors'] ?? [])->toHaveKey('lines')
+            ->and($this->expense->refresh()->lines)->toBe($lines);
+    });
+
+    it('takes no Hidden value whose name is a secret\'s, though the list is sent as it was', function (): void {
+        config()->set('mcp-bridge.security.withhold', ['pin']);
+        ($this->serve)(fn (): array => [TextInput::make('title'), Repeater::make('lines')->schema([TextInput::make('name'), Hidden::make('pin')])]);
+        $this->expense->update(['lines' => $lines = [['name' => 'Pen', 'pin' => 'hunter2']]]);
+
+        expect(($this->save)(['title' => 'Bus', 'lines' => $lines])->structured['errors'] ?? [])->toHaveKey('lines.0.pin')
+            ->and(json_encode(($this->trail)()))->toContain('Pen')->not->toContain('hunter2')
+            ->and($this->expense->refresh()->lines)->toBe($lines);
     });
 
     it('takes a list whose new item shows a file or a secret nobody sent', function (Closure $field): void {
@@ -1059,8 +1095,8 @@ describe('a list a person changes in the panel', function (): void {
         'one that is new' => [[['name' => 'Pen', 'price' => '5'], ['name' => 'Book', 'price' => '5'], ['name' => 'New']], ['Pen' => 'k1', 'Book' => 'k2', 'New' => null]],
     ]);
 
-    it('is the one in its place where none can be deleted or moved, though another is nearer', function (bool $addable): void {
-        ($this->serve)(fn (): array => [Repeater::make('lines')->addable($addable)->deletable(false)->reorderable(false)->schema([
+    it('is the one in its place where none can be moved and none was added or deleted, though another is nearer', function (bool $addable, bool $deletable): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->addable($addable)->deletable($deletable)->reorderable(false)->schema([
             TextInput::make('name')->afterStateUpdated(fn (Set $set) => $set('open', true)), TextInput::make('note'),
             TextInput::make('memo')->disabled(fn (Get $get): bool => $get('open') !== true)->dehydrated(),
         ])]);
@@ -1070,7 +1106,52 @@ describe('a list a person changes in the panel', function (): void {
 
         expect(($this->save)(['lines' => $lines])->structured['errors'] ?? [])->toBe([])
             ->and($this->expense->refresh()->lines)->toBe(array_map(fn (array $line): array => [...$line, 'open' => true], $lines));
-    })->with(['nor added' => false, 'but added' => true]);
+    })->with(['neither' => [false, false], 'one could be added' => [true, false], 'one could be deleted' => [false, true]]);
+
+    it('is taken where nobody deletes one, though what its answer opened is left out', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->deletable(false)->schema([
+            Hidden::make('key'), TextInput::make('name'), Toggle::make('locked'),
+            TextInput::make('rate')->disabled(fn (Get $get): bool => (bool) $get('locked'))->dehydrated(),
+        ])]);
+        $line = fn (string $name, ?string $rate, bool $locked, ?string $key = null): array => ['key' => $key, 'name' => $name, 'locked' => $locked, 'rate' => $rate];
+        $this->expense->update(['lines' => [$line('Book', '100', true), $line('Pen', '50', true)]]);
+        $sent = [['name' => 'Cap', 'locked' => false], ['name' => 'Bag', 'locked' => false]];
+
+        expect(($this->save)(['lines' => $sent])->structured['errors'] ?? [])->toBe([])
+            ->and($this->expense->refresh()->lines)->toBe([$line('Cap', null, false), $line('Bag', null, false)]);
+
+        // A key no answer opens would be lost with it.
+        $this->expense->update(['lines' => $lines = [$line('Book', '100', true, 'k1'), $line('Pen', '50', true, 'k2')]]);
+        expect(($this->save)(['lines' => $sent])->structured['errors'] ?? [])->toHaveKey('lines')
+            ->and($this->expense->refresh()->lines)->toBe($lines);
+    });
+
+    it('is a new record\'s own, though its form makes up what each starts with', function (bool $addable, bool $deletable): void {
+        ($this->serve)(fn (): array => [TextInput::make('title'), Repeater::make('lines')->addable($addable)->deletable($deletable)->schema([
+            Hidden::make('uid')->default(fn (): string => (string) Str::uuid()), Hidden::make('kind')->default('fare'), TextInput::make('name')->required(),
+        ])]);
+
+        expect(($this->create)(['title' => 'Trip', 'lines' => [['name' => 'Taxi']]])->structured['errors'] ?? [])->toBe([]);
+
+        $lines = Expense::query()->latest('id')->firstOrFail()->lines;
+        expect($lines)->toHaveCount(1)->and($lines[0])->toMatchArray(['kind' => 'fare', 'name' => 'Taxi'])->and(Str::isUuid($lines[0]['uid']))->toBeTrue();
+    })->with(['none can be deleted' => [true, false], 'none can be added' => [false, true], 'neither' => [false, false]]);
+
+    it('goes back as it was read with a list of its own that holds keys and values or single ones', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([
+            Hidden::make('key'), TextInput::make('part'), TextInput::make('price')->disabled()->dehydrated(), TextInput::make('note')->disabled()->dehydrated(false),
+            Repeater::make('of')->schema([KeyValue::make('tags')]), Repeater::make('codes')->simple(TextInput::make('code')),
+        ])]);
+        $line = fn (string $key, string $colour, string $code): array => ['key' => $key, 'part' => 'A', 'price' => '5', 'of' => [['tags' => ['colour' => $colour]]], 'codes' => [$code]];
+        $this->expense->update(['lines' => [[...$line('k1', 'red', 'x'), 'note' => 'kept'], $line('k2', 'blue', 'x'), $line('k3', 'blue', 'y')]]);
+        $lines = [[...$line('k1', 'red', 'x'), 'note' => 'kept'], [...$line('k2', 'blue', 'x'), 'part' => 'B'], $line('k3', 'blue', 'y')];
+
+        expect(($this->save)(['lines' => $lines])->structured['errors'] ?? [])->toBe([]);
+
+        $this->expense->update(['lines' => $lines = [$line('k1', 'red', 'x'), $line('k2', 'blue', 'x'), $line('k3', 'blue', 'y')]]);
+        expect(($this->save)(['lines' => array_map(fn (array $one): array => array_diff_key($one, ['key' => true]), [$lines[2], $lines[1]])])->structured['errors'] ?? [])->toBe([])
+            ->and(array_column($this->expense->refresh()->lines, 'key'))->toBe(['k3', 'k2']);
+    });
 
     it('takes nothing from one that is nearer to it', function (): void {
         ($this->serve)(fn (): array => [Repeater::make('lines')->schema([

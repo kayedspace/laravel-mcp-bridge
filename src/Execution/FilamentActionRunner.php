@@ -560,7 +560,29 @@ class FilamentActionRunner
         foreach ($this->children($component) as $child) {
             if ($child instanceof Component) {
                 $within = $child instanceof FormField ? $child->getName() : (string) $child->getStatePath(isAbsolute: false);
-                $fields += $this->fieldsIn($child, $within === '' ? $path : "{$path}.{$within}");
+                $fields = $this->beside($fields, $this->fieldsIn($child, $within === '' ? $path : "{$path}.{$within}"));
+            }
+        }
+
+        return $fields;
+    }
+
+    /**
+     * Fields and more of them, by path. Two can have the same one, as blocks
+     * with a field of one name do, and what one of them keeps from an agent
+     * is kept whichever comes first: a file, then a secret.
+     *
+     * @param  array<string, Component>  $fields
+     * @param  array<string, Component>  $more
+     * @return array<string, Component>
+     */
+    public function beside(array $fields, array $more): array
+    {
+        foreach ($more as $path => $field) {
+            $had = $fields[$path] ?? null;
+
+            if ($had === null || $field instanceof BaseFileUpload || (! $had instanceof BaseFileUpload && $this->secret($field, $path) !== null)) {
+                $fields[$path] = $field;
             }
         }
 
