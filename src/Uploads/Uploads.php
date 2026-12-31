@@ -78,6 +78,11 @@ final readonly class Uploads
             return $sent === null || $sent === '' ? [] : [$at => $sent];
         }
 
+        // One value where a list of them goes is no id, whatever it says.
+        if ($segment === '*' && ! is_array($sent) && $sent !== null && $sent !== '') {
+            return [$at => ''];
+        }
+
         $values = [];
 
         foreach (is_array($sent) ? $sent : [] as $name => $value) {

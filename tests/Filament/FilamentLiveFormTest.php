@@ -448,4 +448,11 @@ describe('a file nothing was sent for', function (): void {
         'none, written down' => [null, ['note' => 'Late', 'photo' => null, 'scans' => null]],
         'files under keys of their own' => [['front' => 'a.pdf', 'back' => 'b.pdf'], ['note' => 'Late', 'photo' => 'p.pdf', 'scans' => ['x' => 's.pdf']]],
     ]);
+
+    it('is refused as text where several are taken, and nothing else is saved', function (): void {
+        ($this->serve)($this->files);
+
+        expect(($this->save)(['title' => 'Bus', 'lines' => 'not-an-id'])->structured['errors'] ?? [])->toHaveKey('lines')
+            ->and($this->expense->refresh()->title)->toBe('Taxi');
+    });
 });
