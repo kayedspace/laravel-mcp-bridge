@@ -902,6 +902,76 @@ describe('a list a person changes in the panel', function (): void {
             ->and($this->expense->refresh()->lines)->toEqual([$as(['key' => null, 'name' => 'D', 'price' => '5']), $saved[0]]);
     })->with(['repeater', 'builder']);
 
+    it('is saved as the panel saves it', function (Closure $list, array $lines, array $changes, array $sent = []): void {
+        ($this->serve)(fn (): array => [$list(Repeater::make('lines'))]);
+        $this->expense->update(['lines' => $lines]);
+        $saved = ($this->panel)($changes, '');
+        $this->expense->update(['lines' => $lines]);
+
+        // Sent as it is saved, but for what is left out.
+        $result = ($this->save)(['lines' => $sent === [] ? $saved : $sent]);
+
+        expect($result->isError)->toBeFalse($result->text)
+            ->and($this->expense->refresh()->lines)->toEqual($saved);
+    })->with([
+        'two changed into the same where nobody moves one' => [
+            fn (Repeater $list): Component => $list->addable(false)->reorderable(false)->schema([TextInput::make('name'), Toggle::make('locked'), TextInput::make('rate')->disabled(fn (Get $get): bool => (bool) $get('locked'))->dehydrated()]),
+            [['name' => 'Book', 'locked' => true, 'rate' => '100'], ['name' => 'Pen', 'locked' => true, 'rate' => '50']],
+            [['name' => 'Pen', 'locked' => false, 'rate' => '200'], ['locked' => false, 'rate' => '200']],
+        ],
+        'a field with a default in a section that is hidden' => [
+            fn (Repeater $list): Component => $list->addable(false)->deletable(false)->schema([TextInput::make('name'), Toggle::make('show'), Section::make()->visible(fn (Get $get): bool => (bool) $get('show'))->schema([TextInput::make('extra')->default('D')])]),
+            [['name' => 'A', 'show' => false]],
+            [['name' => 'B']],
+        ],
+        'a hidden field that is saved even so' => [
+            fn (Repeater $list): Component => $list->addable(false)->deletable(false)->schema([TextInput::make('name'), TextInput::make('code')->hidden()->dehydratedWhenHidden()]),
+            [['name' => 'A', 'code' => 'C1']],
+            [['name' => 'B']],
+        ],
+        'one of a hidden section that is saved even so' => [
+            fn (Repeater $list): Component => $list->schema([TextInput::make('name'), Section::make()->hidden()->dehydratedWhenHidden()->schema([TextInput::make('code')])]),
+            [['name' => 'A', 'code' => 'C1']],
+            [['name' => 'B']],
+        ],
+        'lists that are closed and hold the same' => [
+            fn (Repeater $list): Component => $list->reorderable(false)->schema([TextInput::make('name'), Repeater::make('tags')->disabled()->dehydrated()->schema([TextInput::make('label')])]),
+            [['name' => 'A', 'tags' => [['label' => 'x']]], ['name' => 'B', 'tags' => [['label' => 'x']]]],
+            [['name' => 'B'], ['name' => 'A']],
+        ],
+        'one whose hook closes a field that is left out' => [
+            fn (Repeater $list): Component => $list->schema([Hidden::make('key'), TextInput::make('name')->afterStateUpdated(fn (Set $set) => $set('locked', true)), Hidden::make('locked'), TextInput::make('rate')->disabled(fn (Get $get): bool => (bool) $get('locked'))->dehydrated()]),
+            [['key' => 'k1', 'name' => 'Pen', 'locked' => false, 'rate' => '100']],
+            [['name' => 'Ink']],
+            [['key' => 'k1', 'name' => 'Ink']],
+        ],
+        'one whose hook clears a field and closes it' => [
+            fn (Repeater $list): Component => $list->schema([Hidden::make('key'), TextInput::make('name')->afterStateUpdated(function (Set $set): void {
+                $set('rate', '0');
+                $set('locked', true);
+            }), Hidden::make('locked'), TextInput::make('rate')->disabled(fn (Get $get): bool => (bool) $get('locked'))->dehydrated()]),
+            [['key' => 'k1', 'name' => 'Pen', 'locked' => false, 'rate' => '100']],
+            [['name' => 'Ink']],
+            [['key' => 'k1', 'name' => 'Ink']],
+        ],
+    ]);
+
+    it('is asked again once the hook of a field after the list has run', function (string $answer, array $sent, string $rate): void {
+        ($this->serve)(fn (): array => [
+            Repeater::make('lines')->schema([Hidden::make('key'), TextInput::make('name'), TextInput::make('rate')->disabled(fn (Get $get): bool => $get('../../answer') === 'locked')->dehydrated()]),
+            TextInput::make('title')->afterStateUpdated(fn (Set $set, ?string $state) => $set('answer', $state)),
+            Hidden::make('answer'),
+        ]);
+        $this->expense->update(['answer' => $answer, 'lines' => [['key' => 'k1', 'name' => 'Pen', 'rate' => '100']]]);
+
+        expect(($this->save)($sent)->structured['errors'] ?? [])->toBe([])
+            ->and($this->expense->refresh()->lines)->toBe([['key' => 'k1', 'name' => 'Ink', 'rate' => $rate]]);
+    })->with([
+        'which closes one that is left out' => ['open', ['title' => 'locked', 'lines' => [['key' => 'k1', 'name' => 'Ink']]], '100'],
+        'which opens one that was sent' => ['locked', ['title' => 'open', 'lines' => [['key' => 'k1', 'name' => 'Ink', 'rate' => '7']]], '7'],
+        'which opens one that is left out' => ['locked', ['title' => 'open', 'lines' => [['key' => 'k1', 'name' => 'Ink']]], '100'],
+    ]);
+
     it('has a field changed that was closed until another answer opened it', function (string $kind): void {
         [$list, $as, $within] = $this->lists[$kind];
         ($this->serve)(fn (): array => [$list([
@@ -941,6 +1011,64 @@ describe('a list a person changes in the panel', function (): void {
         'two nobody can tell apart' => [[['name' => 'Ink', 'price' => '5'], ['name' => 'Nib', 'price' => '5'], ['name' => 'Hat', 'price' => '7']], ['Ink' => null, 'Nib' => null, 'Hat' => 'k3']],
         'two as near to the same one' => [[['name' => 'Pen', 'note' => 'green', 'price' => '5'], ['name' => 'Ink', 'note' => 'red', 'price' => '5'], ['name' => 'Cap', 'note' => 'red', 'price' => '7']], ['Pen' => null, 'Ink' => null, 'Cap' => 'k3']],
         'one that is new' => [[['name' => 'Pen', 'price' => '5'], ['name' => 'Book', 'price' => '5'], ['name' => 'New']], ['Pen' => 'k1', 'Book' => 'k2', 'New' => null]],
+    ]);
+
+    it('is the one in its place where none can be deleted or moved, though another is nearer', function (bool $addable): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->addable($addable)->deletable(false)->reorderable(false)->schema([
+            TextInput::make('name')->afterStateUpdated(fn (Set $set) => $set('open', true)), TextInput::make('note'),
+            TextInput::make('memo')->disabled(fn (Get $get): bool => $get('open') !== true)->dehydrated(),
+        ])]);
+        $this->expense->update(['lines' => [['name' => 'Pen', 'note' => 'red', 'memo' => 'm'], ['name' => 'Book', 'note' => 'blue', 'memo' => 'n']]]);
+        // Its new name opens its memo, and its note is what the other had.
+        $lines = [['name' => 'Cap', 'note' => 'blue', 'memo' => 'a'], ['name' => 'Bag', 'note' => 'red', 'memo' => 'b']];
+
+        expect(($this->save)(['lines' => $lines])->structured['errors'] ?? [])->toBe([])
+            ->and($this->expense->refresh()->lines)->toBe(array_map(fn (array $line): array => [...$line, 'open' => true], $lines));
+    })->with(['nor added' => false, 'but added' => true]);
+
+    it('takes nothing from one that is nearer to it', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([
+            Hidden::make('key'), TextInput::make('name'), TextInput::make('note'), TextInput::make('seat'), TextInput::make('price')->default('5')->disabled()->dehydrated(),
+            Toggle::make('locked'), TextInput::make('tax')->disabled(fn (Get $get): bool => (bool) $get('locked'))->dehydrated(),
+        ])]);
+        $line = fn (?string $key, string $name, string $note, string $seat, bool $locked = false, ?string $tax = null): array => ['key' => $key, 'name' => $name, 'note' => $note, 'seat' => $seat, 'price' => '5', 'locked' => $locked, 'tax' => $tax];
+
+        foreach ([
+            // The first is as it was, and could be any of them by its price.
+            [[$line('k1', 'Pen', 'red', '1', false, '1'), $line('k2', 'Book', 'blue', '1', true, '1'), $line('k3', 'Cap', 'green', '1', true, '2')], [$line(null, 'Pen', 'red', '1', false, '1'), $line(null, 'Pen', 'red', '1', true, '1')], ['k1', 'k2']],
+            // Two are as near to either of the saved ones, and the last further.
+            [[$line('k1', '1', '1', '1'), $line('k2', '1', '2', '2')], [$line(null, '1', '1', '2'), $line(null, '1', '2', '1'), $line(null, '9', '1', '9')], [null, null, null]],
+        ] as [$lines, $sent, $keys]) {
+            $this->expense->update(['lines' => $lines]);
+
+            $result = ($this->save)(['lines' => array_map(fn (array $line): array => array_diff_key($line, ['key' => true]), $sent)]);
+
+            expect($result->structured['errors'] ?? [])->toBe([])
+                ->and(array_column($this->expense->refresh()->lines, 'key'))->toBe($keys);
+        }
+    });
+
+    it('has a list whose items keep what is theirs only where nobody can take it for another\'s', function (array $own, array $sent, array $keys): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([
+            ...($own === [] ? [] : [Hidden::make('key'), TextInput::make('tag')->disabled()->dehydrated()]),
+            TextInput::make('part'),
+            Repeater::make('of')->schema([Hidden::make('key'), TextInput::make('name'), TextInput::make('price')->disabled()->dehydrated()]),
+        ])]);
+        $lines = [];
+
+        foreach (['A' => ['k1', 'book'], 'B' => ['k2', 'pen']] as $part => [$key, $name]) {
+            $lines[] = [...($own === [] ? [] : ['key' => "o{$part}", 'tag' => 'T']), 'part' => $part, 'of' => [['key' => $key, 'name' => $name, 'price' => '5']]];
+        }
+
+        $this->expense->update(['lines' => $lines]);
+        $result = ($this->save)(['lines' => [[...$own, 'part' => 'C', 'of' => [$sent]]]]);
+
+        expect($result->isError)->toBeFalse($result->text)
+            ->and([$this->expense->refresh()->lines[0]['key'] ?? null, $this->expense->lines[0]['of'][0]['key']])->toBe($keys);
+    })->with([
+        'two that hold nothing else' => [[], ['name' => 'ink', 'price' => '5'], [null, null]],
+        'two with the same tag' => [['tag' => 'T'], ['name' => 'ink', 'price' => '5'], [null, null]],
+        'one whose item is named by its key' => [[], ['key' => 'k2', 'name' => 'ink', 'price' => '5'], [null, 'k2']],
     ]);
 
     it('gives what one had to none of those nobody can tell apart, however many there are', function (): void {
