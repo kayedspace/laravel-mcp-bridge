@@ -667,6 +667,21 @@ describe('a list sent', function (): void {
         'a type that is a number' => [fn (): array => [Builder::make('lines')->blocks([Block::make('fare')->schema([TextInput::make('name')])])], [['type' => 1, 'data' => ['name' => 'hunter2']]]],
     ]);
 
+    it('is kept out of the trail where it is refused before anybody looks into it', function (Closure $list, array $settings): void {
+        ($this->serve)(fn (): array => [TextInput::make('title'), $list()], $settings);
+        $this->expense->update(['lines' => [['name' => 'Pen']]]);
+
+        foreach ([($this->save)(['lines' => $lines = [['name' => 'Ink', 'secrt' => 'hunter2']]]), ($this->adjust)(['lines' => $lines])] as $refused) {
+            expect($refused->isError)->toBeTrue()
+                ->and(json_encode(($this->trail)()))->not->toContain('hunter2');
+        }
+    })->with([
+        'one that is closed' => [fn (): Component => Repeater::make('lines')->schema([TextInput::make('name')])->disabled(fn (Get $get): bool => $get('title') === 'Taxi')->dehydrated(), []],
+        'one that is not shown' => [fn (): Component => Repeater::make('lines')->schema([TextInput::make('name')])->visible(fn (Get $get): bool => $get('title') !== 'Taxi'), []],
+        'one whose items hold a field withhold_input names' => [fn (): Component => Repeater::make('lines')->schema([TextInput::make('name'), TextInput::make('seat')]), ['withhold_input' => ['lines.seat']]],
+        'one whose items hold a file' => [fn (): Component => Repeater::make('lines')->schema([TextInput::make('name'), FileUpload::make('scan')]), ['withhold_input' => ['lines.*.scan']]],
+    ]);
+
     it('adds, drops and moves items only where the form lets a person', function (Closure $close, array $refused, array $taken): void {
         foreach ([
             [fn (array $schema): Component => Repeater::make('lines')->schema($schema), fn (array $items): array => $items],

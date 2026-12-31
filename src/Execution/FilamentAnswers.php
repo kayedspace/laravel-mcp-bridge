@@ -946,12 +946,13 @@ class FilamentAnswers
                 continue;
             }
 
-            $misshapen = $this->misshapen[$prefix.$path] ?? null;
-            $why = $this->bars($field, $name, $within, $value) ?? $misshapen;
+            // Nobody looks into a list that is refused, so nobody knows what
+            // is in it.
+            $unread = $field instanceof Repeater || $field instanceof BlockList ? [$name => true] : [];
+            $why = $this->bars($field, $name, $within, $value) ?? $this->misshapen[$prefix.$path] ?? null;
 
             if ($why !== null) {
-                // Refused for its shape, nobody knows what is in it.
-                $this->masked += $misshapen === null ? [] : [$name => true];
+                $this->masked += $unread;
                 $this->barred = true;
                 $refused[$prefix.$path] = $why;
 
@@ -959,7 +960,7 @@ class FilamentAnswers
             }
 
             if (self::isFillable($field)) {
-                $schemas = isset($this->items[$prefix.$path]) && ($field instanceof Repeater || $field instanceof BlockList) ? $field->getItems() : [];
+                $schemas = isset($this->items[$prefix.$path]) && $unread !== [] ? $field->getItems() : [];
 
                 foreach (array_intersect_key($this->items[$prefix.$path] ?? [], $schemas) as $key => $item) {
                     $refused += $this->refused($schemas[$key], $schemas[$key]->getStatePath().'.', "{$name}.", $item['sent'], $item['before'], whole: $item['whole']);
@@ -982,6 +983,7 @@ class FilamentAnswers
                 continue;
             }
 
+            $this->masked += $unread;
             $refused[$prefix.$path] = match (true) {
                 $isHidden => "This form does not show [{$path}] for these answers, so it would not be saved; send the answer that shows it as well, or leave it out.",
                 $field instanceof Hidden => "This form has no [{$path}] field an agent can fill.",
