@@ -480,7 +480,8 @@ class FilamentAnswers
         }
 
         // The picker stops offering a block there is the most of, and nothing else asks.
-        foreach ($list instanceof BlockList ? $list->getBlocks() : [] as $block) {
+        // Asked once every answer is in as well.
+        foreach ($fires && $list instanceof BlockList ? $list->getBlocks() : [] as $block) {
             $count = fn (array $of): int => count(array_filter($of, fn (mixed $item): bool => is_array($item) && ($item['type'] ?? null) === $block->getName()));
             $most = $block->getMaxItems();
 

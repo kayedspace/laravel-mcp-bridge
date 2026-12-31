@@ -707,6 +707,18 @@ describe('a confirmation', function (): void {
             ->and(json_encode(($this->trail)()))->toContain('Pen')->not->toContain('hunter2')
             ->and(($this->old)())->toBe(1);
     });
+
+    it('has as many of a block as its picker gives for the other answers', function (): void {
+        ($this->serve)(fn (): array => [
+            Builder::make('lines')->blocks([Block::make('total')->maxItems(fn (Get $get): int => $get('../title') === 'Two' ? 2 : 1)->schema([TextInput::make('name')])]),
+            TextInput::make('title'),
+        ]);
+        $totals = array_map(fn (string $name): array => ['type' => 'total', 'data' => ['name' => $name]], ['a', 'b']);
+
+        expect(($this->save)(['lines' => $totals])->structured['errors'] ?? [])->toHaveKey('lines')
+            ->and(($this->save)(['title' => 'Two', 'lines' => $totals])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->lines)->toBe($totals);
+    });
 });
 
 describe('a field that is closed', function (): void {
