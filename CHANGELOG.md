@@ -56,6 +56,7 @@ Each entry says what it means for an application that upgrades and does nothing:
 - **A form that opens in a modal is read for its own action.** `disabledOn('edit')`, `hiddenOn('edit')` or a closure that takes `$operation` was asked before the action was known, so the field was described as it is on no page.
 - The fields of a list's item that are inside a group or a layout, such as `items.*.name.en`, are described like the others. Before, an agent learned of them only from the refusal. A refusal for a password there names its real path, such as `items.box.pin`, which `accept_secrets` takes.
 - An edit action's form requires no field, as an edit page's does not, since it opens with the record's own values. Before, its tool marked a `required()` field as required, though a call without it saved. Filament still refuses one that is sent empty.
+- The description of a `Repeater` or a `Builder` names the fields of its items that no agent fills, and the buttons to add, delete or move one that the form does not give.
 - The description of a `Repeater` with `relationship()` says that it is taken only while the record has no rows saved.
 - A group that holds a field filled from the signed-in person, by `security.fill_from_auth`, takes the answers for its other fields on a record that exists. Before, the whole group was dropped without a word.
 - A `Repeater` with a `default()` list takes the items an agent sends on a create page. Before, the defaults were saved instead. An item starts with the defaults of its own fields, as one a person adds does.

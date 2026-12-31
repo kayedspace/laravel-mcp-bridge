@@ -1697,23 +1697,15 @@ class FilamentActionReader
             );
         }
 
+        if ($component instanceof Repeater || $component instanceof Builder) {
+            $field = $field->with(unexpressible: [...$field->unexpressible, ...$this->itemNotes($component)]);
+        }
+
         if ($component instanceof Repeater) {
-            $own = [];
-
             foreach ($this->itemFields($component) as $name => [$child, $disabled]) {
-                // Disabling a field keeps it from being saved, unless it is told to be; only reading it does not.
-                if ($child instanceof Hidden || ($disabled === true && ($this->setting($child, 'isDehydrated') ?? $this->setting($child, 'isReadOnly')) === true)) {
-                    $own[] = $name;
-                }
-
                 if (! $child instanceof Hidden) {
                     $members = [...$members, ...$this->whenDisabled($this->field("{$path}.*.{$name}", $child, [], $perRecord), $disabled)];
                 }
-            }
-
-            // The list is replaced whole, and with it what no agent fills.
-            if ($own !== []) {
-                $field = $field->with(unexpressible: [...$field->unexpressible, 'an item that was read goes back with the ['.implode(', ', $own).'] it had, and a new one has none']);
             }
 
             // Its rows carry no key an item could name, so none is replaced.
@@ -1723,6 +1715,40 @@ class FilamentActionReader
         }
 
         return [$field, ...$members];
+    }
+
+    /**
+     * What an agent has to know of a list to change it. It is replaced whole,
+     * and with it what no agent fills, or what a closure can keep from one,
+     * which only an item sent as it was read says is its own.
+     *
+     * @return list<string>
+     */
+    protected function itemNotes(Repeater|Builder $list): array
+    {
+        $own = [];
+
+        // Two blocks can have a field of one name.
+        foreach ($list instanceof Builder ? $this->runner->children($list) : [$list] as $of) {
+            foreach ($of instanceof Component ? $this->itemFields($of) : [] as $name => [$child, $disabled]) {
+                // Disabling a field keeps it from being saved, unless it is told to be; only reading it does not.
+                if ($child instanceof Hidden || ($disabled !== false && ! in_array($this->setting($child, 'isDehydrated') ?? $this->setting($child, 'isReadOnly'), [null, false], true))) {
+                    $own[$name] = $name;
+                }
+            }
+        }
+
+        // One a closure decides is told by the refusal.
+        $gone = array_keys(array_filter(
+            ['add' => 'isAddable', 'delete' => 'isDeletable', 'move' => 'isReorderable'],
+            fn (string $button): bool => $this->setting($list, $button) === false,
+        ));
+
+        return [
+            ...($gone === [] ? [] : ['nobody can '.Arr::join($gone, ', ', ' or ').' an item']),
+            ...($own === [] ? [] : ['its items hold ['.implode(', ', $own).'], which no agent fills: send every item that is there as it was read, with these and your changes'
+                .(array_intersect(['add', 'delete'], $gone) === [] ? ', leave them out of a new one, and add an item or take one out in a call of its own' : '')]),
+        ];
     }
 
     /**

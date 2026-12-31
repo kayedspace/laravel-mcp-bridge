@@ -954,8 +954,30 @@ describe('an answer to one field of a form', function (): void {
         expect($input->get('lines.*.total')?->hidden)->toBeTrue()
             ->and($input->get('lines.*.name')?->hidden)->toBeFalse()
             ->and(described($input->get('lines.*.code')))->toContain('it can be disabled')
-            ->and(described($input->get('lines')))->toContain('an item that was read goes back with the [key, total] it had, and a new one has none');
+            ->and(described($input->get('lines')))->toContain('its items hold [key, total], which no agent fills')->toContain('add an item or take one out in a call of its own');
     });
+
+    it('says in a list what a closure can keep from an agent in its items, and which buttons are not there', function (Closure $close, array $told, array $untold): void {
+        $code = fn (): TextInput => TextInput::make('code')->disabled(fn (?Expense $record): bool => $record !== null)->dehydrated();
+
+        foreach ([
+            Repeater::make('lines')->schema([TextInput::make('name'), $code()]),
+            Builder::make('lines')->blocks([Block::make('note')->schema([TextInput::make('code')]), Block::make('fare')->schema([TextInput::make('name'), $code()])]),
+        ] as $list) {
+            serveExpenseForm(fn (): array => [$close($list)]);
+            $description = described($this->mcpTool('filament_save_expense')->input->get('lines'));
+
+            foreach (['its items hold [code]', ...$told] as $words) {
+                expect($description)->toContain($words);
+            }
+
+            expect($description)->not->toContain(...$untold);
+        }
+    })->with([
+        'every button' => [fn (Component $list): Component => $list, ['in a call of its own'], ['nobody']],
+        'none to delete or move one' => [fn (Component $list): Component => $list->deletable(false)->reorderable(false), ['nobody can delete or move an item'], ['in a call of its own']],
+        'none at all' => [fn (Component $list): Component => $list->addable(false)->deletable(false)->reorderable(false), ['nobody can add, delete or move an item'], ['in a call of its own']],
+    ]);
 
     it('describes the fields a list\'s item holds in a group or a layout, and refuses a secret there', function (): void {
         $form = fn (TextInput ...$secret): Closure => fn (): array => [Repeater::make('lines')->schema([
@@ -969,7 +991,7 @@ describe('an answer to one field of a form', function (): void {
 
         expect($offered)->toEqualCanonicalizing(['lines.*.name.en', 'lines.*.name.ar', 'lines.*.box.size'])
             ->and($input->get('lines.*.name.en')?->description)->toContain('English')
-            ->and(described($input->get('lines')))->toContain('goes back with the [box.key] it had');
+            ->and(described($input->get('lines')))->toContain('its items hold [box.key], which no agent fills');
 
         serveExpenseForm($form(TextInput::make('pin')->password()));
 
