@@ -47,10 +47,10 @@ class FilamentAnswers
      * What was sent for each item of the lists answered, by the list's state
      * path and the item's key: the answers, what the saved item it is had, or
      * null for a new one, what it had there before, what it holds with the
-     * answers set and no hook run, whether it is one that was there, sent
-     * back whole, and whether the form took every one of them then.
+     * answers set and no hook run, and whether the form took every one of
+     * them then.
      *
-     * @var array<string, array<array-key, array{sent: array<array-key, mixed>, had: array<array-key, mixed>|null, before: array<array-key, mixed>, set: array<array-key, mixed>, whole: bool, taken: bool}>>
+     * @var array<string, array<array-key, array{sent: array<array-key, mixed>, had: array<array-key, mixed>|null, before: array<array-key, mixed>, set: array<array-key, mixed>, taken: bool}>>
      */
     protected array $items = [];
 
@@ -670,6 +670,14 @@ class FilamentAnswers
         $isKept = $held !== null && ! $this->recordless;
         $whys[] = $isKept ? $this->lost($ask, $name, $saved, $items, $answers, $matched, $isEach) : null;
         $matched = $isEach ? $this->paired($ask, $items, $saved, $matched) : $matched;
+
+        // Nobody moved one where the list has no button for it: they typed in
+        // it what the other had, and the hooks heard of it.
+        if ($allowed !== null && ! $allowed['move']) {
+            $heres = array_flip(array_keys($items));
+            $isPassed = fn (int $place, int|string $key): bool => array_filter($matched, fn (int $other, int|string $of): bool => ($heres[$of] <=> $heres[$key]) !== ($other <=> $place), ARRAY_FILTER_USE_BOTH) !== [];
+            $matched = array_filter($matched, fn (int $place, int|string $key): bool => $this->losses($saved[$place], []) !== [] || ! $isPassed($place, $key), ARRAY_FILTER_USE_BOTH);
+        }
 
         foreach (array_keys($schemas) as $place => $key) {
             $one = isset($matched[$key]) ? $saved[$matched[$key]] : null;
@@ -1438,7 +1446,7 @@ class FilamentAnswers
             /** @var array<string, mixed> $data */
             $data = $one->data;
             $schema->rawState($data)->clearCachedChildSchemas();
-            $this->items[(string) $list->getStatePath()][$key] = ['sent' => $answers, 'had' => $data, 'before' => $data, 'set' => $data, 'whole' => true, 'taken' => true];
+            $this->items[(string) $list->getStatePath()][$key] = ['sent' => $answers, 'had' => $data, 'before' => $data, 'set' => $data, 'taken' => true];
 
             return [];
         }
@@ -1467,9 +1475,8 @@ class FilamentAnswers
         }
 
         $before = array_replace($blank, $had ?? []);
-        $whole = $one !== null && $this->isSame($one->data, $answers);
-        $this->items[(string) $list->getStatePath()][$key] = ['sent' => $answers, 'had' => $had, 'before' => $before, 'set' => self::values($schema), 'whole' => $whole, 'taken' => false];
-        $refused = $this->refused($schema, $prefix, "{$name}.", $answers, $before, whole: $whole);
+        $this->items[(string) $list->getStatePath()][$key] = ['sent' => $answers, 'had' => $had, 'before' => $before, 'set' => self::values($schema), 'taken' => false];
+        $refused = $this->refused($schema, $prefix, "{$name}.", $answers, $before, had: $had);
         $this->items[(string) $list->getStatePath()][$key]['taken'] = $refused === [];
 
         return $refused;
@@ -1555,10 +1562,10 @@ class FilamentAnswers
      * @param  array<array-key, mixed>  $sent
      * @param  array<array-key, mixed>  $before  what the form or the item held
      * @param  list<int|string>|null  $open  the fields a person could fill before the answers; null for an item of a list
-     * @param  bool  $whole  whether an item is one that was there, sent back as it was
+     * @param  array<array-key, mixed>|null  $had  what the saved item it is had
      * @return array<string, string>
      */
-    protected function refused(Schema $schema, string $prefix, string $within, array $sent, array $before, ?array $open = null, bool $whole = false): array
+    protected function refused(Schema $schema, string $prefix, string $within, array $sent, array $before, ?array $open = null, ?array $had = null): array
     {
         $fields = self::answerable($schema, $prefix);
         $refused = [];
@@ -1599,7 +1606,7 @@ class FilamentAnswers
                 $schemas = isset($this->items[$prefix.$path]) && $unread !== [] ? $field->getItems() : [];
 
                 foreach (array_intersect_key($this->items[$prefix.$path] ?? [], $schemas) as $key => $item) {
-                    $refused += $this->refused($schemas[$key], $schemas[$key]->getStatePath().'.', "{$name}.", $item['sent'], $item['before'], whole: $item['whole']);
+                    $refused += $this->refused($schemas[$key], $schemas[$key]->getStatePath().'.', "{$name}.", $item['sent'], $item['before'], had: $item['had']);
                 }
 
                 continue;
@@ -1614,7 +1621,7 @@ class FilamentAnswers
                 $field instanceof Hidden ? $field->isDehydrated() : self::isSaved($field) => $isSame && Arr::has($before, $path)
                     && (! in_array($path, $open ?? [], true) || $this->isHeld($field, $field->getRawState(), $value)),
                 // A list's item loses what it does not save, unless it is an old one, sent back whole.
-                $open === null => $this->isNothing($value) || $whole,
+                $open === null => $this->isNothing($value) || ($had !== null && $this->isSame($had, $sent)),
                 // One of these answers closed it, so what it held is about to be lost.
                 default => $isSame && ($this->isNothing($value) || ! in_array($path, $open, true)),
             }) {
@@ -1625,7 +1632,7 @@ class FilamentAnswers
             $refused[$prefix.$path] = match (true) {
                 $isHidden => "This form does not show [{$path}] for these answers, so it would not be saved; send the answer that shows it as well, or leave it out.",
                 $field instanceof Hidden => "This form has no [{$path}] field an agent can fill.",
-                default => "[{$path}] is disabled in this form, so it cannot be changed here; leave it out.",
+                default => "[{$path}] is disabled in this form, so it cannot be changed here; ".($had === null ? 'leave it out.' : 'this item is one that was there, so send it as it was read.'),
             };
         }
 

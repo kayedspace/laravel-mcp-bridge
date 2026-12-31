@@ -1546,6 +1546,33 @@ describe('a list a person changes in the panel', function (): void {
         expect($get())->toMatchArray(['lines.name' => []]);
     });
 
+    it('says of one that was there to send it as it was, and of a new one to leave out what no agent fills', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->deletable(false)->reorderable(false)->schema([
+            TextInput::make('name'), TextInput::make('price')->disabled()->dehydrated(),
+        ])]);
+        $this->expense->update(['lines' => [$pen = ['name' => 'Pen', 'price' => '5']]]);
+
+        expect(($this->save)(['lines' => [['name' => 'Ink', 'price' => '7']]])->structured['errors']['lines.0.price'][0])->toContain('send it as it was read')
+            ->and(($this->save)(['lines' => [$pen, ['name' => 'Ink', 'price' => '7']]])->structured['errors']['lines.1.price'][0])->toContain('leave it out');
+    });
+
+    it('runs the hooks of what a person would have typed to put its items in another order', function (Closure $buttons, array $names, string $typed): void {
+        ($this->serve)(fn (): array => [Hidden::make('answer'), $buttons(Repeater::make('lines')->schema([
+            Hidden::make('key'), TextInput::make('name')->afterStateUpdated(fn (Get $get, Set $set, string $state) => $set('../../answer', $get('../../answer').$state)),
+        ]))]);
+        $lines = array_map(fn (string $name): array => ['key' => $name === 'Key' ? 'k1' : null, 'name' => $name], ['Pen', 'Ink', 'Key', 'Cap']);
+        $this->expense->update(['answer' => '>', 'lines' => $lines]);
+
+        expect(($this->save)(['lines' => array_map(fn (string $name): array => ['name' => $name], $names)])->structured['errors'] ?? [])->toBe([])
+            ->and($this->expense->refresh()->answer)->toBe(">{$typed}")
+            ->and($this->expense->lines)->toEqual(array_map(fn (string $name): array => Arr::keyBy($lines, 'name')[$name], $names));
+    })->with([
+        'where nobody moves one' => [fn (Repeater $list): Component => $list->reorderable(false), ['Ink', 'Pen', 'Key', 'Cap'], 'InkPen'],
+        'past one that keeps its key' => [fn (Repeater $list): Component => $list->reorderable(false), ['Pen', 'Key', 'Ink', 'Cap'], 'Ink'],
+        'where one is only taken out' => [fn (Repeater $list): Component => $list->reorderable(false), ['Ink', 'Key', 'Cap'], ''],
+        'where one can be moved' => [fn (Repeater $list): Component => $list, ['Ink', 'Pen', 'Key', 'Cap'], ''],
+    ]);
+
     it('is found beside one only a hook makes one the form takes', function (): void {
         ($this->serve)(fn (): array => [Repeater::make('lines')->schema([
             Hidden::make('key'),
