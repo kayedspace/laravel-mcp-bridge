@@ -472,14 +472,8 @@ class FilamentAnswers
             $answers[$key] = $answer;
         }
 
-        // Once every answer is in, since one of them can decide it. Adding is
-        // asked of the list with all but the last of those sent.
-        $allowed = $held === null ? null : [
-            'add' => $list->rawState(array_slice($items, 0, -1, true))->isAddable(),
-            'delete' => $list->rawState($held)->isDeletable(),
-            'move' => $list->isReorderable(),
-        ];
         $saved = $this->saved($list, $held ?? []);
+        $allowed = $held === null ? null : $this->allowed($list, $saved, $items, $answers);
         $list->rawState($items);
         $schemas = $list->getItems();
 
@@ -509,6 +503,65 @@ class FilamentAnswers
         foreach ($fires ? $schemas : [] as $key => $schema) {
             $this->answer($schema, $schema->getStatePath().'.', "{$name}.", $answers[$key], $matched[$key]['had'] ?? null, true);
         }
+    }
+
+    /**
+     * Which buttons the list gives a person, once every answer is in, since
+     * one of them can decide it. A button can be asked of the items as well,
+     * and a person fills them in before pressing it or after. So it is asked
+     * of them as they were, with nothing but what no agent fills, and as they
+     * are sent, and is given where one of these gives it.
+     *
+     * How many there are is as when it is pressed: one less than are sent to
+     * add the last, and one more to delete it. The first that is deleted is
+     * so while all that were there still are.
+     *
+     * @param  list<array{type: string|null, data: array<array-key, mixed>, closed: array<string, mixed>, own: array<string, mixed>, kind: int}>  $saved
+     * @param  array<array-key, array<array-key, mixed>>  $items  the items sent, each with its block's type
+     * @param  array<array-key, array<array-key, mixed>>  $answers  what was sent for the fields of each
+     * @return array{add: bool, delete: bool, move: bool}
+     */
+    protected function allowed(Repeater|BlockList $list, array $saved, array $items, array $answers): array
+    {
+        [$was, $now] = [count($saved), count($items)];
+        [$types, $sent] = [array_values(array_map(fn (array $item): mixed => $item['type'] ?? null, $items)), array_values($answers)];
+        $row = fn (mixed $type, array $data): array => $list instanceof BlockList ? ['type' => $type, 'data' => $data] : $data;
+        $states = [[], [], []];
+
+        for ($place = 0; $place < max($was, $now + 1); $place++) {
+            $one = $was === 0 ? ['type' => null, 'data' => [], 'closed' => []] : $saved[$place % $was];
+            $closed = [];
+
+            foreach ($one['closed'] as $path => $value) {
+                Arr::set($closed, $path, $value);
+            }
+
+            $states[0][] = $row($one['type'], $one['data']);
+            $states[1][] = $row($one['type'], $closed);
+            $states[2][] = $now === 0 ? $states[1][$place] : $row($types[$place % $now], array_replace_recursive($sent[$place % $now], $place < $was ? $closed : []));
+        }
+
+        $gives = function (int $count, string $button) use ($list, $states): bool {
+            foreach ($states as $rows) {
+                $list->rawState(array_slice($rows, 0, $count));
+
+                if (match ($button) {
+                    'add' => $list->isAddable(),
+                    'delete' => $list->isDeletable(),
+                    default => $list->isReorderable(),
+                }) {
+                    return true;
+                }
+            }
+
+            return false;
+        };
+
+        return [
+            'add' => $gives(max($now - 1, 0), 'add'),
+            'delete' => $gives($now + 1, 'delete') && $gives(max($was, $now + 1), 'delete'),
+            'move' => $gives(max($was, $now), 'move'),
+        ];
     }
 
     /**

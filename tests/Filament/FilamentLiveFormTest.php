@@ -954,6 +954,31 @@ describe('a list a person changes in the panel', function (): void {
             ->and(($this->save)(['lines' => [[...$pen, 'name' => 'Ink', 'note' => 'mine']]])->structured['errors'] ?? [])->toHaveKey('lines.0.note');
     });
 
+    it('has its buttons asked of the items as a person has them then', function (Closure $buttons, array $changes, array $taken, array $refused): void {
+        $lines = [['key' => 'k1', 'name' => 'Bus', 'locked' => true], ['key' => 'k2', 'name' => 'Tram', 'locked' => false]];
+        ($this->serve)(fn (): array => [$buttons(Repeater::make('lines')->schema([Hidden::make('key'), TextInput::make('name'), Toggle::make('locked')->live()]))]);
+        $lines[0] = [...$lines[0], ...$changes];
+        $rows = ['k1' => $lines[0], 'k2' => $lines[1], 'new' => ['name' => 'Boat', 'locked' => false], 'blank' => ['name' => null, 'locked' => false]];
+
+        foreach ([[$taken, false], [$refused, true]] as [$cases, $isRefused]) {
+            foreach ($cases as $keys) {
+                $this->expense->update(['lines' => [['key' => 'k1', 'name' => 'Bus', 'locked' => true], $lines[1]]]);
+                $result = ($this->save)(['lines' => array_map(fn (string $key): array => $rows[$key], $keys)]);
+
+                expect($result->isError)->toBe($isRefused, implode(' ', $keys)." {$result->text}")
+                    ->and(array_column($this->expense->refresh()->lines, 'name'))->toBe($isRefused ? ['Bus', 'Tram'] : array_map(fn (string $key): ?string => $rows[$key]['name'], $keys));
+            }
+        }
+    })->with([
+        'adding once each has a name' => [fn (Repeater $list): Component => $list->addable(fn (?array $state): bool => array_filter($state ?? [], fn (array $row): bool => blank($row['name'] ?? null)) === []), [], [['k1', 'k2', 'new'], ['k1', 'k2', 'blank'], ['k1', 'k2', 'blank', 'new']], []],
+        'adding up to three' => [fn (Repeater $list): Component => $list->addable(fn (?array $state): bool => count($state ?? []) < 3), [], [['k1', 'k2', 'new']], [['k1', 'k2', 'new', 'new']]],
+        'deleting all but one' => [fn (Repeater $list): Component => $list->deletable(fn (?array $state): bool => count($state ?? []) > 1), [], [['k1'], ['k2']], [[]]],
+        'deleting and moving once the title is another' => [fn (Repeater $list): Component => $list->deletable($isOpen = fn (Get $get): bool => $get('title') === 'Bus')->reorderable($isOpen), [], [['k1', 'k2']], [['k1'], ['k2', 'k1']]],
+        'deleting and moving once none is locked' => [fn (Repeater $list): Component => $list->deletable($isOpen = fn (?array $state): bool => array_filter($state ?? [], fn (array $row): bool => (bool) ($row['locked'] ?? false)) === [])->reorderable($isOpen), ['locked' => false], [['k1'], ['k2', 'k1']], []],
+        'deleting and moving while one is locked' => [fn (Repeater $list): Component => $list->deletable($isOpen = fn (?array $state): bool => array_filter($state ?? [], fn (array $row): bool => (bool) ($row['locked'] ?? false)) === [])->reorderable($isOpen), [], [['k1'], ['k2'], ['k2', 'k1']], []],
+        'deleting and moving while none has a key only one has' => [fn (Repeater $list): Component => $list->deletable($isOpen = fn (?array $state): bool => ! in_array('k2', array_column($state ?? [], 'key'), true))->reorderable($isOpen), [], [['k1', 'k2']], [['k1'], ['k2'], ['k2', 'k1'], []]],
+    ]);
+
     it('loses nothing of the others for an item that only a hook makes one the form takes', function (Closure $title, Closure $name): void {
         ($this->serve)(fn (): array => [$title(), Repeater::make('lines')->schema([
             Hidden::make('key'),
