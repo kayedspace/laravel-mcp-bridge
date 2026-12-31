@@ -21,6 +21,7 @@ use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Defer\DeferredCallbackCollection;
 use Illuminate\Support\Facades\Storage;
 use KayedSpace\McpBridge\Data\Field;
@@ -908,6 +909,7 @@ describe('a list a person changes in the panel', function (): void {
             [$lines, [['locked' => false, 'rate' => '200']]],
             [$lines, [['name' => 'C', 'locked' => false, 'rate' => '200'], ['name' => 'D']]],
             [$lines, [['locked' => false, 'rate' => '200'], ['locked' => false, 'rate' => '200']]],
+            [$lines, [['name' => 'C', 'locked' => false, 'rate' => null], ['name' => 'D', 'locked' => false, 'rate' => null]]],
             // Either can be the first of them, and nothing is lost by it.
             [[$lines[0], $as(['name' => 'B', 'locked' => false, 'rate' => null])], [['name' => 'C', 'locked' => false], ['name' => 'D', 'rate' => '100']]],
         ] as [$lines, $changes]) {
@@ -954,6 +956,79 @@ describe('a list a person changes in the panel', function (): void {
             ->and(($this->save)(['lines' => [[...$pen, 'name' => 'Ink', 'note' => 'mine']]])->structured['errors'] ?? [])->toHaveKey('lines.0.note');
     });
 
+    it('is known by its key though another is as near to it', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([
+            Hidden::make('key'),
+            Hidden::make('code'),
+            TextInput::make('name')->live(),
+            TextInput::make('stop')->disabled(fn (Get $get): bool => $get('key') !== 'k1' || $get('name') !== 'Express')->dehydrated(),
+        ])]);
+        $this->expense->update(['lines' => [$bus = ['key' => 'k1', 'code' => 'c1', 'name' => 'Bus', 'stop' => 'Giza'], ['key' => 'k2', 'code' => 'c2', 'name' => 'Tram', 'stop' => 'Cairo']]]);
+
+        expect(($this->save)(['lines' => [['key' => 'k1', 'name' => 'Express', 'stop' => 'Cairo']]])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->lines)->toBe([[...$bus, 'name' => 'Express', 'stop' => 'Cairo']]);
+    });
+
+    it('is known by a value that is off', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([Hidden::make('key'), Hidden::make('flag'), TextInput::make('name'), Toggle::make('paid')->disabled()->dehydrated()])]);
+        $lines = [['key' => 'k1', 'flag' => false, 'name' => 'Bus', 'paid' => false], ['key' => 'k2', 'flag' => true, 'name' => 'Tram', 'paid' => true]];
+
+        foreach ([['paid' => false], ['flag' => false]] as $off) {
+            $this->expense->update(['lines' => $lines]);
+
+            expect(($this->save)(['lines' => [['name' => 'Boat', ...$off], $lines[1]]])->isError)->toBeFalse()
+                ->and($this->expense->refresh()->lines)->toBe([[...$lines[0], 'name' => 'Boat'], $lines[1]]);
+        }
+    });
+
+    it('is a new one beside every saved one, though it says what those say as well', function (array $new): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([
+            Hidden::make('key'),
+            Hidden::make('currency')->default('EGP'),
+            TextInput::make('name'),
+            Toggle::make('paid')->disabled()->dehydrated(),
+            TextInput::make('rate')->disabled()->dehydrated(),
+        ])]);
+        $lines = [
+            ['key' => 'k1', 'currency' => 'EGP', 'name' => 'Bus', 'paid' => false, 'rate' => null],
+            ['key' => 'k2', 'currency' => 'EGP', 'name' => 'Tram', 'paid' => true, 'rate' => '20'],
+        ];
+
+        // Whether those are sent as they were, changed or by their key alone.
+        foreach ([$lines, [[...$lines[0], 'name' => 'Metro'], $lines[1]], [['key' => 'k1', 'name' => 'Metro'], ['key' => 'k2', 'name' => 'Boat']]] as $sent) {
+            foreach ([[...$sent, $new], [$new, ...$sent]] as $all) {
+                $this->expense->update(['lines' => $lines]);
+
+                expect(($this->save)(['lines' => $all])->isError)->toBeFalse()
+                    ->and(array_map(fn (array $line): array => [$line['name'], $line['key'], $line['rate']], $this->expense->refresh()->lines))
+                    ->toBe(array_map(fn (array $line): array => [$line['name'], $line['key'] ?? null, ['k1' => null, 'k2' => '20'][$line['key'] ?? ''] ?? null], $all));
+            }
+        }
+    })->with([
+        'off' => [['name' => 'Boat', 'paid' => false]],
+        'empty' => [['name' => 'Boat', 'rate' => null]],
+        'what a new one starts with' => [['name' => 'Boat', 'currency' => 'EGP']],
+        'all of them' => [['key' => null, 'currency' => 'EGP', 'name' => 'Boat', 'paid' => false, 'rate' => null]],
+    ]);
+
+    it('keeps what it had closed though an answer outside the list opens it', function (array $sent, string $rate): void {
+        ($this->serve)(fn (): array => [TextInput::make('title')->live(), Repeater::make('lines')->schema([
+            Hidden::make('key'),
+            TextInput::make('name'),
+            TextInput::make('rate')->disabled(fn (Get $get): bool => $get('../../title') !== 'Open')->dehydrated(),
+        ])]);
+        $this->expense->update(['lines' => $lines = [['key' => 'k1', 'name' => 'Bus', 'rate' => '20'], ['key' => 'k2', 'name' => 'Tram', 'rate' => '30']]]);
+        $saved = [[...$lines[0], 'name' => 'Boat', 'rate' => $rate], $lines[1]];
+
+        expect(($this->save)(['title' => 'Open', 'lines' => [['name' => 'Boat', ...$sent], $lines[1]]])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->lines)->toBe($saved);
+    })->with([
+        'sent with its key alone' => [['key' => 'k1'], '20'],
+        'sent as it was read' => [['key' => 'k1', 'rate' => '20'], '20'],
+        'sent without its key' => [['rate' => '20'], '20'],
+        'changed' => [['key' => 'k1', 'rate' => '25'], '25'],
+    ]);
+
     it('has its buttons asked of the items as a person has them then', function (Closure $buttons, array $changes, array $taken, array $refused): void {
         $lines = [['key' => 'k1', 'name' => 'Bus', 'locked' => true], ['key' => 'k2', 'name' => 'Tram', 'locked' => false]];
         ($this->serve)(fn (): array => [$buttons(Repeater::make('lines')->schema([Hidden::make('key'), TextInput::make('name'), Toggle::make('locked')->live()]))]);
@@ -978,6 +1053,40 @@ describe('a list a person changes in the panel', function (): void {
         'deleting and moving while one is locked' => [fn (Repeater $list): Component => $list->deletable($isOpen = fn (?array $state): bool => array_filter($state ?? [], fn (array $row): bool => (bool) ($row['locked'] ?? false)) === [])->reorderable($isOpen), [], [['k1'], ['k2'], ['k2', 'k1']], []],
         'deleting and moving while none has a key only one has' => [fn (Repeater $list): Component => $list->deletable($isOpen = fn (?array $state): bool => ! in_array('k2', array_column($state ?? [], 'key'), true))->reorderable($isOpen), [], [['k1', 'k2']], [['k1'], ['k2'], ['k2', 'k1'], []]],
     ]);
+
+    it('is found beside one only a hook makes one the form takes, though the nearest is refused', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([
+            Hidden::make('key'),
+            TextInput::make('kind')->disabled()->dehydrated(),
+            TextInput::make('name')->afterStateUpdated(fn (Set $set, ?string $state) => $state === 'Express' ? $set('open', true) : null),
+            TextInput::make('note')->disabled(fn (Get $get): bool => $get('open') !== true),
+            TextInput::make('seat'),
+            TextInput::make('stop')->disabled(fn (Get $get): bool => $get('kind') === 'late' && $get('name') !== 'Tram')->dehydrated(),
+            TextInput::make('price')->disabled()->dehydrated(),
+        ])]);
+        $line = fn (string $key, string $kind, string $name, string $seat, string $price): array => ['key' => $key, 'kind' => $kind, 'name' => $name, 'note' => null, 'seat' => $seat, 'stop' => 'Giza', 'price' => $price];
+        $this->expense->update(['lines' => [$line('k1', 'trip', 'Tea', '1', '7'), $line('k2', 'late', 'Tram', '2', '5'), $line('k3', 'trip', 'Boat', '3', '5')]]);
+
+        $result = ($this->save)(['lines' => [
+            ['name' => 'Express', 'seat' => '1', 'note' => 'mine', 'price' => '7'],
+            // As the second its stop would be closed, so it is the third.
+            ['name' => 'Bus', 'seat' => '2', 'stop' => 'Cairo', 'price' => '5'],
+        ]]);
+
+        expect($result->isError)->toBeFalse($result->text)
+            ->and(array_column($this->expense->refresh()->lines, 'key'))->toBe(['k1', 'k3']);
+    });
+
+    it('is one of two as near to it though only a hook makes it one the form takes', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->deletable(false)->schema([
+            TextInput::make('name')->afterStateUpdated(fn (Set $set) => $set('open', true)),
+            TextInput::make('memo')->disabled(fn (Get $get): bool => $get('open') !== true)->dehydrated(),
+        ])]);
+        $this->expense->update(['lines' => [['name' => 'Bus', 'memo' => null], ['name' => 'Bus', 'memo' => 'late']]]);
+
+        expect(($this->save)(['lines' => $lines = [['name' => 'Tram', 'memo' => 'new'], ['name' => 'Boat', 'memo' => 'old']]])->structured['errors'] ?? [])->toBe([])
+            ->and(array_map(fn (array $line): array => Arr::only($line, ['name', 'memo']), $this->expense->refresh()->lines))->toBe($lines);
+    });
 
     it('loses nothing of the others for an item that only a hook makes one the form takes', function (Closure $title, Closure $name): void {
         ($this->serve)(fn (): array => [$title(), Repeater::make('lines')->schema([
