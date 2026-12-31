@@ -498,12 +498,42 @@ describe('what no agent fills in a list\'s items', function (): void {
             TextInput::make('price')->disabled()->dehydrated(),
             Group::make([TextInput::make('note'), TextInput::make('held')->disabled()->dehydrated()])->statePath('more'),
         ])]);
-        $this->expense->update(['lines' => [['price' => 5, 'more' => ['note' => 'a', 'held' => 'one']], ['price' => 5, 'more' => ['note' => 'b', 'held' => 'two']]]]);
+        $line = fn (string $note, ?string $held): array => ['price' => 5, 'more' => ['note' => $note, 'held' => $held]];
 
-        $result = ($this->save)(['lines' => [['price' => 5, 'more' => ['note' => 'c']]]]);
+        foreach ([
+            [['c'], [$line('c', null)]],
+            // Neither is told by coming last, when only one is left.
+            [['c', 'd'], [$line('c', null), $line('d', null)]],
+            // One that is told leaves the other for the one that is not, whichever comes first.
+            [['a', 'c'], [$line('a', 'one'), $line('c', 'two')]],
+            [['c', 'a'], [$line('c', 'two'), $line('a', 'one')]],
+            [['b', 'c'], [$line('b', 'two'), $line('c', 'one')]],
+        ] as [$notes, $saved]) {
+            $this->expense->update(['lines' => [$line('a', 'one'), $line('b', 'two')]]);
+            $result = ($this->save)(['lines' => array_map(fn (string $note): array => ['price' => 5, 'more' => ['note' => $note]], $notes)]);
+
+            expect($result->isError)->toBeFalse($result->text)
+                ->and($this->expense->refresh()->lines)->toEqual($saved);
+        }
+    });
+
+    it('is not lost to an item that is less like the one that had it', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([Hidden::make('key'), TextInput::make('name'), TextInput::make('kind'), TextInput::make('price')->disabled()->dehydrated()])]);
+        $this->expense->update(['lines' => [
+            ['key' => 'k1', 'name' => 'Pen', 'kind' => 'blue', 'price' => 5],
+            ['key' => 'k2', 'name' => 'Cap', 'kind' => 'red', 'price' => 5],
+            ['key' => 'k3', 'name' => 'Hat', 'kind' => null, 'price' => 7],
+            ['key' => null, 'name' => 'Hat', 'kind' => null, 'price' => 7],
+        ]]);
+
+        $result = ($this->save)(['lines' => [
+            ['name' => 'Ink', 'kind' => 'blue', 'price' => 5],
+            ['name' => 'Pen', 'kind' => 'blue', 'price' => 5],
+            ['name' => 'Hat', 'price' => 7],
+        ]]);
 
         expect($result->isError)->toBeFalse($result->text)
-            ->and($this->expense->refresh()->lines)->toEqual([['price' => 5, 'more' => ['note' => 'c', 'held' => null]]]);
+            ->and(array_column($this->expense->refresh()->lines, 'key', 'name'))->toBe(['Ink' => 'k2', 'Pen' => 'k1', 'Hat' => null]);
     });
 
     it('is compared as what it is', function (): void {
