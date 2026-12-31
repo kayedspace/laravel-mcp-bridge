@@ -98,6 +98,11 @@ exposure is opt-in and authority is explicit:
   text an agent wrote, since Filament saves a text there as a path. One that
   was sent no file is left alone: neither its column nor what it saves
   through a relationship is written.
+- What an agent may fill in a Filament form is asked of the form as it stands
+  once its answers and their hooks are in, of every field wherever the form
+  has it, never of the compiled input alone: an answer can bring a file or a
+  secret into the form, close a field or open one. A value no agent fills in
+  a list's item is taken back only with the item that had it, once.
 - A Filament column or entry a `hidden()` or `visible()` closure decides is a
   field, asked on every call as the actor, of the record and on the page
   Filament would ask it on. What the closure hides, or fails to answer, is

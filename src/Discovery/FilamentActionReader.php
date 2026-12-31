@@ -369,6 +369,7 @@ class FilamentActionReader
             $this->leaveUnsaid($schema);
         }
 
+        $withheld = $schema instanceof Schema && $livewire instanceof EditRecord ? [...$withheld, ...$this->actorsLists($schema, 'data.')] : $withheld;
         $fields = $schema instanceof Schema ? $this->fields($schema, $problems, 'data.', withheld: $withheld) : [];
         [$fields, $unfillable] = $this->withholdInput($fields, $withheld, $page === 'create');
 
@@ -865,6 +866,8 @@ class FilamentActionReader
                 $this->leaveUnsaid($schema);
             }
 
+            // An action with no record makes one, or works on none.
+            $withheld = $schema instanceof Schema && ! $recordless ? [...$withheld, ...$this->actorsLists($schema, self::PREFIX)] : $withheld;
             $fields = $schema instanceof Schema ? $this->fields($schema, $problems, perRecord: $perRecord, withheld: $withheld) : [];
             $secrets = $schema instanceof Schema ? $this->asSecrets($this->runner->secrets($schema, self::PREFIX), $withheld) : [];
 
@@ -935,6 +938,28 @@ class FilamentActionReader
         return array_map(fn (Field $field): Field => $field->path === 'recordId'
             ? $field->with(origin: [...$field->origin, 'filament:options', 'filament:search'])
             : $field, $fields);
+    }
+
+    /**
+     * The lists of a record's form whose items hold a field filled from the
+     * signed-in person, by path. Each item keeps whose it is, and a list
+     * sent would take the place of them all, so none is asked for.
+     *
+     * @return list<string>
+     */
+    protected function actorsLists(Schema $schema, string $prefix): array
+    {
+        $lists = [];
+
+        foreach ($schema->getFlatFields(withHidden: true) as $component) {
+            $path = Str::after((string) $component->getStatePath(), $prefix);
+
+            if (($component instanceof Repeater || $component instanceof Builder) && array_intersect(array_keys($this->runner->fieldsIn($component, $path)), $this->runner->filledFromActor()) !== []) {
+                $lists[] = $path;
+            }
+        }
+
+        return $lists;
     }
 
     /**

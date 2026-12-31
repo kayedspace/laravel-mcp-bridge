@@ -1,0 +1,429 @@
+<?php
+
+declare(strict_types=1);
+
+use Filament\Actions\Action;
+use Filament\Actions\EditAction;
+use Filament\Forms\Components\Builder;
+use Filament\Forms\Components\Builder\Block;
+use Filament\Forms\Components\FileUpload;
+use Filament\Forms\Components\Hidden;
+use Filament\Forms\Components\KeyValue;
+use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
+use Filament\Panel;
+use Filament\Schemas\Components\Component;
+use Filament\Schemas\Components\Group;
+use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\Utilities\Set;
+use Illuminate\Support\Defer\DeferredCallbackCollection;
+use Illuminate\Support\Facades\Storage;
+use KayedSpace\McpBridge\Data\Field;
+use KayedSpace\McpBridge\Data\ToolResult;
+use KayedSpace\McpBridge\Models\McpAuditEntry;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\Expense;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\ExpenseResource;
+
+/*
+ * What a form becomes once answers are in it: an answer can bring a field
+ * into the form, close one, or work one out, and what an agent may fill is
+ * asked of the form as it stands then.
+ */
+
+beforeEach(function (): void {
+    serveExpensesPanel();
+
+    $authority = ['scopes' => ['expenses:write'], 'abilities' => ['change-expenses']];
+    $this->serve = function (Closure $form, array $settings = []) use ($authority): void {
+        ExpenseResource::$form = $form;
+        ExpenseResource::$actions = fn (): array => [
+            Action::make('adjust')
+                ->schema(fn (?Expense $record): array => $form())
+                ->fillForm(fn (Expense $record): array => $record->attributesToArray())
+                ->action(fn (array $data, Expense $record) => $record->update($data)),
+        ];
+        config()->set('mcp-bridge.sources.filament.actions', [ExpenseResource::class => array_fill_keys(['create:create', 'edit:save', 'edit:adjust'], [...$authority, ...$settings])]);
+        $this->refreshMcpTools();
+    };
+    $this->expense = Expense::query()->create(['title' => 'Taxi', 'meta' => ['note' => 'Late'], 'lines' => []]);
+    $this->agent = expenseAgent();
+    $this->save = fn (array $answers): ToolResult => $this->callMcpTool('filament_save_expense', ['id' => $this->expense->id, ...$answers], $this->agent);
+    $this->adjust = fn (array $answers): ToolResult => $this->callMcpTool('filament_adjust_expense', ['id' => $this->expense->id, 'data' => $answers], $this->agent);
+    $this->create = fn (array $answers): ToolResult => $this->callMcpTool('filament_create_expense', $answers, $this->agent);
+    $this->trail = function (): array {
+        app(DeferredCallbackCollection::class)->invoke();
+
+        return McpAuditEntry::query()->latest('id')->firstOrFail()->arguments;
+    };
+});
+
+afterEach(function (): void {
+    if (class_exists(Panel::class)) {
+        ExpenseResource::$form = ExpenseResource::$actions = ExpenseResource::$recordActions = null;
+    }
+});
+
+describe('a field another answer brings into the form', function (): void {
+    /** A group that holds a note, and this field in its place once the title names it. */
+    function bringsIn(Component $field): Closure
+    {
+        return fn (): array => [
+            TextInput::make('title'),
+            Section::make()->statePath('meta')->schema(fn (Get $get): array => [$get('title') === 'Bring' ? $field : TextInput::make('note')]),
+        ];
+    }
+
+    /** The same for a list's item, asked by an answer of the item. */
+    function itemBringsIn(Closure $field, bool $builder = false): Closure
+    {
+        $item = fn (): array => [TextInput::make('kind'), Group::make(fn (Get $get): array => $get('kind') === 'bring' ? [$field()] : [])];
+
+        return fn (): array => [TextInput::make('title'), $builder
+            ? Builder::make('lines')->blocks([Block::make('fare')->schema($item())])
+            : Repeater::make('lines')->schema($item())];
+    }
+
+    it('takes no path of a file', function (bool $files): void {
+        config()->set('mcp-bridge.sources.filament.files', $files);
+        Storage::fake('receipts');
+        ($this->serve)(bringsIn(FileUpload::make('photo')->disk('receipts')));
+
+        expect(($this->save)(['title' => 'Bring', 'meta' => ['photo' => 'existing/other.pdf']])->structured['errors'] ?? [])->toHaveKey('meta.photo')
+            ->and(($this->adjust)(['title' => 'Bring', 'meta' => ['photo' => ['existing/other.pdf']]])->structured['errors'] ?? [])->toHaveKey('data.meta.photo');
+
+        ($this->serve)(itemBringsIn(fn (): FileUpload => FileUpload::make('photo')->disk('receipts')));
+
+        expect(($this->save)(['lines' => [['kind' => 'bring', 'photo' => 'existing/other.pdf']]])->structured['errors'] ?? [])->toHaveKey('lines.0.photo')
+            ->and($this->expense->refresh()->meta)->toBe(['note' => 'Late'])
+            ->and($this->expense->lines)->toBe([]);
+    })->with(['files off' => false, 'files on' => true]);
+
+    it('takes no secret, and leaves none in the trail', function (): void {
+        ($this->serve)(bringsIn(TextInput::make('pin')->password()));
+
+        expect(($this->save)(['title' => 'Bring', 'meta' => ['pin' => 'secret123']])->structured['errors']['meta.pin'][0] ?? '')->toContain('is a secret')
+            ->and(json_encode(($this->trail)()))->not->toContain('secret123')
+            ->and(($this->adjust)(['title' => 'Bring', 'meta' => ['pin' => 'secret123']])->structured['errors'] ?? [])->toHaveKey('data.meta.pin')
+            ->and(json_encode(($this->trail)()))->not->toContain('secret123');
+
+        foreach ([[false, fn (array $item): array => $item], [true, fn (array $item): array => ['type' => 'fare', 'data' => $item]]] as [$builder, $as]) {
+            ($this->serve)(itemBringsIn(fn (): TextInput => TextInput::make('pin')->password(), $builder));
+
+            $refused = ($this->save)(['lines' => [$as(['kind' => 'none', 'colour' => 'red']), $as(['kind' => 'bring', 'pin' => 'secret123'])]]);
+
+            expect(implode(' ', array_keys($refused->structured['errors'] ?? [])))->toContain('.pin', '.colour')
+                ->and(json_encode(($this->trail)()))->not->toContain('secret123');
+        }
+
+        expect($this->expense->refresh()->meta)->toBe(['note' => 'Late'])->and($this->expense->lines)->toBe([]);
+    });
+
+    it('takes a secret its entry accepts, and leaves none in the trail', function (): void {
+        ($this->serve)(bringsIn(TextInput::make('pin')->password()), ['accept_secrets' => ['meta.pin']]);
+
+        expect(($this->save)(['title' => 'Bring', 'meta' => ['pin' => 'secret123']])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->meta)->toBe(['pin' => 'secret123'])
+            ->and(json_encode(($this->trail)()))->not->toContain('secret123');
+
+        ($this->serve)(fn (): array => [Builder::make('lines')->blocks([Block::make('fare')->schema([TextInput::make('pin')->password()])])], ['accept_secrets' => ['lines.pin']]);
+
+        expect(($this->save)(['lines' => [['type' => 'fare', 'data' => ['pin' => 'secret456']]]])->isError)->toBeFalse()
+            ->and(json_encode(($this->trail)()))->not->toContain('secret456');
+    });
+
+    it('is not lost with a list that would take the place of the item that has it', function (Closure $field, string $says): void {
+        ($this->serve)(itemBringsIn($field));
+        $lines = [['kind' => 'bring', 'held' => 'mine.pdf'], ['kind' => 'none']];
+        $this->expense->update(['lines' => $lines]);
+
+        expect(($this->save)(['lines' => [['kind' => 'none']]])->structured['errors']['lines'][0] ?? '')->toContain($says)
+            ->and(($this->save)(['title' => 'Bus'])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->lines)->toBe($lines);
+    })->with([
+        'a file' => [fn (): FileUpload => FileUpload::make('held')->disk('local'), 'holds a file'],
+        'a secret' => [fn (): TextInput => TextInput::make('held')->password(), 'is a secret'],
+    ]);
+
+    it('is refused before anybody is asked to agree to it', function (): void {
+        ($this->serve)(bringsIn(TextInput::make('pin')->password()), ['confirm' => true]);
+        $asked = ($this->save)(['title' => 'Bring', 'meta' => ['pin' => 'secret123']]);
+
+        expect($asked->structured['errors'] ?? [])->toHaveKey('meta.pin')
+            ->and(json_encode(($this->trail)()))->not->toContain('secret123');
+    });
+
+    it('is not taken when withhold_input names it', function (): void {
+        ($this->serve)(bringsIn(TextInput::make('seat')), ['withhold_input' => ['meta.seat', 'lines.seat']]);
+
+        expect(($this->save)(['title' => 'Bring', 'meta' => ['seat' => '4A']])->structured['errors'] ?? [])->toHaveKey('meta.seat');
+
+        ($this->serve)(itemBringsIn(fn (): TextInput => TextInput::make('seat')), ['withhold_input' => ['lines.seat']]);
+
+        expect(($this->save)(['lines' => [['kind' => 'bring', 'seat' => '4A']]])->isError)->toBeTrue();
+    });
+});
+
+describe('a field filled from the signed-in person', function (): void {
+    beforeEach(function (): void {
+        config()->set('mcp-bridge.security.fill_from_auth', ['meta.owner', 'lines.*.owner']);
+        $this->form = fn (): array => [
+            TextInput::make('title'),
+            Group::make([TextInput::make('note'), TextInput::make('owner')])->statePath('meta'),
+            Repeater::make('lines')->schema([TextInput::make('name'), TextInput::make('owner')]),
+        ];
+        ($this->serve)($this->form);
+        $this->expense->update(['meta' => ['note' => 'Late', 'owner' => '2'], 'lines' => [['name' => 'Pen', 'owner' => '2']]]);
+    });
+
+    it('stays as a record has it, in a group and in a list', function (): void {
+        $refused = ($this->adjust)(['meta' => ['owner' => 99]]);
+        $kept = ($this->save)(['meta' => ['owner' => 99, 'note' => 'Paid']]);
+
+        expect($refused->structured['errors'] ?? [])->toHaveKey('data.meta.owner')
+            ->and($kept->isError)->toBeFalse($kept->text)
+            ->and($this->expense->refresh()->meta)->toEqual(['note' => 'Paid', 'owner' => '2']);
+
+        foreach ([[['name' => 'Ink', 'owner' => 99]], [['name' => 'Ink']], []] as $lines) {
+            expect(($this->save)(['lines' => $lines])->structured['errors'] ?? [])->toHaveKey('lines')
+                ->and(($this->adjust)(['lines' => $lines])->structured['errors'] ?? [])->toHaveKey('data.lines');
+        }
+
+        expect($this->expense->refresh()->lines)->toBe([['name' => 'Pen', 'owner' => '2']]);
+    });
+
+    it('is not offered where a list holds it on a record, nor the list with it', function (): void {
+        $offered = fn (string $tool): array => array_keys(array_filter($this->mcpTool($tool)->input->fields, fn (Field $field): bool => ! $field->hidden && str_starts_with($field->path, 'lines')));
+
+        expect($offered('filament_save_expense'))->toBe([])
+            ->and($offered('filament_create_expense'))->toBe(['lines', 'lines.*.name']);
+    });
+
+    it('is the person\'s own where a record is made, in every item of a list', function (): void {
+        $made = ($this->create)(['title' => 'Bus', 'meta' => ['owner' => 99], 'lines' => [['name' => 'Ink', 'owner' => 99], ['name' => 'Cap']]]);
+
+        expect($made->isError)->toBeFalse($made->text)
+            ->and(Expense::query()->latest('id')->first())
+            ->meta->toEqual(['note' => null, 'owner' => $this->agent->id])
+            ->lines->toEqual([['name' => 'Ink', 'owner' => $this->agent->id], ['name' => 'Cap', 'owner' => $this->agent->id]]);
+    });
+});
+
+it('takes a list of keys and values, but none that is filled from the signed-in person', function (): void {
+    config()->set('mcp-bridge.security.fill_from_auth', ['meta.owner']);
+    ($this->serve)(fn (): array => [TextInput::make('title'), KeyValue::make('meta')]);
+
+    expect(($this->save)(['meta' => ['owner' => 99]])->structured['errors'] ?? [])->toHaveKey('meta')
+        ->and(($this->save)(['meta' => ['colour' => 'red']])->isError)->toBeFalse()
+        ->and($this->expense->refresh()->meta)->toBe(['colour' => 'red']);
+});
+
+it('says no choice of a field no agent fills', function (): void {
+    ($this->serve)(fn (): array => [TextInput::make('title'), Select::make('answer')->required()->options(fn (): array => ['user42' => 'Private Person'])], ['withhold_input' => ['answer']]);
+
+    foreach ([['title' => 'Bus'], ['answer' => 'user42x']] as $sent) {
+        $refused = ($this->save)($sent);
+
+        expect($refused->structured['errors'] ?? [])->toHaveKey('answer')
+            ->and($refused->text)->not->toContain('Private Person');
+    }
+});
+
+describe('what options_for answers', function (): void {
+    it('is nothing for a field nobody could choose in', function (Closure $around, string $name): void {
+        $people = fn (string $field): Select => Select::make($field)->options(fn (): array => ['user42' => 'Private Person']);
+        ($this->serve)(fn (): array => [TextInput::make('title'), $people('answer'), ...$around($people)]);
+        $this->expense->update(['lines' => [['answer' => null]]]);
+
+        $asked = ($this->save)(['options_for' => $name]);
+        $own = ($this->save)(['options_for' => 'answer']);
+
+        expect($asked->text)->not->toContain('user42')->not->toContain('Private Person')
+            ->and($own->text)->toContain('user42');
+    })->with([
+        'in a hidden section' => [fn (Closure $people): array => [Section::make()->visible(fn (): bool => false)->schema([$people('receipt')])], 'receipt'],
+        'in a hidden list' => [fn (Closure $people): array => [Repeater::make('lines')->visible(fn (): bool => false)->schema([$people('answer')])], 'lines.*.answer'],
+        'in a list that is closed' => [fn (Closure $people): array => [Repeater::make('lines')->disabled(fn (): bool => true)->schema([$people('answer')])], 'lines.*.answer'],
+        'disabled for every record' => [fn (Closure $people): array => [$people('receipt')->disabled()], 'receipt'],
+        'disabled for this one' => [fn (Closure $people): array => [$people('receipt')->disabled(fn (): bool => true)], 'receipt'],
+    ]);
+});
+
+describe('what no agent fills in a list\'s items', function (): void {
+    beforeEach(function (): void {
+        $this->lines = [['key' => 'k1', 'name' => 'book', 'price' => 5], ['key' => 'k2', 'name' => 'pen', 'price' => 1]];
+        $this->item = fn (): array => [Hidden::make('key'), TextInput::make('name'), TextInput::make('price')->disabled()->dehydrated()];
+        $this->shapes = [
+            [fn (): array => [Repeater::make('lines')->schema(($this->item)())], fn (array $items): array => $items],
+            [fn (): array => [Builder::make('lines')->blocks([Block::make('fare')->schema(($this->item)())])], fn (array $items): array => array_map(fn (array $item): array => ['type' => 'fare', 'data' => $item], $items)],
+            [fn (): array => [Repeater::make('lines')->schema([TextInput::make('part'), Repeater::make('of')->schema(($this->item)())])], fn (array $items): array => [['part' => 'A', 'of' => $items]]],
+        ];
+    });
+
+    it('is never moved to another, joined with another\'s or given twice', function (): void {
+        [$book, $pen] = $this->lines;
+
+        foreach ($this->shapes as [$form, $as]) {
+            ($this->serve)($form);
+            $this->expense->update(['lines' => $as($this->lines)]);
+
+            foreach ([
+                [[...$book, 'price' => 1], [...$pen, 'price' => 5]],
+                [[...$book, 'price' => 1], [...$pen, 'key' => 'k1']],
+                [$book, [...$book, 'name' => 'copy']],
+                [$book, $pen, ['name' => 'new', 'price' => 5]],
+            ] as $lines) {
+                expect(($this->save)(['lines' => $as($lines)])->isError)->toBeTrue()
+                    ->and($this->expense->refresh()->lines)->toEqual($as($this->lines));
+            }
+        }
+    });
+
+    it('goes with its item when one is renamed, moved, dropped or added', function (): void {
+        [$book, $pen] = $this->lines;
+
+        foreach ($this->shapes as [$form, $as]) {
+            ($this->serve)($form);
+
+            foreach ([
+                [[$pen, [...$book, 'name' => 'atlas']], [$pen, [...$book, 'name' => 'atlas']]],
+                [[$pen], [$pen]],
+                [[['name' => 'new'], $book, $pen], [['key' => null, 'name' => 'new', 'price' => null], $book, $pen]],
+                // Sent as the text of a number, it is still the number that is kept.
+                [[[...$book, 'price' => '5'], $pen], [$book, $pen]],
+            ] as [$lines, $saved]) {
+                $this->expense->update(['lines' => $as($this->lines)]);
+                $result = ($this->save)(['lines' => $as($lines)]);
+
+                expect($result->isError)->toBeFalse($result->text)
+                    ->and($this->expense->refresh()->lines)->toBe($as($saved));
+            }
+        }
+    });
+
+    it('is known in a list of lists whose first list was dropped', function (): void {
+        ($this->serve)($this->shapes[2][0]);
+        $this->expense->update(['lines' => [['part' => 'A', 'of' => [$this->lines[0]]], ['part' => 'B', 'of' => [$this->lines[1]]]]]);
+
+        $result = ($this->save)(['lines' => [['part' => 'B2', 'of' => [$this->lines[1]]]]]);
+
+        expect($result->isError)->toBeFalse($result->text)
+            ->and($this->expense->refresh()->lines)->toBe([['part' => 'B2', 'of' => [$this->lines[1]]]])
+            ->and(($this->save)(['lines' => [['part' => 'B2', 'of' => [$this->lines[0]]]]])->isError)->toBeTrue();
+    });
+
+    it('is not worked out again for an item that comes back as it was', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([
+            Hidden::make('key'),
+            TextInput::make('name')->afterStateUpdated(fn (Set $set) => $set('price', 100)),
+            TextInput::make('price')->disabled()->dehydrated(),
+        ])]);
+        $this->expense->update(['lines' => $this->lines]);
+        [$book, $pen] = $this->lines;
+
+        expect(($this->save)(['lines' => [$book, [...$pen, 'name' => 'ink']]])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->lines)->toBe([$book, [...$pen, 'name' => 'ink', 'price' => 100]])
+            // Not sent, it is still the hook's: what the item had is not put over it.
+            ->and(($this->save)(['lines' => [$book, ['key' => 'k2', 'name' => 'nib']]])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->lines)->toBe([$book, [...$pen, 'name' => 'nib', 'price' => 100]]);
+    });
+
+    it('goes with the item it is most like, and with none where that cannot be told', function (): void {
+        ($this->serve)($this->shapes[0][0]);
+        [$book, $pen] = [$this->lines[0], [...$this->lines[1], 'price' => 5]];
+
+        foreach ([
+            [[['name' => 'pen', 'price' => 5]], [$pen]],
+            [[['key' => 'k2', 'name' => 'nib']], [[...$pen, 'name' => 'nib']]],
+            [[['name' => 'ink', 'price' => 5]], [['key' => null, 'name' => 'ink', 'price' => 5]]],
+        ] as [$lines, $saved]) {
+            $this->expense->update(['lines' => [$book, $pen]]);
+            $result = ($this->save)(['lines' => $lines]);
+
+            expect($result->isError)->toBeFalse($result->text)
+                ->and($this->expense->refresh()->lines)->toBe($saved);
+        }
+    });
+
+    it('is compared as what it is', function (): void {
+        ($this->serve)(fn (): array => [TextInput::make('answer'), Repeater::make('lines')->schema([Hidden::make('key'), TextInput::make('name')])]);
+        $this->expense->update(['answer' => '9007199254740992', 'lines' => [['key' => true, 'name' => 'book']]]);
+
+        expect(($this->save)(['lines' => [['key' => 'other', 'name' => 'book']]])->isError)->toBeTrue()
+            ->and(($this->save)(['lines' => [['key' => 1, 'name' => 'atlas']]])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->lines)->toBe([['key' => true, 'name' => 'atlas']])
+            ->and(($this->save)(['answer' => 9007199254740993])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->answer)->toBe('9007199254740993');
+    });
+
+    it('is refused beside a block\'s type and its data', function (): void {
+        ($this->serve)($this->shapes[1][0]);
+
+        $result = ($this->save)(['lines' => [['type' => 'fare', 'private' => 'oops', 'data' => ['name' => 'Test']]]]);
+
+        expect($result->structured['errors']['lines'][0] ?? '')->toContain('[private]')
+            ->and($this->expense->refresh()->lines)->toBe([]);
+    });
+});
+
+describe('a field that is closed', function (): void {
+    it('does not open itself with the answer sent for it', function (): void {
+        $rate = fn (string $name): TextInput => TextInput::make($name)->disabled(fn (?string $state): bool => $state === 'locked')->dehydrated();
+        ($this->serve)(fn (): array => [Group::make([TextInput::make('note'), $rate('rate')])->statePath('meta'), Repeater::make('lines')->schema([TextInput::make('name'), $rate('rate')])]);
+        $this->expense->update(['meta' => ['note' => 'Late', 'rate' => 'locked'], 'lines' => [['name' => 'Pen', 'rate' => 'locked']]]);
+
+        expect(($this->save)(['meta' => ['rate' => 'unlocked']])->structured['errors'] ?? [])->toHaveKey('meta.rate')
+            ->and($this->expense->refresh()->meta['rate'])->toBe('locked')
+            ->and(($this->save)(['meta' => ['rate' => 'locked', 'note' => 'Paid']])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->meta)->toEqual(['note' => 'Paid', 'rate' => 'locked']);
+    });
+
+    it('is asked about again after the hooks of a list\'s item', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([
+            TextInput::make('name')->afterStateUpdated(fn (Set $set) => $set('locked', true)),
+            Toggle::make('locked'),
+            TextInput::make('value')->disabled(fn (Get $get): bool => (bool) $get('locked'))->dehydrated(),
+        ])]);
+
+        expect(($this->save)(['lines' => [['name' => 'Pen', 'value' => 250]]])->structured['errors'] ?? [])->toHaveKey('lines.0.value')
+            ->and($this->expense->refresh()->lines)->toBe([]);
+    });
+});
+
+describe('a file nothing was sent for', function (): void {
+    beforeEach(function (): void {
+        Storage::fake('receipts');
+        config()->set('mcp-bridge.sources.filament.files', true);
+        $this->files = fn (): array => [
+            TextInput::make('title'),
+            FileUpload::make('lines')->disk('receipts')->multiple(),
+            FileUpload::make('receipt')->disk('receipts')->dehydrateStateUsing(fn (): null => null),
+            Group::make([TextInput::make('note'), FileUpload::make('photo')->disk('receipts'), FileUpload::make('scans')->disk('receipts')->multiple()])->statePath('meta'),
+        ];
+    });
+
+    it('is not written, whatever the form would make of it', function (mixed $lines, array $meta): void {
+        ($this->serve)($this->files);
+        ExpenseResource::$actions = fn (): array => [EditAction::make()->schema($this->files)];
+        config()->set('mcp-bridge.sources.filament.actions.'.ExpenseResource::class.'.edit:edit', ['scopes' => ['expenses:write'], 'abilities' => ['change-expenses']]);
+        $this->refreshMcpTools();
+
+        foreach (['filament_save_expense', 'filament_edit_expense'] as $tool) {
+            $this->expense->update(['title' => 'Taxi', 'lines' => $lines, 'receipt' => 'r.pdf', 'meta' => $meta]);
+            $result = $this->callMcpTool($tool, ['id' => $this->expense->id, 'title' => $tool, 'meta' => ['note' => 'Paid']], $this->agent);
+
+            expect($result->isError)->toBeFalse($result->text)
+                ->and($this->expense->refresh())
+                ->title->toBe($tool)
+                ->lines->toBe($lines)
+                ->receipt->toBe('r.pdf')
+                ->meta->toBe([...$meta, 'note' => 'Paid']);
+        }
+    })->with([
+        'none, and no word of it' => [null, ['note' => 'Late']],
+        'none, written down' => [null, ['note' => 'Late', 'photo' => null, 'scans' => null]],
+        'files under keys of their own' => [['front' => 'a.pdf', 'back' => 'b.pdf'], ['note' => 'Late', 'photo' => 'p.pdf', 'scans' => ['x' => 's.pdf']]],
+    ]);
+});

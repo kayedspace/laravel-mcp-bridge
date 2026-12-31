@@ -19,7 +19,6 @@ use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Forms\Components\ToggleButtons;
 use Filament\Panel;
-use Filament\PanelRegistry;
 use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\Fieldset;
 use Filament\Schemas\Components\FusedGroup;
@@ -29,9 +28,6 @@ use Filament\Schemas\Components\Tabs;
 use Filament\Schemas\Components\Tabs\Tab;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
-use Illuminate\Contracts\Auth\Authenticatable;
-use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
@@ -46,7 +42,6 @@ use KayedSpace\McpBridge\Models\McpUpload;
 use KayedSpace\McpBridge\Schema\JsonSchemaCompiler;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Expense;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\ExpenseResource;
-use KayedSpace\McpBridge\Tests\Fixtures\Filament\PanelUser;
 use KayedSpace\McpBridge\Uploads\UploadStore;
 use Livewire\Features\SupportFileUploads\FileUploadConfiguration;
 
@@ -69,13 +64,6 @@ function serveExpenseForm(Closure $form, array $settings = []): void
     config()->set('mcp-bridge.sources.filament.actions', [ExpenseResource::class => ['create:create' => $authority, 'edit:save' => $authority]]);
 }
 
-function expenseAgent(): PanelUser
-{
-    $user = PanelUser::query()->create(['name' => 'Agent', 'email' => uniqid('expense').'@example.com', 'password' => 'x', 'is_admin' => true, 'panel_access' => true]);
-
-    return $user->withMcpToken($user->createMcpToken('agent', ['expenses:write'])->accessToken);
-}
-
 /** What a client reads of a field: its description, with the limits only words can carry. */
 function described(Field $field): string
 {
@@ -83,43 +71,7 @@ function described(Field $field): string
 }
 
 beforeEach(function (): void {
-    if (! class_exists(Panel::class)) {
-        $this->markTestSkipped('filament/filament is not installed');
-    }
-
-    Schema::create('users', function (Blueprint $table): void {
-        $table->id();
-        $table->string('name');
-        $table->string('email')->unique();
-        $table->string('password');
-        $table->boolean('is_admin')->default(false);
-        $table->boolean('panel_access')->default(true);
-        $table->timestamps();
-    });
-    Schema::create('expenses', function (Blueprint $table): void {
-        $table->id();
-        $table->string('title')->nullable();
-        $table->string('answer')->nullable();
-        $table->string('receipt')->nullable();
-        $table->json('lines')->nullable();
-        $table->json('meta')->nullable();
-        $table->foreignId('parent_id')->nullable();
-        $table->timestamps();
-    });
-    Schema::create('related_expenses', function (Blueprint $table): void {
-        $table->foreignId('expense_id');
-        $table->foreignId('related_id');
-    });
-
-    createTokensTable();
-    createAuditTable();
-
-    config()->set('auth.providers.users.model', PanelUser::class);
-    config()->set('mcp-bridge.sources.filament.enabled', true);
-    config()->set('mcp-bridge.sources.filament.panel', 'desk');
-    Gate::define('change-expenses', fn (Authenticatable $user): bool => true);
-    app(PanelRegistry::class)->register(Panel::make()->id('desk')->path('desk')->resources([ExpenseResource::class]));
-    Auth::shouldUse('mcp-bridge');
+    serveExpensesPanel();
 });
 
 afterEach(function (): void {

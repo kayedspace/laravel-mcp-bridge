@@ -3,10 +3,15 @@
 declare(strict_types=1);
 
 use Filament\Panel;
+use Filament\PanelRegistry;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Console\Kernel as ConsoleKernel;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Routing\Middleware\SubstituteBindings;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Schema;
 use KayedSpace\McpBridge\Data\Authority;
 use KayedSpace\McpBridge\Data\InputSchema;
 use KayedSpace\McpBridge\Data\Limits;
@@ -25,6 +30,8 @@ use KayedSpace\McpBridge\Tests\Fixtures\Commands\ReadStats;
 use KayedSpace\McpBridge\Tests\Fixtures\Commands\RecalculateStats;
 use KayedSpace\McpBridge\Tests\Fixtures\Commands\UnprotectedStats;
 use KayedSpace\McpBridge\Tests\Fixtures\CourseController;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\ExpenseResource;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\PanelUser;
 use KayedSpace\McpBridge\Tests\Fixtures\LessonController;
 use KayedSpace\McpBridge\Tests\Fixtures\ReportController;
 use KayedSpace\McpBridge\Tests\Fixtures\ResourceController;
@@ -265,4 +272,53 @@ function callTool(
         requestId: 'test-request',
         confirm: $confirm,
     );
+}
+
+/** The panel whose one resource has the forms a test writes for it, and the tables behind it. */
+function serveExpensesPanel(): void
+{
+    if (! class_exists(Panel::class)) {
+        test()->markTestSkipped('filament/filament is not installed');
+    }
+
+    Schema::create('users', function (Blueprint $table): void {
+        $table->id();
+        $table->string('name');
+        $table->string('email')->unique();
+        $table->string('password');
+        $table->boolean('is_admin')->default(false);
+        $table->boolean('panel_access')->default(true);
+        $table->timestamps();
+    });
+    Schema::create('expenses', function (Blueprint $table): void {
+        $table->id();
+        $table->string('title')->nullable();
+        $table->string('answer')->nullable();
+        $table->string('receipt')->nullable();
+        $table->json('lines')->nullable();
+        $table->json('meta')->nullable();
+        $table->foreignId('parent_id')->nullable();
+        $table->timestamps();
+    });
+    Schema::create('related_expenses', function (Blueprint $table): void {
+        $table->foreignId('expense_id');
+        $table->foreignId('related_id');
+    });
+
+    createTokensTable();
+    createAuditTable();
+
+    config()->set('auth.providers.users.model', PanelUser::class);
+    config()->set('mcp-bridge.sources.filament.enabled', true);
+    config()->set('mcp-bridge.sources.filament.panel', 'desk');
+    Gate::define('change-expenses', fn (Authenticatable $user): bool => true);
+    app(PanelRegistry::class)->register(Panel::make()->id('desk')->path('desk')->resources([ExpenseResource::class]));
+    Auth::shouldUse('mcp-bridge');
+}
+
+function expenseAgent(): PanelUser
+{
+    $user = PanelUser::query()->create(['name' => 'Agent', 'email' => uniqid('expense').'@example.com', 'password' => 'x', 'is_admin' => true, 'panel_access' => true]);
+
+    return $user->withMcpToken($user->createMcpToken('agent', ['expenses:write'])->accessToken);
 }

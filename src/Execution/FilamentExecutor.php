@@ -327,13 +327,15 @@ class FilamentExecutor implements ExecutesTools
             // in, for this person and record, is stated whenever there is one.
             $words = $this->config->boolean('mcp-bridge.sources.filament.modal_in_confirmation', false);
             $clock = array_filter($call->definition->input->fields, fn (Field $field): bool => in_array('filament:zone', $field->origin, true)) !== [];
-            // An answer only the form can refuse: one to a form built per
-            // record, or to a field kept from agents. Refused here, nobody is
-            // asked to agree to it and no secret among them is written down.
+            // An answer only the form can refuse: one to a field kept from
+            // agents, or a group or a list, where the form can have a field
+            // the tool was compiled without. Refused here, nobody is asked to
+            // agree to it and no secret among them is written down.
             $refusable = array_filter(
                 $call->definition->input->fields,
-                fn (Field $field): bool => ($field->hidden || in_array('filament:data', $field->origin, true))
-                    && array_key_exists(explode('.', $field->path, 2)[0], $call->arguments),
+                fn (Field $field): bool => array_intersect(['filament:form', 'filament:data'], $field->origin) !== []
+                    && array_key_exists($top = explode('.', $field->path, 2)[0], $call->arguments)
+                    && ($field->hidden || is_array($call->arguments[$top])),
             ) !== [];
 
             if (! $target instanceof FilamentActionTarget || ! $subject->successful() || (! $words && ! $clock && ! $refusable)) {
