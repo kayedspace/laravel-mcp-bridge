@@ -15,6 +15,7 @@ use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Panel;
 use Filament\Schemas\Components\Component;
+use Filament\Schemas\Components\Fieldset;
 use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
@@ -209,6 +210,25 @@ describe('a field filled from the signed-in person', function (): void {
             ->meta->toEqual(['note' => null, 'owner' => $this->agent->id])
             ->lines->toEqual([['name' => 'Ink', 'owner' => $this->agent->id], ['name' => 'Cap', 'owner' => $this->agent->id]]);
     });
+
+    it('is the person\'s own in the items a new record starts with', function (): void {
+        $made = ($this->create)(['title' => 'Bus']);
+
+        expect($made->isError)->toBeFalse($made->text)
+            ->and(Expense::query()->latest('id')->first()->lines)->toEqual([['name' => null, 'owner' => $this->agent->id]]);
+    });
+});
+
+it('offers the rest of a group with a label of its own that withhold_input names one field of', function (): void {
+    ($this->serve)(fn (): array => [Fieldset::make('Details')->statePath('meta')->schema([TextInput::make('note'), TextInput::make('seat')])], ['withhold_input' => ['meta.seat']]);
+    $this->expense->update(['meta' => ['note' => 'Late', 'seat' => '4A']]);
+    $input = $this->mcpTool('filament_save_expense')->input;
+
+    expect($input->get('meta')?->hidden)->not->toBeTrue()
+        ->and($input->get('meta.note')?->hidden)->toBeFalse()
+        ->and($input->get('meta.seat')?->hidden)->toBeTrue()
+        ->and(($this->save)(['meta' => ['note' => 'Paid']])->isError)->toBeFalse()
+        ->and($this->expense->refresh()->meta)->toBe(['note' => 'Paid', 'seat' => '4A']);
 });
 
 it('takes a list of keys and values, but none that is filled from the signed-in person', function (): void {

@@ -990,11 +990,18 @@ class FilamentActionReader
         $withheld = array_map(Field::unstarred(...), $withheld);
 
         // A list whose items hold a named field is withheld whole: its items
-        // carry no key, so a list sent would move the values onto others.
+        // carry no key, so a list sent would move the values onto others. A
+        // group whose fields are inputs of their own keeps the rest of them.
         foreach ($fields as $field) {
+            $path = Field::unstarred($field->path);
+
+            if ($field->type === FieldType::Object && array_filter($fields, fn (Field $one): bool => str_starts_with($one->path, "{$field->path}.")) !== []) {
+                continue;
+            }
+
             foreach ($withheld as $name) {
-                if (str_starts_with($name, Field::unstarred($field->path).'.')) {
-                    $withheld[] = Field::unstarred($field->path);
+                if (str_starts_with($name, "{$path}.")) {
+                    $withheld[] = $path;
                 }
             }
         }
