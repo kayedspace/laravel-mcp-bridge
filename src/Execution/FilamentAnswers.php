@@ -82,6 +82,7 @@ class FilamentAnswers
         protected array $actors,
         protected int|string|null $actor,
         protected bool $recordless,
+        protected bool $perRecord,
     ) {}
 
     /**
@@ -671,8 +672,9 @@ class FilamentAnswers
             $field = $fields[$path] ?? null;
 
             // Filled with the signed-in person, or left as it was, whatever
-            // was sent, unless it is one no agent is even asked about.
-            if (in_array($name, $this->actors, true) && ! $this->runner->keptOut($this->withheld, $name)) {
+            // was sent, unless it is one no agent is even asked about, or the
+            // tool could not say that it is not an input.
+            if (! $this->perRecord && in_array($name, $this->actors, true) && ! $this->runner->keptOut($this->withheld, $name)) {
                 continue;
             }
 

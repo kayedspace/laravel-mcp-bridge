@@ -1102,23 +1102,16 @@ class FilamentActionRunner
     protected function perRecordData(?Schema $schema, ToolCall $call): array|SourceResult
     {
         $sent = $call->argument('data');
-        $sent = is_array($sent) ? $sent : [];
 
-        // For this record the action asks nothing.
-        if ($schema === null && $sent !== []) {
-            return self::refusedInputs(['data' => ['This action has no form for this record; leave it out.']], ['data']);
-        }
-
-        $errors = [];
-
-        foreach ($this->actorsFields($call) as $name) {
-            if (Arr::has($sent, $name)) {
-                $errors["data.{$name}"] = ["[{$name}] is filled from the signed-in user, never sent."];
-            }
+        if (! is_array($sent) || $sent === []) {
+            return [];
         }
 
         /** @var array<string, mixed> $sent a name that is none is one the form has not */
-        return $errors === [] ? $sent : self::refusedInputs($errors);
+        return $schema === null
+            // For this record the action asks nothing.
+            ? self::refusedInputs(['data' => ['This action has no form for this record; leave it out.']], ['data'])
+            : $sent;
     }
 
     /**
@@ -1313,6 +1306,7 @@ class FilamentActionRunner
             actors: $this->actorsFields($call),
             actor: $call->filledFromActor(),
             recordless: $recordless,
+            perRecord: in_array('filament:data', $call->definition->input->get('data')->origin ?? [], true),
         );
     }
 
