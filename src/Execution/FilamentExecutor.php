@@ -45,6 +45,7 @@ use KayedSpace\McpBridge\Data\FilamentTarget;
 use KayedSpace\McpBridge\Data\SourceResult;
 use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\Discovery\FilamentFieldReader;
+use KayedSpace\McpBridge\Enums\FieldType;
 use KayedSpace\McpBridge\McpBridgeManager;
 use KayedSpace\McpBridge\Uploads\Uploads;
 use Throwable;
@@ -330,14 +331,15 @@ class FilamentExecutor implements ExecutesTools
             $words = $this->config->boolean('mcp-bridge.sources.filament.modal_in_confirmation', false);
             $clock = array_filter($call->definition->input->fields, fn (Field $field): bool => in_array('filament:zone', $field->origin, true)) !== [];
             // An answer only the form can refuse: one to a field kept from
-            // agents, or a group or a list, where the form can have a field
-            // the tool was compiled without. Refused here, nobody is asked to
-            // agree to it and no secret among them is written down.
+            // agents, or a group or a list, whatever was sent for it, where
+            // the form can have a field the tool was compiled without. Refused
+            // here, nobody is asked to agree to it and no secret among them is
+            // written down.
             $refusable = array_filter(
                 $call->definition->input->fields,
                 fn (Field $field): bool => array_intersect(['filament:form', 'filament:data'], $field->origin) !== []
                     && array_key_exists($top = explode('.', $field->path, 2)[0], $call->arguments)
-                    && ($field->hidden || is_array($call->arguments[$top])),
+                    && ($field->hidden || in_array($field->type, [FieldType::Array, FieldType::Object], true) || is_array($call->arguments[$top])),
             ) !== [];
 
             if (! $target instanceof FilamentActionTarget || ! $subject->successful() || (! $words && ! $clock && ! $refusable)) {

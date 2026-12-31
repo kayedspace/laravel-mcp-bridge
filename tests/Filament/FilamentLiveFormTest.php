@@ -905,6 +905,10 @@ describe('a confirmation', function (): void {
             expect(($this->save)(['title' => 'Bring', ...$sent])->structured['errors'] ?? [])->toHaveKey($path);
         }
 
+        // Of the wrong shape, it is no list the form could be asked about.
+        expect(($this->save)(['lines' => 'hunter2'])->structured['errors'] ?? [])->toHaveKey('lines')
+            ->and(json_encode(($this->trail)()))->not->toContain('hunter2');
+
         expect(($this->adjust)(['meta' => ['owner' => 99]])->structured['errors'] ?? [])->toHaveKey('data.meta.owner')
             ->and(($this->save)(['title' => 'Bring', 'meta' => ['note' => 'Paid']])->errorCode)->toBe('MCP_BRIDGE_CONFIRMATION_REQUIRED');
     });
