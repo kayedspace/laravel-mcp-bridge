@@ -969,11 +969,11 @@ describe('a list a person changes in the panel', function (): void {
             ->and($this->expense->refresh()->lines)->toBe([[...$bus, 'name' => 'Express', 'stop' => 'Cairo']]);
     });
 
-    it('is known by a value that is off', function (): void {
-        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([Hidden::make('key'), Hidden::make('flag'), TextInput::make('name'), Toggle::make('paid')->disabled()->dehydrated()])]);
-        $lines = [['key' => 'k1', 'flag' => false, 'name' => 'Bus', 'paid' => false], ['key' => 'k2', 'flag' => true, 'name' => 'Tram', 'paid' => true]];
+    it('is known by a value that is off or empty', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([Hidden::make('key'), Hidden::make('flag'), TextInput::make('name'), Toggle::make('paid')->disabled()->dehydrated(), TextInput::make('rate')->disabled()->dehydrated()])]);
+        $lines = [['key' => 'k1', 'flag' => false, 'name' => 'Bus', 'paid' => false, 'rate' => null], ['key' => 'k2', 'flag' => true, 'name' => 'Tram', 'paid' => true, 'rate' => '9']];
 
-        foreach ([['paid' => false], ['flag' => false]] as $off) {
+        foreach ([['paid' => false], ['flag' => false], ['rate' => null]] as $off) {
             $this->expense->update(['lines' => $lines]);
 
             expect(($this->save)(['lines' => [['name' => 'Boat', ...$off], $lines[1]]])->isError)->toBeFalse()
