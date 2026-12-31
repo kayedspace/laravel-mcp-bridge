@@ -238,10 +238,13 @@ describe('a field filled from the signed-in person', function (): void {
     });
 
     it('is the person\'s own in the items a new record starts with', function (): void {
-        $made = ($this->create)(['title' => 'Bus']);
+        // Left out, or sent as nothing by a client that sends every input.
+        foreach ([[], ['lines' => null], ['lines' => '']] as $sent) {
+            $made = ($this->create)(['title' => 'Bus', ...$sent]);
 
-        expect($made->isError)->toBeFalse($made->text)
-            ->and(Expense::query()->latest('id')->first()->lines)->toEqual([['name' => null, 'owner' => $this->agent->id]]);
+            expect($made->isError)->toBeFalse($made->text)
+                ->and(Expense::query()->latest('id')->first()->lines)->toEqual([['name' => null, 'owner' => $this->agent->id]]);
+        }
     });
 
     it('is the person\'s own in items sent as a new record starts with them', function (): void {
