@@ -103,6 +103,9 @@ exposure is opt-in and authority is explicit:
   has it, never of the compiled input alone: an answer can bring a file or a
   secret into the form, close a field or open one. A value no agent fills in
   a list's item is taken back only with the item that had it, once.
+- A form filled for its confirmation runs no `afterStateUpdated()`: a hook is
+  the application's code and can write, and nobody has agreed yet. It refuses
+  only what no agent may send, and what else it holds is judged by the call.
 - A Filament column or entry a `hidden()` or `visible()` closure decides is a
   field, asked on every call as the actor, of the record and on the page
   Filament would ask it on. What the closure hides, or fails to answer, is

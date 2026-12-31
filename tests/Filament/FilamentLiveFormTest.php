@@ -532,6 +532,45 @@ describe('a list sent', function (): void {
     });
 });
 
+describe('a confirmation', function (): void {
+    beforeEach(function (): void {
+        $drop = fn (): bool => Expense::query()->where('title', 'Old')->delete() > 0;
+        ($this->serve)(fn (): array => [
+            TextInput::make('title')->afterStateUpdated($drop),
+            Repeater::make('lines')->schema([TextInput::make('name')->afterStateUpdated($drop), TextInput::make('pin')->password()])->afterStateUpdated($drop),
+            TextInput::make('answer')->readOnly()->visible(fn (Get $get): bool => $get('title') === 'Bus'),
+        ], ['confirm' => true, 'accept_secrets' => ['lines.pin']]);
+        Expense::query()->create(['title' => 'Old']);
+        $this->old = fn (): int => Expense::query()->where('title', 'Old')->count();
+    });
+
+    it('runs no hook of the form before the person agrees', function (): void {
+        foreach (['filament_save_expense' => fn (array $sent): array => $sent, 'filament_adjust_expense' => fn (array $sent): array => ['data' => $sent]] as $tool => $as) {
+            $sent = ['id' => $this->expense->id, ...$as(['title' => 'Bus', 'lines' => [['name' => 'Pen']]])];
+            $asked = $this->callMcpTool($tool, $sent, $this->agent);
+
+            $before = ($this->old)();
+            $done = $this->callMcpTool($tool, $sent, $this->agent, $asked->structured['confirmation']['handle'] ?? null);
+
+            expect($asked->errorCode)->toBe('MCP_BRIDGE_CONFIRMATION_REQUIRED')
+                ->and($before)->toBe(1)
+                ->and($done->isError)->toBeFalse($done->text)
+                ->and(($this->old)())->toBe(0);
+
+            Expense::query()->create(['title' => 'Old']);
+            $this->expense->refresh()->update(['title' => 'Taxi', 'lines' => []]);
+        }
+    });
+
+    it('is asked for though an answer may yet be refused, and what that one holds is not written down', function (): void {
+        $asked = ($this->save)(['title' => 'Bus', 'lines' => [['name' => 'Pen', 'secrt' => 'hunter2']]]);
+
+        expect($asked->errorCode)->toBe('MCP_BRIDGE_CONFIRMATION_REQUIRED')
+            ->and(json_encode(($this->trail)()))->toContain('Pen')->not->toContain('hunter2')
+            ->and(($this->old)())->toBe(1);
+    });
+});
+
 describe('a field that is closed', function (): void {
     it('does not open itself with the answer sent for it', function (): void {
         $rate = fn (string $name): TextInput => TextInput::make($name)->disabled(fn (?string $state): bool => $state === 'locked')->dehydrated();

@@ -162,7 +162,8 @@ class ToolRunner
      * is answered instead of the handle, so nobody is asked to agree to a
      * call that would fail on the record it names. What the preview shows
      * is shaped like any answer: a redacted or withheld key never reaches
-     * the person through it.
+     * the person through it. What it says to keep out of the trail is kept
+     * out of the entry of the confirmation as well.
      */
     protected function previewed(PreviewsCalls $source, ToolCall $call, ToolResult $confirmation): ToolResult
     {
@@ -182,6 +183,7 @@ class ToolRunner
             return $this->errors->map($preview, $call->definition);
         }
 
+        $meta = [...$confirmation->meta, ...array_intersect_key($preview->meta, ['audit_mask' => true])];
         $payload = is_array($preview->payload) ? $preview->payload : [];
         $subject = is_array($payload['subject'] ?? null) ? $this->redactor->remove($payload['subject']) : [];
         $says = array_filter(
@@ -190,10 +192,6 @@ class ToolRunner
         );
 
         $zones = is_array($payload['time_zones'] ?? null) ? $payload['time_zones'] : [];
-
-        if ($subject === [] && $says === [] && $zones === []) {
-            return $confirmation;
-        }
 
         $structured = $confirmation->structured ?? [];
         $structured['confirmation'] = [
@@ -211,7 +209,7 @@ class ToolRunner
             structured: $structured,
             isError: $confirmation->isError,
             errorCode: $confirmation->errorCode,
-            meta: $confirmation->meta,
+            meta: $meta,
         );
     }
 

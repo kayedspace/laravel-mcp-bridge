@@ -69,6 +69,7 @@ class FilamentAnswers
      * @param  list<string>  $accepted  the names of the secrets the entry takes anyway
      * @param  list<string>  $actors  the names filled from the signed-in person
      * @param  bool  $recordless  whether the form makes a record rather than changing one
+     * @param  bool  $perRecord  whether the form is built for the record, so the tool could not name its fields
      */
     public function __construct(
         protected FilamentActionRunner $runner,
@@ -102,10 +103,11 @@ class FilamentAnswers
      *
      * @param  array<array-key, mixed>  $sent
      * @param  array<string, list<mixed>>  $filled  what the form was filled with for a file field, by state path, before the field made its own of it: the value alone in a list, or an empty one where there was none
+     * @param  bool  $fires  whether the hooks run. They are the application's code and can write, so a form filled only for its confirmation runs none, and refuses only what no hook could open
      *
      * @throws ValidationException
      */
-    public function give(array $sent, array $filled = []): void
+    public function give(array $sent, array $filled = [], bool $fires = true): void
     {
         $kept = [];
 
@@ -126,8 +128,8 @@ class FilamentAnswers
         $held = self::values($this->schema);
         $open = array_keys(array_filter(self::answerable($this->schema, $this->prefix), self::isFillable(...)));
 
-        foreach ([false, true] as $fires) {
-            $this->answer($this->schema, $this->prefix, '', $sent, $held, $fires);
+        foreach ($fires ? [false, true] : [false] as $isFiring) {
+            $this->answer($this->schema, $this->prefix, '', $sent, $held, $isFiring);
 
             $this->barred = false;
             $this->masked = [];
@@ -135,7 +137,7 @@ class FilamentAnswers
 
             // One closed for now can be opened by a hook. One that is never
             // an agent's is refused before any hook runs.
-            if ($refused !== [] && ($fires || $this->barred)) {
+            if ($refused !== [] && ($isFiring || $this->barred)) {
                 throw ValidationException::withMessages(array_map(fn (string $why): array => [$why], $refused));
             }
         }

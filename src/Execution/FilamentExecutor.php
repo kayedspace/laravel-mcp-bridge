@@ -358,7 +358,10 @@ class FilamentExecutor implements ExecutesTools
                 return $words || isset($modal->meta['audit_mask']) ? $modal : $subject;
             }
 
-            return SourceResult::ok([...$subject->payload, ...($words ? $modal->payload : array_intersect_key($modal->payload, ['time_zones' => true]))]);
+            return SourceResult::ok(
+                [...$subject->payload, ...($words ? $modal->payload : array_intersect_key($modal->payload, ['time_zones' => true]))],
+                meta: array_intersect_key($modal->meta, ['audit_mask' => true]),
+            );
         });
     }
 

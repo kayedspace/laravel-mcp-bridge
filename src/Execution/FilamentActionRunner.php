@@ -1093,9 +1093,7 @@ class FilamentActionRunner
 
     /**
      * The answers to a form built for this record, taken as one object. What
-     * each may be is asked of the form with all of them in. Only one that is
-     * filled from the signed-in person is refused here: the tool could not
-     * name it, and elsewhere it is an input nobody is offered.
+     * each may be is asked of the form with all of them in.
      *
      * @return array<string, mixed>|SourceResult
      */
@@ -1121,7 +1119,8 @@ class FilamentActionRunner
      * halt inside create() and save() itself, so success is the saved event
      * for this page and nothing else. A preview is filled and not submitted:
      * a page has no modal whose words it could state, only the zones its
-     * times are read in.
+     * times are read in. No hook of the form runs for its answers, since
+     * nobody has agreed to anything a hook could do.
      *
      * @param  class-string<Page>  $class
      */
@@ -1158,7 +1157,7 @@ class FilamentActionRunner
             if ($schema !== null) {
                 $files = $preview ? [] : $this->files($call);
                 $answers = $this->answers($page, $schema, 'data.', $call, $files, $key === null);
-                $answers->give($this->data($call), $this->filled);
+                $answers->give($this->data($call), $this->filled, fires: ! $preview);
             }
 
             if ($call->asksOptions()) {
@@ -1168,7 +1167,7 @@ class FilamentActionRunner
             $zones = $this->zones($schema, 'data.', '');
 
             if ($preview) {
-                return SourceResult::ok($zones === [] ? [] : ['time_zones' => $zones]);
+                return SourceResult::ok($zones === [] ? [] : ['time_zones' => $zones], meta: $this->masks($call, $answers));
             }
 
             $page instanceof CreateRecord ? $page->create() : $page->save();
@@ -1355,7 +1354,7 @@ class FilamentActionRunner
                 $answers = $this->answers($page, $schema, $prefix, $call, $files, $recordless);
                 // An action's own code is handed what a person's click hands
                 // it where there is no file. Only an edit saves it.
-                $answers->give($data, $action instanceof EditAction ? $this->filled : array_filter($this->filled, fn (array $held): bool => array_filter($held) !== []));
+                $answers->give($data, $action instanceof EditAction ? $this->filled : array_filter($this->filled, fn (array $held): bool => array_filter($held) !== []), fires: ! $preview);
             }
 
             if ($call->asksOptions()) {
@@ -1375,7 +1374,7 @@ class FilamentActionRunner
                     'heading' => $action->hasCustomModalHeading() ? $text($action->getModalHeading()) : '',
                     'description' => $description === __('filament-actions::modal.confirmation') ? '' : $description,
                     'time_zones' => $zones,
-                ], fn (string|array $value): bool => $value !== '' && $value !== []));
+                ], fn (string|array $value): bool => $value !== '' && $value !== []), meta: $this->masks($call, $answers));
             }
 
             $page->callMountedAction();
@@ -1652,9 +1651,20 @@ class FilamentActionRunner
             $errors[$sent] = is_array($messages) ? array_map(fn (mixed $message): mixed => is_string($message) ? $this->placed($message, $state) : $message, $messages) : $messages;
         }
 
-        $masked = array_map(fn (string $name): string => ($perRecord ? 'data.' : '').$name, $answers?->masked() ?? []);
+        return self::refusedInputs($errors, $this->masks($call, $answers)['audit_mask'] ?? []);
+    }
 
-        return self::refusedInputs($errors, $masked);
+    /**
+     * The answers the audit trail keeps to itself, by the path each was sent at.
+     *
+     * @return array{audit_mask?: list<string>}
+     */
+    protected function masks(ToolCall $call, ?FilamentAnswers $answers): array
+    {
+        $within = in_array('filament:data', $call->definition->input->get('data')->origin ?? [], true) ? 'data.' : '';
+        $masked = array_map(fn (string $name): string => $within.$name, $answers?->masked() ?? []);
+
+        return $masked === [] ? [] : ['audit_mask' => $masked];
     }
 
     /**
