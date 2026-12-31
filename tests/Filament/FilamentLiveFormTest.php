@@ -390,6 +390,28 @@ describe('a field that is closed', function (): void {
         expect(($this->save)(['lines' => [['name' => 'Pen', 'value' => 250]]])->structured['errors'] ?? [])->toHaveKey('lines.0.value')
             ->and($this->expense->refresh()->lines)->toBe([]);
     });
+
+    it('is one the form only shows, as readOnly() says', function (): void {
+        ($this->serve)(fn (): array => [
+            TextInput::make('title')->afterStateUpdated(fn (Set $set, ?string $state) => $set('answer', "For {$state}")),
+            TextInput::make('answer')->readOnly(),
+            TextInput::make('receipt')->readOnly(fn (?Expense $record): bool => $record?->title === 'Taxi'),
+            Repeater::make('lines')->schema([TextInput::make('name'), TextInput::make('price')->readOnly()]),
+        ]);
+        $input = $this->mcpTool('filament_save_expense')->input;
+
+        expect($input->get('answer')?->hidden)->toBeTrue()
+            ->and($input->get('lines.*.price')?->hidden)->toBeTrue()
+            ->and($input->get('receipt')?->hidden)->toBeFalse()
+            ->and(implode(' ', $input->get('receipt')->unexpressible ?? []))->toContain('it can be disabled')
+            ->and(implode(' ', $input->get('lines')->unexpressible ?? []))->toContain('[price]')
+            ->and(($this->save)(['answer' => 'mine'])->structured['errors'] ?? [])->toHaveKey('answer')
+            ->and(($this->save)(['receipt' => 'mine'])->structured['errors'] ?? [])->toHaveKey('receipt')
+            ->and(($this->save)(['lines' => [['name' => 'Pen', 'price' => 3]]])->structured['errors'] ?? [])->toHaveKey('lines.0.price')
+            // What the form works out in it is still saved.
+            ->and(($this->save)(['title' => 'Bus'])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->answer)->toBe('For Bus');
+    });
 });
 
 describe('a file nothing was sent for', function (): void {

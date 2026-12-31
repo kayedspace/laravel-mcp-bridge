@@ -1519,19 +1519,29 @@ class FilamentActionReader
 
     /**
      * Whether the form disables a field, itself or with a layout around it,
-     * for every record: null when a closure decides it for the record or
-     * the other answers.
+     * or only shows it, for every record: null when a closure decides it for
+     * the record or the other answers.
      */
     protected function disabled(FormField $component): ?bool
     {
         try {
+            $isReadOnly = $this->setting($component, 'isReadOnly');
+
+            if ($isReadOnly === true) {
+                return true;
+            }
+
             for ($node = $component; $node !== null; $node = $node->getContainer()->getParentComponent()) {
                 if ($this->undecided($this->setting($node, 'isDisabled')) || $this->undecided($this->setting($node->getContainer(), 'isDisabled'))) {
                     return null;
                 }
             }
 
-            return $component->isDisabled();
+            return match (true) {
+                $component->isDisabled() => true,
+                $this->undecided($isReadOnly) => null,
+                default => method_exists($component, 'isReadOnly') && $component->isReadOnly(),
+            };
         } catch (Throwable) {
             return null;
         }
@@ -1664,7 +1674,8 @@ class FilamentActionReader
             $own = [];
 
             foreach ($this->itemFields($component) as $name => [$child, $disabled]) {
-                if ($child instanceof Hidden || ($disabled === true && $this->setting($child, 'isDehydrated') === true)) {
+                // Disabling a field keeps it from being saved, unless it is told to be; only reading it does not.
+                if ($child instanceof Hidden || ($disabled === true && ($this->setting($child, 'isDehydrated') ?? $this->setting($child, 'isReadOnly')) === true)) {
                     $own[] = $name;
                 }
 
@@ -1704,8 +1715,8 @@ class FilamentActionReader
                 continue;
             }
 
-            $set = $this->setting($child, 'isDisabled');
-            $isDisabled = $disabled === true || $set === true ? true : ($set instanceof Closure ? null : $disabled);
+            $set = [$this->setting($child, 'isDisabled'), $this->setting($child, 'isReadOnly')];
+            $isDisabled = $disabled === true || in_array(true, $set, true) ? true : (array_filter($set, fn (mixed $one): bool => $one instanceof Closure) !== [] ? null : $disabled);
 
             if ($child instanceof FormField) {
                 $fields[$at.$child->getName()] = [$child, $isDisabled];

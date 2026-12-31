@@ -18,6 +18,7 @@ use Filament\Forms\Components\BaseFileUpload;
 use Filament\Forms\Components\Builder as BlockList;
 use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\Concerns\CanBeLengthConstrained;
+use Filament\Forms\Components\Concerns\CanBeReadOnly;
 use Filament\Forms\Components\Concerns\CanBeValidated;
 use Filament\Forms\Components\Concerns\CanLimitItemsCount;
 use Filament\Forms\Components\Concerns\HasEnum;
@@ -200,6 +201,7 @@ class FilamentActionRunner
         CanBeValidated::class => ['$isRequired', '$regexPattern', '$inValidationRuleValues', '$rules', 'isRequired'],
         CanBeLengthConstrained::class => ['$length', '$minLength', '$maxLength'],
         CanLimitItemsCount::class => ['$minItems', '$maxItems'],
+        CanBeReadOnly::class => ['$isReadOnly', 'isReadOnly'],
         HasEnum::class => ['$enum'],
         HasOptions::class => ['$options'],
         Slider::class => ['$minValue', '$maxValue', '$rangePadding'],

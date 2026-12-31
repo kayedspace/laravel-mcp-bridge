@@ -241,13 +241,15 @@ class FilamentAnswers
     }
 
     /**
-     * Whether a person could fill the field in the form as it stands.
+     * Whether a person could fill the field in the form as it stands. One
+     * that is only read is shown a value it saves and nobody types.
      */
     public static function isFillable(FormField $field): bool
     {
         return ! $field instanceof Hidden
             && self::isShown($field)
-            && ! $field->isDisabled();
+            && ! $field->isDisabled()
+            && ! (method_exists($field, 'isReadOnly') && $field->isReadOnly());
     }
 
     /**
