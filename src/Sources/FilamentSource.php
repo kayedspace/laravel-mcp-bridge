@@ -172,6 +172,10 @@ class FilamentSource implements PreviewsCalls, Source
                     ]],
                 );
             }
+
+            foreach ($this->unmatched((string) $key, $resource, $serving['panel'], $configured[$resource] ?? [], $offered, $excluded) as $candidate) {
+                $candidates[$candidate->id] = $candidate;
+            }
         }
 
         $actions = [];
@@ -214,6 +218,49 @@ class FilamentSource implements PreviewsCalls, Source
         ksort($candidates);
 
         return array_values($candidates);
+    }
+
+    /**
+     * The entries that switch off an action or a list no page of the
+     * resource has, such as a mistyped one: what they were meant for is
+     * served, so the lint says so rather than nobody.
+     *
+     * @param  array<string, array<array-key, mixed>>  $actions  the resource's action entries, each with its settings
+     * @param  array{entries: list<string>, problems: array<string, string>}  $offered  what `expose = all` found on its pages
+     * @param  list<string>  $excluded  the resources whose tools are switched off
+     * @return list<ToolCandidate>
+     */
+    protected function unmatched(string $serving, string $resource, ?Panel $panel, array $actions, array $offered, array $excluded): array
+    {
+        $isUnmatched = function (string $entry) use ($resource, $panel, $offered, $excluded): bool {
+            [$page, $relation, $action] = [...explode(':', $entry), '', ''];
+
+            // Not one of a page that could not be read, or of records whose
+            // own resource is switched off: neither was looked for.
+            return ! in_array($entry, $offered['entries'], true)
+                && ! isset($offered['problems'][$page === 'table' ? 'index' : $page])
+                && ! in_array(FilamentActionRunner::relatedResource($resource, $page, $action === '' ? null : $relation, $panel), $excluded, true);
+        };
+        $isExcluded = fn (array $settings): bool => $this->excluded($settings);
+        $tables = $this->relationTables($resource);
+        $lists = array_diff_key(array_filter($this->entries('relations')[$resource] ?? [], $isExcluded), $tables);
+
+        /** @var class-string $resource */
+        return array_map(function (string $entry) use ($serving, $resource, $panel): ToolCandidate {
+            [$page, $name] = [...explode(':', $entry, 2), ''];
+
+            return new ToolCandidate(
+                source: $this->key(),
+                id: "filament:{$serving}:{$entry}",
+                target: new FilamentActionTarget($resource, $panel?->getId() ?? '', $page, $name),
+                meta: ['opted_in' => true, 'ignored' => false, 'listed' => false, 'class' => $resource, 'operation' => 'excluded', 'page' => $page, 'problems' => [
+                    "excludes [{$entry}], which its pages do not have, so nothing is switched off",
+                ]],
+            );
+        }, [
+            ...array_filter(array_keys(array_filter($actions, $isExcluded)), $isUnmatched),
+            ...array_keys($lists),
+        ]);
     }
 
     /**

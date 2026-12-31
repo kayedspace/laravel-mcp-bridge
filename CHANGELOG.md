@@ -96,6 +96,7 @@ Each entry says what it means for an application that upgrades and does nothing:
 - A staged file on a remote disk, such as S3, reaches the tool. Before, only a local disk worked.
 - A confirmation names each file the call sends, by its input, name and size. Before, it showed only the id.
 - An input of a re-exported tool that takes an upload of its own application no longer adds `upload_file` to the server: the id would mean nothing there.
+- `mcp-bridge:lint` warns of an entry or a `#[McpAction]` that excludes an action or a list no page of the resource has, under `expose = all`. Before, a mistyped `edit:delet` switched off nothing and said nothing.
 
 ## [0.2.60] - 2026-12-30
 

@@ -32,6 +32,7 @@ use KayedSpace\McpBridge\Enums\Outcome;
 use KayedSpace\McpBridge\Events\ToolCalled;
 use KayedSpace\McpBridge\Execution\FilamentActionRunner;
 use KayedSpace\McpBridge\Execution\FilamentExecutor;
+use KayedSpace\McpBridge\Lint\Finding;
 use KayedSpace\McpBridge\Lint\Linter;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
@@ -866,6 +867,27 @@ describe('expose = all', function (): void {
         expect($this->mcpTools()->names())->not->toContain('filament_list_ledgers', 'filament_create_ledger', 'filament_delete_order', 'filament_publish_order')
             ->and($this->mcpTools()->names())->toContain('filament_list_orders', 'filament_archive_order');
     });
+
+    it('warns of an exclusion that names nothing, since what it was meant for is still served', function (string $setting, string $entry, bool $isWarned): void {
+        config()->set("mcp-bridge.sources.filament.{$setting}", [OrderResource::class => [$entry => ['exclude' => true]]]);
+        $warned = fn (): array => collect(app(Linter::class)->lint(only: 'filament'))->where('level', 'warning')->filter(fn (Finding $finding): bool => str_ends_with($finding->subject, ":{$entry}"))->pluck('message')->all();
+
+        expect($warned())->toHaveCount($isWarned ? 1 : 0)
+            ->and(implode(' ', $warned()))->toContain(...($isWarned ? [$entry, 'nothing is switched off'] : ['']));
+
+        // Nothing is served that nobody listed, so there is nothing to switch off.
+        config()->set('mcp-bridge.sources.filament.expose', 'listed');
+
+        expect($warned())->toBe([]);
+    })->with([
+        'a mistyped action' => ['actions', 'edit:delet', true],
+        'a page that is not there' => ['actions', 'edits:delete', true],
+        'a mistyped relationship' => ['actions', 'edit:note:create', true],
+        'an action' => ['actions', 'edit:delete', false],
+        'an action of a relation manager' => ['actions', 'edit:notes:create', false],
+        'a mistyped list' => ['relations', 'view:note', true],
+        'a list' => ['relations', 'view:notes', false],
+    ]);
 
     it('asks first for every change and no read once confirm_changes says so, and an entry that says no still wins', function (): void {
         config()->set('mcp-bridge.sources.filament.confirm_changes', true);

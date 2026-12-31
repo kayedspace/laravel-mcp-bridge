@@ -318,6 +318,14 @@ class Linter
                             ? 'It is listed under sources.filament or declared on the resource, and no setting or declaration serves it on the installed Filament. '.ucfirst(FilamentActionRunner::REMEDY).'.'
                             : 'It is listed under sources.filament or declared on the resource, so something has to change: the configuration, the declaration or the resource.',
                     );
+                } elseif ($operation === 'excluded') {
+                    // Nobody means to serve it, so what it lacks to be a tool says nothing.
+                    return [Finding::warning(
+                        $refusal->code,
+                        $candidate->id,
+                        $refusal->message,
+                        'sources.filament.expose is all, so what this entry or attribute was meant to switch off is served unless something else keeps it back. An entry is a page and an action, such as edit:delete, with the relationship between them for a relation manager, such as edit:notes:create.',
+                    )];
                 } elseif ($resource) {
                     $findings[] = Finding::warning(
                         $refusal->code,
