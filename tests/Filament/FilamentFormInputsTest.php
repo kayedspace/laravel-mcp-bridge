@@ -929,9 +929,10 @@ describe('an answer to one field of a form', function (): void {
         $send = fn (array $items): ToolResult => ($this->send)('filament_save_expense', false, ['lines' => $as($items)]);
 
         foreach ([['key' => 'mine'], ['total' => 99], ['colour' => 'red'], ['a.b' => 1]] as $extra) {
-            $errors = $send([['count' => 1, ...$extra]])->structured['errors'] ?? [];
+            // The one that was there, as it was read, and a new one.
+            $errors = ($this->send)('filament_save_expense', false, ['lines' => [...$saved, ...$as([['count' => 2, ...$extra]])]])->structured['errors'] ?? [];
 
-            expect(array_keys($errors)[0] ?? '')->toStartWith('lines.0.')->toEndWith(str_replace('.', '\\.', (string) key($extra)))
+            expect(array_keys($errors)[0] ?? '')->toStartWith('lines.1.')->toEndWith(str_replace('.', '\\.', (string) key($extra)))
                 ->and($this->expense->refresh()->lines)->toEqual($saved);
         }
 

@@ -105,7 +105,10 @@ which is also how to ask for one the table keeps toggled off. A form field marke
 or named by `security.redact` or `security.withhold`, refuses the action unless
 the entry lists it in `accept_secrets`. A field named in `withhold_input`, on
 the resource or the entry, is never taken from an agent and keeps the form's
-value, while the action is still served. A tool whose select works its options
+value, while the action is still served. A `Repeater` or `Builder` is sent
+whole: each item that is there as it was read, its `Hidden` and disabled values
+included, and an item is added or taken out in a call of its own. A call that
+would lose such a value is refused. A tool whose select works its options
 out from earlier answers takes `options_for` to ask for them, as
 `<repeater>.*.<field>` in a repeater's items; in a form built per record every
 choice field is asked for that way, as `data.<field>`. A button that only opens
