@@ -22,6 +22,7 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
+use ReflectionProperty;
 
 /**
  * One call's answers, given to one form the way a person fills it in.
@@ -426,7 +427,7 @@ class FilamentAnswers
                 }
 
                 if ($fires) {
-                    $this->livewire->updatedInteractsWithSchemas($prefix.$path);
+                    $this->changed($field, $prefix.$path);
                 }
 
                 $stood += $isList || $field instanceof BaseFileUpload ? [] : [$path => $field->getRawState()];
@@ -452,7 +453,7 @@ class FilamentAnswers
 
             if ($field !== null && self::isFillable($field) && $field->getRawState() !== $state) {
                 $field->rawState($state);
-                $this->livewire->updatedInteractsWithSchemas($prefix.$path);
+                $this->changed($field, $prefix.$path);
                 $schema->clearCachedChildSchemas();
                 $fields = self::answerable($schema, $prefix);
             }
@@ -463,6 +464,23 @@ class FilamentAnswers
         foreach ($this->recordless ? array_diff_key(self::answerable($schema, $prefix), array_diff_key($given, $same)) : [] as $path => $list) {
             foreach ($list instanceof Repeater || $list instanceof BlockList ? $list->getItems() : [] as $item) {
                 $this->answer($item, $item->getStatePath().'.', self::name($within, (string) $path).'.', [], null, $fires);
+            }
+        }
+    }
+
+    /**
+     * Runs what listens for a change of a field, as a browser's request
+     * does. Filament looks for the field through the whole form first, once
+     * for each answer, so it is asked only where the field, or what it is
+     * in, has a hook.
+     */
+    protected function changed(FormField $field, string $path): void
+    {
+        for ($node = $field; $node !== null; $node = $node->getContainer()->getParentComponent()) {
+            if ((new ReflectionProperty($node, 'afterStateUpdated'))->getValue($node) !== []) {
+                $this->livewire->updatedInteractsWithSchemas($path);
+
+                return;
             }
         }
     }
