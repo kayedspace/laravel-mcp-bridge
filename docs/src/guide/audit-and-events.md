@@ -185,7 +185,7 @@ public function store(StoreAssessmentRequest $request) { /* ... */ }
 - **The three places add up**, as a route's [other lists](/sources/route#three-places-to-declare-a-route) do, and none takes away what another names. The entry and `McpBridge::routes()` are read when the tool is called, so a path added there holds before the manifest is cached again.
 - **A route setting.** `audit_mask` is a route entry, and Filament's configuration has no such key in this release: a Filament tool's arguments are recorded as sent, less what `redact` masks and its form's [secret fields](/sources/filament#secret-fields). The attribute masks any tool it is declared on.
 
-A refused call is recorded with the same arguments masked. Like `redact`, masking does not reach the [`ToolCalled` event](#the-event), which carries the raw arguments.
+A refused call is recorded with the same arguments masked, and an argument the tool has no input for with its name alone, since it can be a secret whose name is misspelt. Like `redact`, masking does not reach the [`ToolCalled` event](#the-event), which carries the raw arguments.
 
 ## Log context
 

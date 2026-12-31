@@ -85,6 +85,14 @@ it('refuses an argument no field declares and names the ones it accepts', functi
         ->and($result->text)->toContain('per_page');
 });
 
+it('keeps what was sent under a name no field declares out of the trail, since it can be a secret misspelt', function () {
+    createAuditTable();
+    app(ToolRunner::class)->run(callTool(toolNamed('list_courses'), ['per_page' => 2, 'pasword' => 'hunter2']));
+    app(DeferredCallbackCollection::class)->invoke();
+
+    expect(McpAuditEntry::query()->sole()->arguments)->toBe(['per_page' => 2, 'pasword' => '[redacted]']);
+});
+
 it('lets every argument through to a tool that declares no inputs', function () {
     $result = app(ToolRunner::class)->run(callTool(definition(), ['anything' => 1]));
 

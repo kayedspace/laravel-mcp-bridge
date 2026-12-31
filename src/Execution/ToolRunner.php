@@ -224,6 +224,9 @@ class ToolRunner
      * A tool that declares nothing is left alone: a remote tool with a
      * free-form schema reads the same as one with no inputs, and only the
      * first would be harmed.
+     *
+     * What was sent under such a name stays out of the trail: a secret whose
+     * name is misspelt is still one, and no setting knows the name.
      */
     protected function unknownArguments(ToolCall $call): ?ToolResult
     {
@@ -251,12 +254,17 @@ class ToolRunner
             return null;
         }
 
-        return ToolResult::error('MCP_BRIDGE_UNKNOWN_ARGUMENT', sprintf(
-            'Unknown argument [%s]. [%s] accepts: %s.',
-            implode(', ', array_map('strval', $unknown)),
-            $call->definition->name,
-            $visible === [] ? 'no arguments' : implode(', ', array_keys($visible)),
-        ));
+        return new ToolResult(
+            text: sprintf(
+                'Unknown argument [%s]. [%s] accepts: %s.',
+                implode(', ', array_map('strval', $unknown)),
+                $call->definition->name,
+                $visible === [] ? 'no arguments' : implode(', ', array_keys($visible)),
+            ),
+            isError: true,
+            errorCode: 'MCP_BRIDGE_UNKNOWN_ARGUMENT',
+            meta: ['audit_mask' => array_map('strval', $unknown)],
+        );
     }
 
     /**
