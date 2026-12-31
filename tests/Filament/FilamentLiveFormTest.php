@@ -1516,6 +1516,19 @@ describe('a field that is closed', function (): void {
             ->and($this->expense->refresh()->meta)->toEqual(['note' => 'Paid', 'rate' => 'locked']);
     });
 
+    it('is refused where the hook that closes it empties what was sent, though that is what it held', function (): void {
+        ($this->serve)(fn (): array => [
+            TextInput::make('title')->afterStateUpdated(fn (Set $set, ?string $state) => blank($state) ? $set('answer', null) : null),
+            TextInput::make('answer')->visible(fn (Get $get): bool => filled($get('title')))->dehydratedWhenHidden(),
+        ]);
+        $this->expense->update(['answer' => 'up']);
+
+        expect(($this->save)(['title' => null, 'answer' => 'up'])->structured['errors'] ?? [])->toHaveKey('answer')
+            ->and($this->expense->refresh()->answer)->toBe('up')
+            ->and(($this->save)(['title' => 'Bus', 'answer' => 'up'])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->only('title', 'answer'))->toBe(['title' => 'Bus', 'answer' => 'up']);
+    });
+
     it('is asked about again after the hooks of a list\'s item', function (): void {
         ($this->serve)(fn (): array => [Repeater::make('lines')->schema([
             TextInput::make('name')->afterStateUpdated(fn (Set $set) => $set('locked', true)),

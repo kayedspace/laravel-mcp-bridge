@@ -1263,8 +1263,10 @@ class FilamentAnswers
             $isSame = $this->isHeld($field, Arr::get($before, $path), $this->keyed($field, $value));
 
             if (! $field instanceof BaseFileUpload && match (true) {
-                // Saved as the form holds it, such as a total it works out.
-                $field instanceof Hidden ? $field->isDehydrated() : self::isSaved($field) => $isSame && Arr::has($before, $path),
+                // Saved as the form holds it, such as a total it works out, but
+                // not what a person could fill until a hook emptied and closed it.
+                $field instanceof Hidden ? $field->isDehydrated() : self::isSaved($field) => $isSame && Arr::has($before, $path)
+                    && (! in_array($path, $open ?? [], true) || $this->isHeld($field, $field->getRawState(), $value)),
                 // A list's item loses what it does not save, unless it is an old one, sent back whole.
                 $open === null => $this->isNothing($value) || $whole,
                 // One of these answers closed it, so what it held is about to be lost.
