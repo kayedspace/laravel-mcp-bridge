@@ -910,7 +910,7 @@ describe('a confirmation', function (): void {
     });
 
     it('is asked for though an answer may yet be refused, and what that one holds is not written down', function (): void {
-        $asked = ($this->save)(['title' => 'Bus', 'lines' => [['name' => 'Pen', 'secrt' => 'hunter2', '123' => 'hunter2']]]);
+        $asked = ($this->save)(['title' => 'Bus', 'lines' => [['name' => 'Pen', 'secrt' => 'hunter2', '123' => 'hunter2', '456' => ['note' => 'hunter2']]]]);
 
         expect($asked->errorCode)->toBe('MCP_BRIDGE_CONFIRMATION_REQUIRED')
             ->and(json_encode(($this->trail)()))->toContain('Pen')->not->toContain('hunter2')

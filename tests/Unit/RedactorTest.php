@@ -35,6 +35,14 @@ it('masks a tool\'s argument by exact path, a star standing for any list index o
     ])->and(app(Redactor::class)->mask($sent, ['answers'])['answers'])->toBe('[redacted]');
 });
 
+it('masks what is under a name that is a number, which looks like the index of a list', function (): void {
+    config()->set('mcp-bridge.security.redact', []);
+    $sent = ['lines' => [['name' => 'Pen', '123' => ['note' => 'a', 'kept' => 'b'], '7' => 'c']]];
+
+    expect(app(Redactor::class)->mask($sent, ['lines.123.note', 'lines.7']))
+        ->toBe(['lines' => [['name' => 'Pen', '123' => ['note' => '[redacted]', 'kept' => 'b'], '7' => '[redacted]']]]);
+});
+
 it('keeps a withheld argument in the audit, which records what was sent', function (): void {
     config()->set('mcp-bridge.security.withhold', ['address']);
 

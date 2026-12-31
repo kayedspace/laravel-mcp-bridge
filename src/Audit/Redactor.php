@@ -68,17 +68,16 @@ class Redactor
      */
     protected function isMasked(array $segments, array $paths): bool
     {
-        $named = implode('.', array_filter($segments, 'is_string'));
-        // PHP keeps a name that is a number, such as `123`, as an index.
-        $last = end($segments);
-        $names = is_int($last) ? [$named, ltrim("{$named}.{$last}", '.')] : [$named];
+        // PHP keeps a name that is a number, such as `123`, as an index, so
+        // a path may name each of them or leave it out.
+        $unstarred = '/^'.implode('', array_map(fn (int|string $key): string => is_int($key) ? "(?:{$key}\\.)?" : preg_quote("{$key}.", '/'), $segments)).'$/D';
 
         foreach ($paths as $path) {
             $pattern = explode('.', $path);
             $starred = count($pattern) === count($segments)
                 && array_filter(array_map(fn (string $want, int|string $key): bool => $want !== '*' && $want !== (string) $key, $pattern, $segments)) === [];
 
-            if ($starred || in_array(Field::unstarred($path), $names, true)) {
+            if ($starred || preg_match($unstarred, Field::unstarred($path).'.') === 1) {
                 return true;
             }
         }
