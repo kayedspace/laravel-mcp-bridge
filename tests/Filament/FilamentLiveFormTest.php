@@ -148,6 +148,16 @@ describe('a field another answer brings into the form', function (): void {
         'a secret' => [fn (): TextInput => TextInput::make('held')->password(), 'is a secret'],
     ]);
 
+    it('is taken by a form built for its record too', function (): void {
+        ($this->serve)(fn (): array => [TextInput::make('title'), Group::make(fn (Get $get): array => $get('title') === 'Bring' ? [TextInput::make('answer')] : [])]);
+
+        expect(($this->adjust)(['title' => 'Bring', 'answer' => '4A'])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->answer)->toBe('4A')
+            ->and(($this->adjust)(['title' => 'Other', 'answer' => 'secret123'])->structured['errors'] ?? [])->toHaveKey('data.answer')
+            ->and(json_encode(($this->trail)()))->not->toContain('secret123')
+            ->and($this->expense->refresh()->answer)->toBe('4A');
+    });
+
     it('is refused before anybody is asked to agree to it', function (): void {
         ($this->serve)(bringsIn(TextInput::make('pin')->password()), ['confirm' => true]);
         $asked = ($this->save)(['title' => 'Bring', 'meta' => ['pin' => 'secret123']]);
@@ -268,6 +278,22 @@ describe('what options_for answers', function (): void {
         'in a list that is closed' => [fn (Closure $people): array => [Repeater::make('lines')->disabled(fn (): bool => true)->schema([$people('answer')])], 'lines.*.answer'],
         'disabled for every record' => [fn (Closure $people): array => [$people('receipt')->disabled()], 'receipt'],
         'disabled for this one' => [fn (Closure $people): array => [$people('receipt')->disabled(fn (): bool => true)], 'receipt'],
+    ]);
+});
+
+it('searches the choices of a field in each item of a list', function (): void {
+    ($this->serve)(fn (): array => [Repeater::make('lines')->schema([
+        TextInput::make('city'),
+        Select::make('stop')->searchable()
+            ->getSearchResultsUsing(fn (string $search, Get $get): array => array_filter(['a' => "{$get('city')} Airport", 'c' => "{$get('city')} Centre"], fn (string $label): bool => str_contains($label, $search)))
+            ->getOptionLabelUsing(fn (?string $value): ?string => $value),
+    ])]);
+
+    $found = ($this->save)(['lines' => [['city' => 'Cairo'], ['city' => 'Giza']], 'options_for' => 'lines.*.stop', 'search' => 'Centre']);
+
+    expect($found->structured['data']['items'] ?? $found->text)->toBe([
+        ['path' => 'lines.0.stop', 'options' => [['value' => 'c', 'label' => 'Cairo Centre']]],
+        ['path' => 'lines.1.stop', 'options' => [['value' => 'c', 'label' => 'Giza Centre']]],
     ]);
 });
 

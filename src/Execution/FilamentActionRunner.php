@@ -400,7 +400,7 @@ class FilamentActionRunner
      *
      * @return list<array{path: string, options: list<array{value: string, label: string}>}>
      */
-    protected function itemChoices(Schema $schema, string $prefix, string $name, bool $perRecord, string $at = ''): array
+    protected function itemChoices(Schema $schema, string $prefix, string $name, bool $perRecord, string $search, string $at = ''): array
     {
         [$name, $rest] = explode('.*.', $name, 2) + [1 => ''];
         [$list, $isOpen] = FilamentAnswers::find($schema, $prefix, $name) ?? [null, false];
@@ -411,8 +411,8 @@ class FilamentActionRunner
             $within = "{$at}{$name}.{$place}.";
 
             if (str_contains($rest, '*')) {
-                $items = [...$items, ...$this->itemChoices($item, $item->getStatePath().'.', $rest, $perRecord, $within)];
-            } elseif (($choices = $this->choices($item, $item->getStatePath().'.', $rest, $perRecord)) !== null) {
+                $items = [...$items, ...$this->itemChoices($item, $item->getStatePath().'.', $rest, $perRecord, $search, $within)];
+            } elseif (($choices = $this->choices($item, $item->getStatePath().'.', $rest, $perRecord, $search)) !== null) {
                 $items[] = ['path' => $within.$rest, 'options' => $choices];
             }
         }
@@ -446,12 +446,14 @@ class FilamentActionRunner
             return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => [ToolCall::OPTIONS_FOR => [$why]]]);
         }
 
+        $search = $call->argument(ToolCall::SEARCH);
+        $search = is_string($search) ? $search : '';
+
         if ($schema !== null && str_contains($field, '*')) {
-            return SourceResult::ok(['data' => ['options_for' => $name, 'items' => $this->itemChoices($schema, $prefix, $field, $perRecord, $perRecord ? 'data.' : '')]]);
+            return SourceResult::ok(['data' => ['options_for' => $name, 'items' => $this->itemChoices($schema, $prefix, $field, $perRecord, $search, $perRecord ? 'data.' : '')]]);
         }
 
-        $search = $call->argument(ToolCall::SEARCH);
-        $choices = $schema === null ? null : $this->choices($schema, $prefix, $field, $perRecord, is_string($search) ? $search : '', $this->offers($call, $name));
+        $choices = $schema === null ? null : $this->choices($schema, $prefix, $field, $perRecord, $search, $this->offers($call, $name));
 
         if ($choices === null) {
             return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => [
@@ -1076,7 +1078,7 @@ class FilamentActionRunner
         $schema = $schema instanceof Schema ? $schema : null;
         $prefix = "mountedActions.{$index}.data.";
         $perRecord = in_array('filament:data', $call->definition->input->get('data')->origin ?? [], true);
-        $data = $perRecord ? $this->perRecordData($schema, $prefix, $call) : $this->data($call);
+        $data = $perRecord ? $this->perRecordData($schema, $call) : $this->data($call);
 
         if ($data instanceof SourceResult) {
             return $data;
@@ -1095,7 +1097,7 @@ class FilamentActionRunner
      *
      * @return array<string, mixed>|SourceResult
      */
-    protected function perRecordData(?Schema $schema, string $prefix, ToolCall $call): array|SourceResult
+    protected function perRecordData(?Schema $schema, ToolCall $call): array|SourceResult
     {
         $sent = $call->argument('data');
         $sent = is_array($sent) ? $sent : [];
@@ -1118,18 +1120,8 @@ class FilamentActionRunner
             }
         }
 
-        $unknown = array_keys(array_filter($sent, fn (string $name): bool => ! ($fields[$name] ?? false) && ! isset($errors["data.{$name}"]), ARRAY_FILTER_USE_KEY));
-
-        foreach ($unknown as $name) {
-            $errors["data.{$name}"] = ["This form has no [{$name}] field an agent can fill for this record."];
-        }
-
-        if ($errors !== []) {
-            return self::refusedInputs($errors, array_map(fn (string $name): string => "data.{$name}", $unknown));
-        }
-
-        /** @var array<string, mixed> $sent keys checked above */
-        return $sent;
+        /** @var array<string, mixed> $sent a name that is none is one the form has not */
+        return $errors === [] ? $sent : self::refusedInputs($errors);
     }
 
     /**
