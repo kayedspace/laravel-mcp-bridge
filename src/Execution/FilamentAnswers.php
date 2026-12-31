@@ -479,8 +479,8 @@ class FilamentAnswers
             $refuse('offers the blocks: '.implode(', ', array_map(fn (Block $block): string => $block->getName(), $list->getBlocks())).'.');
         }
 
-        // The picker stops offering a block there is the most of, and nothing else asks.
-        // Asked once every answer is in as well.
+        // The picker stops offering a block there is the most of, and nothing
+        // else asks. Once every answer is in as well.
         foreach ($fires && $list instanceof BlockList ? $list->getBlocks() : [] as $block) {
             $count = fn (array $of): int => count(array_filter($of, fn (mixed $item): bool => is_array($item) && ($item['type'] ?? null) === $block->getName()));
             $most = $block->getMaxItems();
@@ -506,9 +506,10 @@ class FilamentAnswers
 
     /**
      * What the form lets a person do to a list's items, and which of them
-     * have what no agent fills and no new one starts with. The buttons that add, delete and move one are
-     * the panel's, and no rule of the form stands behind one that is not
-     * there. Adding is asked of the list with all but the last of those sent.
+     * have what no agent fills and no new one starts with. The buttons that
+     * add, delete and move one are the panel's, and no rule of the form
+     * stands behind one that is not there. Adding is asked of the list with
+     * all but the last of those sent.
      *
      * @param  array<array-key, mixed>  $held  the items that were there before
      * @param  array<array-key, array<array-key, mixed>>  $items  the items sent
