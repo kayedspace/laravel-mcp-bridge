@@ -643,7 +643,7 @@ class FilamentAnswers
      */
     protected function matched(Repeater|BlockList $list, array $schemas, string $name, array $items, array $answers, array $held): array
     {
-        $could = $matched = [];
+        $could = $matched = $closed = [];
         $saved = array_map(fn (mixed $one): mixed => $list instanceof BlockList && is_array($one) ? $one['data'] ?? [] : $one, $held);
 
         foreach (array_keys($schemas) as $here => $key) {
@@ -651,7 +651,15 @@ class FilamentAnswers
             $of = array_filter($saved, fn (mixed $one, int $place): bool => is_array($one)
                 && (! $list instanceof BlockList || (is_array($held[$place]) && ($held[$place]['type'] ?? null) === $type)), ARRAY_FILTER_USE_BOTH);
 
-            $could[$key] = $this->could($list, $schemas[$key], $key, $name, $answers[$key], $of, $here);
+            // What each one had closed is asked of it as it was: one closed
+            // value can open the field of another.
+            foreach (array_diff_key($of, $closed) as $place => $one) {
+                /** @var array<string, mixed> $one */
+                $schemas[$key]->rawState($one)->clearCachedChildSchemas();
+                $closed[$place] = array_map(fn (FormField $field): bool => true, $this->closed($schemas[$key]));
+            }
+
+            $could[$key] = $this->could($list, $schemas[$key], $key, $name, $answers[$key], $of, $closed, $here);
         }
 
         $left = $saved;
@@ -686,10 +694,11 @@ class FilamentAnswers
      *
      * @param  array<array-key, mixed>  $answers
      * @param  array<int, array<array-key, mixed>>  $saved  the items that were there and have its fields, by their place
+     * @param  array<int, array<string, bool>>  $closed  the fields each of those had closed
      * @param  int  $here  its own place
      * @return array<int, int> how many of its answers each one had otherwise, by its place, the nearest first
      */
-    protected function could(Repeater|BlockList $list, Schema $schema, int|string $key, string $name, array $answers, array $saved, int $here): array
+    protected function could(Repeater|BlockList $list, Schema $schema, int|string $key, string $name, array $answers, array $saved, array $closed, int $here): array
     {
         $refused = $this->stage($list, $schema, $key, $name, $answers, null);
 
@@ -705,15 +714,14 @@ class FilamentAnswers
             $given[$path] = $this->keyed($field, $given[$path]);
         }
 
-        // Those that had each value the answers may only repeat. A list in the
-        // item is asked itself, when the item is tried.
+        // Those that had each value the answers may only repeat. What was sent
+        // for a field that was open in one, or that none had, is asked when
+        // the item is tried as that one, and so is a list in the item.
         $repeated = array_filter($given, fn (int|string $path): bool => isset($refused[$prefix.$path]), ARRAY_FILTER_USE_KEY);
         $could = [];
 
         foreach ($saved as $place => $one) {
-            if (array_filter($repeated, fn (mixed $value, int|string $path): bool => ! (isset($fields[$path])
-                ? $this->isSame(Arr::get($one, (string) $path), $value)
-                : Arr::has($one, (string) $path)), ARRAY_FILTER_USE_BOTH) === []) {
+            if (array_filter(array_intersect_key($repeated, $closed[$place]), fn (mixed $value, int|string $path): bool => ! $this->isSame(Arr::get($one, (string) $path), $value), ARRAY_FILTER_USE_BOTH) === []) {
                 $could[$place] = $this->isSame($one, $answers) ? -1 : count(array_filter($given, fn (mixed $value, int|string $path): bool => ! $this->isSame(Arr::get($one, (string) $path), $value), ARRAY_FILTER_USE_BOTH));
             }
         }

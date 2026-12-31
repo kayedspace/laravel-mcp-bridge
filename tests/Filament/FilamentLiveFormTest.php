@@ -493,6 +493,29 @@ describe('what no agent fills in a list\'s items', function (): void {
             ->and(($this->save)(['lines' => [['kind' => 'meal', 'name' => 'Tea', 'stop' => 'Cairo']]])->isError)->toBeTrue();
     });
 
+    it('opens the fields it decides on to be changed', function (Closure $stop): void {
+        foreach ([
+            [fn (array $schema): Component => Repeater::make('lines')->schema($schema), fn (array $items): array => $items, ['stop' => 'Giza']],
+            [fn (array $schema): Component => Builder::make('lines')->blocks([Block::make('fare')->schema($schema)]), fn (array $items): array => array_map(fn (array $item): array => ['type' => 'fare', 'data' => $item], $items), []],
+        ] as [$list, $as, $had]) {
+            ($this->serve)(fn (): array => [$list([TextInput::make('kind')->disabled()->dehydrated(), TextInput::make('name'), $stop()])]);
+            $meal = ['kind' => 'meal', 'name' => 'Tea'];
+            $this->expense->update(['lines' => $as([['kind' => 'trip', 'name' => 'Bus', ...$had], $meal])]);
+
+            $result = ($this->save)(['lines' => $as([['kind' => 'trip', 'name' => 'Express', 'stop' => 'Cairo'], $meal])]);
+            $saved = array_map(fn (array $item): array => array_filter($item['data'] ?? $item), $this->expense->refresh()->lines);
+
+            expect($result->isError)->toBeFalse($result->text)
+                ->and($saved[0])->toEqual(['kind' => 'trip', 'name' => 'Express', 'stop' => 'Cairo'])
+                // Closed for that kind, it is nobody's to fill.
+                ->and(($this->save)(['lines' => $as([['kind' => 'trip', 'name' => 'Express', 'stop' => 'Cairo'], [...$meal, 'stop' => 'Luxor']])])->isError)->toBeTrue();
+        }
+    })->with([
+        'one it shows' => [fn (): Component => TextInput::make('stop')->visible(fn (Get $get): bool => $get('kind') === 'trip')],
+        'one it does not disable' => [fn (): Component => TextInput::make('stop')->disabled(fn (Get $get): bool => $get('kind') !== 'trip')],
+        'one it brings in with an answer' => [fn (): Component => Group::make(fn (Get $get): array => $get('kind') === 'trip' && $get('name') === 'Express' ? [TextInput::make('stop')] : [])],
+    ]);
+
     it('is not guessed inside a group either, where the item cannot be told', function (): void {
         ($this->serve)(fn (): array => [Repeater::make('lines')->schema([
             TextInput::make('price')->disabled()->dehydrated(),
@@ -668,6 +691,18 @@ describe('a list sent', function (): void {
             ->and(($this->save)(['lines' => [$total('a')]])->isError)->toBeFalse()
             ->and($this->expense->refresh()->lines)->toBe([$total('a')]);
     });
+
+    it('has as many of a block as its picker gives for the other answers', function (): void {
+        ($this->serve)(fn (): array => [
+            Builder::make('lines')->blocks([Block::make('total')->maxItems(fn (Get $get): int => $get('../title') === 'Two' ? 2 : 1)->schema([TextInput::make('name')])]),
+            TextInput::make('title'),
+        ]);
+        $totals = array_map(fn (string $name): array => ['type' => 'total', 'data' => ['name' => $name]], ['a', 'b']);
+
+        expect(($this->save)(['lines' => $totals])->structured['errors'] ?? [])->toHaveKey('lines')
+            ->and(($this->save)(['title' => 'Two', 'lines' => $totals])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->lines)->toBe($totals);
+    });
 });
 
 describe('a confirmation', function (): void {
@@ -723,18 +758,6 @@ describe('a confirmation', function (): void {
         expect($asked->errorCode)->toBe('MCP_BRIDGE_CONFIRMATION_REQUIRED')
             ->and(json_encode(($this->trail)()))->toContain('Pen')->not->toContain('hunter2')
             ->and(($this->old)())->toBe(1);
-    });
-
-    it('has as many of a block as its picker gives for the other answers', function (): void {
-        ($this->serve)(fn (): array => [
-            Builder::make('lines')->blocks([Block::make('total')->maxItems(fn (Get $get): int => $get('../title') === 'Two' ? 2 : 1)->schema([TextInput::make('name')])]),
-            TextInput::make('title'),
-        ]);
-        $totals = array_map(fn (string $name): array => ['type' => 'total', 'data' => ['name' => $name]], ['a', 'b']);
-
-        expect(($this->save)(['lines' => $totals])->structured['errors'] ?? [])->toHaveKey('lines')
-            ->and(($this->save)(['title' => 'Two', 'lines' => $totals])->isError)->toBeFalse()
-            ->and($this->expense->refresh()->lines)->toBe($totals);
     });
 });
 
