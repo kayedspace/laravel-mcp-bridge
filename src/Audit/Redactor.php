@@ -49,7 +49,7 @@ class Redactor
             $here = [...$at, $key];
 
             $masked[$name] = match (true) {
-                $this->isSecret($name), $this->isMasked($here, $paths) => '[redacted]',
+                $this->isSecret($name), $this->isMasked($here, $paths, ! is_array($value) && $value !== null) => '[redacted]',
                 is_array($value) => $this->mask($value, $paths, $here),
                 default => $value,
             };
@@ -63,17 +63,22 @@ class Redactor
      * list's items may also go unstarred, as every field path may:
      * `answers.*.note` and `answers.note` name each answer's note.
      *
+     * A single value where an answer belongs is masked as well: a list of one
+     * field takes its values bare, and a text can hold the whole answer.
+     *
      * @param  list<array-key>  $segments
      * @param  list<string>  $paths
+     * @param  bool  $isSingle  whether a value is there that holds no others
      */
-    protected function isMasked(array $segments, array $paths): bool
+    protected function isMasked(array $segments, array $paths, bool $isSingle): bool
     {
         // PHP keeps a name that is a number, such as `123`, as an index, so
         // a path may name each of them or leave it out.
-        $unstarred = '/^'.implode('', array_map(fn (int|string $key): string => is_int($key) ? "(?:{$key}\\.)?" : preg_quote("{$key}.", '/'), $segments)).'$/D';
+        $unstarred = '/^'.implode('', array_map(fn (int|string $key): string => is_int($key) ? "(?:{$key}\\.)?" : preg_quote("{$key}.", '/'), $segments)).($isSingle ? '/' : '$/D');
 
         foreach ($paths as $path) {
             $pattern = explode('.', $path);
+            $pattern = $isSingle ? array_slice($pattern, 0, count($segments)) : $pattern;
             $starred = count($pattern) === count($segments)
                 && array_filter(array_map(fn (string $want, int|string $key): bool => $want !== '*' && $want !== (string) $key, $pattern, $segments)) === [];
 

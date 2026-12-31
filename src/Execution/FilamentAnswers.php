@@ -48,12 +48,7 @@ class FilamentAnswers
      */
     protected array $items = [];
 
-    /**
-     * What each list's items hold, by the list's state path and the name of
-     * the field, read before the list is answered.
-     *
-     * @var array<string, array<string, Component>>
-     */
+    /** @var array<string, mixed> what each list held before it was answered, by its state path */
     protected array $lists = [];
 
     /** @var array<string, list<string>> the fields no agent fills of each item that was there, by the list's name and the item's key, before any answer */
@@ -137,7 +132,16 @@ class FilamentAnswers
         $this->shut(array_intersect_key($fields, $this->sent($fields, $sent)), '');
 
         foreach ($fires ? [false, true] : [false] as $isFiring) {
-            $this->answer($this->schema, $this->prefix, '', $sent, $held, $isFiring);
+            try {
+                $this->answer($this->schema, $this->prefix, '', $sent, $held, $isFiring);
+            } catch (ValidationException $why) {
+                // The rest is asked about as the form stands, for what of it
+                // is a secret by now.
+                $this->schema->clearCachedChildSchemas();
+                $this->refused($this->schema, $this->prefix, '', $sent, $held, $open);
+
+                throw $why;
+            }
 
             $this->barred = false;
             $this->masked = [];
@@ -1156,29 +1160,31 @@ class FilamentAnswers
 
     /**
      * A list and the fields of its items, by name: those it is written with,
-     * and those each item that is there has as it stands, since a list that
-     * is sent takes the place of them all.
+     * those each item it has now is given, and those each item that was there
+     * would have in the form as it stands, since a list that is sent takes the
+     * place of them all.
      *
      * @return array<string, Component>
      */
     protected function listed(Repeater|BlockList $list, string $name): array
     {
         $path = (string) $list->getStatePath();
-
-        if (isset($this->lists[$path])) {
-            return $this->lists[$path];
-        }
-
+        $now = $list->getRawState();
+        $this->lists[$path] ??= $now;
         $fields = $this->runner->fieldsIn($list, $name);
 
-        foreach ($list->getItems() as $item) {
-            foreach (self::answerable($item, $item->getStatePath().'.') as $at => $field) {
-                $within = self::name("{$name}.", (string) $at);
-                $fields += $field instanceof Repeater || $field instanceof BlockList ? $this->listed($field, $within) : [$within => $field];
+        foreach ($this->lists[$path] === $now ? [$now] : [$this->lists[$path], $now] as $state) {
+            foreach ($list->rawState($state)->getItems() as $item) {
+                $item->clearCachedChildSchemas();
+
+                foreach (self::answerable($item, $item->getStatePath().'.') as $at => $field) {
+                    $within = self::name("{$name}.", (string) $at);
+                    $fields += $field instanceof Repeater || $field instanceof BlockList ? $this->listed($field, $within) : [$within => $field];
+                }
             }
         }
 
-        return $this->lists[$path] = $fields;
+        return $fields;
     }
 
     protected static function isSecret(string $name, string $reason): string
@@ -1293,8 +1299,9 @@ class FilamentAnswers
     /**
      * What was sent as the form holds it: a KeyValue's as rows, and the items
      * of a list of single values each keyed by its field. One of those can be
-     * sent as it is read, or keyed already, as the tool describes an item.
-     * Anything else is as it was sent.
+     * sent as it is read, or keyed already, as the tool describes an item, and
+     * a map is that but where the field holds one. Anything else is as it was
+     * sent.
      */
     protected function keyed(FormField $field, mixed $value): mixed
     {
@@ -1302,10 +1309,11 @@ class FilamentAnswers
             return (new KeyValueStateCast)->set($value);
         }
 
-        $only = $field instanceof Repeater ? $field->getSimpleField()?->getName() : null;
+        $only = $field instanceof Repeater ? $field->getSimpleField() : null;
+        $isKeyed = fn (mixed $item): bool => is_array($item) && ($only instanceof KeyValue ? array_keys($item) === [$only->getName()] : ! array_is_list($item));
 
         return $only === null || ! is_array($value) ? $value : array_map(
-            fn (mixed $item): mixed => is_array($item) && array_keys($item) === [$only] ? $item : [$only => $item],
+            fn (mixed $item): mixed => $isKeyed($item) ? $item : [$only->getName() => $item],
             $value,
         );
     }

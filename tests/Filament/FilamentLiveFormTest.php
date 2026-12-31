@@ -688,6 +688,52 @@ describe('a list sent', function (): void {
         'one whose items hold a file' => [fn (): Component => Repeater::make('lines')->schema([TextInput::make('name'), FileUpload::make('scan')]), ['withhold_input' => ['lines.*.scan']]],
     ]);
 
+    it('of single values keeps a secret, and a name it does not have, out of the trail', function (array $settings, string $title, array $lines, bool $isTaken): void {
+        ($this->serve)(fn (): array => [
+            TextInput::make('title'),
+            Group::make(fn (Get $get): array => [Repeater::make('lines')->simple(TextInput::make('code')->password($get('title') === 'Bring' || $settings !== []))]),
+        ], $settings);
+
+        expect(($this->save)(['title' => $title, 'lines' => $lines])->isError)->toBe(! $isTaken)
+            ->and(json_encode(($this->trail)()))->not->toContain('hunter2')
+            ->and($this->expense->refresh()->lines)->toBe($isTaken ? ['hunter2'] : []);
+    })->with([
+        'a secret the entry accepts' => [['accept_secrets' => ['lines.code']], 'Bus', ['hunter2'], true],
+        'one keyed by its field' => [['accept_secrets' => ['lines.code']], 'Bus', [['code' => 'hunter2']], true],
+        'a secret an answer brings' => [[], 'Bring', ['hunter2'], false],
+        'a name beside its field' => [[], 'Bus', [['code' => 'a', 'secrt' => 'hunter2']], false],
+        'a name in its place' => [[], 'Bus', [['secrt' => 'hunter2']], false],
+    ]);
+
+    it('is refused for a file or a secret a hook brings into its items', function (Closure $field, array $items, array $sent): void {
+        Storage::fake('receipts');
+        ($this->serve)(fn (): array => [
+            TextInput::make('title')->afterStateUpdated(fn (Set $set) => $set('answer', 'bring')),
+            Hidden::make('answer'),
+            Repeater::make('lines')->schema([TextInput::make('name'), Group::make(fn (Get $get): array => $get('../../answer') === 'bring' ? [$field()] : [])]),
+        ]);
+        $this->expense->update(['answer' => 'no', 'lines' => $items]);
+
+        expect(($this->save)(['title' => 'Bus', 'lines' => $sent])->structured['errors'] ?? [])->toHaveKey('lines')
+            ->and($this->expense->refresh()->lines)->toBe($items)
+            ->and(json_encode(($this->trail)()))->not->toContain('hunter2');
+    })->with([
+        'a file' => [fn (): Component => FileUpload::make('held')->disk('receipts'), [['name' => 'Pen', 'held' => 'mine.pdf']], [['name' => 'Ink']]],
+        'a secret, sent back as it was read' => [fn (): Component => TextInput::make('pin')->password(), [['name' => 'Pen', 'pin' => 'hunter2']], [['name' => 'Pen', 'pin' => 'hunter2']]],
+    ]);
+
+    it('is refused with nothing of the rest in the trail that a hook made a secret', function (): void {
+        ($this->serve)(fn (): array => [
+            TextInput::make('title')->afterStateUpdated(fn (Set $set) => $set('answer', 'bring')),
+            Hidden::make('answer'),
+            Repeater::make('lines')->addable(false)->schema([TextInput::make('name')]),
+            Section::make()->statePath('meta')->schema(fn (Get $get): array => [TextInput::make('pin')->password($get('answer') === 'bring')]),
+        ]);
+
+        expect(($this->save)(['title' => 'Bus', 'lines' => [['name' => 'Pen']], 'meta' => ['pin' => 'hunter2']])->structured['errors'] ?? [])->toHaveKey('lines')
+            ->and(json_encode(($this->trail)()))->not->toContain('hunter2');
+    });
+
     it('adds, drops and moves items only where the form lets a person', function (Closure $close, array $refused, array $taken): void {
         foreach ([
             [fn (array $schema): Component => Repeater::make('lines')->schema($schema), fn (array $items): array => $items],
