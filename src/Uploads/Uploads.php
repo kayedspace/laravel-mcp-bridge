@@ -23,7 +23,7 @@ final readonly class Uploads
     public const DESCRIPTION = 'The upload_id of a file uploaded first, never the file itself.';
 
     /** Not theirs, ended, for another server and never made, all in the same words, so an id tells nobody whose it is. */
-    public const UNKNOWN = 'There is no upload with this id for you to use here. It may have expired: upload the file again, and send the upload_id you are given.';
+    public const UNKNOWN = 'There is no upload with this id for you to use here. It may have expired: upload the file again, and send the upload_id you are given, in a list where the input takes several files.';
 
     /** Whether anything in this schema takes a staged file. */
     public static function wanted(InputSchema $schema): bool

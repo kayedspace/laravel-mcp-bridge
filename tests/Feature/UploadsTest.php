@@ -281,9 +281,7 @@ describe('calling a tool with a staged file', function (): void {
             // Not required, so nothing else would say that it is missing.
             ->and($this->callMcpTool('album_course', ['photos' => [stage()->id, $sent], 'details' => ['scan' => $sent]], as: new TestUser))
             ->errorCode->toBe('MCP_BRIDGE_VALIDATION')
-            ->structured->toEqual(['errors' => ['photos.1' => [Uploads::UNKNOWN], 'details.scan' => [Uploads::UNKNOWN]]])
-            // One where a list of them goes is no more an id, whoever it belongs to.
-            ->and($this->callMcpTool('album_course', ['photos' => $sent], as: new TestUser)->structured['errors'] ?? [])->toHaveKey('photos');
+            ->structured->toEqual(['errors' => ['photos.1' => [Uploads::UNKNOWN], 'details.scan' => [Uploads::UNKNOWN]]]);
     })->with([
         'staged by another' => [fn (): string => stage(as: new TestUser(2))->id],
         'expired' => [fn (): string => tap(stage(), fn (McpUpload $upload) => $upload->forceFill(['expires_at' => Date::now()->subMinute()])->save())->id],
@@ -316,6 +314,13 @@ describe('calling a tool with a staged file', function (): void {
         'the file itself' => [fn (): string => base64_encode('a cover')],
         'no text' => [fn (): array => ['name' => 'cover.txt']],
     ]);
+
+    it('is refused where a list of ids goes and one is sent, however good the id', function (): void {
+        serveAlbum();
+
+        expect($this->callMcpTool('album_course', ['photos' => stage()->id], as: new TestUser)->structured['errors'] ?? null)->toBe(['photos' => [Uploads::UNKNOWN]])
+            ->and(Uploads::UNKNOWN)->toContain('in a list where the input takes several files');
+    });
 
     it('says that a link\'s file has not arrived, before anyone is asked to confirm, and names it once it has', function (): void {
         config(['mcp-bridge.routes' => ['api.v1.courses.cover' => ['confirm' => true]]]);
