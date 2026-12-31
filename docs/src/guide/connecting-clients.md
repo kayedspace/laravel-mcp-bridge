@@ -127,13 +127,13 @@ php artisan mcp-bridge:connect claude --token=mcpb_... --apply   # runs claude m
 
 Printing is the default because the client's configuration lives on the client's machine, which in production is not the server's. On a developer's laptop the two are one, and `--apply` does the connecting. The URL is built from `app.url` and the server's `path`, so set `APP_URL` correctly first. The full list is in the [command reference](/reference/commands#mcp-bridge-connect).
 
-Use the `--server` option to connect to another configured server, for example the `ops` server, which carries every tool that is not a route: command, job, action, model, remote and OpenAPI tools. See [where a tool lands](/guide/servers-and-modules#where-a-tool-lands).
+Use the `--server` option to connect to another configured server, for example the `ops` server, which carries every tool that is not a route. See [where a tool lands](/guide/servers-and-modules#where-a-tool-lands).
 
 ## Over stdio
 
 A client on the same machine can run the application as a subprocess instead of reaching it over HTTP. Set `local` to `true` in `config/mcp-bridge.php`, and every configured server is also registered with `laravel/mcp` as a stdio handle, started with `php artisan mcp:start <server>`.
 
-A subprocess carries no token, so there is nobody to run a call as. `security.local_actor` names that user, by id or email; without it every stdio call is refused. The setting is read only over stdio and only when nothing else authenticated the caller, so it changes nothing about the HTTP servers. See [who a call runs as](/guide/security#who-a-call-runs-as).
+A subprocess carries no token, so `security.local_actor` names the user a call runs as, by id or email. Without it, and without a [service account](/guide/security#who-a-call-runs-as), every stdio call is refused. The setting is read only over stdio and only when nothing else authenticated the caller, so it changes nothing about the HTTP servers. See [who a call runs as](/guide/security#who-a-call-runs-as).
 
 ```bash
 php artisan mcp-bridge:connect claude --stdio

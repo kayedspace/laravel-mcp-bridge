@@ -97,4 +97,5 @@ Returned after a source ran, mapped by `ErrorMapper`.
 | --- | --- |
 | `Exceptions\JobNoLongerAuthorized` | Before the worker ran a queued job, its tool was switched off, or its actor was deleted or lost the token, the access, the scope or the ability the call had. The job fails rather than running. |
 | `Exceptions\UploadRefused` | A file an agent staged is not valid base64 or is larger than `uploads.max_kb`. Its message is what `upload_file` answers; anything else that fails there is reported to your application's log. |
+| `Exceptions\TokenCannotBeBound` | A token was asked for that could never authenticate, so none was issued: with `ResolvesTenant` bound, where there is no tenant to bind it to, or with a binding while nothing is bound. |
 | `Exceptions\InvalidQueryInput` | `ApiQuery`, running without Spatie, was given a filter, sort, include or field that is not allowed. |

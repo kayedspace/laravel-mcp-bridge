@@ -68,7 +68,7 @@ To get a migration a later release adds, publish again: only the ones you have n
 
 ## Expose one endpoint
 
-An HTTP route is the one [source](/concepts/how-it-works#glossary) that is opt-in by attribute in the default `opt-in` mode. Put `#[McpTool]` on the controller action:
+Put `#[McpTool]` on the controller action behind an HTTP route:
 
 ```php
 use KayedSpace\McpBridge\Attributes\McpTool;
@@ -85,7 +85,7 @@ class CourseController extends Controller
 
 The description is not decoration. An agent chooses a tool and fills its arguments from that text, so write what the tool does and when to use it. A tool without one gets a generated description, and [`mcp-bridge:lint`](/reference/commands#mcp-bridge-lint) warns about it.
 
-The route must sit under a prefix listed in `discovery.prefixes`, which defaults to `api`, and must be a controller action rather than a closure.
+The route must be a controller action, not a closure, under a prefix listed in `discovery.prefixes` (`api` by default). An application with no `api/` routes names its own prefix there, or starts from another [source](/sources/): commands, jobs, actions, models or Filament resources.
 
 ## Expose more at once
 
@@ -94,18 +94,18 @@ Marking routes one by one is the default, not the only way. The `mode` setting d
 | Mode | Routes exposed |
 | --- | --- |
 | `opt-in` (default) | Only routes marked with `#[McpTool]`, or listed under [`routes`](/sources/route#three-places-to-declare-a-route) |
-| `read-only` | Marked routes, plus every discovered `GET` route |
+| `read-only` | Marked routes, plus every discovered route that only reads: a `GET` one, or one marked `#[IsReadOnly]` |
 | `opt-out` | Every discovered route, except those marked `#[McpIgnore]` |
 
 ```dotenv
 MCP_BRIDGE_MODE=opt-out
 ```
 
-The mode applies to routes only. Commands, jobs, actions and models stay opt-in per class in every mode, because they have no middleware or policy to inherit. See [routes follow the mode](/guide/security#routes-follow-the-mode).
+The mode applies to routes only. Every other source stays opt-in in every mode, because it has no middleware to inherit. See [routes follow the mode](/guide/security#routes-follow-the-mode).
 
 ## Two servers
 
-The package serves two endpoints. `/mcp` carries your routes and resources, for agents acting as your users. `/mcp/ops` carries commands, jobs, actions, models, Filament resources and actions, remote servers and OpenAPI documents, for operators. Each has its own rate limiter, so an operator's tools never appear in a product agent's catalog. See [servers and modules](/guide/servers-and-modules).
+The package serves two endpoints. `/mcp` carries your routes and resources, for agents acting as your users. `/mcp/ops` carries commands, jobs, actions, models, Filament resources and actions, remote servers and OpenAPI documents, for operators. Each has its own catalog and rate limiter, so an operator's tools never appear in a product agent's list. See [servers and modules](/guide/servers-and-modules).
 
 ## See what became a tool
 
@@ -191,7 +191,7 @@ php artisan mcp-bridge:token you@example.com --name=Claude --scopes=courses:read
 Issue a Sanctum token with the scopes as its abilities, from `php artisan tinker` or your own token screen:
 
 ```php
-$user->createToken('claude', ['courses:read'])->plainText;
+$user->createToken('claude', ['courses:read'])->plainTextToken;
 ```
 
 The Sanctum guard does not read package tokens, so `mcp-bridge:token` is not for this path, and a package token sent to a server on `auth:sanctum` is answered `401`. Tools on `ops` need a package token from the command above, because that server keeps `auth:mcp-bridge`.

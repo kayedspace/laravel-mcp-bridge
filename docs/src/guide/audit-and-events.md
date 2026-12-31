@@ -201,7 +201,7 @@ Context rides on a queued job, so a line the job writes later carries them too. 
 
 ## The event
 
-`KayedSpace\McpBridge\Events\ToolCalled` is dispatched once per call, whether or not the audit is switched on. The audit answers a question afterwards by reading rows. The event answers it as it happens, which is what a metrics counter, an alert on a run of refusals or a per-tenant usage meter needs, and none of those should have to poll a table.
+`KayedSpace\McpBridge\Events\ToolCalled` is dispatched once per call to a tool that exists, whether or not the audit is switched on. The audit answers a question afterwards by reading rows. The event answers it as it happens, which is what a metrics counter, an alert on a run of refusals or a per-tenant usage meter needs, and none of those should have to poll a table.
 
 ```php
 use Illuminate\Support\Facades\Event;

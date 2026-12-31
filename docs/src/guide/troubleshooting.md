@@ -37,7 +37,7 @@ Typical `MCP_BRIDGE_SOURCE_REFUSED` messages:
 
 **3. It was never found.** Check, for a route: it is a controller action (not a closure); its method is in `discovery.methods`; its URI starts with an entry of `discovery.prefixes`; it matches `discovery.include` if set; it does not match `discovery.exclude` (note the shipped excludes). For a command, job, action or model: `sources.<key>.enabled` is `true`, and the class is under `paths`. For a command, it must extend `Illuminate\Console\Command`.
 
-**4. The tool is on another server.** With the shipped configuration only route tools are on `/mcp`; command, job, action, model, remote and OpenAPI tools are on `/mcp/ops`, behind `auth:mcp-bridge`. A group or a per-module server can move a tool too. The `Server` column of `mcp-bridge:tools` says where each one is, and [where a tool lands](/guide/servers-and-modules#where-a-tool-lands) says why.
+**4. The tool is on another server.** With the shipped configuration only route tools are on `/mcp`; the tools of every other source are on `/mcp/ops`. A group or a per-module server can move a tool too. The `Server` column of `mcp-bridge:tools` says where each one is, and [where a tool lands](/guide/servers-and-modules#where-a-tool-lands) says why.
 
 **5. It is hidden from this actor.** A tool is not listed to an actor who lacks a [scope](/concepts/how-it-works#glossary) or ability it declares, and a call to it is answered "No tool named [...] is available to you", exactly as for a name that does not exist. Try `mcp-bridge:tools` for what exists, then check the token's scopes with `mcp-bridge:tokens`, and call it with those scopes: `mcp-bridge:call <tool> --as=<user> --scopes=courses:read`.
 
@@ -76,9 +76,11 @@ The agent reads the message. The code is in `mcp-bridge:call`, the audit trail a
 | `MCP_BRIDGE_RATE_LIMITED` | "Retry after n seconds." | Per-tool limit. Raise `#[McpRateLimit]` or `sources.<key>.rate_limit`. |
 | `MCP_BRIDGE_INVALID_RATE_LIMIT` | "has a rate limit that cannot be read." | The manifest was built before the compiler refused such a limit. Run `mcp-bridge:lint`, fix the value it names, then `mcp-bridge:cache`. |
 | `MCP_BRIDGE_UNKNOWN_TOOL` | "No tool named [x] is available to you." | The tool is hidden from this caller, or no tool has that name: see step 5 above. |
-| `MCP_BRIDGE_DISABLED` | "is switched off." | The kill switch. `mcp-bridge:kill --revive`. |
+| `MCP_BRIDGE_DISABLED` | "is switched off." | The kill switch. `mcp-bridge:kill --list` says what is off, and `mcp-bridge:kill <tool> --revive` turns it back on. |
+| `MCP_BRIDGE_ACCESS` | "This account does not have access to these tools." | The application's [`accessMcp` gate](/guide/security#who-may-use-mcp-at-all) denied the account. |
 | `MCP_BRIDGE_CONFIRMATION_REQUIRED` | The preview text. | Not a failure. Call again with the `confirm` handle. |
 | `MCP_BRIDGE_CONFIRMATION_EXPIRED` | "That confirmation is no longer valid ..." | Used, expired, forged or arguments changed. Call again without the handle for a fresh preview. |
+| `MCP_BRIDGE_IN_FLIGHT` | "A call with this idempotency key ..." | A call with the same `idempotency_key` is still running, or died. See [retries](/concepts/output-and-errors#retries-and-idempotency-keys). |
 | `MCP_BRIDGE_CANCELLED` | "The application stopped this, so the record was not deleted." | An observer or a listener returned `false` from a model event, such as `deleting`, during a model tool's write. The record was not changed. |
 | `MCP_BRIDGE_FILAMENT_STOPPED` | "The action stopped before it finished." | A Filament action called `halt()` or `cancel()` before it finished. What it wrote earlier stays written unless it runs in a database transaction. See [Filament actions](/sources/filament#actions). |
 | `MCP_BRIDGE_FILAMENT_FAILED` | "The action reported that it failed." | A Filament action called `failure()`. The message carries its failure notification. |

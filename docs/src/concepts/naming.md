@@ -6,9 +6,10 @@ An agent chooses a tool by its name and description, so names are compiled with 
 
 First match wins:
 
-1. The explicit name: `#[McpTool(name: 'publish_course')]`.
-2. A name derived from the source.
-3. For anything without a derivable name, the candidate id with separators turned into underscores.
+1. For a route, the `name` of its [entry](/sources/route#three-places-to-declare-a-route) under `routes`.
+2. The explicit name: `#[McpTool(name: 'publish_course')]`.
+3. A name derived from the source.
+4. For anything without a derivable name, the candidate id with separators turned into underscores.
 
 Every name, explicit ones included, is lowered to snake case, stripped of anything outside `a-z`, `0-9` and `_`, and limited to 64 characters. `naming.style` then sets the casing of the result:
 
@@ -50,7 +51,7 @@ Snake case is what an MCP tool name conventionally looks like. The other two are
 
 ## Collisions
 
-Sources compile in a fixed order: `route`, `command`, `job`, `action`, `model`, `resource`, `remote`, `openapi`, then third-party sources by key (`SourceRegistry::PRECEDENCE`). The first candidate to claim a name keeps it. A later candidate that wants the same name is refused with `MCP_BRIDGE_NAME_TAKEN`, naming the candidate that holds it, rather than shadowing it.
+Sources compile in a fixed order: `route`, `command`, `job`, `action`, `model`, `filament`, `resource`, `remote`, `openapi`, then third-party sources by key (`SourceRegistry::PRECEDENCE`). The first candidate to claim a name keeps it. A later candidate that wants the same name is refused with `MCP_BRIDGE_NAME_TAKEN`, naming the candidate that holds it, rather than shadowing it.
 
 A collision costs that one tool, never the build. `mcp-bridge:cache` succeeds and every other tool is served, so a refused tool is easy to miss: `mcp-bridge:tools --refused` lists it with the fix in the message. `mcp-bridge:lint` reports a collision as the error `MCP_BRIDGE_LINT_COLLISION`, so CI catches it. Resolve it by giving one of them `#[McpTool(name: ...)]`, or for the tools of a Filament panel a `prefix` in the panel's [entry](/sources/filament#a-panel-s-own-settings).
 

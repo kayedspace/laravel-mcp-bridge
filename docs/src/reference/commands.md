@@ -154,6 +154,8 @@ Runs these checks and prints `ok` or `look at this` for each:
 - the `tokens`, `audit` and `kills` tables exist ("run migrate");
 - "Upload columns": the [table of staged files](/guide/uploads#ownership-and-lifetime) has the columns for the server and tenant of each ("run migrate"). It is left out while the table does not exist, unless `uploads.link.enabled` is on;
 - when `ResolvesTenant` is bound, the tokens table has its `binding` column, without which every token is refused ("run migrate");
+- `OAuth sign-in [<key>]`: a server with a [sign-in of its own](/guide/users-agents#a-sign-in-per-server) has what Passport needs to follow it;
+- "Audit context column": when `AddsAuditContext` is bound, the audit table has the `context` column its answers are kept in ("run migrate");
 - "Audit rows written": with the `database` audit driver, that Laravel's `InvokeDeferredCallbacks` middleware is global or on each server's route, because without it no row is written, which is usual in an application that kept its `app/Http/Kernel.php` from Laravel 10 ([what to add](/guide/getting-started#install));
 - "Token owner key type": the tokens table's `tokenable_id` can hold the keys of the `mcp-bridge` guard's user model (an integer column for integer keys, a text or `uuid` column for uuids, a text column for ulids), because otherwise every token issued fails; it names the [`database.morph_key_type`](/reference/configuration#database) value to set;
 - what the kill switch has turned off.
@@ -185,7 +187,7 @@ Prints ready-to-paste setup for one client. The URL is `app.url` plus the chosen
 
 A command-configured client is run through its binary on the PATH; when the binary is missing, `--apply` fails and prints the command to run where it is. A merged file keeps every other server already listed in it, and then holds the token, so keep it out of version control. `--token` is required with `--apply` over HTTP.
 
-`--skill` also writes the server's instructions, the text a client receives at `initialize`, as a Claude Code skill at `.claude/skills/<app>-mcp/SKILL.md` under the application's base path, for a team that keeps skills in the repository. See [what the agent is told](/guide/ai-agents#what-the-agent-is-told).
+`--skill` also writes the server's instructions, the text a client receives at `initialize`, as a Claude Code skill at `.claude/skills/<app>-mcp/SKILL.md` under the application's base path, for a team that keeps skills in the repository. The client's entry and this file are both named for `app.name`, whichever `--server` they are for, so those of a second server replace the first's: rename the first before you add another. See [what the agent is told](/guide/ai-agents#what-the-agent-is-told).
 
 `--stdio` prints the setup for running the application as a subprocess instead, and `--apply` applies that the same way: each client's own stdio form running `php artisan mcp:start <server>`, as an `mcp add` command or a block with `command` and `args`. It warns when `local` is off or `security.local_actor` names nobody, because a subprocess carries no token. See [over stdio](/guide/connecting-clients#over-stdio).
 

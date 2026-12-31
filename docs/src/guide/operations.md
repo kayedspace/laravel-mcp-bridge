@@ -11,7 +11,7 @@ php artisan optimize
 
 A deploy that caches piece by piece runs `php artisan mcp-bridge:cache` after `config:cache` instead.
 
-`mcp-bridge:cache` writes `bootstrap/cache/mcp-bridge.php` as a plain exported PHP array, like route caching, so a request costs a file read that OPcache has already warmed rather than a discovery pass. It fails the build with a clear message if two tools want one name.
+`mcp-bridge:cache` writes `bootstrap/cache/mcp-bridge.php` as a plain exported PHP array, like route caching, so a request costs a file read that OPcache has already warmed rather than a discovery pass. Two tools that want one name do not fail it: the later one is refused, and the lint reports it.
 
 `mcp-bridge:lint` belongs in CI rather than the deploy, so a declaration that will not work stops the merge instead of the release. It exits non-zero on an error:
 
@@ -27,11 +27,11 @@ A cached manifest is the thing most often out of date. The symptoms: a new route
 
 - **Rebuild on every deploy**, through `optimize` or after `config:cache`, as above.
 - **Rebuild after any change to a declaration or to compile-time configuration** (`mode`, a source's `enabled`, `naming`, `servers`). Those are decided when the manifest compiles.
-- **Rebuild after upgrading the package.** A manifest written by a different version is treated as absent, so the server compiles on demand until you rebuild rather than misreading the old file.
+- **Rebuild after upgrading the package.** A manifest whose format this version does not know is treated as absent, and the server compiles on demand until you rebuild. One whose format is the same is served as it is, without what the new version would compile.
 - **Reload long-lived processes.** Under Octane, run `php artisan octane:reload` after `mcp-bridge:cache`; restart a stdio server.
 - **Go back to compiling on demand** with `php artisan mcp-bridge:clear`, which removes the file. That is the comfortable setting locally.
 
-What does **not** need a rebuild: token scopes and revocation, the kill switch, `security.confirm_handle_ttl`, `security.expose_error_details`, `output.*` and `audit.*`. `security.redact` and `security.withhold` apply to answers on the next call, `redact` to the audit trail too, but both also shape the schema of model and Filament tools, which does need a rebuild. The [configuration reference](/reference/configuration) marks every key read at call time.
+What does **not** need a rebuild: token scopes and revocation, the kill switch, `security.confirm_handle_ttl`, `security.expose_error_details`, `output.*` and `audit.*`. Three of these also shape a schema, which does need a rebuild: `security.redact` and `security.withhold` those of model and Filament tools, and `output.max_items` the page size a list offers. The [configuration reference](/reference/configuration) marks every key read at call time.
 
 `mcp-bridge:tools`, `mcp-bridge:call` and `mcp-bridge:describe` read what the server reads. `mcp-bridge:tools --refused`, `mcp-bridge:lint` and `mcp-bridge:export` compile fresh, so they show what a rebuild would produce.
 

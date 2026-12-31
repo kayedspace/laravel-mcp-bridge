@@ -83,7 +83,7 @@ If your users already create personal access tokens, for example on a Jetstream 
 3. Issue tokens with abilities named after your scopes. The package checks them through Sanctum's `tokenCan()`:
 
    ```php
-   $plainText = $user->createToken('Claude', ['courses:read'])->plainText;
+   $plainText = $user->createToken('Claude', ['courses:read'])->plainTextToken;
    ```
 
 A Sanctum token with the `*` ability holds every scope, the same as a package token with `*`.
@@ -285,7 +285,7 @@ Add a custom connector with the address `https://your-app.com/mcp`. With OAuth s
 ## What users can see and stop
 
 - **Activity.** The panel's activity page shows every call an agent made as the user, allowed or refused, with secrets redacted. See [activity](/guide/panel#activity).
-- **Revoking.** Revoking a token stops the agent at its next request. Revoking a package or Sanctum token also stops the jobs it already queued; a job queued with a Passport token is checked on the account and its abilities only.
+- **Revoking.** Revoking a token stops the agent at its next request, and stops the jobs it already queued, whether it is a package, Sanctum or Passport token.
 - **Kill switch.** You, as the operator, can switch off one tool or everything with `php artisan mcp-bridge:kill`, without a deploy.
 
 ## Before you invite users

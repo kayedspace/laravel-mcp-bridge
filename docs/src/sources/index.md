@@ -1,6 +1,6 @@
 # Sources
 
-A [source](/concepts/how-it-works#glossary) finds things your application already declares and turns them into tool candidates. There are nine. Each is switched on under `sources.<key>` in `config/mcp-bridge.php`.
+A [source](/concepts/how-it-works#glossary) finds things your application already declares and turns them into tools, or for `resource` into MCP resources. There are nine. Each is switched on under `sources.<key>` in `config/mcp-bridge.php`.
 
 | Source | Finds | Enabled by default | Opt-in | Authority | Default server |
 | --- | --- | --- | --- | --- | --- |

@@ -334,7 +334,7 @@ For OAuth, point the server's middleware at Passport's guard, as [OAuth with Pas
 
 ## Requiring a policy
 
-`security.require_policy` refuses any write tool whose bound model has no registered policy, route tools included.
+`security.require_policy` refuses a route that writes when a model bound to it has no registered policy. Model tools have a setting of their own, `sources.model.require_policy`, which is on.
 
 ```php
 // config/mcp-bridge.php
@@ -359,6 +359,7 @@ Safety is inferred where it can be done with confidence and declared everywhere 
 | Command | Destructive, unless `sources.command.destructive_by_default` is `false` or the class says `#[IsReadOnly]` or `#[IsDestructive(false)]`. |
 | Job, action | Not destructive. The declaration decides. |
 | Model | From the operation: list and get are read-only, update is idempotent, delete is destructive. |
+| Filament | Its lists and `get` only read. An action is destructive by [what its button says](/sources/filament#destructive-actions). |
 | Remote | The remote's own `readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint`. A missing destructive hint counts as destructive. |
 | OpenAPI | From the verb, as for a route. |
 

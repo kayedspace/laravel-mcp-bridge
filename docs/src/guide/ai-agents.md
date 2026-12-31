@@ -51,6 +51,7 @@ An agent chooses a tool and fills its arguments from text, so most of the qualit
 
 ```bash
 php artisan mcp-bridge:export --format=markdown   # every tool, as the agent reads it
+php artisan mcp-bridge:tools --as=you@example.com --scopes=courses:read   # the ones this person gets
 php artisan mcp-bridge:call list_courses --arg=per_page=2 --as=you@example.com
 ```
 
