@@ -9,9 +9,10 @@ Each entry says what it means for an application that upgrades and does nothing:
 ### Upgrading
 
 - `mcp-bridge:doctor` and `mcp-bridge:lint` fail where they passed when `sources.filament` is on and the installed Filament is older than 5.11.1. Nothing else changes for such an application: v0.2.60 already stopped serving its Filament actions there. A deploy or a CI step that runs either of them stops until Filament is updated.
-- **Breaking: a Filament form that was refused because its words or its fields ask for the record is now served**, under `expose = all` as when it is listed. Each such tool needs the scope and the ability its other tools need. There are two kinds:
+- **Breaking: a Filament form that was refused because its words or its fields ask for the record is now served**, under `expose = all` as when it is listed. Each such tool needs the scope and the ability its other tools need. There are three kinds:
   - on any page, an edit page's save included: a form whose label, help text, hint, section heading or tab's label is worked out from the record and failed for a blank one;
-  - on a table's row, or a relation manager's: any form that asks for the record, such as one built with `schema(fn (Order $record) => [...])`, or one with a field that `visible(fn (Order $record) => ...)` shows for some rows.
+  - on a table's row, or a relation manager's: any form that asks for the record, such as one built with `schema(fn (Order $record) => [...])`, or one with a field that `visible(fn (Order $record) => ...)` shows for some rows;
+  - on any page: a form with a field that no agent fills and that is named as an input the tool has of its own, such as a disabled `id`, or a disabled `project_id` that shows the parent.
 
   Run `php artisan mcp-bridge:tools` to see what was added, and switch one off with `'exclude' => true` under `sources.filament.actions`, or `#[McpAction(exclude: true)]`.
 - **Breaking: the row key of a relationship with more than one word is written in snake case**: an action on a row of `orderItems` takes `order_item_id`, where it took `orderItem_id`. So is the key in each row of a list where a table lets a record be attached twice. A relationship of one word, such as `notes` with its `note_id`, is as it was. An agent reads the new name from the tool; change it in a script or a test that calls one by name.

@@ -377,8 +377,10 @@ class FilamentActionReader
             $fields = array_map(fn (Field $field): Field => $field->with(required: false), $fields);
         }
 
+        [$fields, $reserved] = $this->reserved($fields, $resource);
+
         return [
-            'problems' => [...$problems, ...$this->reserved($fields, $resource)],
+            'problems' => [...$problems, ...$reserved],
             'fields' => array_map(fn (Field $field): array => $field->toArray(), $fields),
             'destructive' => false,
             'label' => $page === 'create' ? 'Create' : 'Save',
@@ -477,11 +479,19 @@ class FilamentActionReader
         $keyed = $relationship instanceof BelongsToMany && $livewire->getTable()->hasPivotRecordKeys() ? $relationship->newPivot() : $relationship->getRelated();
         $read['related'] = ['name' => $key, 'type' => $keyed->getKeyType()];
 
-        foreach ($read['fields'] ?? [] as $field) {
-            if (explode('.', $field['path'], 2)[0] === $key) {
+        foreach ($read['fields'] ?? [] as $index => $field) {
+            if (explode('.', $field['path'], 2)[0] !== $key) {
+                continue;
+            }
+
+            if ($field['hidden'] && $field['filled_from'] === null) {
+                unset($read['fields'][$index]);
+            } else {
                 $read['problems'][] = "its form has a field named [{$key}], which is the name this tool gives the related record's key";
             }
         }
+
+        $read['fields'] = array_values($read['fields'] ?? []);
 
         return $read;
     }
@@ -892,8 +902,10 @@ class FilamentActionReader
             $fields = [$this->perRecordField($fields)];
         }
 
+        [$fields, $reserved] = $this->reserved($fields, $resource);
+
         return [
-            'problems' => [...$problems, ...$this->reserved($fields, $resource)],
+            'problems' => [...$problems, ...$reserved],
             'fields' => array_map(fn (Field $field): array => $field->toArray(), $fields),
             'destructive' => $this->destructive($action),
             'consequence' => $this->consequence($action),
@@ -1097,11 +1109,13 @@ class FilamentActionReader
     }
 
     /**
-     * A form field named as one of the tool's own inputs.
+     * The form's fields, and what is wrong with one named as one of the
+     * tool's own inputs. One no agent fills, such as a disabled one that
+     * shows the parent, asks for nothing, so the name is the tool's alone.
      *
      * @param  list<Field>  $fields
      * @param  class-string<resource>  $resource
-     * @return list<string>
+     * @return array{0: list<Field>, 1: list<string>}
      */
     protected function reserved(array $fields, string $resource): array
     {
@@ -1110,10 +1124,16 @@ class FilamentActionReader
         $problems = [];
         $searching = array_filter($fields, fn (Field $field): bool => in_array('filament:search', $field->origin, true)) !== [];
 
-        foreach ($fields as $field) {
+        foreach ($fields as $index => $field) {
             $top = explode('.', $field->path, 2)[0];
 
-            if (in_array($top, [$key, ...$parents, 'confirm', IdempotencyKeys::INPUT, ToolCall::OPTIONS_FOR, ...($searching ? [ToolCall::SEARCH] : [])], true)) {
+            if (! in_array($top, [$key, ...$parents, 'confirm', IdempotencyKeys::INPUT, ToolCall::OPTIONS_FOR, ...($searching ? [ToolCall::SEARCH] : [])], true)) {
+                continue;
+            }
+
+            if ($field->hidden && $field->filledFrom === null) {
+                unset($fields[$index]);
+            } else {
                 $problems[] = "its form has a field named [{$top}], which is the name this tool already gives ".match (true) {
                     $top === $key => 'the record key',
                     in_array($top, $parents, true) => 'the key of the record it is nested under',
@@ -1122,7 +1142,7 @@ class FilamentActionReader
             }
         }
 
-        return $problems;
+        return [array_values($fields), $problems];
     }
 
     /**
