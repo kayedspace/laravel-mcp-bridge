@@ -355,7 +355,7 @@ describe('reading', function (): void {
         $result = $this->callMcpTool('filament_list_project_related_tasks', ['id' => $project->id], projectAgent());
 
         expect($result->isError)->toBeTrue()
-            ->and($result->structured['message'] ?? $result->text)->toContain('may not see these related records');
+            ->and($result->structured['message'] ?? $result->text)->toContain('does not show these related records');
     });
 
     it('keeps what the table\'s own query leaves out, on the page that manages the records', function (): void {

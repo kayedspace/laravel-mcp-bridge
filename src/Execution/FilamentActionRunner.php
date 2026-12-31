@@ -931,7 +931,7 @@ class FilamentActionRunner
         }
 
         if ($manager === null || ! self::managerClass($manager)::canViewForRecord($ownerRecord, $ownerClass)) {
-            return SourceResult::failed(403, ['message' => 'This user may not see these related records. Do not retry.']);
+            return SourceResult::failed(403, ['message' => 'The panel does not show these related records for this record, or not to this user. Do not retry.']);
         }
 
         $livewire = $this->relationComponent($manager, $ownerRecord, $ownerClass);
