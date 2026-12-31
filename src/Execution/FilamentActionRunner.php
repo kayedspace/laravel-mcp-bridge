@@ -16,6 +16,7 @@ use Filament\Actions\Exceptions\ActionNotResolvableException;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\BaseFileUpload;
 use Filament\Forms\Components\Builder as BlockList;
+use Filament\Forms\Components\Builder\Block;
 use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\Concerns\CanBeLengthConstrained;
 use Filament\Forms\Components\Concerns\CanBeReadOnly;
@@ -53,6 +54,7 @@ use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\Concerns\HasLabel;
 use Filament\Schemas\Components\Fieldset;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\StateCasts\KeyValueStateCast;
 use Filament\Schemas\Components\Text;
 use Filament\Schemas\Concerns\InteractsWithSchemas;
 use Filament\Schemas\Schema;
@@ -207,8 +209,10 @@ class FilamentActionRunner
         Slider::class => ['$minValue', '$maxValue', '$rangePadding'],
         Schema::class => ['fill', 'rawState', 'getRawState', 'getComponents', 'getValidationRules', 'getFlatFields', 'getStatePath', 'isHidden', 'isDirectlyHidden', 'getParentComponent', 'operation', 'record', 'clearCachedChildSchemas'],
         // Each item's form, to answer its fields and for the choices they offer.
-        Repeater::class => ['getItems', 'generateUuid', 'getSimpleField', '$relationship', 'hasRelationship', 'getCachedExistingRecords'],
-        BlockList::class => ['getItems', 'generateUuid', 'getBlocks'],
+        Repeater::class => ['getItems', 'generateUuid', 'getSimpleField', '$relationship', 'hasRelationship', 'getCachedExistingRecords', 'isAddable', 'isDeletable', 'isReorderable'],
+        BlockList::class => ['getItems', 'generateUuid', 'getBlocks', 'isAddable', 'isDeletable', 'isReorderable'],
+        Block::class => ['getMaxItems'],
+        KeyValueStateCast::class => ['get', 'set'],
         // The format, zone and range a date or time input is read in, for its description.
         DateTimePicker::class => ['$timezone', '$hasTime', '$minDate', '$maxDate', 'getTimezone', 'getInternalFormat', 'hasTime'],
         // The resource a related page's records, and a relationship filter's, belong to.
@@ -1088,12 +1092,10 @@ class FilamentActionRunner
     }
 
     /**
-     * The answers to a form built for this record, taken as one object and
-     * held to what that form is: a field it does not have, a Hidden one, a
-     * file and one filled from the signed-in user are refused by name, as
-     * an unknown argument is refused everywhere else. What was sent for one
-     * the form does not have is kept out of the trail: it could be a secret
-     * another form asks for.
+     * The answers to a form built for this record, taken as one object. What
+     * each may be is asked of the form with all of them in. Only one that is
+     * filled from the signed-in person is refused here: the tool could not
+     * name it, and elsewhere it is an input nobody is offered.
      *
      * @return array<string, mixed>|SourceResult
      */
@@ -1101,15 +1103,10 @@ class FilamentActionRunner
     {
         $sent = $call->argument('data');
         $sent = is_array($sent) ? $sent : [];
-        $fields = [];
-        // A file kept out by name is refused by it, and leaves its group be.
-        $withheld = $call->definition->target instanceof FilamentActionTarget ? $this->withheldInput($call->definition->target) : [];
 
-        foreach ($schema?->getFlatFields(withHidden: true) ?? [] as $component) {
-            $path = (string) $component->getStatePath();
-            $path = str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : $path;
-            $top = explode('.', $path, 2)[0];
-            $fields[$top] = ($fields[$top] ?? false) || (! $component instanceof Hidden && (! $this->holdsFile($component) || $this->keptOut($withheld, $path)));
+        // For this record the action asks nothing.
+        if ($schema === null && $sent !== []) {
+            return self::refusedInputs(['data' => ['This action has no form for this record; leave it out.']], ['data']);
         }
 
         $errors = [];

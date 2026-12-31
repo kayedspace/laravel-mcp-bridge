@@ -10,10 +10,12 @@ use Filament\Forms\Components\Builder as BlockList;
 use Filament\Forms\Components\Builder\Block;
 use Filament\Forms\Components\Field as FormField;
 use Filament\Forms\Components\Hidden;
+use Filament\Forms\Components\KeyValue;
 use Filament\Forms\Components\Repeater;
 use Filament\Resources\Pages\Page;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Schemas\Components\Component;
+use Filament\Schemas\Components\StateCasts\KeyValueStateCast;
 use Filament\Schemas\Schema;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Support\Arr;
@@ -310,20 +312,27 @@ class FilamentAnswers
                 }
 
                 $given[$path] = true;
-                $value = $this->keyed($field, $value);
+                $was = Arr::get($held ?? [], $path);
+                $isList = $field instanceof Repeater || $field instanceof BlockList;
+                $value = $this->keyed($field, $isList ? $value : $this->withActors($name, self::mapped($field, $value), self::mapped($field, $was)));
 
-                if ($held !== null && Arr::has($held, $path) && $this->isSame(Arr::get($held, $path), $value) && $this->isSame($field->getRawState(), $value)) {
+                if ($held !== null && Arr::has($held, $path) && $this->isSame($was, $value) && $this->isSame($field->getRawState(), $value)) {
+                    continue;
+                }
+
+                // Nothing sent for a list there is nothing in.
+                if ($isList && ! is_array($value) && $this->isNothing($value) && $this->isNothing($was)) {
                     continue;
                 }
 
                 if ($field instanceof Repeater || $field instanceof BlockList) {
-                    $this->answerItems($field, $name, $value, Arr::wrap(Arr::get($held ?? [], $path)), $fires);
+                    $this->answerItems($field, $name, $value, $held === null ? null : Arr::wrap($was), $fires);
                 } elseif ($field instanceof BaseFileUpload) {
                     // Added to the files a field of several held, which the
                     // agent is not shown, and in place of the one of any
                     // other. Each keeps its key: a media library field
                     // deletes the saved file whose key is not there.
-                    $files = $field->isMultiple() ? Arr::wrap(Arr::get($held ?? [], $path)) : [];
+                    $files = $field->isMultiple() ? Arr::wrap($was) : [];
 
                     foreach ($this->files[$name] as $file) {
                         $files[(string) Str::uuid()] = $file;
@@ -349,6 +358,34 @@ class FilamentAnswers
                 $schema->clearCachedChildSchemas();
             }
         } while (count($given) > $before);
+
+        // The items a new record starts with are the person's as well.
+        foreach ($this->recordless ? array_diff_key(self::answerable($schema, $prefix), $given) : [] as $path => $list) {
+            foreach ($list instanceof Repeater || $list instanceof BlockList ? $list->getItems() : [] as $item) {
+                $this->answer($item, $item->getStatePath().'.', self::name($within, (string) $path).'.', [], null, $fires);
+            }
+        }
+    }
+
+    /**
+     * What was sent for one field that holds several values by name, with
+     * whose the record is as it was: the ones sent take the place of them all.
+     */
+    protected function withActors(string $name, mixed $value, mixed $was): mixed
+    {
+        if ($this->recordless || ! is_array($value) || ! is_array($was)) {
+            return $value;
+        }
+
+        foreach ($this->actors as $one) {
+            $key = Str::after($one, "{$name}.");
+
+            if ($key !== $one && str_starts_with($one, "{$name}.") && Arr::has($was, $key)) {
+                Arr::set($value, $key, Arr::get($was, $key));
+            }
+        }
+
+        return $value;
     }
 
     /**
@@ -356,9 +393,9 @@ class FilamentAnswers
      * of the item's fields, and then answered field by field. The list is
      * replaced whole, since its items carry no key an agent could name.
      *
-     * @param  array<array-key, mixed>  $held  the items that were there before
+     * @param  array<array-key, mixed>|null  $held  the items that were there before, or null in an item that was not
      */
-    protected function answerItems(Repeater|BlockList $list, string $name, mixed $value, array $held, bool $fires): void
+    protected function answerItems(Repeater|BlockList $list, string $name, mixed $value, ?array $held, bool $fires): void
     {
         $refuse = function (string $why) use ($list, $name): never {
             // Refused for its shape, so nobody knows what is in it.
@@ -373,14 +410,21 @@ class FilamentAnswers
             $refuse("lists saved records, which carry no key here, so a list sent would delete them and make new ones; leave [{$list->getName()}] out.");
         }
 
+        $shape = $list instanceof BlockList ? 'takes a list of blocks, each an object with its type and its data' : 'takes a list of objects, each keyed by field';
+
+        // Nothing at all is no list, and would drop every item by the way.
+        if (! is_array($value)) {
+            $refuse("{$shape}; send [] to take every item out, or leave it out.");
+        }
+
         $items = [];
         $answers = [];
 
-        foreach (Arr::wrap($value) as $item) {
+        foreach ($value as $item) {
             $answer = $list instanceof BlockList && is_array($item) ? $item['data'] ?? [] : $item;
 
             if (! is_array($item) || ! is_array($answer)) {
-                $refuse($list instanceof BlockList ? 'takes a list of blocks, each an object with its type and its data.' : 'takes a list of objects, each keyed by field.');
+                $refuse("{$shape}.");
             }
 
             // Filament would save what is beside them as it is.
@@ -395,6 +439,8 @@ class FilamentAnswers
             $answers[$key] = $answer;
         }
 
+        // Once every answer is in, since one of them can decide it.
+        $allowed = $fires && $held !== null ? $this->allowed($list, $held, $items) : null;
         $list->rawState($items);
         $schemas = $list->getItems();
 
@@ -402,18 +448,84 @@ class FilamentAnswers
             $refuse('offers the blocks: '.implode(', ', array_map(fn (Block $block): string => $block->getName(), $list->getBlocks())).'.');
         }
 
+        // The picker stops offering a block there is the most of, and nothing else asks.
+        foreach ($list instanceof BlockList ? $list->getBlocks() : [] as $block) {
+            $count = fn (array $of): int => count(array_filter($of, fn (mixed $item): bool => is_array($item) && ($item['type'] ?? null) === $block->getName()));
+            $most = $block->getMaxItems();
+
+            if ($most !== null && $count($items) > max($most, $count($held ?? []))) {
+                $refuse("takes no more than {$most} of the block [{$block->getName()}].");
+            }
+        }
+
         $this->items[(string) $list->getStatePath()] = [];
-        $left = array_values($held);
+        $left = array_values($held ?? []);
         $matched = [];
+        $places = [];
 
         foreach ($schemas as $key => $schema) {
             $type = $items[$key]['type'] ?? null;
+            $before = $left;
             $matched[$key] = $this->match($list, $schema, $key, $name, $answers[$key], $left, is_string($type) ? $type : null);
+            $places = [...$places, ...array_keys(array_diff_key($before, $left))];
+        }
+
+        if ($allowed !== null) {
+            // One that is new and one that is gone are one that was edited,
+            // unless the one gone had what no agent fills.
+            $own = count(array_filter(array_intersect_key($allowed['own'], $left)));
+            $loose = count($left) - $own;
+            $new = count($schemas) - count($places);
+            $inOrder = $places;
+            sort($inOrder);
+
+            match (true) {
+                $new > $loose && ! $allowed['add'] => $refuse('takes no more items here: send the ones it has, or fewer new ones.'),
+                ($own > 0 || $loose > $new) && ! $allowed['delete'] => $refuse('lets nobody delete an item here: send each one it has, as it was read, with your changes.'),
+                $inOrder !== $places && ! $allowed['move'] => $refuse('lets nobody move an item here: send them in the order they have.'),
+                default => null,
+            };
         }
 
         foreach ($fires ? $schemas : [] as $key => $schema) {
             $this->answer($schema, $schema->getStatePath().'.', "{$name}.", $answers[$key], $matched[$key], true);
         }
+    }
+
+    /**
+     * What the form lets a person do to a list's items, and which of them
+     * have what no agent fills. The buttons that add, delete and move one are
+     * the panel's, and no rule of the form stands behind one that is not
+     * there. Adding is asked of the list with all but the last of those sent.
+     *
+     * @param  array<array-key, mixed>  $held  the items that were there before
+     * @param  array<array-key, array<array-key, mixed>>  $items  the items sent
+     * @return array{add: bool, delete: bool, move: bool, own: list<bool>}
+     */
+    protected function allowed(Repeater|BlockList $list, array $held, array $items): array
+    {
+        $add = $list->rawState(array_slice($items, 0, -1, true))->isAddable();
+        $list->rawState($held);
+
+        return [
+            'add' => $add,
+            'delete' => $list->isDeletable(),
+            'move' => $list->isReorderable(),
+            'own' => array_map(fn (Schema $item): bool => ! $this->isNothing(array_map(fn (FormField $field): mixed => $field->getRawState(), $this->closed($item))), array_values($list->getItems())),
+        ];
+    }
+
+    /**
+     * The fields of an item that no agent fills and the form saves, by path.
+     *
+     * @return array<string, FormField>
+     */
+    protected function closed(Schema $item): array
+    {
+        return array_filter(
+            self::answerable($item, $item->getStatePath().'.'),
+            fn (FormField $field): bool => $field instanceof Hidden || (! self::isFillable($field) && $field->isDehydrated()),
+        );
     }
 
     /**
@@ -440,6 +552,10 @@ class FilamentAnswers
         $given = $this->answers($fields, $answers, "{$name}.");
         $could = [];
 
+        foreach (array_intersect_key($fields, $given) as $path => $field) {
+            $given[$path] = $this->keyed($field, $given[$path]);
+        }
+
         // Those that had each value the answers may only repeat. A list in the
         // item is asked itself, when the item is tried.
         $repeated = array_filter($given, fn (int|string $path): bool => isset($refused[$prefix.$path]), ARRAY_FILTER_USE_KEY);
@@ -460,21 +576,24 @@ class FilamentAnswers
         $alike = array_map(fn (array $one): int => count(array_filter(array_keys($given), fn (int|string $path): bool => $this->isSame(Arr::get($one, (string) $path), $given[$path]))), $could);
         uksort($could, fn (int $one, int $other): int => [$alike[$other], $other === $here, $one] <=> [$alike[$one], $one === $here, $other]);
 
-        foreach ($could as $place => $one) {
+        // The one most like it last, so what is refused is told of that one.
+        foreach ([...array_keys($could), ...array_slice(array_keys($could), 0, 1)] as $try => $place) {
+            $one = $could[$place];
             $others = array_filter($could, fn (array $other, int $at): bool => $alike[$at] === $alike[$place] && ! $this->isSame($other, $one), ARRAY_FILTER_USE_BOTH);
-            // Which of them it is cannot be told, so it brings only what was sent.
-            $had = $others === [] ? $one : array_intersect_key($one, $answers);
+            $had = $others === [] ? $one : [];
 
-            if ($this->stage($list, $schema, $key, $name, $answers, $had, $this->isSame($one, $answers)) === []) {
+            // Which of them it is cannot be told, so it brings only what was sent.
+            foreach ($others === [] ? [] : array_keys($given) as $path) {
+                if (Arr::has($one, (string) $path)) {
+                    Arr::set($had, (string) $path, Arr::get($one, (string) $path));
+                }
+            }
+
+            if ($this->stage($list, $schema, $key, $name, $answers, $had, $this->isSame($one, $answers)) === [] || $try === count($could)) {
                 unset($left[$place]);
 
                 return $had;
             }
-        }
-
-        // Refused as the new one it can only be.
-        if ($could !== []) {
-            $this->stage($list, $schema, $key, $name, $answers, null);
         }
 
         return null;
@@ -494,19 +613,32 @@ class FilamentAnswers
         $prefix = $schema->getStatePath().'.';
         $schema->rawState([])->clearCachedChildSchemas();
         $schema->fill();
-        $opened = self::values($schema);
-        $keep = function (callable $isKept) use ($schema, $prefix, $had): void {
-            foreach (self::answerable($schema, $prefix) as $path => $field) {
-                if (Arr::has($had ?? [], (string) $path) && $isKept($field)) {
-                    $field->rawState(Arr::get($had ?? [], (string) $path));
+        $state = $opened = self::values($schema);
+
+        // What it had closed is asked of it as it was, so no answer opens a
+        // field, and is there first: a condition can ask for any of it.
+        if ($had !== null) {
+            /** @var array<string, mixed> $had */
+            $schema->rawState($had)->clearCachedChildSchemas();
+
+            foreach ($this->closed($schema) as $path => $field) {
+                if (Arr::has($had, (string) $path)) {
+                    Arr::set($state, (string) $path, Arr::get($had, (string) $path));
                 }
             }
-        };
 
-        // First, since a condition can ask which item it is of.
-        $keep(fn (FormField $field): bool => $field instanceof Hidden);
+            /** @var array<string, mixed> $state */
+            $schema->rawState($state)->clearCachedChildSchemas();
+        }
+
         $this->answer($schema, $prefix, "{$name}.", $answers, $had, false);
-        $keep(fn (FormField $field): bool => ! self::isFillable($field) && $field->isDehydrated());
+
+        // And what the answers close.
+        foreach ($this->closed($schema) as $path => $field) {
+            if (Arr::has($had ?? [], (string) $path)) {
+                $field->rawState(Arr::get($had ?? [], (string) $path));
+            }
+        }
 
         $before = array_replace($opened, $had ?? []);
         $this->items[(string) $list->getStatePath()][$key] = ['sent' => $answers, 'before' => $before, 'whole' => $whole];
@@ -615,6 +747,7 @@ class FilamentAnswers
 
         $this->masked += $this->runner->secretName($name) === null ? [] : [$name => true];
 
+        $value = self::mapped($field, $value);
         $isInside = fn (string $one): bool => str_starts_with($one, "{$name}.");
         $withheld = array_values(array_filter($this->withheld, $isInside))[0] ?? null;
         // The items a list replaces are somebody's already, and the ones that
@@ -684,8 +817,9 @@ class FilamentAnswers
 
     /**
      * What the form is answered, in its own order: what was sent, with the
-     * signed-in person for each field that is filled from them. A record that is there keeps whose it is: what allowed the call
-     * was asked "may update", never "may reassign".
+     * signed-in person for each field that is filled from them. A record that
+     * is there keeps whose it is: what allowed the call was asked "may
+     * update", never "may reassign".
      *
      * @param  array<string, FormField>  $fields
      * @param  array<array-key, mixed>  $sent
@@ -753,12 +887,27 @@ class FilamentAnswers
     }
 
     /**
-     * The items of a list of single values as the form holds them, each keyed
-     * by its field. One can be sent as it is read, or keyed already, as the
-     * tool describes an item. Anything else is as it was sent.
+     * The keys and values of a KeyValue as a map, which it also takes, and
+     * holds, as rows of the two or as the text of either. Anything else is as
+     * it is.
+     */
+    protected static function mapped(FormField $field, mixed $value): mixed
+    {
+        return $field instanceof KeyValue && ! blank($value) ? (new KeyValueStateCast)->get($value) : $value;
+    }
+
+    /**
+     * What was sent as the form holds it: a KeyValue's as rows, and the items
+     * of a list of single values each keyed by its field. One of those can be
+     * sent as it is read, or keyed already, as the tool describes an item.
+     * Anything else is as it was sent.
      */
     protected function keyed(FormField $field, mixed $value): mixed
     {
+        if ($field instanceof KeyValue && is_array($value)) {
+            return (new KeyValueStateCast)->set($value);
+        }
+
         $only = $field instanceof Repeater ? $field->getSimpleField()?->getName() : null;
 
         return $only === null || ! is_array($value) ? $value : array_map(
@@ -818,7 +967,7 @@ class FilamentAnswers
             // Only a number sent as one: `007` typed for `7` is another text.
             // A whole one is compared by its digits, which a float would round.
             is_int($sent) && is_numeric($held) => preg_replace('/\.0*$/', '', (string) $held) === (string) $sent,
-            is_float($sent) && is_numeric($held) => (float) $held === $sent,
+            is_float($sent) && is_numeric($held) => (float) $held === $sent && abs($sent) < 2 ** 53,
             default => (string) $held === (string) $sent,
         };
     }

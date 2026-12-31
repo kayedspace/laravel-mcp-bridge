@@ -245,9 +245,36 @@ it('takes a list of keys and values, but none that is filled from the signed-in 
     config()->set('mcp-bridge.security.fill_from_auth', ['meta.owner']);
     ($this->serve)(fn (): array => [TextInput::make('title'), KeyValue::make('meta')]);
 
-    expect(($this->save)(['meta' => ['owner' => 99]])->structured['errors'] ?? [])->toHaveKey('meta')
-        ->and(($this->save)(['meta' => ['colour' => 'red']])->isError)->toBeFalse()
+    // However Filament takes one: by key, as rows, or as the text of either.
+    foreach ([['owner' => 99], [['key' => 'owner', 'value' => 99]], '{"owner":99}'] as $sent) {
+        expect(($this->save)(['meta' => $sent])->structured['errors'] ?? [])->toHaveKey('meta');
+    }
+
+    expect(($this->save)(['meta' => ['colour' => 'red']])->isError)->toBeFalse()
         ->and($this->expense->refresh()->meta)->toBe(['colour' => 'red']);
+
+    $this->expense->update(['meta' => ['owner' => '2', 'colour' => 'red']]);
+
+    // Whose the record is stays with it, though the list that is sent takes the place of the saved one.
+    expect(($this->save)(['meta' => ['colour' => 'blue']])->isError)->toBeFalse()
+        ->and($this->expense->refresh()->meta)->toEqual(['owner' => '2', 'colour' => 'blue']);
+});
+
+it('takes a list of keys and values that is closed back as it was read', function (): void {
+    ($this->serve)(fn (): array => [
+        TextInput::make('title'),
+        KeyValue::make('meta')->disabled()->dehydrated(),
+        Repeater::make('lines')->schema([TextInput::make('name'), KeyValue::make('tags')->disabled()->dehydrated()]),
+    ]);
+    $this->expense->update(['lines' => [['name' => 'Pen', 'tags' => ['colour' => 'red']]]]);
+
+    $kept = ($this->save)(['title' => 'Bus', 'meta' => ['note' => 'Late'], 'lines' => [['name' => 'Ink', 'tags' => ['colour' => 'red']]]]);
+
+    expect($kept->isError)->toBeFalse($kept->text)
+        ->and($this->expense->refresh())
+        ->meta->toBe(['note' => 'Late'])
+        ->lines->toBe([['name' => 'Ink', 'tags' => ['colour' => 'red']]])
+        ->and(($this->save)(['meta' => ['note' => 'Paid']])->structured['errors'] ?? [])->toHaveKey('meta');
 });
 
 it('says no choice of a field no agent fills', function (): void {
@@ -393,6 +420,48 @@ describe('what no agent fills in a list\'s items', function (): void {
         }
     });
 
+    it('is what the item had closed, whatever the answers would open', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([
+            Hidden::make('key'),
+            TextInput::make('name'),
+            TextInput::make('rate')->disabled(fn (?string $state): bool => $state === 'locked')->dehydrated(),
+        ])]);
+        $this->expense->update(['lines' => [['key' => 'k1', 'name' => 'Pen', 'rate' => 'locked']]]);
+
+        expect(($this->save)(['lines' => [['key' => 'k1', 'name' => 'Ink']]])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->lines)->toBe([['key' => 'k1', 'name' => 'Ink', 'rate' => 'locked']])
+            ->and(($this->save)(['lines' => [['key' => 'k1', 'name' => 'Ink', 'rate' => 'mine']]])->structured['errors'] ?? [])->toHaveKey('lines.0.rate')
+            ->and($this->expense->refresh()->lines)->toBe([['key' => 'k1', 'name' => 'Ink', 'rate' => 'locked']]);
+    });
+
+    it('brings in the fields it decides on', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([
+            TextInput::make('kind')->disabled()->dehydrated(),
+            TextInput::make('name'),
+            Group::make(fn (Get $get): array => $get('kind') === 'trip' ? [TextInput::make('stop')] : []),
+        ])]);
+        $this->expense->update(['lines' => [['kind' => 'trip', 'name' => 'Bus', 'stop' => 'Giza'], ['kind' => 'meal', 'name' => 'Tea']]]);
+
+        $result = ($this->save)(['lines' => [['kind' => 'trip', 'name' => 'Bus', 'stop' => 'Cairo'], ['kind' => 'meal', 'name' => 'Tea']]]);
+
+        expect($result->isError)->toBeFalse($result->text)
+            ->and($this->expense->refresh()->lines)->toEqual([['kind' => 'trip', 'name' => 'Bus', 'stop' => 'Cairo'], ['kind' => 'meal', 'name' => 'Tea']])
+            ->and(($this->save)(['lines' => [['kind' => 'meal', 'name' => 'Tea', 'stop' => 'Cairo']]])->isError)->toBeTrue();
+    });
+
+    it('is not guessed inside a group either, where the item cannot be told', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([
+            TextInput::make('price')->disabled()->dehydrated(),
+            Group::make([TextInput::make('note'), TextInput::make('held')->disabled()->dehydrated()])->statePath('more'),
+        ])]);
+        $this->expense->update(['lines' => [['price' => 5, 'more' => ['note' => 'a', 'held' => 'one']], ['price' => 5, 'more' => ['note' => 'b', 'held' => 'two']]]]);
+
+        $result = ($this->save)(['lines' => [['price' => 5, 'more' => ['note' => 'c']]]]);
+
+        expect($result->isError)->toBeFalse($result->text)
+            ->and($this->expense->refresh()->lines)->toEqual([['price' => 5, 'more' => ['note' => 'c', 'held' => null]]]);
+    });
+
     it('is compared as what it is', function (): void {
         ($this->serve)(fn (): array => [TextInput::make('answer'), Repeater::make('lines')->schema([Hidden::make('key'), TextInput::make('name')])]);
         $this->expense->update(['answer' => '9007199254740992', 'lines' => [['key' => true, 'name' => 'book']]]);
@@ -401,7 +470,9 @@ describe('what no agent fills in a list\'s items', function (): void {
             ->and(($this->save)(['lines' => [['key' => 1, 'name' => 'atlas']]])->isError)->toBeFalse()
             ->and($this->expense->refresh()->lines)->toBe([['key' => true, 'name' => 'atlas']])
             ->and(($this->save)(['answer' => 9007199254740993])->isError)->toBeFalse()
-            ->and($this->expense->refresh()->answer)->toBe('9007199254740993');
+            ->and($this->expense->refresh()->answer)->toBe('9007199254740993')
+            ->and(($this->save)(['answer' => 9007199254740992.0])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->answer)->not->toBe('9007199254740993');
     });
 
     it('is refused beside a block\'s type and its data', function (): void {
@@ -411,6 +482,53 @@ describe('what no agent fills in a list\'s items', function (): void {
 
         expect($result->structured['errors']['lines'][0] ?? '')->toContain('[private]')
             ->and($this->expense->refresh()->lines)->toBe([]);
+    });
+});
+
+describe('a list sent', function (): void {
+    it('is never nothing by the way, only an empty list', function (): void {
+        ($this->serve)(fn (): array => [TextInput::make('title'), Repeater::make('lines')->schema([TextInput::make('name')])]);
+        $this->expense->update(['lines' => [['name' => 'Pen']]]);
+
+        foreach ([null, ''] as $nothing) {
+            expect(($this->save)(['title' => 'Bus', 'lines' => $nothing])->structured['errors'] ?? [])->toHaveKey('lines');
+        }
+
+        expect($this->expense->refresh()->only('title', 'lines'))->toBe(['title' => 'Taxi', 'lines' => [['name' => 'Pen']]])
+            ->and(($this->save)(['lines' => []])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->lines)->toBe([])
+            // A client that sends nothing for every input it was given none for.
+            ->and(($this->save)(['title' => 'Bus', 'lines' => null])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->title)->toBe('Bus');
+    });
+
+    it('adds, drops and moves items only where the form lets a person', function (Closure $close, array $refused, array $taken): void {
+        foreach ([
+            [fn (array $schema): Component => Repeater::make('lines')->schema($schema), fn (array $items): array => $items],
+            [fn (array $schema): Component => Builder::make('lines')->blocks([Block::make('fare')->schema($schema)]), fn (array $items): array => array_map(fn (array $item): array => ['type' => 'fare', 'data' => $item], $items)],
+        ] as [$list, $as]) {
+            ($this->serve)(fn (): array => [$close($list([Hidden::make('key'), TextInput::make('name')]))]);
+            $lines = $as([['key' => 'k1', 'name' => 'a'], ['key' => 'k2', 'name' => 'b']]);
+            $this->expense->update(['lines' => $lines]);
+
+            expect(($this->save)(['lines' => $as($refused)])->structured['errors'] ?? [])->toHaveKey('lines')
+                ->and($this->expense->refresh()->lines)->toBe($lines)
+                ->and(($this->save)(['lines' => $as($taken)])->isError)->toBeFalse()
+                ->and($this->expense->refresh()->lines)->toBe($as($taken));
+        }
+    })->with([
+        'addable' => [fn (Component $list): Component => $list->addable(false), [['key' => 'k1', 'name' => 'a'], ['key' => 'k2', 'name' => 'b'], ['name' => 'c']], [['key' => 'k2', 'name' => 'c']]],
+        'deletable' => [fn (Component $list): Component => $list->deletable(false), [['key' => 'k1', 'name' => 'a']], [['key' => 'k2', 'name' => 'b'], ['key' => 'k1', 'name' => 'c']]],
+        'reorderable' => [fn (Component $list): Component => $list->reorderable(false), [['key' => 'k2', 'name' => 'b'], ['key' => 'k1', 'name' => 'a']], [['key' => 'k1', 'name' => 'c'], ['key' => 'k2', 'name' => 'b']]],
+    ]);
+
+    it('has no more of a block than its picker gives', function (): void {
+        ($this->serve)(fn (): array => [Builder::make('lines')->blocks([Block::make('total')->maxItems(1)->schema([TextInput::make('name')])])]);
+        $total = fn (string $name): array => ['type' => 'total', 'data' => ['name' => $name]];
+
+        expect(($this->save)(['lines' => [$total('a'), $total('b')]])->structured['errors']['lines'][0] ?? '')->toContain('[total]')
+            ->and(($this->save)(['lines' => [$total('a')]])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->lines)->toBe([$total('a')]);
     });
 });
 
