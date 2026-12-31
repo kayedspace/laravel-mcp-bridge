@@ -874,7 +874,7 @@ class FilamentExecutor implements ExecutesTools
 
         // Withheld by its path in the answer, or by its name alone.
         $withheld = array_values(array_filter($this->withheld($resource, $target), 'is_string'));
-        $isWithheld = fn (string $field): bool => $this->redactor->isWithheld("data.{$field}", $withheld);
+        $isWithheld = fn (string $field): bool => $this->redactor->isFieldWithheld($field, $withheld, 'data');
 
         // Keyed by the attribute it comes from, so a redacted title leaves
         // the preview the way the field itself would, and one the model or

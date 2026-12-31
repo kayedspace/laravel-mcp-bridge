@@ -1546,6 +1546,29 @@ describe('a list a person changes in the panel', function (): void {
         expect($get())->toMatchArray(['lines.name' => []]);
     });
 
+    it('is read without what a name that holds it withholds, and names none of it in a confirmation', function (array $settings, array $security): void {
+        ExpenseResource::$infolist = fn (): array => [TextEntry::make('title'), TextEntry::make('meta.note'), RepeatableEntry::make('lines')->schema([TextEntry::make('name')])];
+        config()->set('mcp-bridge.security.withhold', $security);
+        config()->set('mcp-bridge.sources.filament.resources', [ExpenseResource::class => ['operations' => ['get'], 'scopes' => ['expenses:write'], 'abilities' => ['change-expenses'], 'withhold' => $settings]]);
+        $this->refreshMcpTools();
+        $this->expense->update(['lines' => [['name' => 'Pen']]]);
+        $get = fn (): array => $this->callMcpTool('filament_get_expense', ['id' => $this->expense->id], $this->agent)->structured['data'];
+
+        expect($get())->toBe(['id' => $this->expense->id, 'title' => 'Taxi'])
+            ->and($this->mcpTool('filament_get_expense')->output->fields)->toBe(['id', 'title']);
+
+        // Named since the manifest was built, it holds as well.
+        config()->set('mcp-bridge.security.withhold', []);
+        config()->set('mcp-bridge.sources.filament.resources.'.ExpenseResource::class.'.withhold', []);
+        $this->refreshMcpTools();
+        expect($get())->toHaveKeys(['lines.name', 'meta.note']);
+        config()->set('mcp-bridge.security.withhold', ['data.lines', 'meta']);
+        expect($get())->toBe(['id' => $this->expense->id, 'title' => 'Taxi']);
+    })->with([
+        'of the resource' => [['lines', 'meta'], []],
+        'of security.withhold' => [[], ['lines', 'data.meta']],
+    ]);
+
     it('says of one that was there to send it as it was, and of a new one to leave out what no agent fills', function (): void {
         ($this->serve)(fn (): array => [Repeater::make('lines')->deletable(false)->reorderable(false)->schema([
             TextInput::make('name'), TextInput::make('price')->disabled()->dehydrated(),

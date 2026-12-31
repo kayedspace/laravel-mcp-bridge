@@ -1361,7 +1361,7 @@ class FilamentSource implements PreviewsCalls, Source
     protected function unknownPreview(array $settings, array $shown, string $resource): ?string
     {
         $withheld = $this->strings($this->settings($resource)['withhold'] ?? null);
-        $unknown = array_values(array_diff($this->strings($settings['preview'] ?? null), array_diff($shown, $withheld)));
+        $unknown = array_values(array_diff($this->strings($settings['preview'] ?? null), array_filter($shown, fn (string $field): bool => ! self::isUnder($withheld, $field))));
 
         return $unknown === []
             ? null
@@ -1754,13 +1754,24 @@ class FilamentSource implements PreviewsCalls, Source
     {
         $withheld = $this->strings($settings['withhold'] ?? null);
 
-        return fn (string $column): bool => ! in_array($column, $withheld, true)
-            && ! $this->redactor->isWithheld($column)
+        return fn (string $column): bool => ! self::isUnder($withheld, $column)
+            && ! $this->redactor->isFieldWithheld($column)
             // By its path in the answer too: `data.status` names the row's own
             // status, which a filter may call by its table.
-            && ! $this->redactor->isWithheld('data.'.($model === null ? $column : Str::chopStart($column, $model->getTable().'.')))
+            && ! $this->redactor->isFieldWithheld($model === null ? $column : Str::chopStart($column, $model->getTable().'.'), at: 'data')
             && ! $this->redactor->isSecret($column)
             && ($model === null || ! $this->hidden($model, $column, fn (Model $model, string $attribute): bool => in_array($attribute, $model->getHidden(), true)));
+    }
+
+    /**
+     * Whether one of the names is a column's, or holds it as `customer` does
+     * `customer.email`.
+     *
+     * @param  list<string>  $names
+     */
+    protected static function isUnder(array $names, string $column): bool
+    {
+        return array_filter($names, fn (string $name): bool => str_starts_with("{$column}.", "{$name}.")) !== [];
     }
 
     /**

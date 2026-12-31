@@ -106,7 +106,7 @@ class Redactor
         foreach ($values as $key => $value) {
             $path = is_string($key) ? ($at === '' ? $key : "{$at}.{$key}") : $at;
 
-            if (is_string($key) && ($this->isSecret($key) || $this->isWithheld($path, $withheld))) {
+            if (is_string($key) && ($this->isSecret($key) || $this->isFieldWithheld($key, $withheld, $at))) {
                 continue;
             }
 
@@ -140,6 +140,27 @@ class Redactor
     {
         foreach ([...$this->withheld(), ...$also] as $name) {
             if ($this->endsIn($path, $name)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether a key is withheld, or a name above it that it says itself: a
+     * Filament field says in one key what another answer nests, and
+     * `customer` takes all of a customer there too.
+     *
+     * @param  list<string>  $also  names one tool withholds besides `security.withhold`
+     * @param  string  $at  the keys that lead to it
+     */
+    public function isFieldWithheld(string $field, array $also = [], string $at = ''): bool
+    {
+        foreach (explode('.', $field) as $segment) {
+            $at = $at === '' ? $segment : "{$at}.{$segment}";
+
+            if ($this->isWithheld($at, $also)) {
                 return true;
             }
         }

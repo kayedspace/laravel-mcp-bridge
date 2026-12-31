@@ -283,7 +283,7 @@ Gate::define('view-tickets', fn (User $user): bool => $user->is_staff);
 | `confirm` | `true` or `false`: ask for [confirmation](/guide/security#destructive-calls-and-confirmation) whatever the tool's safety says. Unset, a tool asks when it is destructive and `security.destructive` is `confirm`. |
 | `rate_limit` | A limit for this resource's tools, such as `30/minute`, over `sources.filament.rate_limit`. |
 | `preview` | Fields of the record a confirmation names beside its title. Only a field `get` shows and the resource does not withhold; anything else refuses the tool. |
-| `withhold` | Field names, exactly as the table or infolist names them (`customer.address`), that list and get never read and no answer or preview of this resource's tools ever carries. The record key cannot be withheld, since `get` takes it. `security.withhold` applies on top, to every tool. |
+| `withhold` | Field names, exactly as the table or infolist names them (`customer.address`), or a name above them (`customer`, for all of a customer's fields), that list and get never read and no answer or preview of this resource's tools ever carries. The record key cannot be withheld, since `get` takes it. `security.withhold` applies on top, to every tool. |
 
 ## The fields come from the resource
 
