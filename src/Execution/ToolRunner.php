@@ -222,46 +222,32 @@ class ToolRunner
      * A tool that declares nothing is left alone: a remote tool with a
      * free-form schema reads the same as one with no inputs, and only the
      * first would be harmed.
-     *
-     * What was sent under such a name stays out of the trail: a secret whose
-     * name is misspelt is still one, and no setting knows the name.
      */
     protected function unknownArguments(ToolCall $call): ?ToolResult
     {
-        $fields = $call->definition->input->fields;
-
-        if ($fields === []) {
-            return null;
-        }
-
-        $declared = [];
-        $visible = [];
-
-        foreach ($fields as $field) {
-            $name = explode('.', $field->path, 2)[0];
-            $declared[$name] = true;
-
-            if (! $field->hidden) {
-                $visible[$name] = true;
-            }
-        }
-
-        $unknown = array_keys(array_diff_key($call->arguments, $declared));
+        $unknown = $call->definition->input->undeclared($call->arguments);
 
         if ($unknown === []) {
             return null;
         }
 
+        $visible = [];
+
+        foreach ($call->definition->input->fields as $field) {
+            if (! $field->hidden) {
+                $visible[explode('.', $field->path, 2)[0]] = true;
+            }
+        }
+
         return new ToolResult(
             text: sprintf(
                 'Unknown argument [%s]. [%s] accepts: %s.',
-                implode(', ', array_map('strval', $unknown)),
+                implode(', ', $unknown),
                 $call->definition->name,
                 $visible === [] ? 'no arguments' : implode(', ', array_keys($visible)),
             ),
             isError: true,
             errorCode: 'MCP_BRIDGE_UNKNOWN_ARGUMENT',
-            meta: ['audit_mask' => array_map('strval', $unknown)],
         );
     }
 

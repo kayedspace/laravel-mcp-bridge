@@ -44,7 +44,9 @@ class AuditRecorder
             status: $status,
             durationMs: $durationMs,
             confirmed: $call->confirm !== null,
-            masked: $this->masked($call->definition, $result),
+            // A secret whose name is misspelt is still one, and no setting
+            // knows the name, whoever refused the call.
+            masked: [...$this->masked($call->definition, $result), ...$call->definition->input->undeclared($call->arguments)],
         ));
     }
 

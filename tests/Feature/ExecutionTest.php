@@ -85,13 +85,16 @@ it('refuses an argument no field declares and names the ones it accepts', functi
         ->and($result->text)->toContain('per_page');
 });
 
-it('keeps what was sent under a name no field declares out of the trail, since it can be a secret misspelt', function () {
+it('keeps what was sent under a name no field declares out of the trail, since it can be a secret misspelt', function (bool $isAllowed) {
+    config(['mcp-bridge.mode' => 'opt-in']);
     createAuditTable();
-    app(ToolRunner::class)->run(callTool(toolNamed('list_courses'), ['per_page' => 2, 'pasword' => 'hunter2']));
+    $definition = $isAllowed ? toolNamed('list_courses') : definition(input: toolNamed('list_courses')->input);
+    $refused = app(ToolRunner::class)->run(callTool($definition, ['per_page' => 2, 'pasword' => 'hunter2'], new TokenUser([], 7)));
     app(DeferredCallbackCollection::class)->invoke();
 
-    expect(McpAuditEntry::query()->sole()->arguments)->toBe(['per_page' => 2, 'pasword' => '[redacted]']);
-});
+    expect($refused->errorCode)->toBe($isAllowed ? 'MCP_BRIDGE_UNKNOWN_ARGUMENT' : 'MCP_BRIDGE_SCOPE')
+        ->and(McpAuditEntry::query()->sole()->arguments)->toBe(['per_page' => 2, 'pasword' => '[redacted]']);
+})->with(['by someone the tool is for' => true, 'by someone without its scope' => false]);
 
 it('lets every argument through to a tool that declares no inputs', function () {
     $result = app(ToolRunner::class)->run(callTool(definition(), ['anything' => 1]));
