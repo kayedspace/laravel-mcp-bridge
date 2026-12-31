@@ -568,6 +568,13 @@ describe('a list sent', function (): void {
             expect(($this->save)(['title' => 'Bus', 'lines' => $nothing])->structured['errors'] ?? [])->toHaveKey('lines');
         }
 
+        // An item nobody filled is one all the same.
+        $this->expense->update(['lines' => [['name' => null]]]);
+        expect(($this->save)(['title' => 'Bus', 'lines' => null])->structured['errors'] ?? [])->toHaveKey('lines')
+            // But the blank one a new record starts with is nobody's yet.
+            ->and(($this->create)(['title' => 'Bus', 'lines' => null])->isError)->toBeFalse();
+        $this->expense->update(['lines' => [['name' => 'Pen']]]);
+
         expect($this->expense->refresh()->only('title', 'lines'))->toBe(['title' => 'Taxi', 'lines' => [['name' => 'Pen']]])
             ->and(($this->save)(['lines' => []])->isError)->toBeFalse()
             ->and($this->expense->refresh()->lines)->toBe([])

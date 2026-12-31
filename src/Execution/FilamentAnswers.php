@@ -329,8 +329,9 @@ class FilamentAnswers
                     continue;
                 }
 
-                // Nothing sent for a list there is nothing in.
-                if ($isList && ! is_array($value) && $this->isNothing($value) && $this->isNothing($was)) {
+                // Nothing sent for a list there is nothing in. An item nobody
+                // filled is one, but for the blank ones a new record starts with.
+                if ($isList && ! is_array($value) && $this->isNothing($value) && ($this->recordless ? $this->isNothing($was) : Arr::wrap($was) === [])) {
                     continue;
                 }
 
