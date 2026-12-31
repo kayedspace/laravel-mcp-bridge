@@ -15,6 +15,7 @@ use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\ToolDefinition;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Models\McpUpload;
+use Symfony\Component\Mime\MimeTypes;
 
 /**
  * An address that takes one file for one input of one tool, for the person
@@ -57,11 +58,15 @@ class UploadLinks
 
     /**
      * Signed without its host, which a proxy or an application served on
-     * many of them can change on the way.
+     * many of them can change on the way. A tenant's says where its tools
+     * look for the file, which the page may not.
      */
     public function url(McpUpload $upload): string
     {
-        $signed = URL::temporarySignedRoute(self::ROUTE, $upload->expires_at ?? Date::now(), ['upload' => $upload->id], absolute: false);
+        $signed = URL::temporarySignedRoute(self::ROUTE, $upload->expires_at ?? Date::now(), [
+            'upload' => $upload->id,
+            ...($upload->tenant === null ? [] : ['place' => $this->uploads->place($upload)]),
+        ], absolute: false);
 
         return URL::route(self::ROUTE, ['upload' => $upload->id]).'?'.Str::after($signed, '?');
     }
@@ -72,6 +77,14 @@ class UploadLinks
         $upload = $request->hasValidRelativeSignature() ? McpUpload::query()->find($id) : null;
 
         return $upload === null || $upload->hasExpired() ? null : $upload;
+    }
+
+    /** Whether the page stores a link's file where the tool it is for will look for it. */
+    public function isInPlace(Request $request, McpUpload $upload): bool
+    {
+        $place = $request->query('place');
+
+        return $place === null || $place === $this->uploads->place($upload);
     }
 
     /** The tool a link was made for, as it is served now. */
@@ -109,8 +122,23 @@ class UploadLinks
         return min($limits);
     }
 
-    /** @return list<string> the types an input takes, as a browser's file picker reads them; none for any */
+    /**
+     * What a browser's file picker is given: each type with every ending a
+     * file of it has, since a system that does not know the type greys such
+     * a file out.
+     *
+     * @return list<string>
+     */
     public function accept(Field $field): array
+    {
+        return array_values(array_unique(array_merge(...array_map(
+            fn (string $type): array => [$type, ...self::endings($type)],
+            $this->types($field),
+        ))));
+    }
+
+    /** @return list<string> the types an input takes, such as `.pdf`, `image/png` or `image/*`; none for any */
+    public function types(Field $field): array
     {
         $types = [];
         $image = false;
@@ -127,6 +155,12 @@ class UploadLinks
         }
 
         return $types === [] && $image ? ['image/*'] : array_values(array_unique($types));
+    }
+
+    /** @return list<string> the endings of a file of a type, the usual one first */
+    public static function endings(string $type): array
+    {
+        return array_values(array_map(fn (string $ending): string => '.'.$ending, MimeTypes::getDefault()->getExtensions($type)));
     }
 
     protected function kilobytes(): int

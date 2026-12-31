@@ -180,6 +180,19 @@ class UploadStore
     }
 
     /**
+     * Where this request stores an upload's file, in a word that tells
+     * nobody the path. Tenancy can give each tenant a disk of its own, and
+     * then a file that arrives outside its tenant is where no tool looks.
+     */
+    public function place(McpUpload $upload): string
+    {
+        $root = $this->filesystem->disk($upload->disk)->path('');
+
+        // One directory has more than one name where a release links to it.
+        return hash('xxh128', realpath($root) ?: $root);
+    }
+
+    /**
      * The uploads a call names, by the path of each, its file arrived or
      * not. Null for one that is not this caller's to use here.
      *

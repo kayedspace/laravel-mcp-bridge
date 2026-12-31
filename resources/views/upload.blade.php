@@ -8,7 +8,8 @@
     $person   who the assistant is connected as, or null
     $tool     the title of the tool the file is for
     $field    the name of its input
-    $accept   the types it takes, such as .pdf or image/*; none for any
+    $types    the types it takes, such as .pdf or image/*; none for any
+    $accept   the same for the browser's file picker
     $size     the largest file, such as 10 MB
 
     The form posts `file` back to the address it was opened at.
@@ -91,7 +92,7 @@
                 <small>{{ __('mcp-bridge::upload.open.drop') }}</small>
                 <input type="file" name="file" required @if ($accept !== []) accept="{{ implode(',', $accept) }}" @endif aria-describedby="limits @if ($state === 'invalid') error @endif">
             </label>
-            <p class="limits" id="limits">{{ __('mcp-bridge::upload.open.size', ['size' => $size]) }}@if ($accept !== []) · <bdi>{{ implode(', ', $accept) }}</bdi>@endif</p>
+            <p class="limits" id="limits">{{ __('mcp-bridge::upload.open.size', ['size' => $size]) }}@if ($types !== []) · <bdi>{{ implode(', ', $types) }}</bdi>@endif</p>
             <p class="error" id="error" role="alert" @if ($state !== 'invalid') hidden @endif>{{ $state === 'invalid' ? $message : '' }}</p>
             <progress max="1" value="0" aria-label="{{ __('mcp-bridge::upload.open.sending') }}" hidden></progress>
             <button type="submit">{{ __('mcp-bridge::upload.open.send') }}</button>

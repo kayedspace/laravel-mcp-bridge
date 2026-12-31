@@ -14,8 +14,10 @@ use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use KayedSpace\McpBridge\Contracts\ResolvesTenant;
+use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Doctor\Check;
 use KayedSpace\McpBridge\Doctor\Checkup;
+use KayedSpace\McpBridge\Enums\FieldType;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\McpBridgeServiceProvider;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
@@ -172,6 +174,23 @@ describe('the page', function (): void {
             ->assertJsonPath('errors.file.0', 'The file is larger than 64 KB, the most this link takes.');
     });
 
+    it('has words of its own for a file the application has none for in that language', function (): void {
+        enableUploadLinks();
+        app()->setLocale('ar');
+        app('translator')->setFallback('ar');
+
+        sendTo(coverLink(), cover('cover.pdf'))->assertUnprocessable()->assertJsonPath('errors.file.0', __('mcp-bridge::upload.invalid.text'));
+    });
+
+    it('names a type by the ending people know, and gives the file picker every one of them', function (): void {
+        $links = app(UploadLinks::class);
+        $field = new Field(path: 'subtitles', type: FieldType::String, file: ['file', 'mimetypes:application/x-subrip,text/plain,image/*']);
+
+        expect($links->types($field))->toBe(['application/x-subrip', 'text/plain', 'image/*'])
+            ->and($links->accept($field))->toContain('application/x-subrip', '.srt', '.txt', '.log', 'image/*')
+            ->and($links->accept(new Field(path: 'any', type: FieldType::String, file: ['file'])))->toBe([]);
+    });
+
     it('is shown in the application\'s language, from a view the application can publish', function (): void {
         enableUploadLinks();
         app()->setLocale('ar');
@@ -261,6 +280,24 @@ describe('who may send a file', function (): void {
         'another, signed in' => ['web', 'south', 403],
         'none, signed in' => ['web', null, 403],
     ]);
+
+    it('takes none on a page that stores where no tool of the tenant looks', function (): void {
+        Tenancy::$current = 'north';
+        app()->bind(ResolvesTenant::class, TenantResolver::class);
+        enableUploadLinks();
+        $link = coverLink();
+        $url = app(UploadLinks::class)->url($link);
+
+        // A tenant can have a disk of its own, and this page knows no tenant.
+        Tenancy::$current = null;
+        config(['filesystems.disks.local.root' => sys_get_temp_dir()]);
+        Storage::forgetDisk('local');
+        $this->withoutExceptionHandling();
+
+        expect(fn () => $this->get($url))->toThrow(RuntimeException::class, 'mcp-bridge.uploads.link.middleware')
+            ->and(fn () => sendTo($url, cover()))->toThrow(RuntimeException::class)
+            ->and($link->refresh()->isAwaited())->toBeTrue();
+    });
 
     it('asks for the owner to be signed in where a guard is set', function (): void {
         Route::get('sign-in', fn () => 'sign in')->name('login');

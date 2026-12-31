@@ -54,13 +54,25 @@ To take the file only from the person themselves, name the guard they sign in on
 ],
 ```
 
-Someone who is not signed in is sent to your sign-in page, and anyone else is refused. On a multi-tenant application the page then has to know the tenant, so add your tenancy middleware to `uploads.link.middleware`: a link opened outside its own tenant is refused. A shell has nobody signed in, so the agent is not told of `curl` then.
+Someone who is not signed in is sent where your application sends any guest, and anyone else is refused. Laravel sends a guest to the route named `login`, and answers a bare `401` where there is none. Name another page, such as a panel's own, in `bootstrap/app.php`:
+
+```php
+->withMiddleware(function (Middleware $middleware): void {
+    $middleware->redirectGuestsTo(fn (Request $request): string => $request->routeIs('mcp-bridge.upload*')
+        ? '/admin/login'
+        : route('login'));
+})
+```
+
+A shell has nobody signed in, so the agent is not told of `curl` then.
+
+On a multi-tenant application the page has to know the tenant, so add your tenancy middleware to `uploads.link.middleware`. A link opened in another tenant is refused, and so is one with a guard opened outside any. One with no guard takes its file outside a tenant too, as long as the page stores it on the disk the tenant's tools read. Where tenancy gives each tenant a disk of its own, the page answers `500` before it takes a file, and your log says what to add.
 
 A link stops taking a file when the [kill switch](/guide/operations#the-kill-switch) turns off `request_upload` or the tool the file is for, by name, source, server or all at once, when the `accessMcp` gate no longer lets the person in, and when the person is no longer there.
 
 ### Its address and its page
 
-`uploads.link.path`, `domain` and `middleware` say where the page is and what it runs through. `web` is the default, without its CSRF check, which a shell could not pass and the signature stands in for. Add a throttle or your tenancy middleware there.
+`uploads.link.path`, `domain` and `middleware` say where the page is and what it runs through. `web` is the default, without its CSRF check, which a shell could not pass and the signature stands in for. Add a throttle or your [tenancy middleware](#who-can-send-a-file) there.
 
 The page is one Blade file with no assets, in English and Arabic, light and dark. Publish it to make it yours:
 

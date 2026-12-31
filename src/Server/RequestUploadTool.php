@@ -137,7 +137,7 @@ class RequestUploadTool extends Tool
         $this->trail->record($this->name(), $server, $actor::class, $actor->getAuthIdentifier(), ['tool' => $tool->name, 'field' => $field->path], $this->clientName($request));
 
         $ends = $upload->expires_at?->toIso8601String();
-        $accept = $this->links->accept($field);
+        $accept = $this->links->types($field);
         // A shell has nobody signed in to the application.
         $shell = UploadLinks::guard($this->config) !== null
             ? ''

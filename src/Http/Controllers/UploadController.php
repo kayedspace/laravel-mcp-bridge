@@ -22,6 +22,7 @@ use KayedSpace\McpBridge\Server\RequestUploadTool;
 use KayedSpace\McpBridge\Uploads\UploadLinks;
 use KayedSpace\McpBridge\Uploads\UploadStore;
 use KayedSpace\McpBridge\Uploads\UploadTrail;
+use RuntimeException;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -78,7 +79,10 @@ final class UploadController
         $validator = $this->validator->make(['file' => $file], ['file' => $this->links->rules($field)], [], ['file' => __('mcp-bridge::upload.file')]);
 
         if ($validator->fails() || ! $file instanceof UploadedFile) {
-            return $this->answer($request, $link, 'invalid', $validator->errors()->first('file'));
+            $error = $validator->errors()->first('file');
+
+            // An application with no validation lines in the page's language has only their keys.
+            return $this->answer($request, $link, 'invalid', str_starts_with($error, 'validation.') ? __('mcp-bridge::upload.invalid.text') : $error);
         }
 
         if (! $this->uploads->receive($link, $file)) {
@@ -126,7 +130,10 @@ final class UploadController
             }
         }
 
-        return 'open';
+        return $this->links->isInPlace($request, $link) ? 'open' : throw new RuntimeException(
+            "The page of an upload link stores on another [{$link->disk}] disk than the tenant the link was made in, so no tool would find the file. "
+            .'Add the middleware that identifies the tenant to mcp-bridge.uploads.link.middleware.',
+        );
     }
 
     /**
@@ -196,6 +203,7 @@ final class UploadController
             'tool' => $tool->title ?? Str::headline($tool->name),
             'field' => Str::headline(Str::afterLast(Field::unstarred($field->path), '.')),
             'accept' => $this->links->accept($field),
+            'types' => array_values(array_unique(array_map(fn (string $type): string => UploadLinks::endings($type)[0] ?? $type, $this->links->types($field)))),
             'size' => $this->size($this->links->bytes($field)),
         ];
     }
