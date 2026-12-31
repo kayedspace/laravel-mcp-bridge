@@ -613,6 +613,28 @@ describe('a list sent', function (): void {
         'reorderable' => [fn (Component $list): Component => $list->reorderable(false), [['key' => 'k2', 'name' => 'b'], ['key' => 'k1', 'name' => 'a']], [['key' => 'k1', 'name' => 'c'], ['key' => 'k2', 'name' => 'b']]],
     ]);
 
+    it('keeps its blocks and their order where the form lets nobody change them', function (Closure $close, array $refused, array $taken): void {
+        ($this->serve)(fn (): array => [$close(Builder::make('lines')->blocks(array_map(fn (string $type): Block => Block::make($type)->schema([TextInput::make('name')]), ['fare', 'meal', 'note'])))]);
+        $as = fn (array $types): array => array_map(fn (string $type): array => ['type' => $type, 'data' => ['name' => 'new']], $types);
+        $lines = array_map(fn (array $block): array => [...$block, 'data' => ['name' => 'old']], $as(['fare', 'meal', 'fare']));
+
+        foreach ([[$refused, true], [$taken, false]] as [$lists, $isRefused]) {
+            foreach ($lists as $types) {
+                $this->expense->update(['lines' => $lines]);
+                $result = ($this->save)(['lines' => $as($types)]);
+
+                expect($result->isError)->toBe($isRefused, implode(', ', $types).' '.$result->text)
+                    ->and($this->expense->refresh()->lines)->toBe($isRefused ? $lines : $as($types));
+            }
+        }
+    })->with([
+        'none added' => [fn (Builder $list): Builder => $list->addable(false), [['fare', 'note'], ['meal', 'meal'], ['fare', 'meal', 'fare', 'fare']], [['meal', 'fare'], ['fare', 'meal', 'fare']]],
+        'none deleted' => [fn (Builder $list): Builder => $list->deletable(false), [['fare', 'meal', 'note'], ['fare', 'fare']], [['meal', 'fare', 'fare', 'note']]],
+        'none added or moved' => [fn (Builder $list): Builder => $list->addable(false)->reorderable(false), [['meal', 'fare', 'fare']], [['meal', 'fare'], ['fare', 'fare']]],
+        'none deleted or moved' => [fn (Builder $list): Builder => $list->deletable(false)->reorderable(false), [['meal', 'fare', 'fare']], [['note', 'fare', 'meal', 'note', 'fare']]],
+        'only changed' => [fn (Builder $list): Builder => $list->addable(false)->deletable(false)->reorderable(false), [['fare', 'fare', 'meal'], ['fare', 'meal']], [['fare', 'meal', 'fare']]],
+    ]);
+
     it('has its items changed where none can be added or deleted, though a new one would hold the same', function (): void {
         ($this->serve)(fn (): array => [Repeater::make('lines')->addable(false)->deletable(false)->schema([
             TextInput::make('name'),

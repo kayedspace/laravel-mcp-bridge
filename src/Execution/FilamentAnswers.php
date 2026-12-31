@@ -491,23 +491,10 @@ class FilamentAnswers
         $this->items[(string) $list->getStatePath()] = [];
         $matched = $this->matched($list, $schemas, $name, $items, $answers, array_values($held ?? []));
 
-        if ($allowed !== null) {
-            // One that is new and one that is gone are one that was edited,
-            // unless the one gone had what no agent fills.
-            $places = array_values(array_map(fn (array $one): int => $one['place'], array_replace(array_intersect_key($schemas, $matched), $matched)));
-            $left = array_diff_key(array_values($held), array_flip($places));
-            $own = count(array_filter(array_intersect_key($allowed['own'], $left)));
-            $loose = count($left) - $own;
-            $new = count($schemas) - count($places);
-            $inOrder = $places;
-            sort($inOrder);
+        $why = $allowed === null ? null : self::disallowed($allowed, $this->kinds($list, $held, $items, $matched, $allowed['own']));
 
-            match (true) {
-                $new > $loose && ! $allowed['add'] => $refuse('takes no more items here: send the ones it has, or fewer new ones.'),
-                ($own > 0 || $loose > $new) && ! $allowed['delete'] => $refuse('lets nobody delete an item here: send each one it has, as it was read, with your changes.'),
-                $inOrder !== $places && ! $allowed['move'] => $refuse('lets nobody move an item here: send them in the order they have.'),
-                default => null,
-            };
+        if ($why !== null) {
+            $refuse($why);
         }
 
         foreach ($fires ? $schemas : [] as $key => $schema) {
@@ -523,7 +510,7 @@ class FilamentAnswers
      *
      * @param  array<array-key, mixed>  $held  the items that were there before
      * @param  array<array-key, array<array-key, mixed>>  $items  the items sent
-     * @return array{add: bool, delete: bool, move: bool, own: list<bool>}
+     * @return array{add: bool, delete: bool, move: bool, own: list<bool>} each item by its place
      */
     protected function allowed(Repeater|BlockList $list, array $held, array $items): array
     {
@@ -531,7 +518,18 @@ class FilamentAnswers
         $list->rawState($held);
         $allowed = ['add' => $add, 'delete' => $list->isDeletable(), 'move' => $list->isReorderable(), 'own' => []];
 
-        foreach ($list->getItems() as $item) {
+        $schemas = $list->getItems();
+
+        foreach (array_keys($held) as $key) {
+            $item = $schemas[$key] ?? null;
+
+            // A block the form no longer has.
+            if ($item === null) {
+                $allowed['own'][] = false;
+
+                continue;
+            }
+
             $kept = array_map(fn (FormField $field): mixed => $field->getRawState(), $this->closed($item));
             $item->rawState([])->clearCachedChildSchemas();
             $item->fill();
@@ -541,6 +539,72 @@ class FilamentAnswers
         }
 
         return $allowed;
+    }
+
+    /**
+     * What each item is, among those there were and those sent: the same one
+     * in both, or one of its block that any of that block can be, since one
+     * that is new and one that is gone are one that was edited. One that is
+     * gone and had what no agent fills is nobody's edit.
+     *
+     * @param  array<array-key, mixed>  $held  the items that were there before
+     * @param  array<array-key, array<array-key, mixed>>  $items  the items sent
+     * @param  array<array-key, array{place: int, had: array<array-key, mixed>, told: bool}>  $matched
+     * @param  list<bool>  $own
+     * @return array{list<string>, list<string>} those there were, and those sent
+     */
+    protected function kinds(Repeater|BlockList $list, array $held, array $items, array $matched, array $own): array
+    {
+        $kind = fn (mixed $item): string => 'any '.($list instanceof BlockList && is_array($item) && is_string($item['type'] ?? null) ? $item['type'] : '');
+        $taken = array_column($matched, 'told', 'place');
+        $was = $now = [];
+
+        foreach (array_values($held) as $place => $item) {
+            $was[] = match (true) {
+                $taken[$place] ?? false => "item {$place}",
+                $own[$place] && ! isset($taken[$place]) => "gone {$place}",
+                default => $kind($item),
+            };
+        }
+
+        foreach ($items as $key => $item) {
+            $now[] = $matched[$key]['told'] ?? false ? "item {$matched[$key]['place']}" : $kind($item);
+        }
+
+        return [$was, $now];
+    }
+
+    /**
+     * Why nobody gets from the items there were to those sent with the
+     * buttons the form gives, or null when a person can.
+     *
+     * @param  array{add: bool, delete: bool, move: bool, own: list<bool>}  $allowed
+     * @param  array{list<string>, list<string>}  $kinds
+     */
+    protected static function disallowed(array $allowed, array $kinds): ?string
+    {
+        [$was, $now] = [$anyWas, $anyNow] = $kinds;
+        sort($anyWas, SORT_STRING);
+        sort($anyNow, SORT_STRING);
+
+        // Whether each of these is one of those, in the order they have.
+        $isIn = function (array $these, array $those): bool {
+            foreach ($those as $one) {
+                if ($these !== [] && $these[0] === $one) {
+                    array_shift($these);
+                }
+            }
+
+            return $these === [];
+        };
+        $same = fn (array $kinds): array => array_values(array_filter($kinds, fn (mixed $kind): bool => is_string($kind) && str_starts_with($kind, 'item ')));
+
+        return match (true) {
+            ! $allowed['add'] && ! $isIn($anyNow, $anyWas) => 'takes no more items here: send the ones it has, or fewer new ones.',
+            ! $allowed['delete'] && ! $isIn($anyWas, $anyNow) => 'lets nobody delete an item here: send each one it has, as it was read, with your changes.',
+            ! $allowed['move'] && ! ($isIn($same($now), $same($was)) && ($allowed['add'] || $isIn($now, $was)) && ($allowed['delete'] || $isIn($was, $now))) => 'lets nobody move an item here: send them in the order they have.',
+            default => null,
+        };
     }
 
     /**
@@ -573,7 +637,7 @@ class FilamentAnswers
      * @param  array<array-key, array<array-key, mixed>>  $items  the items sent, each with its block's type
      * @param  array<array-key, array<array-key, mixed>>  $answers  what was sent for the fields of each
      * @param  list<mixed>  $held  the items that were there before
-     * @return array<array-key, array{place: int, had: array<array-key, mixed>}> the saved ones, by the key of the item each is, with what it had there
+     * @return array<array-key, array{place: int, had: array<array-key, mixed>, told: bool}> the saved ones, by the key of the item each is, with what it had there, and whether it is that one or only as near to it as to another
      */
     protected function matched(Repeater|BlockList $list, array $schemas, string $name, array $items, array $answers, array $held): array
     {
@@ -666,7 +730,7 @@ class FilamentAnswers
      * @param  array<int, mixed>  $saved  the items that were there, by their place
      * @param  array<int, int>  $places  those it can be, and how far from each it is
      * @param  non-empty-list<int>  $open  those of them no other item is, the nearest first
-     * @return array{place: int, had: array<array-key, mixed>}
+     * @return array{place: int, had: array<array-key, mixed>, told: bool}
      */
     protected function take(Repeater|BlockList $list, Schema $schema, int|string $key, string $name, array $answers, array $saved, array $places, array $open): array
     {
@@ -675,8 +739,10 @@ class FilamentAnswers
         foreach ([...$open, $open[0]] as $try => $place) {
             $one = $had = (array) $saved[$place];
 
+            $isTold = array_filter($places, fn (int $apart, int $other): bool => $apart === $places[$place] && ! $this->isSame($saved[$other], $one), ARRAY_FILTER_USE_BOTH) === [];
+
             // Which of them it is cannot be told, so it brings only what was sent.
-            if (array_filter($places, fn (int $apart, int $other): bool => $apart === $places[$place] && ! $this->isSame($saved[$other], $one), ARRAY_FILTER_USE_BOTH) !== []) {
+            if (! $isTold) {
                 $had = [];
 
                 foreach ($given as $path) {
@@ -691,7 +757,7 @@ class FilamentAnswers
             }
         }
 
-        return ['place' => $place, 'had' => $had];
+        return ['place' => $place, 'had' => $had, 'told' => $isTold];
     }
 
     /**
