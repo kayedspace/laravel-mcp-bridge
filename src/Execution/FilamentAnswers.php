@@ -1160,9 +1160,9 @@ class FilamentAnswers
 
     /**
      * A list and the fields of its items, by name: those it is written with,
-     * those each item it has now is given, and those each item that was there
-     * would have in the form as it stands, since a list that is sent takes the
-     * place of them all.
+     * and those each item that was there would have in the form as it stands,
+     * since a list that is sent takes the place of them all. A new item has
+     * nothing to lose, and what is sent for it is asked about field by field.
      *
      * @return array<string, Component>
      */
@@ -1170,19 +1170,22 @@ class FilamentAnswers
     {
         $path = (string) $list->getStatePath();
         $now = $list->getRawState();
-        $this->lists[$path] ??= $now;
+        $this->lists[$path] ??= $now ?? [];
+        $items = $list->rawState($this->lists[$path])->getItems();
+        // Filament leaves what a list is written with where the last item it
+        // built is, so this is asked once that is none of the new ones.
         $fields = $this->runner->fieldsIn($list, $name);
 
-        foreach ($this->lists[$path] === $now ? [$now] : [$this->lists[$path], $now] as $state) {
-            foreach ($list->rawState($state)->getItems() as $item) {
-                $item->clearCachedChildSchemas();
+        foreach ($items as $item) {
+            $item->clearCachedChildSchemas();
 
-                foreach (self::answerable($item, $item->getStatePath().'.') as $at => $field) {
-                    $within = self::name("{$name}.", (string) $at);
-                    $fields += $field instanceof Repeater || $field instanceof BlockList ? $this->listed($field, $within) : [$within => $field];
-                }
+            foreach (self::answerable($item, $item->getStatePath().'.') as $at => $field) {
+                $within = self::name("{$name}.", (string) $at);
+                $fields += $field instanceof Repeater || $field instanceof BlockList ? $this->listed($field, $within) : [$within => $field];
             }
         }
+
+        $list->rawState($now);
 
         return $fields;
     }

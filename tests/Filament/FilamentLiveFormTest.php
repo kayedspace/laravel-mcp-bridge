@@ -126,6 +126,19 @@ describe('a field another answer brings into the form', function (): void {
         expect($this->expense->refresh()->meta)->toBe(['note' => 'Late'])->and($this->expense->lines)->toBe([]);
     });
 
+    it('takes a list whose new item shows a file or a secret nobody sent', function (Closure $field): void {
+        Storage::fake('receipts');
+        ($this->serve)(itemBringsIn($field));
+
+        expect(($this->save)(['lines' => [['kind' => 'none'], ['kind' => 'bring']]])->structured['errors'] ?? [])->toBe([])
+            ->and($this->expense->refresh()->lines)->toBe([['kind' => 'none'], ['kind' => 'bring', 'held' => null]])
+            // The next list would drop what that one holds by then.
+            ->and(($this->save)(['lines' => [['kind' => 'bring']]])->structured['errors'] ?? [])->toHaveKey('lines');
+    })->with([
+        'a file' => [fn (): Component => FileUpload::make('held')->disk('receipts')],
+        'a secret' => [fn (): Component => TextInput::make('held')->password()],
+    ]);
+
     it('takes a secret its entry accepts, and leaves none in the trail', function (): void {
         ($this->serve)(bringsIn(TextInput::make('pin')->password()), ['accept_secrets' => ['meta.pin']]);
 
