@@ -342,6 +342,11 @@ it('takes a list of keys and values that is closed back as it was read', functio
         ->and($this->expense->refresh())
         ->meta->toBe(['note' => 'Late'])
         ->lines->toBe([['name' => 'Ink', 'tags' => ['colour' => 'red']]])
+        // As the text of it as well.
+        ->and(($this->save)(['meta' => '{"note":"Late"}', 'lines' => [['name' => 'Cap', 'tags' => '{"colour":"red"}']]])->structured['errors'] ?? [])->toBe([])
+        ->and($this->expense->refresh())
+        ->meta->toBe(['note' => 'Late'])
+        ->lines->toBe([['name' => 'Cap', 'tags' => ['colour' => 'red']]])
         ->and(($this->save)(['meta' => ['note' => 'Paid']])->structured['errors'] ?? [])->toHaveKey('meta');
 
     $this->expense->update(['meta' => null, 'lines' => [['name' => 'Pen', 'tags' => null]]]);

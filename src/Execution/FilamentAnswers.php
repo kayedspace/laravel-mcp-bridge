@@ -1017,7 +1017,7 @@ class FilamentAnswers
 
         // Filament reads any other text as no keys at all, which would drop
         // those there are. Nobody knows what is in it.
-        $isText = $field instanceof KeyValue && ! is_array($value) && ! blank($value) && ! is_array(is_string($value) ? json_decode($value, true) : null);
+        $isText = $field instanceof KeyValue && ! self::isKeyed($value);
         $this->masked += $isText ? [$name => true] : [];
 
         $value = self::mapped($field, $value);
@@ -1182,7 +1182,7 @@ class FilamentAnswers
      */
     protected function keyed(FormField $field, mixed $value): mixed
     {
-        if ($field instanceof KeyValue && (is_array($value) || blank($value))) {
+        if ($field instanceof KeyValue && self::isKeyed($value)) {
             return (new KeyValueStateCast)->set($value);
         }
 
@@ -1248,6 +1248,12 @@ class FilamentAnswers
             is_float($sent) && is_numeric($held) => (float) $held === $sent && abs($sent) < 2 ** 53,
             default => (string) $held === (string) $sent,
         };
+    }
+
+    /** Whether a KeyValue takes a value: keys and values, the text of them, or nothing. */
+    protected static function isKeyed(mixed $value): bool
+    {
+        return blank($value) || is_array(is_string($value) ? json_decode($value, true) : $value);
     }
 
     /**
