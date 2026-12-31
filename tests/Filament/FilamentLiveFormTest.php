@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Filament\Actions\Action;
 use Filament\Actions\EditAction;
+use Filament\Facades\Filament;
 use Filament\Forms\Components\Builder;
 use Filament\Forms\Components\Builder\Block;
 use Filament\Forms\Components\FileUpload;
@@ -27,6 +28,8 @@ use KayedSpace\McpBridge\Data\ToolResult;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Expense;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\ExpenseResource;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\ExpenseResource\EditExpense;
+use Livewire\Livewire;
 
 /*
  * What a form becomes once answers are in it: an answer can bring a field
@@ -702,6 +705,128 @@ describe('a list sent', function (): void {
         expect(($this->save)(['lines' => $totals])->structured['errors'] ?? [])->toHaveKey('lines')
             ->and(($this->save)(['title' => 'Two', 'lines' => $totals])->isError)->toBeFalse()
             ->and($this->expense->refresh()->lines)->toBe($totals);
+    });
+});
+
+/*
+ * What a person does to a list in the panel is what says whether an agent may:
+ * the page is filled and saved as a browser does it, and the same items are
+ * sent to the tool.
+ */
+describe('a list a person changes in the panel', function (): void {
+    beforeEach(function (): void {
+        $this->lists = [
+            'repeater' => [fn (array $schema): Component => Repeater::make('lines')->schema($schema), fn (array $item): array => $item, ''],
+            'builder' => [fn (array $schema): Component => Builder::make('lines')->blocks([Block::make('fare')->schema($schema)]), fn (array $item): array => ['type' => 'fare', 'data' => $item], 'data.'],
+        ];
+
+        /** Fills these fields of the items by their place, saves, and answers what was saved. */
+        $this->panel = function (array $changes, string $within): array {
+            Filament::setCurrentPanel('desk');
+            Filament::getCurrentPanel()->breadcrumbs(false);
+            $this->actingAs($this->agent, 'web');
+            $page = Livewire::test(EditExpense::class, ['record' => $this->expense->id])->assertOk();
+            $keys = array_keys($page->instance()->form->getRawState()['lines']);
+
+            foreach ($changes as $place => $fields) {
+                foreach ($fields as $name => $value) {
+                    $page->assertFormFieldIsEnabled("lines.{$keys[$place]}.{$within}{$name}")->fillForm(["lines.{$keys[$place]}.{$within}{$name}" => $value]);
+                }
+            }
+
+            $page->call('save')->assertHasNoFormErrors();
+
+            return $this->expense->refresh()->lines;
+        };
+    });
+
+    it('is changed in the same way by the tool, whatever its buttons', function (string $kind, array $schema, array $sent): void {
+        [$list, $as, $within] = $this->lists[$kind];
+        $lines = array_map($as, [['key' => 'K', 'name' => 'A', 'price' => '5'], ['key' => 'L', 'name' => 'B', 'price' => '5']]);
+        $lines = array_map(fn (array $line): array => $as(array_intersect_key($line['data'] ?? $line, $schema)), $lines);
+
+        foreach ([['C', 'D'], ['C', 'A'], ['B', 'A']] as $names) {
+            ($this->serve)(fn (): array => [$list(array_values(array_map(fn (Closure $field): Component => $field(), $schema)))]);
+            $this->expense->update(['lines' => $lines]);
+            $saved = ($this->panel)([['name' => $names[0]], ['name' => $names[1]]], $within);
+
+            foreach (range(0, 7) as $buttons) {
+                ($this->serve)(fn (): array => [$list(array_values(array_map(fn (Closure $field): Component => $field(), $schema)))
+                    ->addable(($buttons & 1) === 0)->deletable(($buttons & 2) === 0)->reorderable(($buttons & 4) === 0)]);
+                $this->expense->update(['lines' => $lines]);
+                $result = ($this->save)(['lines' => array_map(fn (array $line): array => $as(array_intersect_key($line['data'] ?? $line, array_flip(['name', ...$sent]))), $saved)]);
+
+                expect($result->isError)->toBeFalse(implode($names)." {$buttons} {$result->text}")
+                    ->and($this->expense->refresh()->lines)->toEqual($saved);
+            }
+        }
+    })->with(['repeater', 'builder'])->with([
+        'open fields alone' => [['name' => fn (): Component => TextInput::make('name')], []],
+        'a hidden key' => [['key' => fn (): Component => Hidden::make('key'), 'name' => fn (): Component => TextInput::make('name')], ['key']],
+        'a price that is closed' => [['name' => fn (): Component => TextInput::make('name'), 'price' => fn (): Component => TextInput::make('price')->disabled()->dehydrated()], ['price']],
+        'a price that is closed and is what a new one starts with' => [['name' => fn (): Component => TextInput::make('name'), 'price' => fn (): Component => TextInput::make('price')->default('5')->disabled()->dehydrated()], ['price']],
+    ]);
+
+    it('keeps what no agent fills though the item is sent with only what a new one starts with', function (string $kind): void {
+        [$list, $as, $within] = $this->lists[$kind];
+        ($this->serve)(fn (): array => [$list([Hidden::make('key'), TextInput::make('name'), TextInput::make('price')->default('5')->disabled()->dehydrated()])]);
+        $this->expense->update(['lines' => $lines = [$as(['key' => 'k1', 'name' => 'A', 'price' => '5'])]]);
+        $saved = ($this->panel)([['name' => 'C']], $within);
+        $this->expense->update(['lines' => $lines]);
+
+        expect(($this->save)(['lines' => [$as(['name' => 'C', 'price' => '5'])]])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->lines)->toEqual($saved)
+            // One that is new takes nothing from those that are all there.
+            ->and(($this->save)(['lines' => [$as(['name' => 'D', 'price' => '5']), $as(['name' => 'C', 'price' => '5'])]])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->lines)->toEqual([$as(['key' => null, 'name' => 'D', 'price' => '5']), $saved[0]]);
+    })->with(['repeater', 'builder']);
+
+    it('has a field changed that was closed until another answer opened it', function (string $kind): void {
+        [$list, $as, $within] = $this->lists[$kind];
+        ($this->serve)(fn (): array => [$list([
+            Hidden::make('kind'),
+            TextInput::make('stop')->disabled(fn (Get $get): bool => $get('kind') !== 'trip' || $get('name') !== 'Express')->dehydrated(),
+            TextInput::make('name')->live(),
+        ])]);
+        $this->expense->update(['lines' => $lines = [$as(['kind' => 'trip', 'stop' => 'Giza', 'name' => 'Bus'])]]);
+        $saved = ($this->panel)([['name' => 'Express', 'stop' => 'Cairo']], $within);
+        $this->expense->update(['lines' => $lines]);
+
+        expect(($this->save)(['lines' => $saved])->structured['errors'] ?? [])->toBe([])
+            ->and($this->expense->refresh()->lines)->toEqual($saved)
+            ->and(($this->save)(['lines' => [$as(['kind' => 'trip', 'stop' => 'Luxor', 'name' => 'Tram'])]])->isError)->toBeTrue()
+            ->and($this->expense->refresh()->lines)->toEqual($saved);
+    })->with(['repeater', 'builder']);
+
+    it('is told apart in the same way whatever order its items are sent in', function (array $sent, array $keys): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([Hidden::make('key'), TextInput::make('name'), TextInput::make('note'), TextInput::make('price')->disabled()->dehydrated()])]);
+        $lines = [
+            ['key' => 'k1', 'name' => 'Pen', 'note' => 'red', 'price' => '5'],
+            ['key' => 'k2', 'name' => 'Book', 'note' => 'blue', 'price' => '5'],
+            ['key' => 'k3', 'name' => 'Cap', 'note' => 'red', 'price' => '7'],
+        ];
+
+        foreach ([[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] as $order) {
+            $this->expense->update(['lines' => $lines]);
+            $result = ($this->save)(['lines' => array_values(array_filter(array_map(fn (int $at): ?array => $sent[$at] ?? null, $order)))]);
+            $saved = array_column($this->expense->refresh()->lines, 'key', 'name');
+
+            expect($result->isError)->toBeFalse(implode($order)." {$result->text}")
+                ->and(array_replace($keys, $saved))->toBe($keys);
+        }
+    })->with([
+        'one named by its key and one as near to it' => [[['name' => 'Pen', 'note' => 'green', 'price' => '5'], ['key' => 'k1', 'name' => 'Ink', 'note' => 'red', 'price' => '5']], ['Pen' => 'k2', 'Ink' => 'k1']],
+        'one that is as it was and one like it' => [[['name' => 'Pen', 'note' => 'red', 'price' => '5'], ['name' => 'Ink', 'note' => 'red', 'price' => '5']], ['Pen' => 'k1', 'Ink' => 'k2']],
+        'two nobody can tell apart' => [[['name' => 'Ink', 'price' => '5'], ['name' => 'Nib', 'price' => '5'], ['name' => 'Hat', 'price' => '7']], ['Ink' => null, 'Nib' => null, 'Hat' => 'k3']],
+        'one that is new' => [[['name' => 'Pen', 'price' => '5'], ['name' => 'Book', 'price' => '5'], ['name' => 'New']], ['Pen' => 'k1', 'Book' => 'k2', 'New' => null]],
+    ]);
+
+    it('loses nothing of its items without a word where none can be deleted', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->deletable(false)->schema([Hidden::make('key'), TextInput::make('name'), TextInput::make('price')->disabled()->dehydrated()])]);
+        $this->expense->update(['lines' => $lines = [['key' => 'k1', 'name' => 'A', 'price' => '5'], ['key' => 'k2', 'name' => 'B', 'price' => '5']]]);
+
+        expect(($this->save)(['lines' => [['name' => 'C', 'price' => '5'], ['name' => 'D', 'price' => '5']]])->structured['errors'] ?? [])->toHaveKey('lines')
+            ->and($this->expense->refresh()->lines)->toBe($lines);
     });
 });
 
