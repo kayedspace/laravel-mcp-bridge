@@ -446,7 +446,7 @@ class FilamentAnswers
         $shape = $list instanceof BlockList ? 'takes a list of blocks, each an object with its type and its data' : 'takes a list of objects, each keyed by field';
 
         // Nothing at all is no list, and would drop every item by the way.
-        if (! is_array($value)) {
+        if (! is_array($value) || ! array_is_list($value)) {
             $refuse("{$shape}; send [] to take every item out, or leave it out.");
         }
 
@@ -456,7 +456,7 @@ class FilamentAnswers
         foreach ($value as $item) {
             $answer = $list instanceof BlockList && is_array($item) ? $item['data'] ?? [] : $item;
 
-            if (! is_array($item) || ! is_array($answer)) {
+            if (! is_array($item) || ! is_array($answer) || ($list instanceof BlockList && ! is_string($item['type'] ?? null))) {
                 $refuse("{$shape}.");
             }
 
@@ -468,7 +468,7 @@ class FilamentAnswers
             }
 
             $key = $list->generateUuid() ?? count($items);
-            $items[$key] = $list instanceof BlockList ? ['type' => $item['type'] ?? null, 'data' => []] : [];
+            $items[$key] = $list instanceof BlockList ? ['type' => $item['type'], 'data' => []] : [];
             $answers[$key] = $answer;
         }
 

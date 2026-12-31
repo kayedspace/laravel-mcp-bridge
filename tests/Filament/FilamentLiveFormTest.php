@@ -642,6 +642,22 @@ describe('a list sent', function (): void {
         }
     })->with(['when it runs' => false, 'when it is asked for' => true]);
 
+    it('is refused where it is no list, or a block of it has no type, with nothing of it in the trail', function (array $form, mixed $lines): void {
+        ($this->serve)(fn (): array => [TextInput::make('title')->afterStateUpdated(fn () => Expense::query()->where('title', 'Old')->delete()), ...$form]);
+        Expense::query()->create(['title' => 'Old']);
+
+        $refused = ($this->adjust)(['title' => 'Bus', 'lines' => $lines, 'secrt' => 'hunter2']);
+
+        expect(array_keys($refused->structured['errors'] ?? []))->toEqualCanonicalizing(['data.lines', 'data.secrt'])
+            ->and(json_encode(($this->trail)()))->not->toContain('hunter2')
+            ->and(Expense::query()->where('title', 'Old')->count())->toBe(1);
+    })->with([
+        'a map of objects' => [fn (): array => [Repeater::make('lines')->schema([TextInput::make('name')])], ['apple' => ['name' => 'Pen', 'secrt' => 'hunter2']]],
+        'a map of blocks' => [fn (): array => [Builder::make('lines')->blocks([Block::make('fare')->schema([TextInput::make('name')])])], ['apple' => ['type' => 'fare', 'data' => ['secrt' => 'hunter2']]]],
+        'a type that is a list' => [fn (): array => [Builder::make('lines')->blocks([Block::make('fare')->schema([TextInput::make('name')])])], [['type' => ['fare'], 'data' => ['name' => 'hunter2']]]],
+        'a type that is a number' => [fn (): array => [Builder::make('lines')->blocks([Block::make('fare')->schema([TextInput::make('name')])])], [['type' => 1, 'data' => ['name' => 'hunter2']]]],
+    ]);
+
     it('adds, drops and moves items only where the form lets a person', function (Closure $close, array $refused, array $taken): void {
         foreach ([
             [fn (array $schema): Component => Repeater::make('lines')->schema($schema), fn (array $items): array => $items],
