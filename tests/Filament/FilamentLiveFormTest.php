@@ -258,6 +258,37 @@ it('takes a list of keys and values, but none that is filled from the signed-in 
     // Whose the record is stays with it, though the list that is sent takes the place of the saved one.
     expect(($this->save)(['meta' => ['colour' => 'blue']])->isError)->toBeFalse()
         ->and($this->expense->refresh()->meta)->toEqual(['owner' => '2', 'colour' => 'blue']);
+
+    foreach ([null, '', [], '{}'] as $none) {
+        $this->expense->update(['meta' => ['owner' => '2', 'colour' => 'red']]);
+
+        expect(($this->save)(['meta' => $none])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->meta)->toBe(['owner' => '2']);
+    }
+});
+
+it('fills a list of keys and values from the signed-in person where a record is made', function (): void {
+    config()->set('mcp-bridge.security.fill_from_auth', ['meta.owner', 'lines.*.tags.owner']);
+    ($this->serve)(fn (): array => [
+        TextInput::make('title'),
+        KeyValue::make('meta')->default(['owner' => null, 'colour' => 'red']),
+        Repeater::make('lines')->defaultItems(0)->schema([TextInput::make('name'), KeyValue::make('tags')]),
+    ]);
+
+    foreach ([
+        [[], ['colour' => 'red', 'owner' => $this->agent->id]],
+        [['meta' => ['colour' => 'blue']], ['colour' => 'blue', 'owner' => $this->agent->id]],
+        [['meta' => null], ['owner' => $this->agent->id]],
+    ] as [$sent, $meta]) {
+        $made = ($this->create)(['title' => 'Bus', 'lines' => [['name' => 'Pen']], ...$sent]);
+
+        expect($made->isError)->toBeFalse($made->text)
+            ->and(Expense::query()->latest('id')->first())
+            ->meta->toEqual($meta)
+            ->lines->toEqual([['name' => 'Pen', 'tags' => ['owner' => $this->agent->id]]]);
+    }
+
+    expect(($this->create)(['title' => 'Bus', 'meta' => ['owner' => 99]])->structured['errors'] ?? [])->toHaveKey('meta');
 });
 
 it('takes a list of keys and values that is closed back as it was read', function (): void {
@@ -275,6 +306,10 @@ it('takes a list of keys and values that is closed back as it was read', functio
         ->meta->toBe(['note' => 'Late'])
         ->lines->toBe([['name' => 'Ink', 'tags' => ['colour' => 'red']]])
         ->and(($this->save)(['meta' => ['note' => 'Paid']])->structured['errors'] ?? [])->toHaveKey('meta');
+
+    $this->expense->update(['meta' => null, 'lines' => [['name' => 'Pen', 'tags' => null]]]);
+
+    expect(($this->save)(['title' => 'Bus', 'meta' => null, 'lines' => [['name' => 'Ink', 'tags' => null]]])->structured['errors'] ?? [])->toBe([]);
 });
 
 it('says no choice of a field no agent fills', function (): void {

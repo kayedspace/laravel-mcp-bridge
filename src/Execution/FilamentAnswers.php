@@ -320,7 +320,7 @@ class FilamentAnswers
                 $given[$path] = true;
                 $was = Arr::get($held ?? [], $path);
                 $isList = $field instanceof Repeater || $field instanceof BlockList;
-                $value = $this->keyed($field, $isList ? $value : $this->withActors($name, self::mapped($field, $value), self::mapped($field, $was)));
+                $value = $this->keyed($field, $isList ? $value : $this->withActors($field, $name, self::mapped($field, $value), self::mapped($field, $was)));
 
                 if ($held !== null && Arr::has($held, $path) && $this->isSame($was, $value) && $this->isSame($field->getRawState(), $value)) {
                     continue;
@@ -385,23 +385,33 @@ class FilamentAnswers
 
     /**
      * What was sent for one field that holds several values by name, with
-     * whose the record is as it was: the ones sent take the place of them all.
+     * whose the record is as it was, since the ones sent take the place of
+     * them all, or with the signed-in person where a KeyValue makes one.
      */
-    protected function withActors(string $name, mixed $value, mixed $was): mixed
+    protected function withActors(FormField $field, string $name, mixed $value, mixed $was): mixed
     {
-        if ($this->recordless || ! is_array($value) || ! is_array($was)) {
+        if (! is_array($value)) {
             return $value;
         }
 
-        foreach ($this->actors as $one) {
-            $key = Str::after($one, "{$name}.");
-
-            if ($key !== $one && str_starts_with($one, "{$name}.") && Arr::has($was, $key)) {
+        foreach ($this->actorsIn($name) as $key) {
+            if ($this->recordless) {
+                $value = $field instanceof KeyValue && $this->actor !== null ? array_replace($value, [$key => $this->actor]) : $value;
+            } elseif (is_array($was) && Arr::has($was, $key)) {
                 Arr::set($value, $key, Arr::get($was, $key));
             }
         }
 
         return $value;
+    }
+
+    /** @return list<string> what a field holds under a name of its own that is filled from the signed-in person */
+    protected function actorsIn(string $name): array
+    {
+        return array_values(array_map(
+            fn (string $one): string => substr($one, strlen($name) + 1),
+            array_filter($this->actors, fn (string $one): bool => str_starts_with($one, "{$name}.")),
+        ));
     }
 
     /**
@@ -862,6 +872,9 @@ class FilamentAnswers
                 if (! $this->recordless || $this->actor === null) {
                     unset($answers[$path]);
                 }
+            } elseif ($this->recordless && $field instanceof KeyValue && ! array_key_exists($path, $answers) && ($own = $this->actorsIn(self::name($within, (string) $path))) !== []) {
+                // It has no field for whose the record is, only a key.
+                $answers[$path] = array_diff_key((array) self::mapped($field, $field->getRawState()), array_flip($own));
             }
         }
 
@@ -919,7 +932,7 @@ class FilamentAnswers
      */
     protected static function mapped(FormField $field, mixed $value): mixed
     {
-        return $field instanceof KeyValue && ! blank($value) ? (new KeyValueStateCast)->get($value) : $value;
+        return $field instanceof KeyValue ? (new KeyValueStateCast)->get($value) : $value;
     }
 
     /**
@@ -930,7 +943,7 @@ class FilamentAnswers
      */
     protected function keyed(FormField $field, mixed $value): mixed
     {
-        if ($field instanceof KeyValue && is_array($value)) {
+        if ($field instanceof KeyValue && (is_array($value) || blank($value))) {
             return (new KeyValueStateCast)->set($value);
         }
 
