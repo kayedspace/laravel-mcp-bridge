@@ -474,11 +474,11 @@ class FilamentAnswers
 
         // Once every answer is in, since one of them can decide it. Adding is
         // asked of the list with all but the last of those sent.
-        $allowed = $fires && $held !== null ? [
+        $allowed = $held === null ? null : [
             'add' => $list->rawState(array_slice($items, 0, -1, true))->isAddable(),
             'delete' => $list->rawState($held)->isDeletable(),
             'move' => $list->isReorderable(),
-        ] : null;
+        ];
         $saved = $this->saved($list, $held ?? []);
         $list->rawState($items);
         $schemas = $list->getItems();
@@ -499,8 +499,8 @@ class FilamentAnswers
         }
 
         $this->items[(string) $list->getStatePath()] = [];
-        $matched = $this->matched($list, $schemas, $name, $items, $answers, $saved);
-        $why = $allowed === null ? null : $this->disallowed($allowed, $saved, $items, $matched);
+        $matched = $this->matched($list, $schemas, $name, $items, $answers, $saved, $allowed);
+        $why = $fires && $allowed !== null ? $this->disallowed($allowed, $saved, $items, $matched) : null;
 
         if ($why !== null) {
             $refuse($why);
@@ -513,13 +513,14 @@ class FilamentAnswers
 
     /**
      * The items that were there, by their place, with what each had that no
-     * agent fills, and whether any of it is its own: more than a new item
-     * starts with. It is asked of each as it was, since one closed value can
-     * open the field of another, and it is all that tells two items apart:
-     * what a person can type is in one item as well as in the other.
+     * agent fills, and what of it is its own: other than a new item starts
+     * with. It is asked of each as it was, since one closed value can open
+     * the field of another, and it is all that tells two items apart: what a
+     * person can type is in one item as well as in the other. So those with
+     * the same of their own are of one kind, named by the first of them.
      *
      * @param  array<array-key, mixed>  $held
-     * @return list<array{type: string|null, data: array<array-key, mixed>, closed: array<string, mixed>, own: bool}>
+     * @return list<array{type: string|null, data: array<array-key, mixed>, closed: array<string, mixed>, own: array<string, mixed>, kind: int}>
      */
     protected function saved(Repeater|BlockList $list, array $held): array
     {
@@ -540,12 +541,22 @@ class FilamentAnswers
                 $new = self::values($schemas[$key]);
             }
 
-            $saved[] = [
-                'type' => $type,
-                'data' => $data,
-                'closed' => $closed,
-                'own' => array_filter($closed, fn (mixed $value, string|int $path): bool => ! $this->isNothing($value) && ! $this->isSame(Arr::get($new, (string) $path), $value), ARRAY_FILTER_USE_BOTH) !== [],
-            ];
+            $own = array_filter($closed, function (mixed $value, string|int $path) use ($new): bool {
+                $default = Arr::get($new, (string) $path);
+
+                return ! ($this->isNothing($value) && $this->isNothing($default)) && ! $this->isSame($default, $value);
+            }, ARRAY_FILTER_USE_BOTH);
+            $kind = count($saved);
+
+            foreach ($saved as $place => $one) {
+                if ($one['type'] === $type && array_keys($one['own']) === array_keys($own) && $this->isSame($one['own'], $own)) {
+                    $kind = $place;
+
+                    break;
+                }
+            }
+
+            $saved[] = ['type' => $type, 'data' => $data, 'closed' => $closed, 'own' => $own, 'kind' => $kind];
         }
 
         return $saved;
@@ -562,7 +573,7 @@ class FilamentAnswers
      * one that is gone are then one that was edited.
      *
      * @param  array{add: bool, delete: bool, move: bool}  $allowed
-     * @param  list<array{type: string|null, data: array<array-key, mixed>, closed: array<string, mixed>, own: bool}>  $saved
+     * @param  list<array{type: string|null, data: array<array-key, mixed>, closed: array<string, mixed>, own: array<string, mixed>, kind: int}>  $saved
      * @param  array<array-key, array<array-key, mixed>>  $items  the items sent
      * @param  array<array-key, array{place: int, had: array<array-key, mixed>, told: bool}>  $matched
      */
@@ -571,8 +582,7 @@ class FilamentAnswers
         $was = $now = [];
 
         foreach ($saved as $one) {
-            $alike = array_filter($saved, fn (array $other): bool => $other['type'] === $one['type'] && $this->isSame($other['closed'], $one['closed']));
-            $was[] = $one['own'] ? 'item '.array_key_first($alike) : "any {$one['type']}";
+            $was[] = $one['own'] === [] ? "any {$one['type']}" : "item {$one['kind']}";
         }
 
         foreach ($items as $key => $item) {
@@ -630,67 +640,162 @@ class FilamentAnswers
      * one that had it, and from each of them once. Taken from any item, it
      * could be moved to another, or copied.
      *
-     * Those that can be only one of them are asked first, and then the one
-     * that is nearest to its own, so the order they are sent in decides
-     * nothing. One that is left with a single saved one it can be is that
-     * one, edited. Those as near to one as to another with something else of
-     * its own cannot be told, and are asked last and together, so that none
-     * is told only by coming after the others.
+     * It is told in rounds, so that the order they are sent in decides
+     * nothing: first those that can be of one kind only, then those nearest
+     * to theirs. One that is left with a single saved one it can be is that
+     * one, edited. Where more are as near to a kind as there are of it, or
+     * one is as near to two kinds, nobody can tell which has what is its
+     * own, so each of them keeps only what was sent, and is one of them for
+     * the list's buttons where that was all of it.
      *
      * @param  array<array-key, Schema>  $schemas
      * @param  array<array-key, array<array-key, mixed>>  $items  the items sent, each with its block's type
      * @param  array<array-key, array<array-key, mixed>>  $answers  what was sent for the fields of each
-     * @param  list<array{type: string|null, data: array<array-key, mixed>, closed: array<string, mixed>, own: bool}>  $saved
+     * @param  list<array{type: string|null, data: array<array-key, mixed>, closed: array<string, mixed>, own: array<string, mixed>, kind: int}>  $saved
+     * @param  array{add: bool, delete: bool, move: bool}|null  $allowed  what a person can do to them
      * @return array<array-key, array{place: int, had: array<array-key, mixed>, told: bool}> the saved ones, by the key of the item each is, with what it had there, and whether it is that one or only as near to it as to another
      */
-    protected function matched(Repeater|BlockList $list, array $schemas, string $name, array $items, array $answers, array $saved): array
+    protected function matched(Repeater|BlockList $list, array $schemas, string $name, array $items, array $answers, array $saved, ?array $allowed): array
     {
-        $could = $matched = [];
+        $could = $matched = $torn = $tried = $kept = [];
+        $free = $saved;
+        $isFixed = $allowed !== null && ! ($allowed['add'] && $allowed['delete']);
+        $isPinned = $allowed !== null && ! in_array(true, $allowed, true) && count($items) === count($saved);
 
         foreach (array_keys($schemas) as $here => $key) {
             $type = $list instanceof BlockList ? $items[$key]['type'] ?? null : null;
-            $could[$key] = $this->could($list, $schemas[$key], $key, $name, $answers[$key], array_filter($saved, fn (array $one): bool => $one['type'] === $type), $here);
+            $could[$key] = $this->could($list, $schemas[$key], $key, $name, $answers[$key], array_filter($saved, fn (array $one): bool => $one['type'] === $type), $here, $isFixed, $isPinned);
         }
 
-        $left = $saved;
+        // One the form takes neither as any of them nor as a new one is
+        // refused, and the whole call with it, so each other is only tried
+        // as the one it is nearest to: a list that is all wrong would be
+        // tried as many times as it is long for every item.
+        $isRefused = false;
+        $isLost = function (int|string $key) use ($list, $schemas, $name, $answers, $could, $saved): bool {
+            foreach ($could[$key] as $place => $one) {
+                if ($this->stage($list, $schemas[$key], $key, $name, $answers[$key], $saved[$place]['data'], $one[2] < 0) === []) {
+                    return false;
+                }
+            }
 
-        while (($could = array_filter(array_map(fn (array $places): array => array_intersect_key($places, $left), $could))) !== []) {
-            $rank = array_map(function (array $places) use ($saved): array {
-                [$wrong, $apart] = $best = reset($places);
+            return $this->stage($list, $schemas[$key], $key, $name, $answers[$key], null) !== [];
+        };
 
-                return [! $this->isTold($places, $saved, $best), $wrong, count(array_filter($places, fn (array $far): bool => $far[0] === $wrong)), $apart];
-            }, $could);
-            asort($rank);
-            $first = array_key_first($rank);
+        while (true) {
+            $near = $rank = [];
 
-            foreach ($rank[$first][0] ? $could : [$first => $could[$first]] as $key => $places) {
-                $open = array_keys(array_intersect_key($places, $left));
+            foreach (array_diff_key($could, $matched, $torn) as $key => $places) {
+                foreach (array_intersect_key($places, $free) as $place => $far) {
+                    $near[$key][$saved[$place]['kind']] ??= $far;
+                }
+            }
 
-                if ($open !== []) {
-                    $matched[$key] = $this->take($list, $schemas[$key], $key, $name, $answers[$key], $saved, $places, $open);
-                    unset($left[$matched[$key]['place']]);
+            foreach ($near as $key => $kinds) {
+                $far = min($kinds);
+                [$isUnread, $wrong, $apart] = $far;
+
+                if (count(array_keys($kinds, $far, true)) === 1) {
+                    $rank[$key] = [$isUnread, $wrong, count(array_filter($kinds, fn (array $one): bool => $one[1] === $wrong)), $apart];
+                }
+            }
+
+            $best = $rank === [] ? null : min($rank);
+            $read = array_filter(array_diff_key($could, $matched), fn (array $places): bool => (Arr::first(array_intersect_key($places, $free + $kept))[0] ?? null) === 0);
+
+            // One sent without anything a saved one had is told only from
+            // what the others leave.
+            if ($best === null || ($best[0] === 1 && $read !== [])) {
+                break;
+            }
+
+            $claims = [];
+
+            foreach (array_keys($rank, $best, true) as $key) {
+                $claims[array_key_first($near[$key])][] = $key;
+            }
+
+            foreach ($claims as $kind => $keys) {
+                $those = array_filter($free, fn (array $one): bool => $one['kind'] === $kind);
+                $far = $near[$keys[0]][$kind];
+                $rivals = array_keys(array_filter($torn, fn (array $places): bool => array_filter($places, fn (array $one, int $place): bool => $saved[$place]['kind'] === $kind && $one <= $far, ARRAY_FILTER_USE_BOTH) !== []));
+                $others = array_filter([...$keys, ...$rivals], fn (int|string $key): bool => $answers[$key] !== $answers[$keys[0]]);
+
+                if ($others !== [] && count($keys) + count($rivals) > count($those)) {
+                    $torn += array_intersect_key($could, array_flip($keys));
+                    $kept += $those;
+                    $free = array_diff_key($free, $those);
+
+                    continue;
                 }
 
-                unset($could[$key]);
+                foreach ($keys as $key) {
+                    foreach (array_intersect_key($could[$key], $free, $those) as $place => $one) {
+                        // The form refuses it as this one: a value this one
+                        // had closes a field that was sent.
+                        if ($this->stage($list, $schemas[$key], $key, $name, $answers[$key], $saved[$place]['data'], $one[2] < 0) !== []) {
+                            unset($could[$key][$place]);
+                            $isRefused = $isRefused || (! isset($tried[$key]) && $isLost($key));
+                            $could[$key] = $isRefused ? [] : $could[$key];
+                            $tried[$key] ??= $place;
+
+                            if ($isRefused) {
+                                break;
+                            }
+
+                            continue;
+                        }
+
+                        $matched[$key] = ['place' => $place, 'had' => $saved[$place]['data'], 'told' => true];
+                        unset($free[$place]);
+
+                        break;
+                    }
+                }
+            }
+        }
+
+        foreach (array_diff_key($could, $matched) as $key => $places) {
+            $given = $this->answers(self::answerable($schemas[$key], $schemas[$key]->getStatePath().'.'), $answers[$key], "{$name}.");
+            // One that was sent with all that is its own loses nothing by
+            // it, whichever it is, so those come first.
+            $isWhole = fn (int $place): bool => array_filter($saved[$place]['own'], fn (mixed $value, string $path): bool => ! array_key_exists($path, $given) || ($this->isNothing($given[$path]) && ! $this->isNothing($value)), ARRAY_FILTER_USE_BOTH) === [];
+            $open = array_intersect_key($places, $free + $kept);
+            $open = array_filter($open, $isWhole, ARRAY_FILTER_USE_KEY) + $open;
+
+            foreach ($isRefused ? array_slice($open, 0, 1, true) : $open as $place => $one) {
+                $had = [];
+
+                foreach (array_keys($given) as $path) {
+                    if (Arr::has($saved[$place]['data'], (string) $path)) {
+                        Arr::set($had, (string) $path, Arr::get($saved[$place]['data'], (string) $path));
+                    }
+                }
+
+                if ($this->stage($list, $schemas[$key], $key, $name, $answers[$key], $had, $one[2] < 0) === []) {
+                    $matched[$key] = ['place' => $place, 'had' => $had, 'told' => $isWhole($place)];
+                    unset($free[$place], $kept[$place]);
+
+                    continue 2;
+                }
+            }
+
+            // A new one after all, or else refused as the first one it was
+            // tried as, which says more.
+            if (($open === [] && ! isset($tried[$key])) || $this->stage($list, $schemas[$key], $key, $name, $answers[$key], null) === []) {
+                continue;
+            }
+
+            $isRefused = true;
+
+            if (isset($tried[$key])) {
+                $had = $saved[$tried[$key]]['data'];
+                $this->stage($list, $schemas[$key], $key, $name, $answers[$key], $had);
+                $matched[$key] = ['place' => $tried[$key], 'had' => $had, 'told' => true];
             }
         }
 
         return $matched;
-    }
-
-    /**
-     * Whether an item this far from these saved ones is one of them, or any
-     * of several with the same of their own.
-     *
-     * @param  array<int, array{int, int}>  $places
-     * @param  list<array{type: string|null, data: array<array-key, mixed>, closed: array<string, mixed>, own: bool}>  $saved
-     * @param  array{int, int}  $far
-     */
-    protected function isTold(array $places, array $saved, array $far): bool
-    {
-        $near = array_keys($places, $far, true);
-
-        return array_filter($near, fn (int $place): bool => ! $this->isSame($saved[$place]['closed'], $saved[$near[0]]['closed'])) === [];
     }
 
     /**
@@ -699,12 +804,17 @@ class FilamentAnswers
      * it. What a saved one had otherwise can still be one its other answers
      * open, so such a one comes last, and the form says so when it is tried.
      *
+     * One sent without any of it is new, except where nobody adds or deletes
+     * one: there it can be one whose own its answers open, as unlocking a
+     * price does, since it then has nothing to be known by. Where nobody
+     * moves one either, it is the one in its place.
+     *
      * @param  array<array-key, mixed>  $answers
-     * @param  array<int, array{type: string|null, data: array<array-key, mixed>, closed: array<string, mixed>, own: bool}>  $saved  the items that were there and have its fields, by their place
+     * @param  array<int, array{type: string|null, data: array<array-key, mixed>, closed: array<string, mixed>, own: array<string, mixed>, kind: int}>  $saved  the items that were there and have its fields, by their place
      * @param  int  $here  its own place
-     * @return array<int, array{int, int}> how far each one is from it, by its place, the nearest first: how much of what it had closed was sent otherwise, and how many of the answers it had otherwise
+     * @return array<int, array{int, int, int}> how far each one is from it, by its place, the nearest first: whether it is sent without anything of it, how much of what it had closed was sent otherwise, and how many of the answers it had otherwise, or less than none for one sent back whole
      */
-    protected function could(Repeater|BlockList $list, Schema $schema, int|string $key, string $name, array $answers, array $saved, int $here): array
+    protected function could(Repeater|BlockList $list, Schema $schema, int|string $key, string $name, array $answers, array $saved, int $here, bool $isFixed, bool $isPinned): array
     {
         $refused = $this->stage($list, $schema, $key, $name, $answers, null);
         $prefix = $schema->getStatePath().'.';
@@ -713,66 +823,37 @@ class FilamentAnswers
 
         foreach (array_intersect_key($fields, $given) as $path => $field) {
             $given[$path] = $this->keyed($field, $given[$path]);
+
+            if (Arr::has($answers, (string) $path)) {
+                Arr::set($answers, (string) $path, $given[$path]);
+            }
         }
 
         $closed = $this->closed($schema);
         $claimed = array_filter($given, fn (mixed $value, int|string $path): bool => ! $this->isNothing($value) && (isset($closed[$path]) || isset($refused[$prefix.$path])), ARRAY_FILTER_USE_BOTH);
         $could = [];
 
-        foreach ($refused === [] && $claimed === [] ? [] : $saved as $place => $one) {
+        foreach ($saved as $place => $one) {
             $isOther = fn (mixed $value, int|string $path): bool => ! $this->isSame(Arr::get($one['data'], (string) $path), $value);
             $asked = array_intersect_key($claimed, $one['closed']);
             $wrong = count(array_filter($asked, $isOther, ARRAY_FILTER_USE_BOTH));
-
             // What a new one starts with as well says no more than that.
-            if ($refused === [] && ($asked === [] || $wrong > 0)) {
-                continue;
-            }
+            $isRead = $refused !== [] || ($asked !== [] && $wrong === 0);
+            $isLeft = $claimed === [] && (($isPinned && $place === $here) || ($isFixed && array_intersect_key($one['own'], $closed) === []));
 
-            $could[$place] = [$wrong, $this->isSame($one['data'], $answers) ? -1 : count(array_filter($given, $isOther, ARRAY_FILTER_USE_BOTH))];
+            if ($isRead || $isLeft) {
+                $could[$place] = [(int) ! $isRead, $wrong, $this->isSame($one['data'], $answers) ? -1 : count(array_filter($given, $isOther, ARRAY_FILTER_USE_BOTH))];
+            }
+        }
+
+        if ($isPinned && ($could[$here][1] ?? null) === 0) {
+            return [$here => $could[$here]];
         }
 
         // Of several as near, the one in its place.
         uksort($could, fn (int $one, int $other): int => [$could[$one], $one !== $here, $one] <=> [$could[$other], $other !== $here, $other]);
 
         return $could;
-    }
-
-    /**
-     * Fills an item as one that was there: the nearest the form takes it as,
-     * or else the nearest, so that what is refused is told of that one.
-     *
-     * @param  array<array-key, mixed>  $answers
-     * @param  list<array{type: string|null, data: array<array-key, mixed>, closed: array<string, mixed>, own: bool}>  $saved
-     * @param  array<int, array{int, int}>  $places  those it can be, and how far from each it is
-     * @param  non-empty-list<int>  $open  those of them no other item is, the nearest first
-     * @return array{place: int, had: array<array-key, mixed>, told: bool}
-     */
-    protected function take(Repeater|BlockList $list, Schema $schema, int|string $key, string $name, array $answers, array $saved, array $places, array $open): array
-    {
-        $given = array_keys($this->answers(self::answerable($schema, $schema->getStatePath().'.'), $answers, "{$name}."));
-
-        foreach ([...$open, $open[0]] as $try => $place) {
-            $one = $had = $saved[$place]['data'];
-            $isTold = $this->isTold($places, $saved, $places[$place]);
-
-            // Which of them it is cannot be told, so it brings only what was sent.
-            if (! $isTold) {
-                $had = [];
-
-                foreach ($given as $path) {
-                    if (Arr::has($one, (string) $path)) {
-                        Arr::set($had, (string) $path, Arr::get($one, (string) $path));
-                    }
-                }
-            }
-
-            if ($this->stage($list, $schema, $key, $name, $answers, $had, $this->isSame($one, $answers)) === [] || $try === count($open)) {
-                break;
-            }
-        }
-
-        return ['place' => $place, 'had' => $had, 'told' => $isTold];
     }
 
     /**

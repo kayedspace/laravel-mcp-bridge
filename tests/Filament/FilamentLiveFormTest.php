@@ -850,8 +850,80 @@ describe('a list a person changes in the panel', function (): void {
         'one named by its key and one as near to it' => [[['name' => 'Pen', 'note' => 'green', 'price' => '5'], ['key' => 'k1', 'name' => 'Ink', 'note' => 'red', 'price' => '5']], ['Pen' => 'k2', 'Ink' => 'k1']],
         'one that is as it was and one like it' => [[['name' => 'Pen', 'note' => 'red', 'price' => '5'], ['name' => 'Ink', 'note' => 'red', 'price' => '5']], ['Pen' => 'k1', 'Ink' => 'k2']],
         'two nobody can tell apart' => [[['name' => 'Ink', 'price' => '5'], ['name' => 'Nib', 'price' => '5'], ['name' => 'Hat', 'price' => '7']], ['Ink' => null, 'Nib' => null, 'Hat' => 'k3']],
+        'two as near to the same one' => [[['name' => 'Pen', 'note' => 'green', 'price' => '5'], ['name' => 'Ink', 'note' => 'red', 'price' => '5'], ['name' => 'Cap', 'note' => 'red', 'price' => '7']], ['Pen' => null, 'Ink' => null, 'Cap' => 'k3']],
         'one that is new' => [[['name' => 'Pen', 'price' => '5'], ['name' => 'Book', 'price' => '5'], ['name' => 'New']], ['Pen' => 'k1', 'Book' => 'k2', 'New' => null]],
     ]);
+
+    it('gives what one had to none of those nobody can tell apart, however many there are', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([Hidden::make('key'), TextInput::make('name'), TextInput::make('note'), TextInput::make('price')->disabled()->dehydrated()])]);
+        $line = fn (string $name, string $note): array => ['name' => $name, 'note' => $note, 'price' => '5'];
+
+        foreach ([
+            [$line('Pen', 'blue'), $line('Pen', 'blue'), $line('Ink', 'green')],
+            [$line('Ink', 'green'), $line('Pen', 'blue'), $line('Pen', 'blue')],
+            [$line('Pen', 'blue'), $line('Pen', 'blue'), $line('Pen', 'blue')],
+        ] as $lines) {
+            $this->expense->update(['lines' => [['key' => 'k1', ...$line('Pen', 'red')], ['key' => 'k2', ...$line('Book', 'blue')], ['key' => 'k3', ...$line('Cap', 'black')]]]);
+
+            expect(($this->save)(['lines' => $lines])->isError)->toBeFalse()
+                ->and($this->expense->refresh()->lines)->toEqual(array_map(fn (array $line): array => ['key' => null, ...$line], $lines));
+        }
+    });
+
+    it('has a field a person opens changed, though nobody adds or deletes one', function (string $kind): void {
+        [$list, $as, $within] = $this->lists[$kind];
+        $schema = [TextInput::make('name'), Toggle::make('locked')->live(), TextInput::make('rate')->disabled(fn (Get $get): bool => (bool) $get('locked'))->dehydrated()];
+        $lines = [$as(['name' => 'A', 'locked' => true, 'rate' => '100']), $as(['name' => 'B', 'locked' => true, 'rate' => '50'])];
+
+        foreach ([
+            [$lines, [['locked' => false, 'rate' => '200']]],
+            [$lines, [['name' => 'C', 'locked' => false, 'rate' => '200'], ['name' => 'D']]],
+            [$lines, [['locked' => false, 'rate' => '200'], ['locked' => false, 'rate' => '200']]],
+            // Either can be the first of them, and nothing is lost by it.
+            [[$lines[0], $as(['name' => 'B', 'locked' => false, 'rate' => null])], [['name' => 'C', 'locked' => false], ['name' => 'D', 'rate' => '100']]],
+        ] as [$lines, $changes]) {
+            ($this->serve)(fn (): array => [$list($schema)]);
+            $this->expense->update(['lines' => $lines]);
+            $saved = ($this->panel)($changes, $within);
+
+            foreach (range(0, 7) as $buttons) {
+                ($this->serve)(fn (): array => [$list($schema)->addable(($buttons & 1) === 0)->deletable(($buttons & 2) === 0)->reorderable(($buttons & 4) === 0)]);
+                $this->expense->update(['lines' => $lines]);
+                $result = ($this->save)(['lines' => $saved]);
+
+                expect($result->isError)->toBeFalse("{$buttons} {$result->text}")
+                    ->and($this->expense->refresh()->lines)->toEqual($saved);
+            }
+        }
+    })->with(['repeater', 'builder']);
+
+    it('keeps nothing where it had nothing, though a new one starts with something', function (string $kind): void {
+        [$list, $as, $within] = $this->lists[$kind];
+        ($this->serve)(fn (): array => [$list([TextInput::make('name'), TextInput::make('price')->default('5')->disabled()->dehydrated()])->addable(false)->deletable(false)]);
+        $this->expense->update(['lines' => $lines = [$as(['name' => 'A', 'price' => null])]]);
+        $saved = ($this->panel)([['name' => 'C']], $within);
+        $this->expense->update(['lines' => $lines]);
+
+        expect(($this->save)(['lines' => [$as(['name' => 'C', 'price' => '5'])]])->structured['errors'] ?? [])->toHaveKey('lines')
+            ->and($this->expense->refresh()->lines)->toEqual($lines)
+            ->and(($this->save)(['lines' => $saved])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->lines)->toEqual($saved);
+    })->with(['repeater', 'builder']);
+
+    it('takes back an item as it was read beside one that is changed', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([
+            TextInput::make('name'),
+            KeyValue::make('tags'),
+            Repeater::make('codes')->simple(TextInput::make('code')),
+            TextInput::make('note')->disabled()->dehydrated(false),
+        ])]);
+        $this->expense->update(['lines' => [$pen = ['name' => 'Pen', 'tags' => ['colour' => 'red'], 'codes' => ['a'], 'note' => 'kept'], ['name' => 'Cap', 'tags' => ['colour' => 'blue'], 'codes' => []]]]);
+
+        expect(($this->save)(['lines' => [$pen, ['name' => 'Hat', 'tags' => ['colour' => 'blue']]]])->structured['errors'] ?? [])->toBe([])
+            ->and(array_column($this->expense->refresh()->lines, 'name'))->toBe(['Pen', 'Hat'])
+            // One that is changed loses what the form does not save, so it is said.
+            ->and(($this->save)(['lines' => [[...$pen, 'name' => 'Ink', 'note' => 'mine']]])->structured['errors'] ?? [])->toHaveKey('lines.0.note');
+    });
 
     it('loses nothing of its items without a word where none can be deleted', function (): void {
         ($this->serve)(fn (): array => [Repeater::make('lines')->deletable(false)->schema([Hidden::make('key'), TextInput::make('name'), TextInput::make('price')->disabled()->dehydrated()])]);
