@@ -956,6 +956,52 @@ describe('a list a person changes in the panel', function (): void {
         ],
     ]);
 
+    it('holds what was sent for an item, though the hook of a later field of it writes there', function (array $sent, array $saved): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([
+            TextInput::make('address'),
+            TextInput::make('customer')->afterStateUpdated(fn (Set $set) => $set('address', null)),
+            TextInput::make('percent')->afterStateUpdated(fn (Set $set, ?string $state) => filled($state) ? $set('amount', null) : null),
+            TextInput::make('amount')->afterStateUpdated(fn (Set $set, ?string $state) => filled($state) ? $set('percent', null) : null),
+        ])]);
+        $line = ['address' => 'Hill', 'customer' => 'Bob', 'percent' => null, 'amount' => null];
+        $this->expense->update(['lines' => [$line]]);
+
+        expect(($this->save)(['lines' => array_map(fn (array $one): array => [...$line, ...$one], $sent)])->structured['errors'] ?? [])->toBe([])
+            ->and($this->expense->refresh()->lines)->toBe(array_map(fn (array $one): array => [...$line, ...$one], $saved));
+    })->with([
+        'one that was there and one that was not' => [[['amount' => '1'], ['address' => 'Quay', 'customer' => 'Ann']], [['amount' => '1'], ['address' => 'Quay', 'customer' => 'Ann']]],
+        'one with another customer at the same address' => [[['customer' => 'Ann']], [['customer' => 'Ann']]],
+        // A person who fills in both has the last of them.
+        'two that empty each other' => [[['percent' => '5', 'amount' => '1']], [['amount' => '1']]],
+    ]);
+
+    it('keeps what an item had though the hook of another item closes it', function (): void {
+        ($this->serve)(fn (): array => [
+            Hidden::make('answer'),
+            Repeater::make('lines')->schema([
+                Hidden::make('key'),
+                TextInput::make('kind')->afterStateUpdated(fn (Set $set, ?string $state) => $state === 'contract' ? $set('../../answer', 'locked') : null),
+                TextInput::make('rate')->disabled(fn (Get $get): bool => $get('../../answer') === 'locked')->dehydrated(),
+            ]),
+        ]);
+        $this->expense->update(['answer' => 'open', 'lines' => [['key' => 'k1', 'kind' => 'fare', 'rate' => '20'], ['key' => 'k2', 'kind' => 'fare', 'rate' => '50']]]);
+
+        expect(($this->save)(['lines' => [['key' => 'k1', 'kind' => 'fare'], ['key' => 'k2', 'kind' => 'contract']]])->structured['errors'] ?? [])->toBe([])
+            ->and($this->expense->refresh()->lines)->toBe([['key' => 'k1', 'kind' => 'fare', 'rate' => '20'], ['key' => 'k2', 'kind' => 'contract', 'rate' => '50']]);
+    });
+
+    it('is told by keys and values in whatever order they are sent', function (bool $closed): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([
+            Hidden::make('key'), TextInput::make('name'), TextInput::make('price')->disabled()->dehydrated(), KeyValue::make('tags')->disabled($closed)->dehydrated(),
+        ])]);
+        $line = fn (string $key, string $name, string $size): array => ['key' => $key, 'name' => $name, 'price' => '5', 'tags' => ['size' => $size, 'colour' => 'blue']];
+        $this->expense->update(['lines' => [$line('k1', 'Top', 'S'), $line('k2', 'Top', 'M')]]);
+        $sent = fn (string $name, string $size): array => ['name' => $name, 'price' => '5', 'tags' => ['colour' => 'blue', 'size' => $size]];
+
+        expect(($this->save)(['lines' => [$sent('Shirt', 'M'), $sent('Blouse', 'S')]])->structured['errors'] ?? [])->toBe([])
+            ->and($this->expense->refresh()->lines)->toEqual([$line('k2', 'Shirt', 'M'), $line('k1', 'Blouse', 'S')]);
+    })->with(['that are changed' => false, 'that are closed' => true]);
+
     it('is asked again once the hook of a field after the list has run', function (string $answer, array $sent, string $rate): void {
         ($this->serve)(fn (): array => [
             Repeater::make('lines')->schema([Hidden::make('key'), TextInput::make('name'), TextInput::make('rate')->disabled(fn (Get $get): bool => $get('../../answer') === 'locked')->dehydrated()]),

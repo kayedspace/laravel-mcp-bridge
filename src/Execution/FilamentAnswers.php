@@ -345,7 +345,7 @@ class FilamentAnswers
     protected function answer(Schema $schema, string $prefix, string $within, array $sent, ?array $held, bool $fires): void
     {
         $given = $fires ? $this->given[$prefix] ?? [] : [];
-        $same = [];
+        $same = $stood = [];
 
         do {
             $before = count($given);
@@ -376,6 +376,7 @@ class FilamentAnswers
 
                 if ($held !== null && Arr::has($held, $path) && $this->isSame($was, $value) && $this->isSame($field->getRawState(), $value)) {
                     $same[$path] = true;
+                    $stood += $isList ? [] : [$path => $field->getRawState()];
 
                     continue;
                 }
@@ -422,6 +423,8 @@ class FilamentAnswers
                 if ($fires) {
                     $this->livewire->updatedInteractsWithSchemas($prefix.$path);
                 }
+
+                $stood += $isList || $field instanceof BaseFileUpload ? [] : [$path => $field->getRawState()];
             }
 
             // Built again for these answers, as each request of a browser
@@ -433,6 +436,22 @@ class FilamentAnswers
 
             $this->given[$prefix] = $fires ? $given : [];
         } while (count($given) > $before || ($fires && $this->isAskedAgain($schema, $prefix, $within, $given)));
+
+        // An item is sent whole, so a later field's hook that writes over what
+        // was sent for it would lose that without a word. It is given again,
+        // as a person does who fills it in last.
+        $fields = $fires && $within !== '' ? self::answerable($schema, $prefix) : [];
+
+        foreach (array_intersect_key($stood, $fields) as $path => $state) {
+            $field = $fields[$path] ?? null;
+
+            if ($field !== null && self::isFillable($field) && $field->getRawState() !== $state) {
+                $field->rawState($state);
+                $this->livewire->updatedInteractsWithSchemas($prefix.$path);
+                $schema->clearCachedChildSchemas();
+                $fields = self::answerable($schema, $prefix);
+            }
+        }
 
         // The items a new record starts with are the person's as well, sent
         // as they are or not at all.
@@ -560,13 +579,14 @@ class FilamentAnswers
 
     /**
      * Gives the items of a list their answers with the hooks, or those a
-     * later hook has opened since. A field a hook closes that was sent nothing
-     * keeps what the item had, as it does where an answer closes it, unless
-     * a hook wrote something else there.
+     * later hook has opened since, one of another item's included. A field a
+     * hook closes that was sent nothing keeps what the item had, as it does
+     * where an answer closes it, unless a hook wrote something else there.
      */
     protected function fire(Repeater|BlockList $list, string $name): void
     {
         $at = (string) $list->getStatePath();
+        $this->around[$at] = $this->around($at);
 
         foreach (array_intersect_key($list->getItems(), $this->items[$at]) as $key => $schema) {
             $item = $this->items[$at][$key];
@@ -579,8 +599,6 @@ class FilamentAnswers
                 }
             }
         }
-
-        $this->around[$at] = $this->around($at);
     }
 
     /**
@@ -1078,7 +1096,7 @@ class FilamentAnswers
         $could = [];
 
         foreach ($saved as $place => $one) {
-            $other = array_filter($given, fn (mixed $value, int|string $path): bool => ! $this->isSame(Arr::get($one['data'], (string) $path), $value), ARRAY_FILTER_USE_BOTH);
+            $other = array_filter($given, fn (mixed $value, int|string $path): bool => ! $this->isHeld($fields[$path] ?? null, Arr::get($one['data'], (string) $path), $value), ARRAY_FILTER_USE_BOTH);
 
             // No answer opens a Hidden field, so with another value there it
             // is another item.
@@ -1226,7 +1244,7 @@ class FilamentAnswers
             }
 
             $isHidden = ! $field instanceof Hidden && ! self::isShown($field);
-            $isSame = $this->isSame(Arr::get($before, $path), $this->keyed($field, $value));
+            $isSame = $this->isHeld($field, Arr::get($before, $path), $this->keyed($field, $value));
 
             if (! $field instanceof BaseFileUpload && match (true) {
                 // Saved as the form holds it, such as a total it works out.
@@ -1518,6 +1536,14 @@ class FilamentAnswers
             is_float($sent) && is_numeric($held) => (float) $held === $sent && abs($sent) < 2 ** 53,
             default => (string) $held === (string) $sent,
         };
+    }
+
+    /** Whether a value sent is the one a field holds. Keys and values are, in whatever order an object has them. */
+    protected function isHeld(?FormField $field, mixed $held, mixed $sent): bool
+    {
+        return $field instanceof KeyValue && self::isKeyed($sent)
+            ? $this->isSame(self::mapped($field, $held), self::mapped($field, $sent))
+            : $this->isSame($held, $sent);
     }
 
     /**
