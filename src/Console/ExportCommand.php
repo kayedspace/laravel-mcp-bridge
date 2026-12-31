@@ -104,10 +104,7 @@ class ExportCommand extends Command
         }
 
         foreach (array_intersect_key($new, $old) as $name => $tool) {
-            $keys = array_values(array_filter(
-                array_unique([...array_keys($tool), ...array_keys($old[$name])]),
-                fn (int|string $key): bool => ($tool[$key] ?? null) !== ($old[$name][$key] ?? null),
-            ));
+            $keys = self::changed($tool, $old[$name]);
 
             if ($keys !== []) {
                 $lines[] = "~ {$name} (".implode(', ', $keys).')';
@@ -125,6 +122,30 @@ class ExportCommand extends Command
         }
 
         return self::FAILURE;
+    }
+
+    /**
+     * The keys two tools differ in, and within one that holds keys of its
+     * own, which of those: a reworded confirmation is not a scope that moved.
+     *
+     * @param  array<array-key, mixed>  $one
+     * @param  array<array-key, mixed>  $other
+     * @return list<string>
+     */
+    protected static function changed(array $one, array $other, string $within = ''): array
+    {
+        $changed = [];
+
+        foreach (array_keys($one + $other) as $key) {
+            [$is, $was] = [$one[$key] ?? null, $other[$key] ?? null];
+            $isKeyed = $within === '' && is_array($is) && is_array($was) && ! array_is_list($is) && ! array_is_list($was);
+
+            if ($is !== $was) {
+                $changed = [...$changed, ...($isKeyed ? self::changed($is, $was, "{$key}.") : [$within.$key])];
+            }
+        }
+
+        return $changed;
     }
 
     /** @param list<ToolDefinition> $definitions */

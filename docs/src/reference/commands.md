@@ -115,7 +115,7 @@ php artisan mcp-bridge:export [--format=json] [--path=] [--diff=]
 
 Compiles fresh and writes every tool as JSON (the default) or Markdown (`--format=markdown`) to standard output, or to `--path`. The Markdown lists each tool's description, source, target, safety, scopes and visible inputs. Read it the way an agent would.
 
-`--diff` compares the compiled tools with an earlier JSON export instead of writing them: `+` a tool that is new, `-` one that is gone, `~` one that changed, with the keys that differ (`description`, `input`, `authority` and so on). It exits `0` when nothing differs, `1` when something does and `2` when the file is not an export, so a CI step can fail a pull request that changes what agents can reach:
+`--diff` compares the compiled tools with an earlier JSON export instead of writing them: `+` a tool that is new, `-` one that is gone, `~` one that changed, with the keys that differ (`description`, `input`, `authority.scopes` and so on). It exits `0` when nothing differs, `1` when something does and `2` when the file is not an export, so a CI step can fail a pull request that changes what agents can reach, and the same command says what an upgrade of this package changed:
 
 ```bash
 php artisan mcp-bridge:export --path=tools.json   # committed
