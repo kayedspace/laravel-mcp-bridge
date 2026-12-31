@@ -294,6 +294,7 @@ class FilamentAnswers
     protected function answer(Schema $schema, string $prefix, string $within, array $sent, ?array $held, bool $fires): void
     {
         $given = [];
+        $same = [];
 
         do {
             $before = count($given);
@@ -323,6 +324,8 @@ class FilamentAnswers
                 $value = $this->keyed($field, $isList ? $value : $this->withActors($field, $name, self::mapped($field, $value), self::mapped($field, $was)));
 
                 if ($held !== null && Arr::has($held, $path) && $this->isSame($was, $value) && $this->isSame($field->getRawState(), $value)) {
+                    $same[$path] = true;
+
                     continue;
                 }
 
@@ -375,8 +378,9 @@ class FilamentAnswers
             }
         } while (count($given) > $before);
 
-        // The items a new record starts with are the person's as well.
-        foreach ($this->recordless ? array_diff_key(self::answerable($schema, $prefix), $given) : [] as $path => $list) {
+        // The items a new record starts with are the person's as well, sent
+        // as they are or not at all.
+        foreach ($this->recordless ? array_diff_key(self::answerable($schema, $prefix), array_diff_key($given, $same)) : [] as $path => $list) {
             foreach ($list instanceof Repeater || $list instanceof BlockList ? $list->getItems() : [] as $item) {
                 $this->answer($item, $item->getStatePath().'.', self::name($within, (string) $path).'.', [], null, $fires);
             }

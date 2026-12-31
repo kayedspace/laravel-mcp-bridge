@@ -227,6 +227,15 @@ describe('a field filled from the signed-in person', function (): void {
         expect($made->isError)->toBeFalse($made->text)
             ->and(Expense::query()->latest('id')->first()->lines)->toEqual([['name' => null, 'owner' => $this->agent->id]]);
     });
+
+    it('is the person\'s own in items sent as a new record starts with them', function (): void {
+        ($this->serve)(fn (): array => [TextInput::make('title'), Repeater::make('lines')->default([['name' => 'Pen']])->schema([TextInput::make('name'), TextInput::make('owner')])]);
+
+        $made = ($this->create)(['title' => 'Bus', 'lines' => [['name' => 'Pen']]]);
+
+        expect($made->isError)->toBeFalse($made->text)
+            ->and(Expense::query()->latest('id')->first()->lines)->toEqual([['name' => 'Pen', 'owner' => $this->agent->id]]);
+    });
 });
 
 it('offers the rest of a group with a label of its own that withhold_input names one field of', function (): void {
