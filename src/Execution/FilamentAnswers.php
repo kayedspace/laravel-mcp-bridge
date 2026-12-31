@@ -1013,6 +1013,11 @@ class FilamentAnswers
 
         $this->masked += $this->runner->secretName($name) === null ? [] : [$name => true];
 
+        // Filament reads any other text as no keys at all, which would drop
+        // those there are. Nobody knows what is in it.
+        $isText = $field instanceof KeyValue && ! is_array($value) && ! blank($value) && ! is_array(is_string($value) ? json_decode($value, true) : null);
+        $this->masked += $isText ? [$name => true] : [];
+
         $value = self::mapped($field, $value);
         $isInside = fn (string $one): bool => str_starts_with($one, "{$name}.");
         $withheld = array_values(array_filter($this->withheld, $isInside))[0] ?? null;
@@ -1030,6 +1035,7 @@ class FilamentAnswers
                 ? null
                 : "[{$name}] holds a file, which no agent sends here; leave [{$name}] out.",
             $secret !== null => self::isSecret($name, $secret),
+            $isText => "[{$name}] takes an object of keys and values; send {} for none, or leave it out.",
             $actors !== null && $isList => "[{$name}] holds [{$actors}] in its items, which is filled from the signed-in user where a record is made, and a list sent would lose whose each item is; leave [{$name}] out.",
             $actors !== null => "[{$actors}] is filled from the signed-in user, never sent.",
             default => null,

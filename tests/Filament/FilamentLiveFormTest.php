@@ -293,6 +293,15 @@ it('takes a list of keys and values, but none that is filled from the signed-in 
         expect(($this->save)(['meta' => $none])->isError)->toBeFalse()
             ->and($this->expense->refresh()->meta)->toBe(['owner' => '2']);
     }
+
+    // What is no such list would empty it by the way.
+    foreach (['hunter2', '"hunter2"', 5] as $text) {
+        $this->expense->update(['meta' => $meta = ['owner' => '2', 'colour' => 'red']]);
+
+        expect(($this->save)(['meta' => $text])->structured['errors'] ?? [])->toHaveKey('meta')
+            ->and($this->expense->refresh()->meta)->toBe($meta)
+            ->and(($this->trail)()['meta'])->toBe('[redacted]');
+    }
 });
 
 it('fills a list of keys and values from the signed-in person where a record is made', function (): void {
@@ -1011,7 +1020,8 @@ describe('a confirmation', function (): void {
 
         // Of the wrong shape, it is no list the form could be asked about.
         expect(($this->save)(['lines' => 'hunter2'])->structured['errors'] ?? [])->toHaveKey('lines')
-            ->and(json_encode(($this->trail)()))->not->toContain('hunter2');
+            ->and(json_encode(($this->trail)()))->not->toContain('hunter2')
+            ->and(($this->save)(['lines' => null])->structured['errors'] ?? [])->toHaveKey('lines');
 
         expect(($this->adjust)(['meta' => ['owner' => 99]])->structured['errors'] ?? [])->toHaveKey('data.meta.owner')
             ->and(($this->save)(['title' => 'Bring', 'meta' => ['note' => 'Paid']])->errorCode)->toBe('MCP_BRIDGE_CONFIRMATION_REQUIRED');
