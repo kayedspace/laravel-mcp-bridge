@@ -18,7 +18,6 @@ final readonly class FilamentItem
      * @param  array<array-key, mixed>  $data  what it held
      * @param  array<string, FormField>  $fields  those a person fills, and those nobody does and the form saves, by path
      * @param  array<string, mixed>  $closed  what no agent fills
-     * @param  list<string>  $opened  the paths of that which an answer outside the list has opened
      * @param  array<string, mixed>  $own  what of it is this item's own: other than a new item starts with
      * @param  array<array-key, mixed>  $blank  what a new item starts with
      * @param  array<string, list<self>>  $lists  the items of each list in it, one that is closed included
@@ -28,7 +27,6 @@ final readonly class FilamentItem
         public array $data,
         public array $fields,
         public array $closed,
-        public array $opened,
         public array $own,
         public array $blank,
         public array $lists,

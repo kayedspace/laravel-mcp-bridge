@@ -24,6 +24,7 @@ use Filament\Schemas\Components\Utilities\Set;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Defer\DeferredCallbackCollection;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\ToolResult;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
@@ -1176,7 +1177,65 @@ describe('a list a person changes in the panel', function (): void {
         'one in the place of another' => [[['key' => 'k1', 'name' => 'Pen'], ['key' => 'k2', 'name' => 'Book'], ['name' => 'New']], 'key, price'],
         'none of them' => [[['name' => 'New']], 'key, price'],
         'one as it was and one with its price' => [[['name' => 'Cap', 'note' => 'red'], ['name' => 'Hat', 'price' => '7']], 'key, price'],
+        'one with nothing for what no agent fills' => [[['key' => null, 'name' => 'Ink', 'note' => null, 'price' => null]], 'key, price'],
     ]);
+
+    it('is not taken for a new one with a value no answer opens', function (Closure $list, array $line, array $sent, string $names): void {
+        ($this->serve)(fn (): array => [$list()]);
+        $this->expense->update(['lines' => [$line]]);
+        $result = ($this->save)(['lines' => [$sent]]);
+
+        expect($result->structured['errors']['lines'][0] ?? '')->toContain("[{$names}]")
+            ->and($this->expense->refresh()->lines)->toBe([$line]);
+    })->with([
+        'its default' => [
+            fn (): Component => Repeater::make('lines')->schema([TextInput::make('name'), TextInput::make('status')->default('draft')->disabled()->dehydrated(), TextInput::make('amount')->disabled(fn (Get $get): bool => $get('status') === 'paid')->dehydrated()]),
+            ['name' => 'Bus', 'status' => 'paid', 'amount' => '5'], ['name' => 'Bus', 'status' => 'draft', 'amount' => '9'], 'status, amount',
+        ],
+        'one its own value closes' => [
+            fn (): Component => Repeater::make('lines')->schema([TextInput::make('name'), TextInput::make('rate')->disabled(fn (?string $state): bool => $state === 'fixed')->dehydrated()]),
+            ['name' => 'Bus', 'rate' => 'fixed'], ['name' => 'Cab', 'rate' => '9'], 'rate',
+        ],
+        'nothing for the key of a block' => [
+            fn (): Component => Builder::make('lines')->blocks([Block::make('fare')->schema([Hidden::make('key'), TextInput::make('name')])]),
+            ['type' => 'fare', 'data' => ['key' => 'k1', 'name' => 'Bus']], ['type' => 'fare', 'data' => ['key' => null, 'name' => 'Cab']], 'key',
+        ],
+        'nothing for the key of an item of its own' => [
+            fn (): Component => Repeater::make('lines')->schema([TextInput::make('name'), Repeater::make('of')->schema([Hidden::make('key'), TextInput::make('part')])]),
+            ['name' => 'Bus', 'of' => [['key' => 'k1', 'part' => 'A']]], ['name' => 'Cab', 'of' => [['key' => null, 'part' => 'B']]], 'of.key',
+        ],
+    ]);
+
+    it('is known by no value that a person could have typed for it', function (Closure $list, array $sent, bool $isTaken): void {
+        $rate = fn (): array => [Hidden::make('key'), TextInput::make('name'), TextInput::make('unit')->disabled()->dehydrated(), Toggle::make('locked'), TextInput::make('rate')->disabled(fn (Get $get): bool => (bool) $get('locked'))->dehydrated()];
+        ($this->serve)(fn (): array => [$list(Repeater::make('lines'))->schema($rate())]);
+        $isKeyed = ! $isTaken;
+        $lines = [['key' => $isKeyed ? 'k1' : null, 'name' => 'Book', 'unit' => 'USD', 'locked' => true, 'rate' => '100'], ['key' => $isKeyed ? 'k2' : null, 'name' => 'Pen', 'unit' => 'USD', 'locked' => true, 'rate' => '50']];
+        $this->expense->update(['lines' => $lines]);
+        $result = ($this->save)(['lines' => $sent]);
+
+        expect($result->isError)->toBe(! $isTaken, $result->text)
+            ->and($this->expense->refresh()->lines)->toEqual($isTaken ? array_map(fn (array $line): array => ['key' => null, 'unit' => 'USD', ...$line], $sent) : $lines);
+    })->with([
+        'two unlocked, each given what the other had' => [fn (Repeater $list): Repeater => $list, [['name' => 'Book', 'unit' => 'USD', 'locked' => false, 'rate' => '50'], ['name' => 'Pen', 'unit' => 'USD', 'locked' => false, 'rate' => '100']], false],
+        'one unlocked and given what one that is gone had' => [fn (Repeater $list): Repeater => $list->addable(false), [['name' => 'Pen', 'locked' => false, 'rate' => '100']], false],
+        'one unlocked and given what another still has' => [fn (Repeater $list): Repeater => $list->addable(false), [['name' => 'Ink', 'locked' => true, 'rate' => '50'], ['name' => 'Book', 'locked' => false, 'rate' => '50']], true],
+    ]);
+
+    it('is nobody\'s to lose where the form made it up to start with', function (): void {
+        ($this->serve)(fn (): array => [TextInput::make('title')]);
+        ExpenseResource::$actions = fn (): array => [
+            Action::make('adjust')
+                ->schema([Repeater::make('lines')->schema([Hidden::make('key')->default(fn (): string => (string) Str::uuid()), TextInput::make('name')])])
+                ->action(fn (array $data, Expense $record) => $record->update($data)),
+        ];
+        $this->refreshMcpTools();
+        $result = $this->callMcpTool('filament_adjust_expense', ['id' => $this->expense->id, 'lines' => [['name' => 'Pen'], ['name' => 'Ink']]], $this->agent);
+
+        expect($result->isError)->toBeFalse($result->text)
+            ->and(array_column($this->expense->refresh()->lines, 'name'))->toBe(['Pen', 'Ink'])
+            ->and(array_filter(array_column($this->expense->lines, 'key')))->toHaveCount(2);
+    });
 
     it('is the one in its place where none can be moved and none was added or deleted, though another is nearer', function (bool $addable, bool $deletable): void {
         ($this->serve)(fn (): array => [Repeater::make('lines')->addable($addable)->deletable($deletable)->reorderable(false)->schema([
