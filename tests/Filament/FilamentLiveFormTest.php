@@ -539,6 +539,24 @@ describe('a list sent', function (): void {
         'reorderable' => [fn (Component $list): Component => $list->reorderable(false), [['key' => 'k2', 'name' => 'b'], ['key' => 'k1', 'name' => 'a']], [['key' => 'k1', 'name' => 'c'], ['key' => 'k2', 'name' => 'b']]],
     ]);
 
+    it('has its items changed where none can be added or deleted, though a new one would hold the same', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->addable(false)->deletable(false)->schema([
+            TextInput::make('name'),
+            TextInput::make('cost')->default('15')->disabled()->dehydrated(),
+        ])]);
+        $this->expense->update(['lines' => [['name' => 'Pen', 'cost' => '15'], ['name' => 'Cap', 'cost' => '20']]]);
+
+        $changed = ($this->save)(['lines' => [['name' => 'Ink', 'cost' => '15'], ['name' => 'Hat', 'cost' => '20']]]);
+
+        expect($changed->isError)->toBeFalse($changed->text)
+            ->and($this->expense->refresh()->lines)->toBe($lines = [['name' => 'Ink', 'cost' => '15'], ['name' => 'Hat', 'cost' => '20']]);
+
+        foreach ([[['name' => 'Ink', 'cost' => '15'], ['name' => 'Tie', 'cost' => '15']], [...$lines, ['name' => 'Tie']]] as $sent) {
+            expect(($this->save)(['lines' => $sent])->structured['errors'] ?? [])->toHaveKey('lines')
+                ->and($this->expense->refresh()->lines)->toBe($lines);
+        }
+    });
+
     it('has no more of a block than its picker gives', function (): void {
         ($this->serve)(fn (): array => [Builder::make('lines')->blocks([Block::make('total')->maxItems(1)->schema([TextInput::make('name')])])]);
         $total = fn (string $name): array => ['type' => 'total', 'data' => ['name' => $name]];

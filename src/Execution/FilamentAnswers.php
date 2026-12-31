@@ -510,7 +510,7 @@ class FilamentAnswers
 
     /**
      * What the form lets a person do to a list's items, and which of them
-     * have what no agent fills. The buttons that add, delete and move one are
+     * have what no agent fills and no new one starts with. The buttons that add, delete and move one are
      * the panel's, and no rule of the form stands behind one that is not
      * there. Adding is asked of the list with all but the last of those sent.
      *
@@ -522,13 +522,18 @@ class FilamentAnswers
     {
         $add = $list->rawState(array_slice($items, 0, -1, true))->isAddable();
         $list->rawState($held);
+        $allowed = ['add' => $add, 'delete' => $list->isDeletable(), 'move' => $list->isReorderable(), 'own' => []];
 
-        return [
-            'add' => $add,
-            'delete' => $list->isDeletable(),
-            'move' => $list->isReorderable(),
-            'own' => array_map(fn (Schema $item): bool => ! $this->isNothing(array_map(fn (FormField $field): mixed => $field->getRawState(), $this->closed($item))), array_values($list->getItems())),
-        ];
+        foreach ($list->getItems() as $item) {
+            $kept = array_map(fn (FormField $field): mixed => $field->getRawState(), $this->closed($item));
+            $item->rawState([])->clearCachedChildSchemas();
+            $item->fill();
+            $new = self::values($item);
+
+            $allowed['own'][] = array_filter($kept, fn (mixed $value, int|string $path): bool => ! $this->isNothing($value) && ! $this->isSame(Arr::get($new, (string) $path), $value), ARRAY_FILTER_USE_BOTH) !== [];
+        }
+
+        return $allowed;
     }
 
     /**
