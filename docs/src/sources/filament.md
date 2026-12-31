@@ -571,7 +571,7 @@ Filament's `requiresConfirmation()` is a modal in the browser and never reaches 
 - is a `DeleteAction`, `ForceDeleteAction`, `DetachAction` or `DissociateAction`;
 - or cannot be read at all, in which case it is refused anyway.
 
-An entry's `confirm` overrides this in either direction, and its `preview` puts the record's title and the fields it names in front of the person agreeing.
+An entry's `confirm` overrides this in either direction, and its `preview` puts the record's title and the fields it names in front of the person agreeing. The title is left out where the resource has a column or entry of that name that it hides from this person or that shows something else, and where `withhold` names it.
 
 A preview field is the stored value: an amount kept in minor units reads `50000` where the panel's modal says "500.00 EGP". With `sources.filament.modal_in_confirmation` set to `true`, the confirmation also carries what the modal says. The action is mounted as its modal opens, for the record and as the caller, and a custom `modalHeading()` and the `modalDescription()` go into the confirmation as `heading` and `description`, and at the start of its text. Filament's own defaults, the action's label and its "Are you sure" line, are left out. Mounting runs the action's `mountUsing()` and form-filling hooks, as opening the modal does, and an action this person may not run for this record is answered at that first call instead of a handle. An action, a create or an edit whose form has a time field is mounted for its confirmation whatever this setting says, only to name the zone each time is read in, as `time_zones`; the modal's words are still left out, and a form that fails to open leaves the confirmation as it was.
 

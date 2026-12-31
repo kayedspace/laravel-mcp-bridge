@@ -35,6 +35,7 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use JsonSerializable;
+use KayedSpace\McpBridge\Audit\Redactor;
 use KayedSpace\McpBridge\Contracts\ExecutesTools;
 use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Data\Field;
@@ -101,6 +102,7 @@ class FilamentExecutor implements ExecutesTools
         protected FilamentActionRunner $actions,
         protected ExceptionHandler $exceptions,
         protected FilamentFieldReader $fields,
+        protected Redactor $redactor,
     ) {}
 
     /**
@@ -865,13 +867,18 @@ class FilamentExecutor implements ExecutesTools
         $subject = [];
         $titleAttribute = $resource::getRecordTitleAttribute();
 
-        // Keyed by the attribute it comes from, so a withheld or redacted
-        // title leaves the preview the way the field itself would, and one
-        // the model hides is left out as it is of an answer. Without one,
+        // Withheld by its path in the answer, or by its name alone.
+        $withheld = array_values(array_filter($this->withheld($resource, $target), 'is_string'));
+        $isWithheld = fn (string $field): bool => $this->redactor->isWithheld("data.{$field}", $withheld);
+
+        // Keyed by the attribute it comes from, so a redacted title leaves
+        // the preview the way the field itself would, and one the model or
+        // the page hides is left out as it is of an answer. Without one,
         // Filament's title is the model's label, which names no record.
         if ($record !== null && $titleAttribute !== null
             && ! self::hides($record, $titleAttribute)
-            && ! in_array($titleAttribute, $this->withheld($resource, $target), true)) {
+            && ! $isWithheld($titleAttribute)
+            && $this->showsTitle($resource, $record, $titleAttribute)) {
             $title = $resource::getRecordTitle($record);
             $subject[$titleAttribute] = trim(strip_tags($title instanceof Htmlable ? $title->toHtml() : (string) $title));
         }
@@ -883,7 +890,7 @@ class FilamentExecutor implements ExecutesTools
 
             if ($input !== null && in_array('filament:form', $input->origin, true)) {
                 $subject[$field] = $call->visibleArguments()[$field] ?? null;
-            } elseif ($record !== null) {
+            } elseif ($record !== null && ! $isWithheld($field)) {
                 $fromRecord[] = $field;
             }
         }
@@ -900,6 +907,28 @@ class FilamentExecutor implements ExecutesTools
         }
 
         return SourceResult::ok(['subject' => $subject]);
+    }
+
+    /**
+     * Whether a confirmation may name the record by its title. A panel names
+     * it so in a page's heading, whatever its fields say; an agent is told
+     * only what the resource shows this person under that name, or nothing
+     * where it shows something else there. One it has no field for is the
+     * panel's word alone.
+     *
+     * @param  class-string<resource>  $resource
+     */
+    protected function showsTitle(string $resource, Model $record, string $attribute): bool
+    {
+        $read = $this->fields->read($resource, 'get');
+
+        if (! in_array($attribute, $read['asked'], true)) {
+            return ! isset($read['omitted'][$attribute]);
+        }
+
+        $row = $this->shownRow($resource, $record, [$attribute]);
+
+        return is_array($row) && array_key_exists($attribute, $row);
     }
 
     /**
