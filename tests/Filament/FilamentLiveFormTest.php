@@ -502,6 +502,23 @@ describe('a list sent', function (): void {
             ->and($this->expense->refresh()->title)->toBe('Bus');
     });
 
+    it('is refused for its shape beside every other answer that is, before any hook', function (bool $confirms): void {
+        ($this->serve)(fn (): array => [
+            TextInput::make('title')->afterStateUpdated(fn () => Expense::query()->where('title', 'Old')->delete()),
+            Repeater::make('lines')->schema([TextInput::make('name'), Repeater::make('parts')->schema([TextInput::make('name')])]),
+        ], ['confirm' => $confirms]);
+        $this->expense->update(['lines' => [['name' => 'Pen', 'parts' => []]]]);
+        Expense::query()->create(['title' => 'Old']);
+
+        foreach ([['lines' => null], ['lines' => 'none'], ['lines' => [['name' => 'Ink', 'parts' => 'none']]]] as $sent) {
+            $refused = ($this->adjust)(['title' => 'Bus', ...$sent, 'secrt' => 'hunter2']);
+
+            expect(array_map(fn (string $path): string => explode('.', $path)[1], array_keys($refused->structured['errors'] ?? [])))->toEqualCanonicalizing(['lines', 'secrt'])
+                ->and(($this->trail)()['data']['secrt'])->toBe('[redacted]')
+                ->and(Expense::query()->where('title', 'Old')->count())->toBe(1);
+        }
+    })->with(['when it runs' => false, 'when it is asked for' => true]);
+
     it('adds, drops and moves items only where the form lets a person', function (Closure $close, array $refused, array $taken): void {
         foreach ([
             [fn (array $schema): Component => Repeater::make('lines')->schema($schema), fn (array $items): array => $items],

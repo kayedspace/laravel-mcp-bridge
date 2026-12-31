@@ -59,7 +59,10 @@ class FilamentAnswers
     /** @var array<string, true> the names of the answers the audit trail keeps to itself */
     protected array $masked = [];
 
-    /** Whether an answer was refused for what its field is, which no other answer changes. */
+    /** @var array<string, string> why a list sent is not one its field takes, by its state path, kept until every other answer is in and is asked about too */
+    protected array $misshapen = [];
+
+    /** Whether an answer was refused for what it or its field is, which no other answer changes. */
     protected bool $barred = false;
 
     /**
@@ -329,7 +332,17 @@ class FilamentAnswers
                 }
 
                 if ($field instanceof Repeater || $field instanceof BlockList) {
-                    $this->answerItems($field, $name, $value, $held === null ? null : Arr::wrap($was), $fires);
+                    try {
+                        $this->answerItems($field, $name, $value, $held === null ? null : Arr::wrap($was), $fires);
+                    } catch (ValidationException $why) {
+                        // Told with the others that are refused, except where
+                        // the next answer's hook would run first.
+                        if ($fires) {
+                            throw $why;
+                        }
+
+                        $this->misshapen[$prefix.$path] = $why->getMessage();
+                    }
                 } elseif ($field instanceof BaseFileUpload) {
                     // Added to the files a field of several held, which the
                     // agent is not shown, and in place of the one of any
@@ -614,6 +627,7 @@ class FilamentAnswers
     protected function stage(Repeater|BlockList $list, Schema $schema, int|string $key, string $name, array $answers, ?array $had, bool $whole = false): array
     {
         $prefix = $schema->getStatePath().'.';
+        $this->misshapen = array_filter($this->misshapen, fn (string $path): bool => ! str_starts_with($path, $prefix), ARRAY_FILTER_USE_KEY);
         $schema->rawState([])->clearCachedChildSchemas();
         $schema->fill();
         $state = $opened = self::values($schema);
@@ -687,9 +701,12 @@ class FilamentAnswers
                 continue;
             }
 
-            $why = $this->bars($field, $name, $within, $value);
+            $misshapen = $this->misshapen[$prefix.$path] ?? null;
+            $why = $this->bars($field, $name, $within, $value) ?? $misshapen;
 
             if ($why !== null) {
+                // Refused for its shape, nobody knows what is in it.
+                $this->masked += $misshapen === null ? [] : [$name => true];
                 $this->barred = true;
                 $refused[$prefix.$path] = $why;
 
