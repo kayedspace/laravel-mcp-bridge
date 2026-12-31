@@ -22,6 +22,7 @@ use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\FilamentItem;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use ReflectionProperty;
@@ -1556,6 +1557,13 @@ class FilamentAnswers
             $this->masked += $reason === null ? [] : [$path => true];
             $this->guarded += $one instanceof Hidden && $this->barsName($path) !== null ? [$name => true] : [];
             $secret ??= in_array($path, $this->accepted, true) || $this->runner->keptOut($this->withheld, $path) ? null : $reason;
+        }
+
+        // Nor what an item holds under such a name though the form has no
+        // field for it: a list sent back as it was would keep it.
+        foreach ($isList ? $this->rows($field, $value) : [] as [, $row]) {
+            $names = array_unique(array_map(fn (int|string $path): string => Field::unstarred("{$name}.".preg_replace('/(^|\.)\d+(?=\.|$)/', '$1*', (string) $path)), array_keys(Arr::dot($row))));
+            $this->guarded += array_filter($names, fn (string $path): bool => $this->barsName($path) !== null) === [] ? [] : [$name => true];
         }
 
         $this->masked += $this->runner->secretName($name) === null ? [] : [$name => true];

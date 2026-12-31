@@ -152,15 +152,18 @@ describe('a field another answer brings into the form', function (): void {
             ->and($this->expense->refresh()->lines)->toBe($lines);
     });
 
-    it('takes no Hidden value whose name is a secret\'s, though the list is sent as it was', function (): void {
+    it('takes no value whose name is a secret\'s and that no person fills, though the list is sent as it was', function (Closure $field): void {
         config()->set('mcp-bridge.security.withhold', ['pin']);
-        ($this->serve)(fn (): array => [TextInput::make('title'), Repeater::make('lines')->schema([TextInput::make('name'), Hidden::make('pin')])]);
+        ($this->serve)(fn (): array => [TextInput::make('title'), Repeater::make('lines')->schema([TextInput::make('name'), $field()])]);
         $this->expense->update(['lines' => $lines = [['name' => 'Pen', 'pin' => 'hunter2']]]);
 
         expect(($this->save)(['title' => 'Bus', 'lines' => $lines])->structured['errors'] ?? [])->toHaveKey('lines.0.pin')
             ->and(json_encode(($this->trail)()))->toContain('Pen')->not->toContain('hunter2')
             ->and($this->expense->refresh()->lines)->toBe($lines);
-    });
+    })->with([
+        'Hidden' => [fn (): Component => Hidden::make('pin')],
+        'not in the form' => [fn (): Component => Group::make(fn (Get $get): array => $get('name') === 'Card' ? [TextInput::make('pin')] : [])],
+    ]);
 
     it('takes a list whose new item shows a file or a secret nobody sent', function (Closure $field): void {
         Storage::fake('receipts');
