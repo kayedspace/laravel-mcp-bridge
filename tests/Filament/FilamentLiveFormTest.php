@@ -1239,6 +1239,38 @@ describe('a list a person changes in the panel', function (): void {
             ->and(array_filter(array_column($this->expense->lines, 'key')))->toHaveCount(2);
     });
 
+    it('is a group\'s own where a person filled only the list in it', function (string $change): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([
+            Hidden::make('key')->default(fn (): string => (string) Str::uuid()),
+            Repeater::make('stops')->schema([Hidden::make('uid')->default(fn (): string => (string) Str::uuid()), TextInput::make('city')]),
+        ])]);
+        $line = fn (string $key, string $city): array => ['key' => $key, 'stops' => [['uid' => "{$key}-1", 'city' => $city]]];
+        $this->expense->update(['lines' => $lines = [$line('k1', 'Cairo'), $line('k2', 'Luxor')]]);
+        $changed = $change === 'deleted' ? [$line('k2', 'Giza')] : [$line('k2', 'Giza'), $line('k1', 'Cairo')];
+        $bare = array_map(fn (array $one): array => ['stops' => [['city' => $one['stops'][0]['city']]]], $changed);
+
+        // Whose key a changed group had is nobody's to say, so none goes to another.
+        expect(($this->save)(['lines' => $bare])->structured['errors']['lines'][0] ?? '')->toContain('[key, stops.uid]')
+            ->and($this->expense->refresh()->lines)->toBe($lines)
+            ->and(($this->save)(['lines' => $changed])->structured['errors'] ?? [])->toBe([])
+            ->and($this->expense->refresh()->lines)->toBe($changed);
+    })->with(['deleted', 'moved']);
+
+    it('is nobody\'s where the list in it is as the form started it', function (): void {
+        ($this->serve)(fn (): array => [TextInput::make('title')]);
+        ExpenseResource::$actions = fn (): array => [
+            Action::make('adjust')->schema([Repeater::make('lines')->schema([
+                Hidden::make('key')->default(fn (): string => (string) Str::uuid()),
+                Repeater::make('stops')->schema([Hidden::make('uid')->default(fn (): string => (string) Str::uuid()), TextInput::make('city')]),
+            ])])->action(fn (array $data, Expense $record) => $record->update($data)),
+        ];
+        $this->refreshMcpTools();
+        $result = $this->callMcpTool('filament_adjust_expense', ['id' => $this->expense->id, 'lines' => [['stops' => [['city' => 'Cairo'], ['city' => 'Giza']]], ['stops' => [['city' => 'Luxor']]]]], $this->agent);
+
+        expect($result->isError)->toBeFalse($result->text)
+            ->and(array_map(fn (array $one): array => array_column($one['stops'], 'city'), $this->expense->refresh()->lines))->toBe([['Cairo', 'Giza'], ['Luxor']]);
+    });
+
     it('is the one in its place where none can be moved and none was added or deleted, though another is nearer', function (bool $addable, bool $deletable): void {
         ($this->serve)(fn (): array => [Repeater::make('lines')->addable($addable)->deletable($deletable)->reorderable(false)->schema([
             TextInput::make('name')->afterStateUpdated(fn (Set $set) => $set('open', true)), TextInput::make('note'),

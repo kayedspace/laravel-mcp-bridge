@@ -882,7 +882,7 @@ class FilamentAnswers
     protected function saved(Repeater|BlockList $list, string $name, array $held): array
     {
         $schemas = $list->rawState($held)->getItems();
-        $parts = $blanks = $anew = $again = [];
+        $parts = $blanks = $anew = $again = $untouched = [];
 
         foreach ($held as $key => $one) {
             $type = $list instanceof BlockList && is_array($one) && is_string($one['type'] ?? null) ? $one['type'] : null;
@@ -907,17 +907,22 @@ class FilamentAnswers
         foreach (array_intersect_key($parts, $schemas) as $key => [$type, $data, $fields, $paths, $lists]) {
             $blank = $blanks[$type ?? ''] ??= self::blank($schemas[$key]);
 
+            $filled = array_filter(array_diff_key($fields, array_flip($paths)), fn (FormField $field, int|string $path): bool => isset($lists[$path])
+                ? count($lists[$path]) !== count(Arr::wrap(Arr::get($blank, (string) $path))) || array_filter($lists[$path], fn (FilamentItem $inner): bool => ! $inner->isBlank) !== []
+                : ! $this->isLike(Arr::get($blank, (string) $path), Arr::get($data, (string) $path)), ARRAY_FILTER_USE_BOTH);
+            $untouched[$key] = $filled === [];
+
             // What a new item starts with can be made up anew each time, such
             // as a key, and is then nobody's own where the form started with
             // it: on a new record, and where nobody has filled anything in.
-            if ($this->recordless || array_filter(array_diff_key($fields, array_flip($paths), $lists), fn (FormField $field, int|string $path): bool => ! $this->isLike(Arr::get($blank, (string) $path), Arr::get($data, (string) $path)), ARRAY_FILTER_USE_BOTH) === []) {
+            if ($this->recordless || $filled === []) {
                 $again[$key] = $anew[$type ?? ''] ??= self::blank($schemas[$key]);
             }
         }
 
         $list->rawState($held);
 
-        return array_map(function (array $part, int|string $key) use ($blanks, $again): FilamentItem {
+        return array_map(function (array $part, int|string $key) use ($blanks, $again, $untouched): FilamentItem {
             [$type, $data, $fields, $paths, $lists] = $part;
             $blank = $blanks[$type ?? ''] ?? [];
             $closed = array_map(fn (string $path): mixed => Arr::get($data, $path), array_combine($paths, $paths));
@@ -927,7 +932,7 @@ class FilamentAnswers
                 return ! $this->isLike($default, $value) && $this->isSame($default, Arr::get($again[$key] ?? $blank, (string) $path));
             }, ARRAY_FILTER_USE_BOTH);
 
-            return new FilamentItem($type, $data, $fields, $closed, $own, $blank, $lists);
+            return new FilamentItem($type, $data, $fields, $closed, $own, $blank, $lists, $untouched[$key] ?? false);
         }, $parts, array_keys($parts));
     }
 
