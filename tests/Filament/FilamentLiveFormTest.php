@@ -909,11 +909,13 @@ describe('a list a person changes in the panel', function (): void {
             Filament::getCurrentPanel()->breadcrumbs(false);
             $this->actingAs($this->agent, 'web');
             $page = Livewire::test(EditExpense::class, ['record' => $this->expense->id])->assertOk();
-            $keys = array_keys($page->instance()->form->getRawState()['lines']);
+            $lines = $page->instance()->form->getRawState();
 
             foreach ($changes as $place => $fields) {
                 foreach ($fields as $name => $value) {
-                    $page->assertFormFieldIsEnabled("lines.{$keys[$place]}.{$within}{$name}")->fillForm(["lines.{$keys[$place]}.{$within}{$name}" => $value]);
+                    // Filament keys the items, and a test says which by its place.
+                    $path = array_reduce(explode('.', "{$place}.{$within}{$name}"), fn (string $at, string $part): string => "{$at}.".(ctype_digit($part) ? array_keys(Arr::get($lines, $at))[(int) $part] : $part), 'lines');
+                    $page->assertFormFieldIsEnabled($path)->fillForm([$path => $value]);
                 }
             }
 
@@ -993,6 +995,16 @@ describe('a list a person changes in the panel', function (): void {
             fn (Repeater $list): Component => $list->schema([TextInput::make('name'), Toggle::make('locked'), TextInput::make('rate')->disabled(fn (Get $get): bool => (bool) $get('locked'))->dehydrated(), TextInput::make('price')->default('5')->disabled()->dehydrated()]),
             [['name' => 'A', 'locked' => true, 'rate' => '1', 'price' => null], ['name' => 'B', 'locked' => false, 'rate' => '1', 'price' => null]],
             [['name' => 'C'], ['name' => 'D']],
+        ],
+        'two with the same name and rate where nobody moves one, each locked as the other was' => [
+            fn (Repeater $list): Component => $list->addable(false)->deletable(false)->reorderable(false)->schema([TextInput::make('name'), Toggle::make('locked'), TextInput::make('rate')->disabled(fn (Get $get): bool => (bool) $get('locked'))->dehydrated()]),
+            [['name' => 'A', 'locked' => true, 'rate' => '1'], ['name' => 'A', 'locked' => false, 'rate' => '1']],
+            [['locked' => false], ['locked' => true]],
+        ],
+        'all of a list of its own unlocked, and sent whole' => [
+            fn (Repeater $list): Component => $list->schema([TextInput::make('name'), Repeater::make('of')->schema([TextInput::make('part'), Toggle::make('locked'), TextInput::make('rate')->disabled(fn (Get $get): bool => (bool) $get('locked'))->dehydrated()])]),
+            [['name' => 'A', 'of' => [['part' => 'x', 'locked' => true, 'rate' => '1'], ['part' => 'y', 'locked' => true, 'rate' => '2']]]],
+            [['of.0.locked' => false, 'of.1.locked' => false]],
         ],
         'two unlocked, each given another value' => [
             fn (Repeater $list): Component => $list->reorderable(false)->schema([TextInput::make('name'), Toggle::make('locked'), TextInput::make('rate')->disabled(fn (Get $get): bool => (bool) $get('locked'))->dehydrated(), TextInput::make('price')->default('5')->disabled()->dehydrated()]),
@@ -1259,9 +1271,29 @@ describe('a list a person changes in the panel', function (): void {
             ->and($result->isError)->toBe($names !== null, $result->text)
             ->and($names === null ? $this->expense->refresh()->lines[0]['of'][0]['key'] : $this->expense->refresh()->lines)->toBe($names === null ? 'k2' : $lines);
     })->with([
-        'two that hold nothing else' => [[], ['name' => 'ink', 'price' => '5'], '[of.key, of.price]'],
-        'two with the same tag' => [['tag' => 'T'], ['name' => 'ink', 'price' => '5'], '[key, of.key, of.price]'],
+        'two that hold nothing else' => [[], ['name' => 'ink', 'price' => '5'], '[of.key]'],
+        'two with the same tag' => [['tag' => 'T'], ['name' => 'ink', 'price' => '5'], '[key, of.key]'],
         'one whose item is named by its key' => [[], ['key' => 'k2', 'name' => 'ink', 'price' => '5'], null],
+    ]);
+
+    it('is new with a list of its own that says all of what those there had, and not with one that leaves some out', function (array $of, ?string $names): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([
+            TextInput::make('part'),
+            Repeater::make('of')->schema([TextInput::make('name'), Toggle::make('locked'), TextInput::make('rate')->disabled(fn (Get $get): bool => (bool) $get('locked'))->dehydrated()]),
+        ])]);
+        $this->expense->update(['lines' => $lines = [['part' => 'A', 'of' => [['name' => 'x', 'locked' => true, 'rate' => '1'], ['name' => 'y', 'locked' => false, 'rate' => '2'], ['name' => 'z', 'locked' => true, 'rate' => '3']]]]]);
+
+        $result = ($this->save)(['lines' => $sent = [['part' => 'A', 'of' => $of]]]);
+
+        expect($result->structured['errors']['lines'][0] ?? '')->toContain($names ?? '')
+            ->and($result->isError)->toBe($names !== null, $result->text)
+            ->and($this->expense->refresh()->lines)->toEqual($names === null ? $sent : $lines);
+    })->with([
+        'one fewer' => [[['name' => 'x', 'locked' => false, 'rate' => '1'], ['name' => 'z', 'locked' => false, 'rate' => '3']], null],
+        'another order' => [[['name' => 'z', 'locked' => false, 'rate' => '3'], ['name' => 'y', 'locked' => false, 'rate' => '2'], ['name' => 'x', 'locked' => false, 'rate' => '1']], null],
+        'none' => [[], null],
+        'one without its rate' => [[['name' => 'x', 'locked' => false], ['name' => 'z', 'locked' => false, 'rate' => '3']], '[of.rate]'],
+        'one that is new' => [[['name' => 'x', 'locked' => false, 'rate' => '1'], ['name' => 'new']], '[of.rate]'],
     ]);
 
     it('has a list of its own changed once its own answer opens it', function (): void {

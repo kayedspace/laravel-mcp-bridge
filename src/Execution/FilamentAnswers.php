@@ -954,8 +954,10 @@ class FilamentAnswers
 
     /**
      * What an item had of its own that an item sent says nothing of, by name,
-     * and would lose if it were not known as that one. An empty list says
-     * that its items go.
+     * and would lose if it were not known as that one.
+     *
+     * Each item sent for a list in it says so for one of those there. Where
+     * all sent do, or none is sent, the others go because the agent says so.
      *
      * @param  array<array-key, mixed>  $answers
      * @return list<string>
@@ -964,11 +966,29 @@ class FilamentAnswers
     {
         $losses = array_filter(array_map(strval(...), array_keys($one->own)), fn (string $path): bool => ! Arr::has($answers, $path));
 
-        foreach ($one->lists as $path => $items) {
-            $isTold = in_array($path, $losses, true) || Arr::get($answers, $path) === [];
+        foreach (array_diff_key($one->lists, array_flip($losses)) as $path => $items) {
+            $sent = Arr::get($answers, $path);
+            $rows = is_array($sent) ? $this->rows($one->fields[$path] ?? null, $sent) : [];
+            $counts = array_filter(array_map(fn (FilamentItem $item): int => count($this->losses($item, [])), $items));
+            $gone = [];
+            // Those with the most of their own first, since fewer say it.
+            arsort($counts);
 
-            foreach ($isTold ? [] : $items as $item) {
-                $losses = [...$losses, ...array_map(fn (string $inner): string => "{$path}.{$inner}", $this->losses($item, []))];
+            foreach (array_keys($counts) as $place) {
+                $item = $items[$place];
+                $told = array_filter($rows, fn (array $row): bool => $row[0] === $item->type && $this->losses($item, $row[1]) === []);
+
+                if ($told === []) {
+                    $gone[] = $item;
+                } else {
+                    unset($rows[isset($told[$place]) ? $place : array_key_first($told)]);
+                }
+            }
+
+            foreach ($gone as $item) {
+                foreach (is_array($sent) ? $rows : [[$item->type, []]] as [$type, $row]) {
+                    $losses = [...$losses, ...array_map(fn (string $inner): string => "{$path}.{$inner}", $type === $item->type ? $this->losses($item, $row) : [])];
+                }
             }
         }
 
@@ -1133,9 +1153,10 @@ class FilamentAnswers
             // Unless it is another one, which nobody could have moved there.
             // A person can type what another had where an answer opens it.
             if ($isPinned && isset($could[$key][$here])) {
-                $isMoved = isset($read[$key])
+                $isOther = isset($read[$key])
                     ? ! in_array($kinds[$here], array_intersect_key($kinds, array_flip($read[$key])), true)
-                    : $could[$key][$here] > 1 && min($could[$key]) === 0 && $this->stage($list, $schemas[$key], $key, $name, $answers[$key], $saved[$here]) !== [];
+                    : $could[$key][$here] > 1 && min($could[$key]) === 0;
+                $isMoved = $isOther && ((isset($read[$key]) && $this->losses($saved[$here], $answers[$key]) !== []) || $this->stage($list, $schemas[$key], $key, $name, $answers[$key], $saved[$here]) !== []);
                 $matched += $isMoved ? [] : [$key => $here];
             }
         }
