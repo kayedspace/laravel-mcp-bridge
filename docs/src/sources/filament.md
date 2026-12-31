@@ -301,7 +301,7 @@ The fields are read once, when the manifest compiles, and stored as names: no Fi
 | Computed by a closure: `->state(fn () => ...)`, `->getStateUsing(...)` | Left out |
 | An aggregate the table adds to its own query: `->counts()`, `->exists()`, `->avg()`, `->max()`, `->min()`, `->sum()` | Left out |
 | Toggled hidden by default: `->toggleable(isToggledHiddenByDefault: true)` | A field a list returns [when asked for it](#narrowing-a-list-as-its-table-does), since the person can show it |
-| A repeatable entry: `RepeatableEntry::make('replies')->schema([TextEntry::make('body')])` | The field `replies.body`, a list with one value per related record |
+| A repeatable entry: `RepeatableEntry::make('replies')->schema([TextEntry::make('body')])` | The field `replies.body`, a list with one value per item: a related record, or an entry of a list the record keeps in a column |
 | Named after a relation itself: `TextEntry::make('author')` | A field that is always empty, because its value would be the whole related record |
 | An image: `ImageColumn`, `ImageEntry`, and the image columns and entries built on them | Left out, so an image's address never reaches an agent |
 

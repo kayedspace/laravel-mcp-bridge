@@ -14,6 +14,8 @@ use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
+use Filament\Infolists\Components\RepeatableEntry;
+use Filament\Infolists\Components\TextEntry;
 use Filament\Panel;
 use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\Fieldset;
@@ -69,7 +71,7 @@ beforeEach(function (): void {
 
 afterEach(function (): void {
     if (class_exists(Panel::class)) {
-        ExpenseResource::$form = ExpenseResource::$actions = ExpenseResource::$recordActions = null;
+        ExpenseResource::$form = ExpenseResource::$infolist = ExpenseResource::$actions = ExpenseResource::$recordActions = null;
     }
 });
 
@@ -1524,6 +1526,25 @@ describe('a list a person changes in the panel', function (): void {
         'deleting and moving while one is locked' => [fn (Repeater $list): Component => $list->deletable($isOpen = fn (?array $state): bool => array_filter($state ?? [], fn (array $row): bool => (bool) ($row['locked'] ?? false)) === [])->reorderable($isOpen), [], [['k1'], ['k2'], ['k2', 'k1']], []],
         'deleting and moving while none has a key only one has' => [fn (Repeater $list): Component => $list->deletable($isOpen = fn (?array $state): bool => ! in_array('k2', array_column($state ?? [], 'key'), true))->reorderable($isOpen), [], [['k1', 'k2']], [['k1'], ['k2'], ['k2', 'k1'], []]],
     ]);
+
+    it('is read as the page shows it where the record keeps it in a column', function (): void {
+        ExpenseResource::$infolist = fn (): array => [RepeatableEntry::make('lines')->schema([
+            TextEntry::make('name'), TextEntry::make('price')->hidden(fn (TextEntry $component): bool => $component->getState() === '9'),
+            TextEntry::make('note')->hidden(fn (): bool => true), RepeatableEntry::make('of')->schema([TextEntry::make('label')]),
+        ]), TextEntry::make('meta.note'), TextEntry::make('meta.days.day')];
+        config()->set('mcp-bridge.sources.filament.resources', [ExpenseResource::class => ['operations' => ['get'], 'scopes' => ['expenses:write'], 'abilities' => ['change-expenses']]]);
+        $this->refreshMcpTools();
+        $line = fn (string $name, string $price, string ...$of): array => ['name' => $name, 'price' => $price, 'note' => 'mine', 'of' => array_map(fn (string $label): array => ['label' => $label], $of)];
+        // A list that no entry repeats is nothing the page shows.
+        $this->expense->update(['meta' => ['note' => 'Late', 'days' => [['day' => 'Friday']]], 'lines' => [$line('Pen', '5', 'red', 'blue'), $line('Ink', '9')]]);
+        $get = fn (): array => array_filter($this->callMcpTool('filament_get_expense', ['id' => $this->expense->id], $this->agent)->structured['data'], fn (mixed $value): bool => $value !== null);
+
+        expect($get())->toBe(['id' => $this->expense->id, 'lines.name' => ['Pen', 'Ink'], 'lines.price' => ['5', null], 'lines.of.label' => [['red', 'blue'], []], 'meta.note' => 'Late']);
+
+        $this->expense->update(['lines' => []]);
+
+        expect($get())->toMatchArray(['lines.name' => []]);
+    });
 
     it('is found beside one only a hook makes one the form takes', function (): void {
         ($this->serve)(fn (): array => [Repeater::make('lines')->schema([

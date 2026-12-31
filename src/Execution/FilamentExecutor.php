@@ -1011,7 +1011,7 @@ class FilamentExecutor implements ExecutesTools
 
         foreach ($fields as $field) {
             if (isset($shown[$field])) {
-                $row[$field] = $this->showing($this->value($record, explode('.', $field)), $shown[$field]);
+                $row[$field] = $this->showing($this->value($record, explode('.', $field), $shown[$field]), $shown[$field]);
             }
         }
 
@@ -1044,18 +1044,21 @@ class FilamentExecutor implements ExecutesTools
     /**
      * One dotted field, walked the way Filament walks a column name: through
      * relations, across every record of a to-many one, and into an array
-     * cast. A model's `$hidden` is its word that an attribute is not for
-     * output, and a column does not overrule it.
+     * cast, whose lists only a repeatable entry walks. A model's `$hidden` is
+     * its word that an attribute is not for output, and a column does not
+     * overrule it.
      *
      * @param  list<string>  $segments
+     * @param  mixed  $shown  what is shown of it: one answer per item in a repeatable entry
      */
-    protected function value(mixed $value, array $segments): mixed
+    protected function value(mixed $value, array $segments, mixed $shown = true): mixed
     {
         foreach ($segments as $index => $segment) {
-            if ($value instanceof Collection) {
+            if ($value instanceof Collection || (is_array($shown) && is_array($value) && array_is_list($value))) {
                 $rest = array_slice($segments, $index);
+                $items = $value instanceof Collection ? $value->values()->all() : $value;
 
-                return $value->map(fn (mixed $item): mixed => $this->value($item, $rest))->values()->all();
+                return array_map(fn (mixed $item, int $at): mixed => $this->value($item, $rest, is_array($shown) ? $shown[$at] ?? null : $shown), $items, array_keys($items));
             }
 
             if ($value instanceof Model) {
