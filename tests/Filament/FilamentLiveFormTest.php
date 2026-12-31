@@ -700,8 +700,25 @@ describe('a confirmation', function (): void {
         }
     });
 
+    it('is not asked for an answer that is refused whatever the person says', function (): void {
+        config()->set('mcp-bridge.security.fill_from_auth', ['meta.owner']);
+        ($this->serve)(fn (): array => [
+            TextInput::make('title'),
+            Group::make(fn (Get $get): array => [TextInput::make('note'), TextInput::make('owner'), ...($get('title') === 'Bring' ? [FileUpload::make('photo'), TextInput::make('seat')] : [])])->statePath('meta'),
+            Repeater::make('lines')->schema([TextInput::make('name')]),
+        ], ['confirm' => true, 'withhold_input' => ['meta.seat']]);
+        $this->expense->update(['lines' => [['name' => 'Pen']]]);
+
+        foreach (['meta.photo' => ['meta' => ['photo' => 'a.pdf']], 'meta.seat' => ['meta' => ['seat' => '4A']], 'lines' => ['lines' => [['name' => 'Pen'], 'Ink']]] as $path => $sent) {
+            expect(($this->save)(['title' => 'Bring', ...$sent])->structured['errors'] ?? [])->toHaveKey($path);
+        }
+
+        expect(($this->adjust)(['meta' => ['owner' => 99]])->structured['errors'] ?? [])->toHaveKey('data.meta.owner')
+            ->and(($this->save)(['title' => 'Bring', 'meta' => ['note' => 'Paid']])->errorCode)->toBe('MCP_BRIDGE_CONFIRMATION_REQUIRED');
+    });
+
     it('is asked for though an answer may yet be refused, and what that one holds is not written down', function (): void {
-        $asked = ($this->save)(['title' => 'Bus', 'lines' => [['name' => 'Pen', 'secrt' => 'hunter2']]]);
+        $asked = ($this->save)(['title' => 'Bus', 'lines' => [['name' => 'Pen', 'secrt' => 'hunter2', '123' => 'hunter2']]]);
 
         expect($asked->errorCode)->toBe('MCP_BRIDGE_CONFIRMATION_REQUIRED')
             ->and(json_encode(($this->trail)()))->toContain('Pen')->not->toContain('hunter2')

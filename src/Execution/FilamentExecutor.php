@@ -355,7 +355,7 @@ class FilamentExecutor implements ExecutesTools
             }
 
             if (! $modal->successful() || ! is_array($subject->payload) || ! is_array($modal->payload)) {
-                return $words || isset($modal->meta['audit_mask']) ? $modal : $subject;
+                return $words || $modal->status === 422 || isset($modal->meta['audit_mask']) ? $modal : $subject;
             }
 
             return SourceResult::ok(
