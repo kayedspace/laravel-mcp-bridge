@@ -1346,6 +1346,12 @@ describe('a list a person changes in the panel', function (): void {
 
         expect($own === null ? $errors : last($errors)[0])->{$own === null ? 'toBe' : 'toContain'}($own ?? [])
             ->and(array_column($this->expense->refresh()->lines, 'name'))->toBe($own === null ? ['Ink', 'Cap'] : ['Pen']);
+
+        // In a list of an item that is known as well.
+        if ($own !== null) {
+            expect(last(($this->adjust)(['lines' => [['key' => 'k1', 'name' => 'Ink']]])->structured['errors'] ?? [['']])[0])->toContain('[stops]')
+                ->and($this->expense->refresh()->lines)->toBe($lines);
+        }
     })->with([
         'the record\'s' => [fn (Expense $record): array => $record->lines, '[key]'],
         'one of its own' => [fn (): array => [['name' => 'Taxi'], ['name' => 'Food', 'stops' => [['city' => 'Giza']]]], null],

@@ -888,6 +888,12 @@ class FilamentAnswers
      */
     protected function saved(Repeater|BlockList $list, string $name, array $held): array
     {
+        // Before the lists in its items, which it can start with as well. A
+        // copy, since a Repeater asked for its default takes it for its state.
+        if ($this->isStarted) {
+            $this->defaults[(string) $list->getStatePath()] ??= Arr::flatten(Arr::wrap((clone $list)->getDefaultState()));
+        }
+
         $schemas = $list->rawState($held)->getItems();
         $parts = $blanks = $again = [];
 
@@ -919,11 +925,6 @@ class FilamentAnswers
         }
 
         $list->rawState($held);
-
-        // A copy, since a Repeater asked for its default takes it for its state.
-        if ($this->isStarted) {
-            $this->defaults[(string) $list->getStatePath()] ??= Arr::flatten(Arr::wrap((clone $list)->getDefaultState()));
-        }
 
         return array_map(function (array $part) use ($blanks, $again): FilamentItem {
             [$type, $data, $fields, $paths, $lists] = $part;
