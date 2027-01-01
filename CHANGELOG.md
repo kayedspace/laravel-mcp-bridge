@@ -4,13 +4,15 @@ Every release of `kayedspace/laravel-mcp-bridge`, newest first, in the shape of 
 
 Each entry says what it means for an application that upgrades and does nothing: a new setting keeps today's behaviour unless the entry says it fixes a bug or a security weakness.
 
-## [Unreleased]
+## [0.2.61] - 2027-01-01
 
-What an agent saves through a Filament form is now what a person would have saved in the panel. Earlier releases could empty or change fields the agent never sent, and said the call had saved. This release also lets an agent send files to Filament forms, and adds a one-use link on which a person sends a file.
+What an agent saves through a Filament form is now what a person would have saved in the panel, or the call is refused and says why. Earlier releases could empty or change fields the agent never sent, and said the call had saved. This release also lets an agent send files to Filament forms, and adds a one-use link on which a person sends a file.
 
 Read **Upgrading** first: it tells you what to run, which tools appear, and what is refused that was taken before.
 
 ### Upgrading
+
+This is a patch release with breaking changes, so `composer update` brings it to an application that requires `^0.2`. Read the lines marked "Breaking" before you do.
 
 #### First
 
@@ -555,6 +557,7 @@ Filament resources and actions as tools, multi-tenant token binding, person-leve
 
 The first release: routes, Artisan commands, jobs, actions, models, resources, remote MCP servers and OpenAPI documents as MCP tools on top of `laravel/mcp`, with scopes and abilities checked at listing and at call, confirmation for destructive work, rate limits, an audit trail, package tokens, a token panel at `/mcp-bridge`, and the `mcp-bridge:*` commands.
 
+[0.2.61]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.60...v0.2.61
 [0.2.60]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.59...v0.2.60
 [0.2.59]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.58...v0.2.59
 [0.2.58]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.57...v0.2.58
