@@ -105,7 +105,7 @@ A call runs as the token's owner on the panel's guard, like [a read](/sources/fi
 
 A record action with no `authorize()` is still bounded by the resource's query, the page's own check and, on a table, the table's query.
 
-**Whose a new record is.** A field in `security.fill_from_auth` (`user_id` by default) is filled with the caller's id when a call makes a record, inside a group, a `KeyValue` or a list's items too: `meta.owner_id`, `lines.*.owner_id`. On a record that exists it is left as it is, because the policy was asked "may update", never "may reassign". A list with such a field in its items is then no input at all, since the items sent would replace whose each one is.
+**Whose a new record is.** A field in `security.fill_from_auth` (`user_id` and `created_by` by default) is filled with the caller's id when a call makes a record, inside a group, a `KeyValue` or a list's items too: `meta.owner_id`, `lines.*.owner_id`. On a record that exists it is left as it is, because the policy was asked "may update", never "may reassign". A list with such a field in its items is then no input at all, since the items sent would replace whose each one is.
 
 ::: warning What a call does not do
 The panel's middleware does not run: multi-factor authentication and `authMiddleware()` are not asked. An action that reads its `$arguments`, which only a browser passes, gets none. The page is never rendered, and a redirect is reported but not followed.

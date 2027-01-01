@@ -56,7 +56,7 @@ References inside the document (`$ref: '#/components/...'`) are resolved, and `a
 Two kinds of operation are refused:
 
 - **One whose body is not `application/json`**, such as a form or a file upload. The refusal names the media types the document offers.
-- **One whose path needs a parameter `security.fill_from_auth` hides**, `user_id` by default. That name is a person of this application, whom the API does not know. To let agents send it, take the name off the list, and hide it on your own tools with `#[McpParam(fromAuth: true)]`.
+- **One whose path needs a parameter `security.fill_from_auth` hides**, `user_id` or `created_by` by default. That name is a person of this application, whom the API does not know. To let agents send it, take the name off the list, and hide it on your own tools with `#[McpParam(fromAuth: true)]`.
 
 ## What a call does
 

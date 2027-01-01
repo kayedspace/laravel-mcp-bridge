@@ -14,7 +14,7 @@ The full documentation is available at [laravel-mcp-bridge.kayed.dev](https://la
 
 | MCP Bridge | Filament | Laravel | PHP |
 | --- | --- | --- | --- |
-| 0.2.x | 5.x, tested from 5.12.1 | 12.41.1 or later, 13.x | 8.3 or later |
+| 0.2.x | 5.x, tested from 5.12.4 | 12.41.1 or later, 13.x | 8.3 or later |
 
 ## Installation
 
@@ -232,7 +232,29 @@ The tool is `filament_<action>_<model>`, such as `filament_refund_order`. It tak
 - **Secrets.** A form with a `password()` field is refused until the action's entry in configuration names the field in `accept_secrets`.
 - **Fields agents never fill.** `withholdInput` on the attribute, or `withhold_input` in the entry, keeps one out while the action is still served.
 - **Dependent choices.** A select whose options follow earlier answers is asked through `options_for`, which returns the choices and runs nothing.
-- **Files.** With `'files' => true`, a `FileUpload` or a `SpatieMediaLibraryFileUpload` takes a file the agent sent first, or one its user sent through an [upload link](https://laravel-mcp-bridge.kayed.dev/guide/uploads#an-upload-link).
+- **Files.** With `'files' => true`, a `FileUpload` or a `SpatieMediaLibraryFileUpload` takes a file the agent sent first, or one its user sent through an [upload link](https://laravel-mcp-bridge.kayed.dev/guide/uploads#an-upload-link). An agent never removes a file.
+
+### What a save changes
+
+An edit changes the fields the agent sends and no other, as a person's does who opens the form, changes a field and saves. What nobody can fill in the panel no agent fills: a `Hidden` field, a disabled or read-only one, or one the form does not show for these answers is refused by name.
+
+A list is the exception. A `Repeater`, a `Builder`, tags or several choices are replaced whole, so an agent reads the record first and sends everything that is to stay. Its tool says so.
+
+An item of a list can hold what the form lets nobody fill, such as a key or a price it works out. It stays with its own item, and a save that would lose it is refused and says why. Give the items a key and let the page that reads the record show it, and an agent can change them, move them and add new ones:
+
+```php
+// The form
+Repeater::make('lines')->schema([
+    Hidden::make('id')->default(fn (): string => (string) Str::uuid()),
+    TextInput::make('name'),
+]);
+
+// The infolist, which the agent reads
+RepeatableEntry::make('lines')->schema([
+    TextEntry::make('id'),
+    TextEntry::make('name'),
+]);
+```
 
 Bulk actions, wizards and buttons that only open a URL are not served, and `mcp-bridge:tools --refused` says why for each. [Actions](https://laravel-mcp-bridge.kayed.dev/sources/filament-actions) and [forms](https://laravel-mcp-bridge.kayed.dev/sources/filament-forms) have the rules.
 

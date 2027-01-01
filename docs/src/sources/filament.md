@@ -239,7 +239,7 @@ The tools' `filament_` prefix is [`naming.source_prefixes`](/concepts/naming#sou
 
 ## Filament versions
 
-Tested from Filament 5.12.1 with Livewire 4.4.14 to the newest 5.x Composer allows, as [getting started](/guide/getting-started#what-it-is-tested-against) lists.
+Tested from Filament 5.12.4 with Livewire 4.4.14 to the newest 5.x Composer allows, as [getting started](/guide/getting-started#what-it-is-tested-against) lists. Filament 5.12.1 to 5.12.3 refuses a number in a text field, in the panel and from an agent alike.
 
 Filament has no public way to run an action outside a browser's request, so the source relies on members of Filament and Livewire that the package's tests pin by name. When the installed release lacks one:
 
