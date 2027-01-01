@@ -71,7 +71,7 @@ beforeEach(function (): void {
 
 afterEach(function (): void {
     if (class_exists(Panel::class)) {
-        ExpenseResource::$form = ExpenseResource::$infolist = ExpenseResource::$actions = ExpenseResource::$recordActions = null;
+        ExpenseResource::$form = ExpenseResource::$fill = ExpenseResource::$infolist = ExpenseResource::$actions = ExpenseResource::$recordActions = null;
     }
 });
 
@@ -1346,6 +1346,37 @@ describe('a list a person changes in the panel', function (): void {
                 ->and($this->expense->refresh()->lines)->toEqual([['name' => 'Cap'] + $line]);
         }
     });
+
+    it('keeps what is empty and no field holds as it is sent, and is told by none of it', function (array $ink): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name')])]);
+        $empty = ['tags' => [], 'archived' => false, 'by' => null];
+        $this->expense->update(['lines' => [['name' => 'Pen', ...$empty], $ink]]);
+
+        expect(($this->save)(['lines' => $sent = [$ink, ['name' => 'Cap', ...$empty]]])->structured['errors'] ?? [])->toBe([])
+            ->and($this->expense->refresh()->lines)->toEqual($sent);
+
+        // Any item can hold the same, so it says nothing of which one it is.
+        $this->expense->update(['lines' => $lines = [['name' => 'Pen', 'ref' => 'p1', ...$empty]]]);
+        expect(($this->save)(['lines' => [['name' => 'Cap', ...$empty]]])->structured['errors']['lines'][0] ?? '')->toContain('[ref]')
+            // Nor does nothing sent for what is there take it away.
+            ->and(($this->save)(['lines' => [['name' => 'Cap', 'ref' => []]]])->structured['errors']['lines'][0] ?? '')->toContain('[ref]')
+            ->and($this->expense->refresh()->lines)->toBe($lines);
+    })->with(['beside one with a key' => [['name' => 'Ink', 'ref' => 'i1']], 'beside one with nothing' => [['name' => 'Ink']]]);
+
+    it('is not refused for what the page made up as it filled the form, unless the record has it', function (Closure $fill, mixed $kept, bool $isRecorded): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name')])]);
+        ExpenseResource::$fill = fn (array $data): array => [...$data, 'lines' => array_map($fill, $kept, array_keys($kept))];
+        $this->expense->update(['lines' => $kept]);
+        $result = ($this->save)(['lines' => [['name' => 'Pen'], ['name' => 'Cap']]]);
+
+        expect($result->isError)->toBe($isRecorded, $result->text)
+            ->and(array_column($this->expense->refresh()->lines, 'name'))->toBe($isRecorded ? array_column($kept, 'name') : ['Pen', 'Cap']);
+    })->with([
+        'a letter for each text' => [fn (string $name, int $at): array => ['name' => $name, 'letter' => 'ab'[$at]], ['Pen', 'Ink'], false],
+        'another name for what it has' => [fn (array $line, int $at): array => ['name' => $line['name'], 'line_id' => $line['id']], [['name' => 'Pen', 'id' => 7], ['name' => 'Ink', 'id' => 8]], true],
+        'the name it has in another item' => [fn (array $line, int $at): array => ['name' => $line['name'], 'letter' => 'ab'[$at]], [['name' => 'Pen', 'letter' => 'x'], ['name' => 'Ink']], true],
+        'the key each has on the record' => [fn (array $line, int|string $at): array => [...$line, 'slug' => $at], ['pen' => ['name' => 'Pen'], 'ink' => ['name' => 'Ink']], true],
+    ]);
 
     it('is not sent back where it holds a name no agent answers, whether it was guessed or not', function (array $security, string $name): void {
         config()->set('mcp-bridge.security', [...config('mcp-bridge.security'), ...$security]);

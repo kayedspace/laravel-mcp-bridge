@@ -32,6 +32,9 @@ class ExpenseResource extends Resource
     /** @var (Closure(): array<Action>)|null */
     public static ?Closure $recordActions = null;
 
+    /** @var (Closure(array<string, mixed>): array<string, mixed>)|null what the edit page makes of the record before it fills its form */
+    public static ?Closure $fill = null;
+
     public static function form(Schema $schema): Schema
     {
         return $schema->components(self::$form === null ? [] : (self::$form)());

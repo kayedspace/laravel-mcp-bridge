@@ -19,7 +19,9 @@ use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\StateCasts\KeyValueStateCast;
 use Filament\Schemas\Schema;
 use Illuminate\Contracts\Support\Arrayable;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Enumerable;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use KayedSpace\McpBridge\Data\Field;
@@ -51,9 +53,15 @@ class FilamentAnswers
      * answers set and no hook run, and whether the form took every one of
      * them then.
      *
-     * @var array<string, array<array-key, array{sent: array<array-key, mixed>, had: array<array-key, mixed>|null, before: array<array-key, mixed>, set: array<array-key, mixed>, taken: bool}>>
+     * @var array<string, array<array-key, array{sent: array<array-key, mixed>, had: array<array-key, mixed>|null, before: array<array-key, mixed>, set: array<array-key, mixed>, taken: bool, kept: array<array-key, mixed>}>>
      */
     protected array $items = [];
+
+    /** @var array<string, array<string, array<string, true>>> what is empty in the items a list had and no field holds, by the list's state path and the item's type */
+    protected array $empties = [];
+
+    /** @var array<string, list<string>> every name and value the record has under a name of its own, or none where nobody can tell */
+    protected array $recorded = [];
 
     /** @var array<string, array{list<array<array-key, mixed>>, mixed, string|null}> each list as it was last filled, by its state path: what the form held around it, what it holds, and why it is refused */
     protected array $filled = [];
@@ -642,6 +650,15 @@ class FilamentAnswers
         }
 
         $saved = $this->saved($list, $name, $held ?? []);
+
+        foreach ($saved as $one) {
+            foreach (array_diff_key($one->closed, $one->fields) as $path => $was) {
+                if ($this->isNothing($was)) {
+                    $this->empties[(string) $list->getStatePath()][$one->type ?? ''][(string) $path] = true;
+                }
+            }
+        }
+
         $allowed = $held === null ? null : $this->allowed($list, $saved, $items, $answers);
         $list->rawState($items);
         $schemas = $list->getItems();
@@ -917,7 +934,7 @@ class FilamentAnswers
                 $lists += $items === [] ? [] : [$path => $this->saved($field, self::name("{$name}.", (string) $path), $items)];
             }
 
-            $parts[$key] = [$type, is_array($data) ? $data : [], $closed + $open, $paths, $lists];
+            $parts[$key] = [$type, is_array($data) ? $data : [], $closed + $open, $paths, $lists, $bare];
         }
 
         foreach (array_intersect_key($parts, $schemas) as $key => [$type]) {
@@ -927,12 +944,13 @@ class FilamentAnswers
 
         $list->rawState($held);
 
-        return array_map(function (array $part) use ($blanks, $again): FilamentItem {
-            [$type, $data, $fields, $paths, $lists] = $part;
+        return array_map(function (array $part) use ($name, $blanks, $again): FilamentItem {
+            [$type, $data, $fields, $paths, $lists, $bare] = $part;
             $blank = $blanks[$type ?? ''] ?? [];
             $closed = array_map(fn (string $path): mixed => self::at($data, $path), array_combine($paths, $paths));
-            $own = array_filter($closed, fn (mixed $value, string|int $path): bool => ! $this->isLike($default = Arr::get($blank, (string) $path), $value)
-                && ($this->isSame($default, Arr::get($again[$type ?? ''] ?? [], (string) $path)) || $this->wasThere($value)), ARRAY_FILTER_USE_BOTH);
+            $own = array_filter($closed, fn (mixed $value, string|int $path): bool => ! $this->isLike($default = self::at($blank, (string) $path), $value)
+                && ($this->isSame($default, self::at($again[$type ?? ''] ?? [], (string) $path)) || $this->wasThere($value))
+                && ! (in_array((string) $path, $bare, true) && $this->isMadeUp($name, (string) $path, $value)), ARRAY_FILTER_USE_BOTH);
 
             return new FilamentItem($type, $data, $fields, $closed, $own, $blank, $lists);
         }, array_values($parts));
@@ -949,6 +967,58 @@ class FilamentAnswers
         return $this->isStarted
             ? array_filter(Arr::flatten($this->defaults, 1), fn (mixed $given): bool => $this->isSame($given, $value)) !== []
             : ! $this->isNothing($value);
+    }
+
+    /**
+     * Whether the page made up what an item holds and the form has no field
+     * for, as it filled the form: the record has neither that name nor that
+     * value there. The page makes it again each time, and no agent can read
+     * it anywhere, so nothing is lost with it. Where the record has nothing
+     * under the list's name nobody can tell, and it is not.
+     */
+    protected function isMadeUp(string $name, string $path, mixed $value): bool
+    {
+        $there = $this->recorded[$at = Str::before($name, '.')] ??= $this->recorded($at);
+        $steps = self::steps($path);
+
+        return $there !== [] && array_intersect([end($steps), ...array_map(strval(...), array_filter(Arr::flatten(Arr::wrap($value)), is_scalar(...)))], $there) === [];
+    }
+
+    /** @return list<string> every name and value the record has under one of its own, or none where nobody can tell */
+    protected function recorded(string $at): array
+    {
+        $record = $this->schema->getRecord();
+        // Never a method of its own, which could do anything.
+        $left = [match (true) {
+            is_array($record) => $record[$at] ?? null,
+            $record === null => null,
+            $record->relationLoaded($at) => $record->getRelation($at),
+            $record->hasAttribute($at) => $record->getAttribute($at),
+            default => null,
+        }];
+        $there = [];
+
+        while ($left !== []) {
+            $one = array_pop($left);
+            $one = match (true) {
+                $one instanceof Model => $one->getAttributes(),
+                $one instanceof Enumerable => $one->all(),
+                $one instanceof Arrayable => $one->toArray(),
+                $one instanceof BackedEnum => $one->value,
+                default => $one,
+            };
+
+            if (is_array($one)) {
+                $there = [...$there, ...(array_is_list($one) ? [] : array_map(strval(...), array_keys($one)))];
+                $left = [...$left, ...array_values($one)];
+            } elseif (is_scalar($one)) {
+                $there[] = (string) $one;
+            } elseif ($one !== null) {
+                return [];
+            }
+        }
+
+        return $there;
     }
 
     protected function isLike(mixed $one, mixed $other): bool
@@ -1012,7 +1082,8 @@ class FilamentAnswers
     protected function losses(FilamentItem $one, array $answers, ?Closure $isDropped = null): array
     {
         $losses = array_filter(array_map(strval(...), array_keys($one->own)), fn (string $path): bool => ! self::holds($answers, $path)
-            || (! $this->isHeld($one->fields[$path] ?? null, $one->own[$path], self::at($answers, $path)) && ($isDropped === null || $isDropped($path))));
+            || (! $this->isHeld($one->fields[$path] ?? null, $one->own[$path], self::at($answers, $path))
+                && ($isDropped === null || $isDropped($path) || (! isset($one->fields[$path]) && self::at($answers, $path) === []))));
 
         foreach (array_diff_key($one->lists, array_flip($losses)) as $path => $items) {
             $sent = self::at($answers, $path);
@@ -1459,6 +1530,14 @@ class FilamentAnswers
         );
     }
 
+    /** The block an item of a list is, or nothing where it has no blocks. */
+    protected function typeOf(Repeater|BlockList $list, int|string $key): string
+    {
+        $type = $list instanceof BlockList ? data_get($list->getRawState(), "{$key}.type") : null;
+
+        return is_string($type) ? $type : '';
+    }
+
     protected static function isClosed(FormField $field): bool
     {
         return $field instanceof Hidden || (! self::isFillable($field) && self::isSaved($field));
@@ -1486,7 +1565,7 @@ class FilamentAnswers
             /** @var array<string, mixed> $data */
             $data = $one->data;
             $schema->rawState($data)->clearCachedChildSchemas();
-            $this->items[(string) $list->getStatePath()][$key] = ['sent' => $answers, 'had' => $data, 'before' => $data, 'set' => $data, 'taken' => true];
+            $this->items[(string) $list->getStatePath()][$key] = ['sent' => $answers, 'had' => $data, 'before' => $data, 'set' => $data, 'taken' => true, 'kept' => $data];
 
             return [];
         }
@@ -1505,6 +1584,17 @@ class FilamentAnswers
             $schema->rawState($state)->clearCachedChildSchemas();
         }
 
+        $kept = $had ?? [];
+
+        // What is empty is nobody's, and a new one is as it was sent.
+        foreach ($one === null ? $this->empties[(string) $list->getStatePath()][$this->typeOf($list, $key)] ?? [] : [] as $path => $isEmpty) {
+            if (self::holds($answers, $path) && $this->isNothing(self::at($answers, $path))) {
+                [$state, $kept] = array_map(fn (array $of): array => self::put($of, self::steps($path), self::at($answers, $path)), [$state, $kept]);
+                /** @var array<string, mixed> $state */
+                $schema->rawState($state)->clearCachedChildSchemas();
+            }
+        }
+
         $this->answer($schema, $prefix, "{$name}.", $answers, $had, false);
 
         // And what the answers close.
@@ -1515,8 +1605,8 @@ class FilamentAnswers
         }
 
         $before = array_replace($blank, $had ?? []);
-        $this->items[(string) $list->getStatePath()][$key] = ['sent' => $answers, 'had' => $had, 'before' => $before, 'set' => self::values($schema), 'taken' => false];
-        $refused = $this->refused($schema, $prefix, "{$name}.", $answers, $before, had: $had);
+        $this->items[(string) $list->getStatePath()][$key] = ['sent' => $answers, 'had' => $had, 'before' => $before, 'set' => self::values($schema), 'taken' => false, 'kept' => $kept];
+        $refused = $this->refused($schema, $prefix, "{$name}.", $answers, $before, had: $had, kept: $kept);
         $this->items[(string) $list->getStatePath()][$key]['taken'] = $refused === [];
 
         return $refused;
@@ -1603,9 +1693,10 @@ class FilamentAnswers
      * @param  array<array-key, mixed>  $before  what the form or the item held
      * @param  list<int|string>|null  $open  the fields a person could fill before the answers; null for an item of a list
      * @param  array<array-key, mixed>|null  $had  what the saved item it is had
+     * @param  array<array-key, mixed>  $kept  what it keeps that no field holds
      * @return array<string, string>
      */
-    protected function refused(Schema $schema, string $prefix, string $within, array $sent, array $before, ?array $open = null, ?array $had = null): array
+    protected function refused(Schema $schema, string $prefix, string $within, array $sent, array $before, ?array $open = null, ?array $had = null, array $kept = []): array
     {
         $fields = self::answerable($schema, $prefix);
         $refused = [];
@@ -1623,7 +1714,10 @@ class FilamentAnswers
             }
 
             // One that was there keeps it, and can be sent as it was read.
-            if ($field === null && $had !== null && self::holds($had, $path) && $this->barsName($name) === null && ! $this->isBarredIn($name, $value) && $this->isSame(self::at($had, $path), $value)) {
+            // Nothing for a group that holds nothing says nothing.
+            if ($field === null && $this->barsName($name) === null && ! $this->isBarredIn($name, $value)
+                && ((self::holds($kept, $path) && $this->isSame(self::at($kept, $path), $value))
+                    || ($this->isNothing($value) && self::holds($before, $path) && $this->isNothing(self::at($before, $path))))) {
                 continue;
             }
 
@@ -1651,7 +1745,7 @@ class FilamentAnswers
                 $schemas = isset($this->items[$prefix.$path]) && $unread !== [] ? $field->getItems() : [];
 
                 foreach (array_intersect_key($this->items[$prefix.$path] ?? [], $schemas) as $key => $item) {
-                    $refused += $this->refused($schemas[$key], $schemas[$key]->getStatePath().'.', "{$name}.", $item['sent'], $item['before'], had: $item['had']);
+                    $refused += $this->refused($schemas[$key], $schemas[$key]->getStatePath().'.', "{$name}.", $item['sent'], $item['before'], had: $item['had'], kept: $item['kept']);
                 }
 
                 continue;
