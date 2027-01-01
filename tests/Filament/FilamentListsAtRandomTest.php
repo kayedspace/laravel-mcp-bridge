@@ -6,6 +6,7 @@ use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\TextInput;
 use Filament\Panel;
+use Filament\Schemas\Components\Utilities\Get;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Expense;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\ExpenseResource;
 use Random\Engine\Mt19937;
@@ -35,12 +36,14 @@ it('gives each item of a list what is its own, or is refused', function (int $se
     $pick = fn (array $of): mixed => $of[$random->getInt(0, count($of) - 1)];
     $is = fn (int $percent): bool => $random->getInt(1, 100) <= $percent;
 
-    // What no agent fills of an item: a Hidden key, a price the form works
-    // out, what the form has no field for, or nothing.
-    $kinds = ['line' => $pick(['hidden', 'price', 'bare', 'none']), 'stop' => $pick(['hidden', 'price', 'bare', 'none'])];
+    // What no agent fills of an item: a Hidden key, one that locks another
+    // field, a price the form works out, what the form has no field for, or
+    // nothing.
+    $kinds = ['line' => $pick($of = ['hidden', 'lock', 'price', 'bare', 'none']), 'stop' => $pick($of)];
     $buttons = $is(20) ? ['add' => false, 'delete' => false, 'move' => false] : ['add' => $is(75), 'delete' => $is(75), 'move' => $is(75)];
     $own = fn (string $kind): array => match ($kind) {
         'hidden' => [Hidden::make('ref')],
+        'lock' => [Hidden::make('ref'), TextInput::make('rate')->disabled(fn (Get $get): bool => $get('ref') !== null)->dehydrated()],
         'price' => [TextInput::make('ref')->disabled()->dehydrated()],
         default => [],
     };
@@ -56,7 +59,7 @@ it('gives each item of a list what is its own, or is refused', function (int $se
     $make = function (string $kind) use ($random, $is, &$ref, &$names): array {
         $ref++;
 
-        return ['id' => $ref, 'name' => 'n'.$random->getInt(1, $names), 'ref' => $kind === 'none' || $is(25) ? null : "r{$ref}"];
+        return ['id' => $ref, 'name' => 'n'.$random->getInt(1, $names), 'ref' => $kind === 'none' || $is(25) ? null : "r{$ref}"] + ($kind === 'lock' ? ['rate' => $is(80) ? '1' : '2'] : []);
     };
     $many = fn (int $least, int $most, Closure $of): array => array_map(fn (): array => $of(), range(1, $random->getInt($least, $most)));
     $line = fn (): array => [...$make($kinds['line']), 'stops' => $is(35) ? [] : $many(1, 3, fn (): array => $make($kinds['stop'])), 'fees' => $is(50) ? [] : ['1']];
@@ -65,18 +68,19 @@ it('gives each item of a list what is its own, or is refused', function (int $se
     $as = function (array $one, Closure $isWith) use (&$as): array {
         return ['name' => $one['name']]
             + ($one['ref'] !== null && $isWith() ? ['ref' => $one['ref']] : [])
+            + (isset($one['rate']) ? ['rate' => $one['rate']] : [])
             + (isset($one['stops']) ? ['stops' => array_map(fn (array $stop): array => $as($stop, $isWith), $one['stops']), 'fees' => $one['fees']] : []);
     };
-    $change = function (array $items, bool $isLine, array $buttons) use ($random, $is, $make): array {
+    $change = function (array $items, bool $isLine, array $buttons) use ($random, $is, $make, &$often): array {
         foreach ($items as $at => $one) {
-            $items[$at]['name'] = $is(25) ? $random->shuffleBytes('xyz') : $one['name'];
+            $items[$at]['name'] = $is($often ? 90 : 25) ? $random->shuffleBytes('uvwxyz') : $one['name'];
         }
 
         while ($buttons['delete'] && $items !== [] && $is(35)) {
             array_splice($items, $random->getInt(0, count($items) - 1), 1);
         }
 
-        $items = $buttons['move'] && $is(30) ? $random->shuffleArray($items) : $items;
+        $items = $buttons['move'] && $is($often ? 70 : 30) ? $random->shuffleArray($items) : $items;
 
         return $buttons['add'] && $is(30) ? [...$items, [...$make('none'), ...($isLine ? ['stops' => $is(50) ? [] : [$make('none')], 'fees' => $is(50) ? [] : ['1']] : [])]] : $items;
     };
@@ -97,6 +101,7 @@ it('gives each item of a list what is its own, or is refused', function (int $se
     for ($round = 0; $round < 12; $round++) {
         // Few names make items that read the same, and many make none.
         $names = $pick([3, 30, 30]);
+        $often = $is(40);
         $was = $many(1, 4, $line);
         $now = $change($was, true, $buttons);
 
@@ -135,4 +140,4 @@ it('gives each item of a list what is its own, or is refused', function (int $se
             expect($left)->toEqual(array_map(fn (array $one): array => $as($one, fn (): bool => true), $now), $say);
         }
     }
-})->with(fn (): array => range($from = (int) (getenv('SEED') ?: 44), $from + (getenv('SEED') ? 7 : 3)));
+})->with(fn (): array => range($from = (int) (getenv('SEED') ?: 2), $from + (getenv('SEED') ? 7 : 3)));

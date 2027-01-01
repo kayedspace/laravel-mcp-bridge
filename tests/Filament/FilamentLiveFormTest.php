@@ -1352,73 +1352,27 @@ describe('a list a person changes in the panel', function (): void {
         }
     });
 
-    it('keeps what is empty and no field holds as it is sent, and is told by none of it', function (array $ink): void {
+    it('loses nothing to something empty that is sent for it', function (mixed $sent): void {
         ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name')])]);
-        $empty = ['tags' => [], 'archived' => false, 'by' => null];
-        $this->expense->update(['lines' => [['name' => 'Pen', ...$empty], $ink]]);
+        $this->expense->update(['lines' => $lines = [['name' => 'Pen', 'ref' => 'p1']]]);
 
-        expect(($this->save)(['lines' => $sent = [$ink, ['name' => 'Cap', ...$empty]]])->structured['errors'] ?? [])->toBe([])
-            ->and($this->expense->refresh()->lines)->toEqual($sent);
-
-        // Any item can hold the same, so it says nothing of which one it is.
-        $this->expense->update(['lines' => $lines = [['name' => 'Pen', 'ref' => 'p1', ...$empty]]]);
-        expect(($this->save)(['lines' => [['name' => 'Cap', ...$empty]]])->structured['errors']['lines'][0] ?? '')->toContain('[ref]')
-            // Nor does nothing sent for what is there take it away.
-            ->and(($this->save)(['lines' => [['name' => 'Cap', 'ref' => []]]])->structured['errors']['lines'][0] ?? '')->toContain('[ref]')
-            ->and(($this->save)(['lines' => [['name' => 'Cap', 'ref' => ['x' => []]]]])->structured['errors']['lines'][0] ?? '')->toContain('[ref]')
+        expect(($this->save)(['lines' => [['name' => 'Cap', 'ref' => $sent]]])->isError)->toBeTrue()
             ->and($this->expense->refresh()->lines)->toBe($lines);
-    })->with(['beside one with a key' => [['name' => 'Ink', 'ref' => 'i1']], 'beside one with nothing' => [['name' => 'Ink']]]);
+    })->with(['[]' => [[]], 'an object of it' => [['x' => []]], 'null' => [null], 'false' => [false], 'an empty text' => ['']]);
 
-    it('can go from a list in an item where the rest of that one is as it was read', function (array $stops, array $sent, bool $isTaken): void {
+    it('keeps the rows of a list in an item it cannot tell, until the list is emptied', function (): void {
         ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name'), Repeater::make('stops')->schema([TextInput::make('city')])])]);
-        $this->expense->update(['lines' => $lines = [['name' => 'Taxi', 'stops' => $stops], ['name' => 'Food']]]);
-        $result = ($this->save)(['lines' => $now = [['name' => 'Taxi', 'stops' => $sent], ['name' => 'Food']]]);
+        $taxi = fn (array $stops): array => ['name' => 'Taxi', 'stops' => $stops];
+        $this->expense->update(['lines' => $lines = [$taxi([['city' => 'Giza'], ['city' => 'Cairo', 'ref' => 'c1']]), ['name' => 'Food', 'stops' => []]]]);
 
-        expect($result->isError)->toBe(! $isTaken, $result->text)
-            ->and($this->expense->refresh()->lines)->toEqual($isTaken ? [$now[0], [...$now[1], 'stops' => []]] : $lines);
-    })->with([
-        'the only one with a value of its own' => [[['city' => 'Giza'], ['city' => 'Cairo', 'ref' => 'c1'], ['city' => 'Luxor']], [['city' => 'Giza'], ['city' => 'Luxor']], true],
-        'though the rest is in another order' => [[['city' => 'Giza'], ['city' => 'Cairo', 'ref' => 'c1'], ['city' => 'Luxor']], [['city' => 'Luxor'], ['city' => 'Giza']], true],
-        'not where one of the rest is changed' => [[['city' => 'Giza'], ['city' => 'Cairo', 'ref' => 'c1'], ['city' => 'Luxor']], [['city' => 'Giza'], ['city' => 'Aswan']], false],
-        'nor where one reads as the one that is gone' => [[['city' => 'Cairo'], ['city' => 'Cairo', 'ref' => 'c1']], [['city' => 'Cairo']], false],
-    ]);
-
-    it('can go from one list in an item with the last one of another', function (): void {
-        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name'), Repeater::make('stops')->schema([TextInput::make('city')]), Repeater::make('fees')->schema([TextInput::make('fee')])])]);
-        $this->expense->update(['lines' => $lines = [['name' => 'Trip', 'stops' => [['city' => 'Giza'], ['city' => 'Cairo', 'ref' => 'c1']], 'fees' => [['fee' => '1']]]]]);
-
-        // One that is left out is not one with nothing in it.
-        expect(($this->save)(['lines' => [['name' => 'Trip', 'stops' => [['city' => 'Giza']]]]])->isError)->toBeTrue()
+        expect(($this->save)(['lines' => [$taxi([['city' => 'Giza']]), $lines[1]]])->structured['errors']['lines'][0] ?? '')->toContain('[stops.ref]')
             ->and($this->expense->refresh()->lines)->toBe($lines);
 
-        expect(($this->save)(['lines' => $sent = [['name' => 'Trip', 'stops' => [['city' => 'Giza']], 'fees' => []]]])->structured['errors'] ?? [])->toBe([])
-            ->and($this->expense->refresh()->lines)->toEqual($sent);
-
-        // A new one that reads as what is left of it is not it, whether that one is there as it was or changed.
-        foreach ([['name' => 'Trip'], ['name' => 'Bus']] as $as) {
-            $this->expense->update(['lines' => $one = [['name' => 'Trip', 'stops' => [['city' => 'Cairo', 'ref' => 'c1']], 'fees' => [['fee' => '1']]]]]);
-            $result = ($this->save)(['lines' => [['name' => 'Trip', 'stops' => [], 'fees' => [['fee' => '1']]], [...$as, 'stops' => [['city' => 'Cairo']], 'fees' => [['fee' => '1']]]]]);
-            expect($this->expense->refresh()->lines)->toEqual($result->isError ? $one : [['name' => 'Trip', 'stops' => [], 'fees' => [['fee' => '1']]], ...$one])
-                ->and($result->isError)->toBe($as['name'] === 'Bus');
+        // In two calls: the list is emptied, and then given the rest.
+        foreach ([[], [['city' => 'Giza']]] as $stops) {
+            expect(($this->save)(['lines' => $now = [$taxi($stops), $lines[1]]])->structured['errors'] ?? [])->toBe([])
+                ->and($this->expense->refresh()->lines)->toEqual($now);
         }
-
-        // With nothing left in any it says nothing of which one it is: that can be the new one.
-        $this->expense->update(['lines' => $lines]);
-        expect(($this->save)(['lines' => [['name' => 'Trip', 'stops' => [], 'fees' => []], ['name' => 'New', 'stops' => [['city' => 'Luxor']], 'fees' => []]]])->isError)->toBeTrue()
-            ->and($this->expense->refresh()->lines)->toBe($lines);
-    });
-
-    it('keeps what is empty in its own list wherever it goes, but for a name no agent answers', function (): void {
-        config()->set('mcp-bridge.security.withhold', ['permissions']);
-        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name'), Repeater::make('stops')->schema([TextInput::make('city')])])]);
-        $this->expense->update(['lines' => [$trip = ['name' => 'Trip', 'stops' => [['city' => 'Giza', 'tags' => []]]], $other = ['name' => 'Other', 'stops' => [['city' => 'Rome']], 'permissions' => []]]]);
-
-        expect(($this->save)(['lines' => $sent = [['name' => 'Other', 'stops' => [['city' => 'Rome']]], [...$trip, 'name' => 'Bus']]])->structured['errors'] ?? [])->toBe([])
-            ->and(array_map(fn (array $line): array => Arr::except($line, 'permissions'), $this->expense->refresh()->lines))->toEqual($sent);
-
-        $this->expense->update(['lines' => [[...$other, 'rights' => []]]]);
-        ($this->save)(['lines' => [Arr::except($other, 'permissions'), ['name' => 'New', 'stops' => [], 'permissions' => [], 'rights' => ['permissions' => []]]]]);
-        expect(json_encode($this->expense->refresh()->lines[1] ?? []))->not->toContain('permissions');
     });
 
     it('is refused where it would lose what the page added as it filled the form, wherever that is from', function (string $refs): void {
@@ -1655,62 +1609,19 @@ describe('a list a person changes in the panel', function (): void {
         'one of them' => [fn (Get $get): bool => $get('key') === 'k1', '200'],
     ]);
 
-    it('is told by what one of them has locked, wherever that one was', function (): void {
-        $line = [Hidden::make('locked'), TextInput::make('name'), TextInput::make('price')->disabled(fn (Get $get): bool => (bool) $get('locked'))->dehydrated()];
-        $of = fn (?bool $locked, string $name, string $price): array => [...($locked === null ? [] : ['locked' => $locked]), 'name' => $name, 'price' => $price];
-        ($this->serve)(fn (): array => [Repeater::make('lines')->addable(false)->schema($line)]);
-        $this->expense->update(['lines' => [$of(false, 'Pen', '1'), $of(false, 'Ink', '2'), $of(true, 'Cap', '3')]]);
-
-        expect(($this->save)(['lines' => [$of(null, 'Cap 2', '3'), $of(null, 'Pen 2', '9')]])->structured['errors'] ?? [])->toBe([])
-            ->and($this->expense->refresh()->lines)->toBe([$of(true, 'Cap 2', '3'), $of(false, 'Pen 2', '9')]);
-
-        // And among blocks of another type.
-        ($this->serve)(fn (): array => [Builder::make('lines')->addable(false)->deletable(false)->blocks([Block::make('note')->schema([TextInput::make('text')]), Block::make('line')->schema($line)])]);
-        [$note, $block] = [fn (string $text): array => ['type' => 'note', 'data' => ['text' => $text]], fn (mixed ...$is): array => ['type' => 'line', 'data' => $of(...$is)]];
-        $this->expense->update(['lines' => [$note('A'), $block(true, 'Cap', '3'), $block(false, 'Pen', '1'), $note('B')]]);
-
-        expect(($this->save)(['lines' => [$block(null, 'Cap 2', '3'), $note('A'), $note('B'), $block(null, 'Pen 2', '9')]])->structured['errors'] ?? [])->toBe([])
-            ->and($this->expense->refresh()->lines)->toBe([$block(true, 'Cap 2', '3'), $note('A'), $note('B'), $block(false, 'Pen 2', '9')]);
-    });
-
-    it('is told by what one of them has locked, though an answer locks the one in its place as well', function (): void {
-        ($this->serve)(fn (): array => [Repeater::make('lines')->addable(false)->deletable(false)->schema([
-            Hidden::make('locked'), TextInput::make('category'), TextInput::make('name'),
-            TextInput::make('price')->disabled(fn (Get $get): bool => $get('locked') || $get('category') === 'trade')->dehydrated(),
+    it('is refused without what locks a field of it, where it was changed', function (bool $addable, bool $deletable): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->addable($addable)->deletable($deletable)->schema([
+            Hidden::make('locked'), TextInput::make('name'), TextInput::make('price')->disabled(fn (Get $get): bool => (bool) $get('locked'))->dehydrated(),
         ])]);
-        $of = fn (bool $locked, string $category, string $name, string $price): array => ['locked' => $locked, 'category' => $category, 'name' => $name, 'price' => $price];
-        $this->expense->update(['lines' => [$of(true, 'retail', 'Cap', '3'), $of(false, 'retail', 'Pen', '9'), $of(false, 'retail', 'Ink', '7')]]);
-        $lines = [$of(false, 'trade', 'Pen 2', '9'), $of(true, 'retail', 'Cap 2', '3'), $of(false, 'retail', 'Ink 2', '7')];
+        $of = fn (bool $locked, string $name, string $price): array => ['locked' => $locked, 'name' => $name, 'price' => $price];
+        $this->expense->update(['lines' => $lines = [$of(false, 'Pen', '1'), $of(true, 'Cap', '3')]]);
+        $now = [$of(true, 'Cap 2', '3'), $of(false, 'Pen 2', '9')];
 
-        expect(($this->save)(['lines' => array_map(fn (array $line): array => array_diff_key($line, ['locked' => true]), $lines)])->structured['errors'] ?? [])->toBe([])
-            ->and($this->expense->refresh()->lines)->toBe($lines);
-    });
-
-    it('is told by what one of them has locked, though its own answers lock it as well', function (Closure $isLocked): void {
-        ($this->serve)(fn (): array => [Repeater::make('lines')->addable(false)->deletable(false)->schema([Hidden::make('locked'), TextInput::make('kind'), TextInput::make('name'), TextInput::make('price')->disabled($isLocked)->dehydrated()])]);
-        $of = fn (bool $locked, string $kind, string $name, string $price): array => ['locked' => $locked, 'kind' => $kind, 'name' => $name, 'price' => $price];
-        $this->expense->update(['lines' => [$of(true, 'trade', 'Cap', '3'), $of(false, 'retail', 'Pen', '9'), $of(false, 'retail', 'Ink', '7')]]);
-        $now = [$of(false, 'trade', 'Pen 2', '9'), $of(true, 'retail', 'Cap 2', '3'), $of(false, 'retail', 'Ink 2', '7')];
-
-        expect(($this->save)(['lines' => array_map(fn (array $line): array => Arr::except($line, 'locked'), $now)])->structured['errors'] ?? [])->toBe([])
+        expect(($this->save)(['lines' => array_map(fn (array $line): array => Arr::except($line, 'locked'), $now)])->structured['errors']['lines'][0] ?? '')->toContain('[locked]')
+            ->and($this->expense->refresh()->lines)->toBe($lines)
+            ->and(($this->save)(['lines' => $now])->structured['errors'] ?? [])->toBe([])
             ->and($this->expense->refresh()->lines)->toEqual($now);
-    })->with([
-        'by one of them' => [fn (Get $get): bool => $get('locked') || $get('kind') === 'trade'],
-        'by all but one, and by none' => [fn (Get $get): bool => $get('locked') || $get('kind') !== 'retail'],
-    ]);
-
-    it('is told by what one of them has locked, though the one in its place does not show it', function (): void {
-        ($this->serve)(fn (): array => [Repeater::make('lines')->addable(false)->schema([
-            Hidden::make('locked'), TextInput::make('name'), Toggle::make('is_priced'),
-            TextInput::make('price')->visible(fn (Get $get): bool => (bool) $get('is_priced'))->disabled(fn (Get $get): bool => (bool) $get('locked'))->dehydrated(),
-        ])]);
-        $pen = ['name' => 'Pen', 'is_priced' => false];
-        $cap = fn (string $name): array => ['name' => $name, 'is_priced' => true, 'price' => '3'];
-        $this->expense->update(['lines' => [['locked' => false, ...$pen], ['locked' => false, 'name' => 'Ink', 'is_priced' => true, 'price' => '2'], ['locked' => true, ...$cap('Cap')]]]);
-
-        expect(($this->save)(['lines' => [$pen, $cap('Cap 2')]])->structured['errors'] ?? [])->toBe([])
-            ->and($this->expense->refresh()->lines)->toBe([['locked' => false, ...$pen], ['locked' => true, ...$cap('Cap 2')]]);
-    });
+    })->with(['none can be added' => [false, true], 'none can be deleted' => [true, false], 'each can' => [true, true]]);
 
     it('is read as it was with nothing for a field it does not show, whatever the record still has there', function (): void {
         ($this->serve)(fn (): array => [Repeater::make('lines')->schema([
