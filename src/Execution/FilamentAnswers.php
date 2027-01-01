@@ -58,6 +58,9 @@ class FilamentAnswers
     /** @var array<string, array<string, array<string, true>>> what is empty in the items a list had and no field holds, by the list's name and the item's type */
     protected array $empties = [];
 
+    /** @var array<string, array<string, bool>> whether a saved item of a list is none of those sent, by the list's name and its state path */
+    protected array $untold = [];
+
     /** @var array<string, array{list<array<array-key, mixed>>, mixed, string|null}> each list as it was last filled, by its state path: what the form held around it, what it holds, and why it is refused */
     protected array $filled = [];
 
@@ -421,7 +424,7 @@ class FilamentAnswers
 
                 // Nothing sent for a list there is nothing in. An item nobody
                 // filled is one, but for the blank ones a new record starts with.
-                if ($isList && ! is_array($value) && $this->isNothing($value) && ($this->recordless ? $this->isNothing($was) : Arr::wrap($was) === [])) {
+                if ($isList && ! is_array($value) && $this->isNothing($value) && ($this->recordless ? $this->isNothing($was) : Arr::wrap($was) === []) && ($held !== null || ! $this->isUntold($within))) {
                     // It stays empty, without the blank ones of a new item.
                     if ($was === []) {
                         $field->rawState([]);
@@ -691,9 +694,11 @@ class FilamentAnswers
         };
         // Whether a guess at what no agent is told is right is told by nothing.
         $told = array_map(fn (array $answer): array => $this->unbarred([$name], $answer), $answers);
-        $matched = $this->matched($ask, $items, $told, $saved, $kinds, $isEach, $isEach && ! $allowed['move'] && count($items) === count($saved), $isLocking);
         // A new record's items are the form's own, and nobody's to lose.
         $isKept = $held !== null && ! $this->recordless;
+        $untold = &$this->untold[$name][(string) $list->getStatePath()];
+        $untold = $isKept && $saved !== [];
+        $matched = $this->matched($ask, $items, $told, $saved, $kinds, $isEach, $isEach && ! $allowed['move'] && count($items) === count($saved), $isLocking);
         $whys[] = $isKept ? $this->lost($ask, $name, $saved, $items, $told, $matched, $isEach) : null;
         $matched = $isEach ? $this->paired($ask, $items, $saved, $matched) : $matched;
 
@@ -707,15 +712,22 @@ class FilamentAnswers
             $matched = array_filter($matched, fn (int $place, int|string $key): bool => $this->losses($saved[$place], []) !== [] || ! $isPassed($place, $key), ARRAY_FILTER_USE_BOTH);
         }
 
+        $heres = [];
+
+        // One in the place of one that has nothing to lose is that one, if
+        // the form takes it so: only the hooks of what is changed run then.
+        foreach (array_keys($schemas) as $place => $key) {
+            $here = isset($matched[$key]) || in_array($place, $matched, true) ? null : $saved[$place] ?? null;
+            $heres += $here !== null && $here->type === ($items[$key]['type'] ?? null) && $this->losses($here, []) === []
+                && $this->stage($list, $schemas[$key], $key, $name, $answers[$key], $here) === [] ? [$key => $place] : [];
+        }
+
+        $untold = $isKept && array_diff(array_keys($saved), $matched, $heres) !== [];
+
         foreach (array_keys($schemas) as $place => $key) {
             $one = isset($matched[$key]) ? $saved[$matched[$key]] : null;
-            $here = $one !== null || in_array($place, $matched, true) ? null : $saved[$place] ?? null;
-            // One in the place of one that has nothing to lose is that one, if
-            // the form takes it so: only the hooks of what is changed run then.
-            $isHere = $here !== null && $here->type === ($items[$key]['type'] ?? null) && $this->losses($here, []) === []
-                && $this->stage($list, $schemas[$key], $key, $name, $answers[$key], $here) === [];
 
-            if (! $isHere) {
+            if (! isset($heres[$key])) {
                 $this->stage($list, $schemas[$key], $key, $name, $answers[$key], $one);
             }
 
@@ -1417,10 +1429,13 @@ class FilamentAnswers
             ));
 
             if ($losses !== []) {
-                $names = implode(', ', array_map(self::plain(...), array_filter(array_unique($losses), fn (string $path): bool => $this->barsName($at = self::name("{$name}.", $path)) === null && ! $this->isUnshown($saved[0]->fields[$path] ?? null, $at))));
-                $names = $names === '' ? '' : " [{$names}]";
+                $paths = array_filter(array_unique($losses), fn (string $path): bool => $this->barsName($at = self::name("{$name}.", $path)) === null && ! $this->isUnshown($saved[0]->fields[$path] ?? null, $at));
+                // Nobody can send back what was shown in part.
+                $parts = array_filter($paths, fn (string $path): bool => array_filter($gone, fn (FilamentItem $one): bool => $this->isBarredIn(self::name("{$name}.", $path), $one->own[$path] ?? null)) !== []);
+                [$names, $parts] = array_map(fn (array $of): string => $of === [] ? '' : ' ['.implode(', ', array_map(self::plain(...), $of)).']', [$paths, $parts]);
 
-                return "has items with values no agent fills{$names}, and nothing says which of them item ".($place + 1).' is, so those would be lost: send each item that is there as it was read, with these values and your changes to the others'.($isEach ? '.' : ', and add an item or take one out in a call of its own.');
+                return "has items with values no agent fills{$names}, and nothing says which of them item ".($place + 1).' is, so those would be lost: send each item that is there as it was read, with these values and your changes to the others'
+                    .($parts === '' ? '' : ", but leave{$parts} out, which no tool shows whole").($isEach ? '.' : ', and add an item or take one out in a call of its own.');
             }
         }
 
@@ -1720,7 +1735,7 @@ class FilamentAnswers
             // One that was there keeps it, and can be sent as it was read.
             // Nothing for a group that holds nothing says nothing.
             if ($field === null && ! $isGuess && $this->barsName($name) === null && ! $this->isBarredIn($name, $value)
-                && ((self::holds($kept, $path) && $this->isSame(self::at($kept, $path), $value)) || ($this->isNothing($value) && $this->isBlank($fields, $within, $path, $before)))) {
+                && ((self::holds($kept, $path) && $this->isSame(self::at($kept, $path), $value)) || ($this->isNothing($value) && $this->isBlank($fields, $within, $path, $before, isNew: $open === null && $had === null)))) {
                 continue;
             }
 
@@ -1829,15 +1844,29 @@ class FilamentAnswers
     }
 
     /**
+     * Whether an item that is none of the saved ones could be one that is
+     * gone, so nothing sent for a group or a list of it may empty that one's.
+     */
+    protected function isUntold(string $within): bool
+    {
+        return array_filter($this->untold, fn (array $lists, string $name): bool => str_starts_with($within, "{$name}.") && in_array(true, $lists, true), ARRAY_FILTER_USE_BOTH) !== [];
+    }
+
+    /**
      * Whether a group or a value no field holds has nothing in it, by what an
-     * agent is told of it alone: that there is more is not told.
+     * agent is told of it alone: that there is more is not told. A new item
+     * has nothing in any group but what the form starts it with.
      *
      * @param  array<string, FormField>  $fields
      * @param  array<array-key, mixed>  $held
      */
-    protected function isBlank(array $fields, string $within, string $path, array $held): bool
+    protected function isBlank(array $fields, string $within, string $path, array $held, bool $isNew): bool
     {
         $inside = array_filter($fields, fn (string $at): bool => str_starts_with($at, "{$path}."), ARRAY_FILTER_USE_KEY);
+
+        if ($isNew && ($inside !== [] || $this->isUntold($within))) {
+            return ! $this->isUntold($within);
+        }
 
         if ($inside === []) {
             $there = self::at($held, $path);

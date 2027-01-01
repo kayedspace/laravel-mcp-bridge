@@ -1448,6 +1448,35 @@ describe('a list a person changes in the panel', function (): void {
             ->and($this->expense->refresh()->lines)->toBe($lines);
     })->with(['another column' => ['Pen:p1,Ink:i2'], 'nowhere' => ['']]);
 
+    it('takes nothing for a group or a list of no item it cannot tell from one that has it', function (Closure $field, string $path, mixed $had): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name'), ...$field()])]);
+        $this->expense->update(['lines' => $lines = [['name' => 'Taxi', $path => $had], ['name' => 'Food', $path => $had]]]);
+
+        foreach ([[['name' => 'Taxi', $path => null], $lines[1]], [$lines[1], ['name' => 'Taxi', $path => null]], [['name' => 'New', $path => null]]] as $sent) {
+            expect(implode(' ', Arr::flatten(($this->save)(['lines' => $sent])->structured['errors'] ?? [])))->toContain("[{$path}]")->toContain('leave it out')
+                ->and($this->expense->refresh()->lines)->toBe($lines);
+        }
+
+        // One beside all that are there is a new one.
+        expect(($this->save)(['lines' => [...$lines, ['name' => 'New', $path => null]]])->structured['errors'] ?? [])->toBe([])
+            ->and(array_slice($this->expense->refresh()->lines, 0, 2))->toEqual($lines);
+    })->with([
+        'a group' => [fn (): array => [TextInput::make('text.ar'), TextInput::make('text.en')], 'text', ['ar' => 'a', 'en' => 'b']],
+        'a group with a list in it' => [fn (): array => [Repeater::make('text.stops')->schema([TextInput::make('city')])], 'text', ['stops' => [['city' => 'Giza']]]],
+        'a list' => [fn (): array => [Repeater::make('stops')->schema([TextInput::make('city')])], 'stops', [['city' => 'Giza']]],
+    ]);
+
+    it('says what to leave out where no tool shows all of it', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name')])]);
+        $this->expense->update(['lines' => $lines = [['name' => 'Pen', 'log' => [['by' => 'Ann', 'api_token' => 't1']]], ['name' => 'Ink', 'ref' => 'i2']]]);
+        // As an agent reads them, with one more.
+        $read = [['name' => 'Pen', 'log' => [['by' => 'Ann']]], $lines[1], ['name' => 'New']];
+
+        expect(($this->save)(['lines' => $read])->structured['errors']['lines'][0] ?? '')->toContain('leave [log] out')
+            ->and(($this->save)(['lines' => array_map(fn (array $line): array => Arr::except($line, 'log'), $read)])->structured['errors'] ?? [])->toBe([])
+            ->and($this->expense->refresh()->lines)->toEqual([...$lines, ['name' => 'New']]);
+    });
+
     it('is not sent back where it holds a name no agent answers, whether it was guessed or not', function (array $security, string $name): void {
         config()->set('mcp-bridge.security', [...config('mcp-bridge.security'), ...$security]);
         ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name')])]);
