@@ -685,7 +685,7 @@ class FilamentAnswers
             return array_diff($is, $new) !== [] || array_diff($new, $is) !== [];
         };
         // Whether a guess at what no agent is told is right is told by nothing.
-        $told = array_map(fn (array $answer): array => $this->unbarred([$name], $answer), $answers);
+        $told = array_map(fn (array $answer): array => $this->unbarred($name, $answer), $answers);
         $matched = $this->matched($ask, $items, $told, $saved, $kinds, $isEach, $isEach && ! $allowed['move'] && count($items) === count($saved), $isLocking);
         // A new record's items are the form's own, and nobody's to lose.
         $isKept = $held !== null && ! $this->recordless;
@@ -1584,7 +1584,7 @@ class FilamentAnswers
 
         // What is empty is nobody's, and a new one is as it was sent.
         foreach ($one === null ? $this->empties[$name][$this->typeOf($list, $key)] ?? [] : [] as $path => $isEmpty) {
-            if (self::holds($answers, $path) && $this->isNothing(self::at($answers, $path))) {
+            if (self::holds($answers, $path) && $this->isNothing(self::at($answers, $path)) && ! $this->isBarredIn(self::name("{$name}.", $path), self::at($answers, $path))) {
                 [$state, $kept] = array_map(fn (array $of): array => self::put($of, self::steps($path), self::at($answers, $path)), [$state, $kept]);
                 /** @var array<string, mixed> $state */
                 $schema->rawState($state)->clearCachedChildSchemas();
@@ -1716,7 +1716,7 @@ class FilamentAnswers
 
             if ($field === null && $this->barsName($name) === null && ! $this->isBarredIn($name, $value)
                 && ((self::holds($kept, $path) && $this->isSame(self::at($kept, $path), $value))
-                    || ($this->isNothing($value) && self::holds($before, $path) && $this->isNothing(is_array($there) ? $this->unbarred([$name], $there) : $there)))) {
+                    || ($this->isNothing($value) && self::holds($before, $path) && $this->isNothing(is_array($there) ? $this->unbarred($name, $there) : $there)))) {
                 continue;
             }
 
@@ -1780,29 +1780,41 @@ class FilamentAnswers
     /** Whether anything in a value has a name no agent answers. */
     protected function isBarredIn(string $name, mixed $value): bool
     {
-        return is_array($value) && $this->unbarred([$name], $value) !== $value;
+        return is_array($value) && $this->unbarred($name, $value) !== $value;
     }
 
     /**
      * A value without what it holds under a name no agent answers: an item of
      * a list by the name its list has, and so is what a block holds.
      *
-     * @param  list<string>  $names  the names it is known by
+     * @param  string  $name  the name its field has, by which the tool accepts a secret
      * @param  array<array-key, mixed>  $value
+     * @param  list<string>  $also  what else it can be known by
+     * @param  bool  $isItem  whether it is an item of a list, so it can be a block
      * @return array<array-key, mixed>
      */
-    protected function unbarred(array $names, array $value): array
+    protected function unbarred(string $name, array $value, array $also = [], bool $isItem = false): array
     {
         $isBlock = is_string($value['type'] ?? null);
+        $isOnlyBlock = $isBlock && $isItem && array_diff_key($value, ['type' => true, 'data' => true]) === [];
 
         foreach ($value as $key => $one) {
-            $within = is_int($key) ? $names : [...array_map(fn (string $name): string => "{$name}.{$key}", $names), ...($isBlock && $key === 'data' ? $names : [])];
+            if (is_int($key)) {
+                $value[$key] = is_array($one) ? $this->unbarred($name, $one, $also, isItem: true) : $one;
 
-            // What the tool accepts is accepted by the one name its field has.
-            if (! is_int($key) && array_filter(array_intersect($within, $this->accepted) ?: $within, fn (string $name): bool => ! in_array($name, $names, true) && $this->barsName($name) !== null) !== []) {
+                continue;
+            }
+
+            $within = array_map(fn (string $as): string => "{$as}.{$key}", [$name, ...$also]);
+            $within = $isBlock && $key === 'data' ? ($isOnlyBlock ? [$name, ...$also, ...$within] : [...$within, $name, ...$also]) : $within;
+            $asked = in_array($within[0], $this->accepted, true) ? [$within[0]] : $within;
+            // A group by the name of a secret can hold what the tool accepts.
+            $isOver = is_array($one) && array_filter($this->accepted, fn (string $as): bool => str_starts_with($as, "{$within[0]}.")) !== [];
+
+            if (! $isOver && array_filter(array_diff($asked, [$name, ...$also]), fn (string $as): bool => $this->barsName($as) !== null) !== []) {
                 unset($value[$key]);
             } elseif (is_array($one)) {
-                $value[$key] = $this->unbarred($within, $one);
+                $value[$key] = $this->unbarred($within[0], $one, array_slice($within, 1));
             }
         }
 

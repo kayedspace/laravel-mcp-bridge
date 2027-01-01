@@ -1411,9 +1411,9 @@ describe('a list a person changes in the panel', function (): void {
         expect(($this->save)(['lines' => $sent = [['name' => 'Other', 'stops' => [['city' => 'Rome']]], [...$trip, 'name' => 'Bus']]])->structured['errors'] ?? [])->toBe([])
             ->and(array_map(fn (array $line): array => Arr::except($line, 'permissions'), $this->expense->refresh()->lines))->toEqual($sent);
 
-        $this->expense->update(['lines' => [$other]]);
-        ($this->save)(['lines' => [Arr::except($other, 'permissions'), ['name' => 'New', 'stops' => [], 'permissions' => []]]]);
-        expect($this->expense->refresh()->lines[1] ?? [])->not->toHaveKey('permissions');
+        $this->expense->update(['lines' => [[...$other, 'rights' => []]]]);
+        ($this->save)(['lines' => [Arr::except($other, 'permissions'), ['name' => 'New', 'stops' => [], 'permissions' => [], 'rights' => ['permissions' => []]]]]);
+        expect(json_encode($this->expense->refresh()->lines[1] ?? []))->not->toContain('permissions');
     });
 
     it('takes a group of fields or a list back as the nothing it was', function (array $item): void {
@@ -1481,6 +1481,22 @@ describe('a list a person changes in the panel', function (): void {
         'withheld' => [[], ['withhold' => ['pin_code']]],
         'a secret' => [[], ['redact' => ['pin_code']]],
     ]);
+
+    it('is read as it was where a group in it has the name of a secret, and the tool accepts what is in it', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([Hidden::make('key'), TextInput::make('name'), TextInput::make('token_info.label')])], ['accept_secrets' => ['lines.token_info.label']]);
+        $this->expense->update(['lines' => $lines = [['key' => 'k1', 'name' => 'Pen', 'token_info' => ['label' => 'prod']]]]);
+
+        expect(($this->save)(['lines' => [Arr::except($lines[0], 'key')]])->structured['errors'] ?? [])->toBe([])
+            ->and($this->expense->refresh()->lines)->toEqual($lines);
+    });
+
+    it('tells a right guess from a wrong one by no secret of the same name that the tool accepts', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('type'), TextInput::make('token'), TextInput::make('price')->disabled()->dehydrated()])], ['accept_secrets' => ['lines.token']]);
+        $this->expense->update(['lines' => [['type' => 'card', 'token' => 't1', 'price' => '10', 'data' => ['token' => 'hunter2']]]]);
+        [$right, $wrong] = array_map(fn (string $guess): array => ($this->save)(['lines' => [['type' => 'other', 'token' => 't1', 'data' => ['token' => $guess]]]])->structured['errors'] ?? [], ['hunter2', 'hunter3']);
+
+        expect($right)->toBe($wrong)->not->toBe([]);
+    });
 
     it('is read as it was where a block in it holds a secret the tool accepts', function (): void {
         ($this->serve)(fn (): array => [Repeater::make('lines')->schema([Hidden::make('key'), TextInput::make('name'), Builder::make('blocks')->blocks([Block::make('fare')->schema([TextInput::make('token')])])])], ['accept_secrets' => ['lines.blocks.token']]);
