@@ -1466,20 +1466,54 @@ describe('a list a person changes in the panel', function (): void {
         }
     })->with(['withheld' => [['withhold' => ['pin']], 'pin'], 'a secret' => [['redact' => ['api_token']], 'api_token']]);
 
-    it('takes nothing for a group whatever it holds under a name no agent answers', function (array $settings, array $security): void {
-        config()->set('mcp-bridge.security', [...config('mcp-bridge.security'), ...$security]);
-        ($this->serve)(fn (): array => [Section::make()->statePath('meta')->schema([TextInput::make('note'), $settings === [] ? Hidden::make('pin_code') : TextInput::make('pin_code')])], $settings);
-        $answers = array_map(function (?string $pin): array {
-            $this->expense->update(['meta' => ['note' => null, 'pin_code' => $pin]]);
+    it('takes nothing for a group whatever it holds under a name no agent answers', function (string $how, string $name, Closure $form, Closure $meta): void {
+        $settings = in_array($how, ['withhold_input', 'accept_secrets'], true) ? [$how => [$name]] : [];
+        config()->set('mcp-bridge.security', [...config('mcp-bridge.security'), ...($settings === [] ? [$how => [$name]] : [])]);
+        ($this->serve)(fn (): array => [Section::make()->statePath('meta')->schema([TextInput::make('note'), ...$form()])], $settings);
+        $answers = array_map(function (?string $pin) use ($meta): array {
+            $this->expense->update(['meta' => $kept = ['note' => null, ...$meta($pin)]]);
 
-            return [($this->save)(['meta' => null])->isError, $this->expense->refresh()->meta['pin_code']];
+            return [($this->save)(['meta' => null])->isError, $this->expense->refresh()->meta == $kept];
         }, [null, 'hunter2']);
 
-        expect($answers)->toBe([[false, null], [false, 'hunter2']]);
+        expect($answers)->toBe([[false, true], [false, true]]);
     })->with([
-        'kept from the tool' => [['withhold_input' => ['meta.pin_code']], []],
-        'withheld' => [[], ['withhold' => ['pin_code']]],
-        'a secret' => [[], ['redact' => ['pin_code']]],
+        'kept from the tool' => ['withhold_input', 'meta.pin_code', fn (): array => [TextInput::make('pin_code')], fn (?string $pin): array => ['pin_code' => $pin]],
+        'withheld' => ['withhold', 'pin_code', fn (): array => [Hidden::make('pin_code')], fn (?string $pin): array => ['pin_code' => $pin]],
+        'a secret' => ['redact', 'pin_code', fn (): array => [Hidden::make('pin_code')], fn (?string $pin): array => ['pin_code' => $pin]],
+        'a secret the tool accepts, which no answer shows' => ['accept_secrets', 'meta.password', fn (): array => [TextInput::make('password')->password()], fn (?string $pin): array => ['password' => $pin]],
+        'a password by another name' => ['accept_secrets', 'meta.word', fn (): array => [TextInput::make('word')->password()], fn (?string $pin): array => ['word' => $pin]],
+    ]);
+
+    it('takes nothing for a group whatever a password an answer brings into it holds', function (): void {
+        ($this->serve)(fn (): array => [TextInput::make('title'), Section::make()->statePath('meta')->schema(fn (Get $get): array => [TextInput::make('note'), ...($get('title') === 'Bus' ? [TextInput::make('pin')->password()] : [])])]);
+        $answers = array_map(function (?string $pin): bool {
+            $this->expense->update(['title' => 'Taxi', 'meta' => ['note' => null, 'pin' => $pin]]);
+
+            return ($this->save)(['title' => 'Bus', 'meta' => null])->isError;
+        }, [null, 'hunter2']);
+
+        expect($answers[0])->toBe($answers[1]);
+    });
+
+    it('refuses nothing for a group with a list in it, whatever the items hold', function (?string $pin): void {
+        config()->set('mcp-bridge.security.withhold', ['meta.rows.pin_code']);
+        ($this->serve)(fn (): array => [Section::make()->statePath('meta')->schema([TextInput::make('note'), Repeater::make('rows')->schema([TextInput::make('label'), Hidden::make('pin_code')])])]);
+        $this->expense->update(['meta' => ['note' => null, 'rows' => [['label' => null, 'pin_code' => $pin]]]]);
+
+        expect(($this->save)(['meta' => null])->isError)->toBeTrue();
+    })->with([null, 'hunter2']);
+
+    it('refuses nothing for a group that holds what an agent is shown', function (Closure $field, mixed $value): void {
+        ($this->serve)(fn (): array => [Section::make()->statePath('meta')->schema([TextInput::make('note'), $field()])]);
+        $this->expense->update(['meta' => ['note' => null, 'more' => $value]]);
+
+        expect(($this->save)(['meta' => null])->isError)->toBeTrue()
+            ->and($this->expense->refresh()->meta)->toEqual(['note' => null, 'more' => $value]);
+    })->with([
+        'a text' => [fn (): TextInput => TextInput::make('more'), 'Late'],
+        'one it cannot change' => [fn (): TextInput => TextInput::make('more')->disabled()->dehydrated(), 'Late'],
+        'a list' => [fn (): Repeater => Repeater::make('more')->schema([TextInput::make('name')]), [['name' => null]]],
     ]);
 
     it('is read as it was where a group in it has the name of a secret, and the tool accepts what is in it', function (): void {

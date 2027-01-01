@@ -1710,13 +1710,9 @@ class FilamentAnswers
             }
 
             // One that was there keeps it, and can be sent as it was read.
-            // Nothing for a group that holds nothing says nothing, whatever
-            // it holds under a name no agent answers, which is not told.
-            $there = self::at($before, $path);
-
+            // Nothing for a group that holds nothing says nothing.
             if ($field === null && $this->barsName($name) === null && ! $this->isBarredIn($name, $value)
-                && ((self::holds($kept, $path) && $this->isSame(self::at($kept, $path), $value))
-                    || ($this->isNothing($value) && self::holds($before, $path) && $this->isNothing(is_array($there) ? $this->unbarred($name, $there) : $there)))) {
+                && ((self::holds($kept, $path) && $this->isSame(self::at($kept, $path), $value)) || ($this->isNothing($value) && $this->isBlank($fields, $within, $path, $before)))) {
                 continue;
             }
 
@@ -1819,6 +1815,33 @@ class FilamentAnswers
         }
 
         return $value;
+    }
+
+    /**
+     * Whether a group or a value no field holds has nothing in it, by what an
+     * agent is told of it alone: that there is more is not told.
+     *
+     * @param  array<string, FormField>  $fields
+     * @param  array<array-key, mixed>  $held
+     */
+    protected function isBlank(array $fields, string $within, string $path, array $held): bool
+    {
+        $inside = array_filter($fields, fn (string $at): bool => str_starts_with($at, "{$path}."), ARRAY_FILTER_USE_KEY);
+
+        if ($inside === []) {
+            $there = self::at($held, $path);
+
+            return self::holds($held, $path) && $this->isNothing(is_array($there) ? $this->unbarred(self::name($within, $path), $there) : $there);
+        }
+
+        return array_filter($inside, function (FormField $field, string $at) use ($within, $held): bool {
+            $there = self::at($held, $at);
+            $name = self::name($within, $at);
+
+            // A list by its items, whatever is in them.
+            return ! $field instanceof Hidden && self::isShown($field) && (is_array($there) ? $there !== [] : ! $this->isNothing($there))
+                && $this->runner->secret($field, $name) === null && $this->barsName($name) === null;
+        }, ARRAY_FILTER_USE_BOTH) === [];
     }
 
     /**
