@@ -1395,7 +1395,7 @@ describe('a list a person changes in the panel', function (): void {
         // As an agent reads them, with one more.
         $read = [['name' => 'Pen', 'log' => [['by' => 'Ann']]], $lines[1], ['name' => 'New']];
 
-        expect(($this->save)(['lines' => $read])->structured['errors']['lines'][0] ?? '')->toContain('leave [log] out')
+        expect(($this->save)(['lines' => $read])->structured['errors']['lines'][0] ?? '')->toContain('[log]', 'Where no tool shows you all of such a value, leave it out')
             ->and(($this->save)(['lines' => array_map(fn (array $line): array => Arr::except($line, 'log'), $read)])->structured['errors'] ?? [])->toBe([])
             ->and($this->expense->refresh()->lines)->toEqual([...$lines, ['name' => 'New']]);
     });
@@ -1422,6 +1422,38 @@ describe('a list a person changes in the panel', function (): void {
             expect($right)->toBe($wrong)->not->toBe([]);
         }
     })->with(['withheld' => [['withhold' => ['pin']], 'pin'], 'a secret' => [['redact' => ['api_token']], 'api_token']]);
+
+    it('says of an item what keeps all of it, and not to leave any of it out', function (Closure $field, string $path, mixed $had, mixed $now, array $refused = [null, 'none']): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name'), ...$field()])]);
+        $this->expense->update(['lines' => $lines = [['name' => 'Pen', $path => $had], ['name' => 'Ink', $path => $had]]]);
+
+        foreach ($refused as $sent) {
+            expect(implode(' ', Arr::flatten(($this->save)(['lines' => [[$path => $sent] + $lines[0], $lines[1]]])->structured['errors'] ?? [])))->toContain("{$path}]", 'as it was read', 'left out of an item is emptied')->not->toContain('leave it out')
+                ->and($this->expense->refresh()->lines)->toBe($lines);
+        }
+
+        // Followed, it changes that and nothing else.
+        expect(($this->save)(['lines' => [[$path => $now] + $lines[0], $lines[1]]])->structured['errors'] ?? [])->toBe([])
+            ->and($this->expense->refresh()->lines)->toEqual([[$path => $now] + $lines[0], $lines[1]]);
+    })->with([
+        'a group' => [fn (): array => [TextInput::make('text.ar'), TextInput::make('text.en')], 'text', ['ar' => 'a', 'en' => 'b'], ['ar' => 'a', 'en' => 'c']],
+        'a list' => [fn (): array => [Repeater::make('stops')->schema([TextInput::make('city')])], 'stops', [['city' => 'Giza'], ['city' => 'Cairo']], [['city' => 'Giza'], ['city' => 'Luxor']]],
+        'keys and values' => [fn (): array => [KeyValue::make('tags')], 'tags', ['a' => '1', 'b' => '2'], ['a' => '1', 'b' => '3'], ['none']],
+    ]);
+
+    it('says how a row goes from a list in an item that nothing else tells', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name'), Repeater::make('stops')->schema([TextInput::make('city')])])]);
+        $taxi = fn (array ...$stops): array => ['name' => 'Taxi', 'stops' => $stops];
+        $this->expense->update(['lines' => $lines = [$taxi(['city' => 'Giza'], ['city' => 'Cairo', 'ref' => 'c1']), $food = ['name' => 'Food', 'stops' => []]]]);
+
+        expect(($this->save)(['lines' => [$taxi(['city' => 'Giza']), $food]])->structured['errors']['lines'][0] ?? '')->toContain('take the whole item out in one call, and add it again without the row in the next')
+            ->and($this->expense->refresh()->lines)->toBe($lines);
+
+        foreach ([[$food], [$taxi(['city' => 'Giza']), $food]] as $sent) {
+            expect(($this->save)(['lines' => $sent])->structured['errors'] ?? [])->toBe([])
+                ->and($this->expense->refresh()->lines)->toEqual($sent);
+        }
+    });
 
     it('says what a group takes, and a name as it is', function (): void {
         ($this->serve)(fn (): array => [Section::make()->statePath('meta')->schema([TextInput::make('note')]), Repeater::make('lines')->schema([TextInput::make('name')])]);

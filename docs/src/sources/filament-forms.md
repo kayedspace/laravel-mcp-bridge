@@ -72,7 +72,7 @@ A list is replaced whole: a multiple select, a `CheckboxList`, a `TagsInput`, a 
 
 - **Each item is sent whole.** A field left out of one is as on a new item: empty, or its default. One of a group in it too, so send `name.ar` with `name.en`.
 - **An item of a `simple()` repeater** is the value alone, or keyed by its field.
-- **`null` for a whole group, or for a `Repeater` or `Builder` that has items, is refused**, so nothing is emptied by the way. Leave it out instead.
+- **`null` for a whole group, or for a `Repeater` or `Builder` that has items, is refused**, so nothing is emptied by the way. Leave it out instead. Inside an item send it as it was read, since what is left out of an item is emptied.
 - **A `Repeater` with `relationship()`** makes the rows it is sent when the record has none. Once it has some, the list is refused: its items carry no key, and replacing them would delete the rows. Change those rows with the actions of a relation manager.
 
 **The list's buttons hold for an agent too.** With `addable(false)`, `deletable(false)` or `reorderable(false)`, a list with more items, with fewer or in another order is refused by name, and so is more of a block than its `maxItems()`. The items that are there can still be changed.
@@ -97,7 +97,7 @@ A list carries no row ids, so which saved item one that is sent is has to be tol
 | Where the list's buttons leave nothing else it could be | The one that is left: with no adding, deleting or moving, each is the one in its place |
 | With only a value a person could have typed | Not told by that |
 
-So let the tool that reads the record **show** those fields, and have the agent send every item as it read it, with its changes to the other fields.
+So let the tool that reads the record **show** those fields, and have the agent send every item as it read it, with its changes to the other fields. An item without a key whose own value no tool shows can be sent back as it was read, and not changed.
 
 | Refused | Instead |
 | --- | --- |
@@ -105,6 +105,7 @@ So let the tool that reads the record **show** those fields, and have the agent 
 | A value no saved item has, values of two items in one, or one item sent twice | Send each with its own |
 | A value under a name of `security.redact`, of `security.withhold` or of the resource's `withhold` | Leave it out. It stays with the item, and a right guess is answered as a wrong one |
 | An item sent without a key the page adds to each one and only the page needs | Work it out where the page shows it, and leave it out of the form's data |
+| A row with such a value is taken out of a list in an item that nothing else tells | Take the whole item out in one call, and add it again without the row in the next |
 | A list whose items hold a file, a secret or a field [no agent fills by setting](#fields-an-agent-never-fills) | Leave the list out |
 | A list whose saved items have a field an agent can fill and no tool shows, such as a secret `accept_secrets` takes | Leave the list out. An agent cannot send back what it was not shown, so it would be lost |
 

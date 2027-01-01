@@ -81,6 +81,9 @@ class FilamentAnswers
     /** @var array<string, true> the names of the answers the audit trail keeps to itself */
     protected array $masked = [];
 
+    /** What keeps all of an item, which is sent whole: nothing left out of it stays as it was. */
+    protected const WHOLE = 'the whole of it as it was read, with your changes in it, since what is left out of an item is emptied';
+
     /** @var array<string, string> the name of a field an agent can fill in the saved items of a list and no tool shows, by the list's state path */
     protected array $unseen = [];
 
@@ -592,6 +595,11 @@ class FilamentAnswers
         }
     }
 
+    protected function isInItem(Repeater|BlockList $list): bool
+    {
+        return array_filter(array_keys($this->items), fn (string $at): bool => str_starts_with((string) $list->getStatePath(), "{$at}.")) !== [];
+    }
+
     /** @throws ValidationException */
     protected function refuse(Repeater|BlockList $list, string $name, string $why): never
     {
@@ -623,7 +631,7 @@ class FilamentAnswers
 
         // Nothing at all is no list, and would drop every item by the way.
         if (! is_array($value) || ! array_is_list($value)) {
-            $refuse("{$shape}; send [] to take every item out, or leave it out.");
+            $refuse("{$shape}; send [] to take every item out, or ".($this->isInItem($list) ? self::WHOLE : 'leave it out').'.');
         }
 
         $items = [];
@@ -1346,12 +1354,18 @@ class FilamentAnswers
 
             if ($losses !== []) {
                 $paths = array_filter(array_unique($losses), fn (string $path): bool => $this->barsName($at = self::name("{$name}.", $path)) === null && ! $this->isUnshown($saved[0]->fields[$path] ?? null, $at));
-                // Nobody can send back what was shown in part.
-                $parts = array_filter($paths, fn (string $path): bool => array_filter($gone, fn (FilamentItem $one): bool => $this->isBarredIn(self::name("{$name}.", $path), $one->own[$path] ?? null)) !== []);
-                [$names, $parts] = array_map(fn (array $of): string => $of === [] ? '' : ' ['.implode(', ', array_map(self::plain(...), $of)).']', [$paths, $parts]);
+                $names = $paths === [] ? '' : ' ['.implode(', ', array_map(self::plain(...), $paths)).']';
+                // One of a row is gone with it, and the item has nothing else.
+                $isOfRow = array_filter($losses, fn (string $path): bool => array_filter($gone, fn (FilamentItem $one): bool => array_key_exists($path, $one->own)) !== []) === [];
 
-                return "has items with values no agent fills{$names}, and nothing says which of them item ".($place + 1).' is, so those would be lost: send each item that is there as it was read, with these values and your changes to the others'
-                    .($parts === '' ? '' : ", but leave{$parts} out, which no tool shows whole").($isEach ? '.' : ', and add an item or take one out in a call of its own.');
+                $how = match (true) {
+                    $isEach => '.',
+                    $isOfRow => '. To take out a row that has one, take the whole item out in one call, and add it again without the row in the next.',
+                    default => ', and add an item or take one out in a call of its own.',
+                };
+
+                return "has items with values no agent fills{$names}, and nothing says which of them item ".($place + 1)." is, so those would be lost: send each item that is there as it was read, with these values and your changes to the others{$how}"
+                    .' Where no tool shows you all of such a value, leave it out and send its item as it was read: that one cannot be changed here.';
             }
         }
 
@@ -1625,7 +1639,7 @@ class FilamentAnswers
                 $inside = array_keys(array_filter($fields, fn (FormField $one, string $at): bool => str_starts_with($at, "{$path}.") && self::isFillable($one) && $this->barsName(self::name($within, $at)) === null, ARRAY_FILTER_USE_BOTH))[0] ?? null;
                 $refused[$prefix.$path] = $inside === null
                     ? 'This form has no ['.self::plain($path).'] field an agent can fill.'
-                    : '['.self::plain($path).'] is a group of fields: send the ones to change inside it, such as ['.self::plain($inside).'], or leave it out.';
+                    : '['.self::plain($path).'] is a group of fields: '.($open === null ? 'send '.self::WHOLE : 'send the ones to change inside it, such as ['.self::plain($inside).'], or leave it out').'.';
 
                 continue;
             }
@@ -1775,7 +1789,7 @@ class FilamentAnswers
                 : "[{$name}] holds a file, which no agent sends here; leave [{$name}] out.",
             $secret !== null => self::isSecret($name, $secret),
             $isList && ($unseen = $this->unseen[(string) $field->getStatePath()] ?? null) !== null => "[{$name}] holds [{$unseen}] in its items, which no tool shows, and a list sent would lose the saved ones; leave [{$name}] out.",
-            $isText => "[{$name}] takes an object of keys and values; send {} for none, or leave it out.",
+            $isText => "[{$name}] takes an object of keys and values; send {} for none, or ".($within === '' ? 'leave it out' : self::WHOLE).'.',
             $actors !== null && $isList => "[{$name}] holds [{$actors}] in its items, which is filled from the signed-in user where a record is made, and a list sent would lose whose each item is; leave [{$name}] out.",
             $actors !== null => "[{$actors}] is filled from the signed-in user, never sent.",
             default => null,

@@ -1183,6 +1183,16 @@ describe('a field the form disables', function (): void {
     });
 });
 
+it('tells an agent that a list is replaced whole, where the rest of the form keeps what is not sent', function (): void {
+    serveExpenseForm(fn (): array => [TextInput::make('title'), Repeater::make('lines')->schema([TextInput::make('name'), Repeater::make('stops')->schema([TextInput::make('city')])]), Builder::make('meta')->blocks([Block::make('fare')->schema([TextInput::make('price')])])]);
+    $input = $this->mcpTool('filament_save_expense')->input;
+
+    expect(described($input->get('lines')))->toContain('replaces the whole list: send every item, each with all of its fields')
+        ->and(described($input->get('meta')))->toContain('replaces the whole list: send every item, each with all of its fields')
+        // Once, and not of each list inside.
+        ->and(described($input->get('lines.*.stops')))->not->toContain('replaces');
+});
+
 describe('a file an agent sends', function (): void {
     /** One file, several, one in a group, and two the agent is never sent for. */
     function formOfFiles(): Closure

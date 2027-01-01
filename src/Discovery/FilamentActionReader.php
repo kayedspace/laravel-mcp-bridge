@@ -1697,7 +1697,9 @@ class FilamentActionReader
         }
 
         if ($component instanceof Repeater || $component instanceof Builder) {
-            $field = $field->with(unexpressible: [...$field->unexpressible, ...$this->itemNotes($component)]);
+            // The tool says that what is not sent stays, which no list does.
+            $whole = str_contains($path, '*') ? [] : ['it replaces the whole list: send every item, each with all of its fields, since what is left out is gone'];
+            $field = $field->with(unexpressible: [...$field->unexpressible, ...$whole, ...$this->itemNotes($component)]);
         }
 
         if ($component instanceof Repeater) {
