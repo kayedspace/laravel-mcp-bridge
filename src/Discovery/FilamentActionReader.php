@@ -374,7 +374,7 @@ class FilamentActionReader
         [$fields, $unfillable] = $this->withholdInput($fields, $withheld, $page === 'create');
 
         if ($page === 'edit') {
-            $fields = array_map(fn (Field $field): Field => $field->with(required: false), $fields);
+            $fields = array_map(fn (Field $field): Field => $field->with(required: false), $this->replaced($fields));
         }
 
         [$fields, $reserved] = $this->reserved($fields, $resource);
@@ -889,7 +889,7 @@ class FilamentActionReader
             // Opened with the record's own values, as an edit page is, so a
             // call names only what it changes.
             if ($action instanceof EditAction) {
-                $fields = array_map(fn (Field $field): Field => $field->with(required: false), $fields);
+                $fields = array_map(fn (Field $field): Field => $field->with(required: false), $this->replaced($fields));
             }
         }
 
@@ -1697,9 +1697,9 @@ class FilamentActionReader
         }
 
         if ($component instanceof Repeater || $component instanceof Builder) {
-            // The tool says that what is not sent stays, which no list does.
-            $whole = str_contains($path, '*') ? [] : ['it replaces the whole list: send every item, each with all of its fields, since what is left out is gone'];
-            $field = $field->with(unexpressible: [...$field->unexpressible, ...$whole, ...$this->itemNotes($component)]);
+            // Said once, of the list around the others.
+            $whole = str_contains($path, '*') ? '' : ' Replaces the whole list: send every item, each with all of its fields and lists, since what is left out is gone.';
+            $field = $field->with(description: trim($field->description.$whole) ?: null, unexpressible: [...$field->unexpressible, ...$this->itemNotes($component)]);
         }
 
         if ($component instanceof Repeater) {
@@ -1716,6 +1716,26 @@ class FilamentActionReader
         }
 
         return [$field, ...$members];
+    }
+
+    /**
+     * The fields of a form that opens with the record's values, whose tool
+     * says that what is not sent stays. That is so of each field and not of
+     * the choices, tags or keys inside one, which are sent all together.
+     *
+     * @param  list<Field>  $fields
+     * @return list<Field>
+     */
+    protected function replaced(array $fields): array
+    {
+        $paths = array_map(fn (Field $field): string => $field->path, $fields);
+        $isOver = fn (string $path, string $of): bool => array_filter($paths, fn (string $one): bool => str_starts_with($one, "{$path}{$of}")) !== [];
+
+        return array_map(fn (Field $field): Field => ! str_contains($field->path, '*') && $field->file === [] && match ($field->type) {
+            FieldType::Array => $isOver($field->path, '.*') && ! $isOver($field->path, '.*.'),
+            FieldType::Object => ! $isOver($field->path, '.'),
+            default => false,
+        } ? $field->with(description: trim("{$field->description} Replaces all of it: send everything that is to stay.")) : $field, $fields);
     }
 
     /**

@@ -1360,7 +1360,7 @@ class FilamentAnswers
 
                 $how = match (true) {
                     $isEach => '.',
-                    $isOfRow => '. To take out a row that has one, take the whole item out in one call, and add it again without the row in the next.',
+                    $isOfRow => '. Where taking out a row that has one is refused so as well, take its whole item out in one call and add it again without the row in the next, which loses what the form has no field for.',
                     default => ', and add an item or take one out in a call of its own.',
                 };
 

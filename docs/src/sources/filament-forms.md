@@ -105,7 +105,7 @@ So let the tool that reads the record **show** those fields, and have the agent 
 | A value no saved item has, values of two items in one, or one item sent twice | Send each with its own |
 | A value under a name of `security.redact`, of `security.withhold` or of the resource's `withhold` | Leave it out. It stays with the item, and a right guess is answered as a wrong one |
 | An item sent without a key the page adds to each one and only the page needs | Work it out where the page shows it, and leave it out of the form's data |
-| A row with such a value is taken out of a list in an item that nothing else tells | Take the whole item out in one call, and add it again without the row in the next |
+| A row with such a value is taken out of a list in an item that nothing else tells | Take the whole item out in one call, and add it again without the row in the next. That loses what the form has no field for |
 | A list whose items hold a file, a secret or a field [no agent fills by setting](#fields-an-agent-never-fills) | Leave the list out |
 | A list whose saved items have a field an agent can fill and no tool shows, such as a secret `accept_secrets` takes | Leave the list out. An agent cannot send back what it was not shown, so it would be lost |
 

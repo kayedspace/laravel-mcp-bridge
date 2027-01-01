@@ -1446,7 +1446,7 @@ describe('a list a person changes in the panel', function (): void {
         $taxi = fn (array ...$stops): array => ['name' => 'Taxi', 'stops' => $stops];
         $this->expense->update(['lines' => $lines = [$taxi(['city' => 'Giza'], ['city' => 'Cairo', 'ref' => 'c1']), $food = ['name' => 'Food', 'stops' => []]]]);
 
-        expect(($this->save)(['lines' => [$taxi(['city' => 'Giza']), $food]])->structured['errors']['lines'][0] ?? '')->toContain('take the whole item out in one call, and add it again without the row in the next')
+        expect(($this->save)(['lines' => [$taxi(['city' => 'Giza']), $food]])->structured['errors']['lines'][0] ?? '')->toContain('Where taking out a row that has one is refused so as well, take its whole item out in one call and add it again without the row in the next, which loses what the form has no field for')
             ->and($this->expense->refresh()->lines)->toBe($lines);
 
         foreach ([[$food], [$taxi(['city' => 'Giza']), $food]] as $sent) {

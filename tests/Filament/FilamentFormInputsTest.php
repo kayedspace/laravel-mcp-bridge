@@ -10,6 +10,7 @@ use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Hidden;
+use Filament\Forms\Components\KeyValue;
 use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
@@ -33,6 +34,7 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rules\Unique;
 use KayedSpace\McpBridge\Data\Field;
+use KayedSpace\McpBridge\Data\InputSchema;
 use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\Data\ToolResult;
 use KayedSpace\McpBridge\Execution\ToolRunner;
@@ -1184,13 +1186,23 @@ describe('a field the form disables', function (): void {
 });
 
 it('tells an agent that a list is replaced whole, where the rest of the form keeps what is not sent', function (): void {
-    serveExpenseForm(fn (): array => [TextInput::make('title'), Repeater::make('lines')->schema([TextInput::make('name'), Repeater::make('stops')->schema([TextInput::make('city')])]), Builder::make('meta')->blocks([Block::make('fare')->schema([TextInput::make('price')])])]);
-    $input = $this->mcpTool('filament_save_expense')->input;
+    serveExpenseForm(fn (): array => [
+        TextInput::make('title'),
+        Repeater::make('lines')->schema([Hidden::make('key'), TextInput::make('name'), Repeater::make('stops')->schema([TextInput::make('city')]), TagsInput::make('tags')]),
+        Group::make([TagsInput::make('tags'), KeyValue::make('codes'), TextInput::make('note'), Builder::make('parts')->blocks([Block::make('fare')->schema([TextInput::make('price')])])])->statePath('meta'),
+    ]);
+    [$save, $create] = array_map(fn (string $tool): InputSchema => $this->mcpTool($tool)->input, ['filament_save_expense', 'filament_create_expense']);
+    $list = 'Replaces the whole list: send every item, each with all of its fields and lists, since what is left out is gone.';
+    $value = 'Replaces all of it: send everything that is to stay.';
 
-    expect(described($input->get('lines')))->toContain('replaces the whole list: send every item, each with all of its fields')
-        ->and(described($input->get('meta')))->toContain('replaces the whole list: send every item, each with all of its fields')
-        // Once, and not of each list inside.
-        ->and(described($input->get('lines.*.stops')))->not->toContain('replaces');
+    // Before anything else that is said of it, and not of each list inside.
+    expect(described($save->get('lines')))->toStartWith("Lines. {$list}")
+        ->and(described($save->get('meta.parts')))->toStartWith("Parts. {$list}")
+        ->and(described($save->get('meta.tags')))->toStartWith("Tags. {$value}")
+        ->and(described($save->get('meta.codes')))->toStartWith("Codes. {$value}")
+        ->and(described($save->get('lines.*.stops')).described($save->get('lines.*.tags')).described($save->get('meta.note')))->not->toContain('Replaces')
+        // A new record has nothing to replace.
+        ->and(described($create->get('meta.tags')))->not->toContain('Replaces');
 });
 
 describe('a file an agent sends', function (): void {
