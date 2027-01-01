@@ -1256,6 +1256,51 @@ describe('a list a person changes in the panel', function (): void {
             ->and($this->expense->refresh()->lines)->toBe($changed);
     })->with(['deleted', 'moved']);
 
+    it('is a saved item\'s own though all a person fills is as a new one starts', function (array $saved, array $sent): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([
+            Hidden::make('key')->default(fn (): string => (string) Str::uuid()), TextInput::make('qty')->default('1'), Toggle::make('active')->default(true),
+        ])]);
+        $this->expense->update(['lines' => $saved]);
+
+        foreach ([$this->save, $this->adjust] as $call) {
+            expect(last($call(['lines' => $sent])->structured['errors'] ?? [['']])[0])->toContain('[key]')
+                ->and($this->expense->refresh()->lines)->toBe($saved);
+        }
+    })->with([
+        'one of two' => [[['key' => 'k1', 'qty' => '1', 'active' => true], ['key' => 'k2', 'qty' => '5', 'active' => true]], [['key' => 'k2', 'qty' => '5', 'active' => true], ['qty' => '2', 'active' => true]]],
+        'the only one' => [[['key' => 'k1', 'qty' => '1', 'active' => true]], [['qty' => '99', 'active' => false], ['qty' => '2', 'active' => true]]],
+    ]);
+
+    it('is nothing to lose where it was saved before its list had such a field', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([Hidden::make('key')->default(fn (): string => (string) Str::uuid()), TextInput::make('name')])]);
+
+        foreach ([$this->save, $this->adjust] as $call) {
+            $this->expense->refresh()->update(['lines' => [['name' => 'Pen'], ['name' => 'Ink']]]);
+
+            expect($call(['lines' => [['name' => 'Cap'], ['name' => 'Ink'], ['name' => 'Bag']]])->structured['errors'] ?? [])->toBe([])
+                ->and(array_column($this->expense->refresh()->lines, 'name'))->toBe(['Cap', 'Ink', 'Bag']);
+        }
+    });
+
+    it('is what an action\'s list was told to start with, and not what its form made up', function (Closure $default, ?string $own): void {
+        $form = fn (): array => [Repeater::make('lines')->default($default)->schema([
+            Hidden::make('key')->default(fn (): string => (string) Str::uuid()), TextInput::make('name')->default('Pen'),
+            Repeater::make('stops')->default([['city' => 'Cairo']])->schema([Hidden::make('uid')->default(fn (): string => (string) Str::uuid()), TextInput::make('city')]),
+        ])];
+        ($this->serve)($form);
+        ExpenseResource::$actions = fn (): array => [Action::make('adjust')->schema(fn (?Expense $record): array => $form())->action(fn (array $data, Expense $record) => $record->update($data))];
+        $this->refreshMcpTools();
+        $this->expense->update(['lines' => $lines = [['key' => 'k1', 'name' => 'Pen', 'stops' => [['uid' => 'u1', 'city' => 'Cairo']]]]]);
+        $errors = ($this->adjust)(['lines' => [['name' => 'Ink', 'stops' => []], ['name' => 'Cap', 'stops' => []]]])->structured['errors'] ?? [];
+
+        expect($own === null ? $errors : last($errors)[0])->{$own === null ? 'toBe' : 'toContain'}($own ?? [])
+            ->and(array_column($this->expense->refresh()->lines, 'name'))->toBe($own === null ? ['Ink', 'Cap'] : ['Pen']);
+    })->with([
+        'the record\'s' => [fn (Expense $record): array => $record->lines, '[key]'],
+        'one of its own' => [fn (): array => [['name' => 'Taxi'], ['name' => 'Food', 'stops' => [['city' => 'Giza']]]], null],
+        'nothing' => [fn (): array => [[]], null],
+    ]);
+
     it('is nobody\'s where the list in it is as the form started it', function (): void {
         ($this->serve)(fn (): array => [TextInput::make('title')]);
         ExpenseResource::$actions = fn (): array => [

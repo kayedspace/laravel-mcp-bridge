@@ -21,7 +21,6 @@ final readonly class FilamentItem
      * @param  array<string, mixed>  $own  what of it is this item's own: other than a new item starts with
      * @param  array<array-key, mixed>  $blank  what a new item starts with
      * @param  array<string, list<self>>  $lists  the items of each list in it, one that is closed included
-     * @param  bool  $isBlank  whether what a person fills is all as a new item starts with it
      */
     public function __construct(
         public ?string $type,
@@ -31,6 +30,5 @@ final readonly class FilamentItem
         public array $own,
         public array $blank,
         public array $lists,
-        public bool $isBlank,
     ) {}
 }

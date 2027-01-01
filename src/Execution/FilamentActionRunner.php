@@ -1178,7 +1178,7 @@ class FilamentActionRunner
             $schema = $schema instanceof Schema ? $schema : null;
             if ($schema !== null) {
                 $files = $preview ? [] : $this->files($call);
-                $answers = $this->answers($page, $schema, 'data.', $call, $files, $key === null);
+                $answers = $this->answers($page, $schema, 'data.', $call, $files, $key === null, isStarted: $key === null);
                 $answers->give($this->data($call), $this->filled, fires: ! $preview);
             }
 
@@ -1329,8 +1329,9 @@ class FilamentActionRunner
      *
      * @param  array<string, list<TemporaryUploadedFile>>  $files  what was sent for each file field, by its path
      * @param  bool  $recordless  whether the form makes a record rather than changing one
+     * @param  bool  $isStarted  whether nothing fills the form but its own defaults
      */
-    protected function answers(Page|RelationManager $livewire, Schema $schema, string $prefix, ToolCall $call, array $files, bool $recordless): FilamentAnswers
+    protected function answers(Page|RelationManager $livewire, Schema $schema, string $prefix, ToolCall $call, array $files, bool $recordless, bool $isStarted): FilamentAnswers
     {
         $target = $call->definition->target;
 
@@ -1346,6 +1347,7 @@ class FilamentActionRunner
             actors: $this->actorsFields($call),
             actor: $call->filledFromActor(),
             recordless: $recordless,
+            isStarted: $isStarted,
             perRecord: in_array('filament:data', $call->definition->input->get('data')->origin ?? [], true),
         );
     }
@@ -1392,7 +1394,8 @@ class FilamentActionRunner
 
             if ($schema !== null) {
                 $files = $preview ? [] : $this->files($call);
-                $answers = $this->answers($page, $schema, $prefix, $call, $files, $recordless);
+                $isStarted = (new ReflectionProperty($action, 'mountUsing'))->getValue($action) === null;
+                $answers = $this->answers($page, $schema, $prefix, $call, $files, $recordless, $isStarted);
                 // An action's own code is handed what a person's click hands
                 // it where there is no file. Only an edit saves it.
                 $answers->give($data, $action instanceof EditAction ? $this->filled : array_filter($this->filled, fn (array $held): bool => array_filter($held) !== []), fires: ! $preview);

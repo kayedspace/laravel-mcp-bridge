@@ -75,6 +75,9 @@ class FilamentAnswers
     /** @var array<string, list<string>> the fields no agent fills of each item that was there, by the list's name and the item's key, before any answer */
     protected array $shut = [];
 
+    /** @var array<string, array<array-key, mixed>> each value a list of a form that starts with its defaults was told to start with, by its state path */
+    protected array $defaults = [];
+
     /** @var array<string, true> the names of the answers the audit trail keeps to itself */
     protected array $masked = [];
 
@@ -91,6 +94,7 @@ class FilamentAnswers
      * @param  list<string>  $accepted  the names of the secrets the entry takes anyway
      * @param  list<string>  $actors  the names filled from the signed-in person
      * @param  bool  $recordless  whether the form makes a record rather than changing one
+     * @param  bool  $isStarted  whether nothing fills the form but its own defaults
      * @param  bool  $perRecord  whether the form is built for the record, so the tool could not name its fields
      */
     public function __construct(
@@ -105,6 +109,7 @@ class FilamentAnswers
         protected array $actors,
         protected int|string|null $actor,
         protected bool $recordless,
+        protected bool $isStarted,
         protected bool $perRecord,
     ) {}
 
@@ -882,7 +887,7 @@ class FilamentAnswers
     protected function saved(Repeater|BlockList $list, string $name, array $held): array
     {
         $schemas = $list->rawState($held)->getItems();
-        $parts = $blanks = $anew = $again = $untouched = [];
+        $parts = $blanks = $again = [];
 
         foreach ($held as $key => $one) {
             $type = $list instanceof BlockList && is_array($one) && is_string($one['type'] ?? null) ? $one['type'] : null;
@@ -904,36 +909,40 @@ class FilamentAnswers
             $parts[$key] = [$type, is_array($data) ? $data : [], $closed + $open, $paths, $lists];
         }
 
-        foreach (array_intersect_key($parts, $schemas) as $key => [$type, $data, $fields, $paths, $lists]) {
-            $blank = $blanks[$type ?? ''] ??= self::blank($schemas[$key]);
-
-            $filled = array_filter(array_diff_key($fields, array_flip($paths)), fn (FormField $field, int|string $path): bool => isset($lists[$path])
-                ? count($lists[$path]) !== count(Arr::wrap(Arr::get($blank, (string) $path))) || array_filter($lists[$path], fn (FilamentItem $inner): bool => ! $inner->isBlank) !== []
-                : ! $this->isLike(Arr::get($blank, (string) $path), Arr::get($data, (string) $path)), ARRAY_FILTER_USE_BOTH);
-            $untouched[$key] = $filled === [];
-
-            // What a new item starts with can be made up anew each time, such
-            // as a key, and is then nobody's own where the form started with
-            // it: on a new record, and where nobody has filled anything in.
-            if ($this->recordless || $filled === []) {
-                $again[$key] = $anew[$type ?? ''] ??= self::blank($schemas[$key]);
-            }
+        foreach (array_intersect_key($parts, $schemas) as $key => [$type]) {
+            $blanks[$type ?? ''] ??= self::blank($schemas[$key]);
+            $again[$type ?? ''] ??= self::blank($schemas[$key]);
         }
 
         $list->rawState($held);
 
-        return array_map(function (array $part, int|string $key) use ($blanks, $again, $untouched): FilamentItem {
+        // A copy, since a Repeater asked for its default takes it for its state.
+        if ($this->isStarted) {
+            $this->defaults[(string) $list->getStatePath()] ??= Arr::flatten(Arr::wrap((clone $list)->getDefaultState()));
+        }
+
+        return array_map(function (array $part) use ($blanks, $again): FilamentItem {
             [$type, $data, $fields, $paths, $lists] = $part;
             $blank = $blanks[$type ?? ''] ?? [];
             $closed = array_map(fn (string $path): mixed => Arr::get($data, $path), array_combine($paths, $paths));
-            $own = array_filter($closed, function (mixed $value, string|int $path) use ($blank, $again, $key): bool {
-                $default = Arr::get($blank, (string) $path);
+            $own = array_filter($closed, fn (mixed $value, string|int $path): bool => ! $this->isLike($default = Arr::get($blank, (string) $path), $value)
+                && ($this->isSame($default, Arr::get($again[$type ?? ''] ?? [], (string) $path)) || $this->wasThere($value)), ARRAY_FILTER_USE_BOTH);
 
-                return ! $this->isLike($default, $value) && $this->isSame($default, Arr::get($again[$key] ?? $blank, (string) $path));
-            }, ARRAY_FILTER_USE_BOTH);
+            return new FilamentItem($type, $data, $fields, $closed, $own, $blank, $lists);
+        }, array_values($parts));
+    }
 
-            return new FilamentItem($type, $data, $fields, $closed, $own, $blank, $lists, $untouched[$key] ?? false);
-        }, $parts, array_keys($parts));
+    /**
+     * Whether a value the form makes up anew for each new item, such as a
+     * key, was there before the form: it is a record's, or what the list was
+     * told to start with. What the form has just made up is nobody's to lose,
+     * and neither is the key of an item saved before its list had one.
+     */
+    protected function wasThere(mixed $value): bool
+    {
+        return $this->isStarted
+            ? array_filter(Arr::flatten($this->defaults, 1), fn (mixed $given): bool => $this->isSame($given, $value)) !== []
+            : ! $this->isNothing($value);
     }
 
     protected function isLike(mixed $one, mixed $other): bool
