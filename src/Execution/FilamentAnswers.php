@@ -680,18 +680,9 @@ class FilamentAnswers
             return $asked[$key][$place ?? 'new'] ??= $this->asked($list, $schemas[$key], $key, $name, $answers[$key], $place === null ? null : $saved[$place]);
         };
         $isLocking = function (int|string $key, int $place) use ($list, $schemas, $name, $saved): bool {
-            $one = $saved[$place];
+            [$is, $new] = array_map(fn (?FilamentItem $as): array => $this->asked($list, $schemas[$key], $key, $name, $saved[$place]->data, $as)['closed'], [$saved[$place], null]);
 
-            // By the answers it had, and by none, where those close it as well.
-            foreach (array_filter($one->closed, fn (mixed $was, int|string $path): bool => ! $this->isLike(self::at($one->blank, (string) $path), $was), ARRAY_FILTER_USE_BOTH) === [] ? [] : [$one->data, []] as $as) {
-                [$is, $new] = array_map(fn (?FilamentItem $of): array => $this->asked($list, $schemas[$key], $key, $name, $as, $of)['closed'], [$one, null]);
-
-                if (array_diff($is, $new) !== [] || array_diff($new, $is) !== []) {
-                    return true;
-                }
-            }
-
-            return false;
+            return array_diff($is, $new) !== [] || array_diff($new, $is) !== [];
         };
         // Whether a guess at what no agent is told is right is told by nothing.
         $told = array_map(fn (array $answer): array => $this->unbarred([$name], $answer), $answers);
@@ -1244,13 +1235,30 @@ class FilamentAnswers
         // then does a new one not answer for them all.
         $shut = fn (int|string $key, ?int $place): array => [...$ask($key, $place)['closed'], ...$ask($key, $place)['refused']];
         $isLocked = function () use (&$locked, $items, $saved, $shut, $isLocking): bool {
-            return $locked ??= array_filter($saved, function (FilamentItem $one, int $place) use ($items, $shut, $isLocking): bool {
-                // By the one in its place, or else any other that could be it,
-                // and by what it held, where the answers of that one hide it.
-                $keys = array_keys(array_filter($items, fn (array $item): bool => ($item['type'] ?? null) === $one->type));
-                $key = in_array($here = array_keys($items)[$place] ?? null, $keys, true) ? $here : $keys[0] ?? null;
+            if ($locked !== null) {
+                return $locked;
+            }
 
-                return $key !== null && (array_diff($shut($key, $place), $shut($key, null)) !== [] || array_diff($shut($key, null), $shut($key, $place)) !== [] || $isLocking($key, $place));
+            // One of each way the answers of an item close its fields.
+            $ways = [];
+
+            foreach ($items as $key => $item) {
+                $ways[is_string($item['type'] ?? null) ? $item['type'] : ''][implode(' ', $shut($key, null))] ??= $key;
+            }
+
+            return $locked = array_filter($saved, function (FilamentItem $one, int $place) use ($items, $shut, $isLocking, $ways): bool {
+                // What any new one has locks nothing more in this one.
+                if (array_filter($one->closed, fn (mixed $was, int|string $path): bool => ! $this->isLike(self::at($one->blank, (string) $path), $was), ARRAY_FILTER_USE_BOTH) === []) {
+                    return false;
+                }
+
+                // By the one in its place, by any other that could be it, and
+                // by what it held, where the answers of those hide it.
+                $here = array_keys(array_filter(array_slice($items, $place, 1, true), fn (array $item): bool => ($item['type'] ?? null) === $one->type));
+                $keys = array_unique([...$here, ...array_values($ways[$one->type ?? ''] ?? [])]);
+
+                return array_filter($keys, fn (int|string $key): bool => array_diff($shut($key, $place), $shut($key, null)) !== [] || array_diff($shut($key, null), $shut($key, $place)) !== []) !== []
+                    || ($keys !== [] && $isLocking($keys[0], $place));
             }, ARRAY_FILTER_USE_BOTH) !== [];
         };
 
