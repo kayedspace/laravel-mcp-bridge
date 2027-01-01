@@ -398,13 +398,13 @@ class FilamentAnswers
                 }
 
                 $given[$path] = true;
-                $was = Arr::get($held ?? [], $path);
+                $was = self::at($held ?? [], $path);
                 $isList = $field instanceof Repeater || $field instanceof BlockList;
                 $value = $this->keyed($field, $isList ? $value : $this->withActors($field, $name, self::mapped($field, $value), self::mapped($field, $was)));
 
                 // Not a list with a Hidden secret, which is refused by name in
                 // an item, right or not.
-                if ($held !== null && ! isset($this->guarded[$name]) && Arr::has($held, $path) && $this->isSame($was, $value) && $this->isSame($field->getRawState(), $value)) {
+                if ($held !== null && ! isset($this->guarded[$name]) && self::holds($held, $path) && $this->isSame($was, $value) && $this->isSame($field->getRawState(), $value)) {
                     $same[$path] = true;
                     $stood += $isList ? [] : [$path => $field->getRawState()];
 
@@ -701,7 +701,7 @@ class FilamentAnswers
 
             // One that was closed keeps what it had.
             foreach ($isKept && $one !== null ? array_diff_key($one->lists, $one->closed) : [] as $path => $those) {
-                $losses = Arr::has($answers[$key], $path) ? [] : array_unique(array_merge(...array_map(fn (FilamentItem $inner): array => $this->losses($inner, []), $those)));
+                $losses = self::holds($answers[$key], $path) ? [] : array_unique(array_merge(...array_map(fn (FilamentItem $inner): array => $this->losses($inner, []), $those)));
                 $field = $losses === [] ? null : self::answerable($schemas[$key], $schemas[$key]->getStatePath().'.')[$path] ?? null;
 
                 if ($field !== null && self::isFillable($field)) {
@@ -757,8 +757,8 @@ class FilamentAnswers
             }
 
             foreach (array_diff_key($this->closed($schema), $this->given[$prefix]) as $path => $field) {
-                if (Arr::has($item['had'] ?? [], (string) $path) && $field->getRawState() === Arr::get($item['set'], (string) $path)) {
-                    $field->rawState(Arr::get($item['had'] ?? [], (string) $path));
+                if (self::holds($item['had'] ?? [], (string) $path) && $field->getRawState() === self::at($item['set'], (string) $path)) {
+                    $field->rawState(self::at($item['had'] ?? [], (string) $path));
                 }
             }
         }
@@ -1015,7 +1015,7 @@ class FilamentAnswers
             || (! $this->isHeld($one->fields[$path] ?? null, $one->own[$path], self::at($answers, $path)) && ($isDropped === null || $isDropped($path))));
 
         foreach (array_diff_key($one->lists, array_flip($losses)) as $path => $items) {
-            $sent = Arr::get($answers, $path);
+            $sent = self::at($answers, $path);
             $rows = is_array($sent) ? $this->rows($one->fields[$path] ?? null, $sent) : [];
             $lost = fn (FilamentItem $item, array $row, int $at): array => $this->losses($item, $row, $isDropped === null ? null : fn (string $inner): bool => $isDropped("{$path}.{$at}.{$inner}"));
             $counts = array_filter(array_map(fn (FilamentItem $item): int => count($this->losses($item, [])), $items));
@@ -1077,8 +1077,8 @@ class FilamentAnswers
         foreach ($one->fields as $path => $field) {
             $path = (string) $path;
 
-            if (isset($one->lists[$path]) && (Arr::has($answers, $path) || ! array_key_exists($path, $one->closed))) {
-                $rows = $this->rows($field, Arr::get($answers, $path));
+            if (isset($one->lists[$path]) && (self::holds($answers, $path) || ! array_key_exists($path, $one->closed))) {
+                $rows = $this->rows($field, self::at($answers, $path));
 
                 if (count($rows) !== count($one->lists[$path])) {
                     return false;
@@ -1119,7 +1119,7 @@ class FilamentAnswers
     {
         $told = $wrong = false;
         // Refused in any new item, whatever the answers are.
-        $isSign = fn (FilamentItem $item, string $path, mixed $sent): bool => ($item->fields[$path] ?? null) instanceof Hidden && ! $this->isSame(Arr::get($item->blank, $path), $sent);
+        $isSign = fn (FilamentItem $item, string $path, mixed $sent): bool => ($item->fields[$path] ?? null) instanceof Hidden && ! $this->isSame(self::at($item->blank, $path), $sent);
 
         // Hidden ones first: where one is another's, the form need not be asked.
         foreach ([...array_keys(array_filter($one->closed, fn (string $path): bool => ($one->fields[$path] ?? null) instanceof Hidden, ARRAY_FILTER_USE_KEY)), ...array_keys($one->closed)] as $path) {
@@ -1142,7 +1142,7 @@ class FilamentAnswers
         }
 
         foreach ($one->lists as $path => $items) {
-            foreach ($this->rows($one->fields[$path] ?? null, Arr::get($answers, $path)) as $place => [$type, $row]) {
+            foreach ($this->rows($one->fields[$path] ?? null, self::at($answers, $path)) as $place => [$type, $row]) {
                 $items = array_filter($one->lists[$path], fn (FilamentItem $item): bool => $item->type === $type);
                 $fits = array_filter(array_map(fn (FilamentItem $item): ?array => $this->fit(
                     $item,
@@ -1152,7 +1152,7 @@ class FilamentAnswers
                 ), $items));
 
                 // One of another item's list, or else a new one.
-                if ($fits === [] && array_filter($items, fn (FilamentItem $item): bool => array_filter(array_keys($item->closed), fn (int|string $at): bool => Arr::has($row, (string) $at) && $isSign($item, (string) $at, Arr::get($row, (string) $at))) !== []) !== []) {
+                if ($fits === [] && array_filter($items, fn (FilamentItem $item): bool => array_filter(array_keys($item->closed), fn (int|string $at): bool => self::holds($row, (string) $at) && $isSign($item, (string) $at, self::at($row, (string) $at))) !== []) !== []) {
                     return null;
                 }
 
@@ -1509,8 +1509,8 @@ class FilamentAnswers
 
         // And what the answers close.
         foreach ($this->closed($schema) as $path => $field) {
-            if (Arr::has($had ?? [], (string) $path)) {
-                $field->rawState(Arr::get($had ?? [], (string) $path));
+            if (self::holds($had ?? [], (string) $path)) {
+                $field->rawState(self::at($had ?? [], (string) $path));
             }
         }
 
@@ -1658,12 +1658,12 @@ class FilamentAnswers
             }
 
             $isHidden = ! $field instanceof Hidden && ! self::isShown($field);
-            $isSame = $this->isHeld($field, Arr::get($before, $path), $this->keyed($field, $value));
+            $isSame = $this->isHeld($field, self::at($before, $path), $this->keyed($field, $value));
 
             if (! $field instanceof BaseFileUpload && match (true) {
                 // Saved as the form holds it, such as a total it works out, but
                 // not what a person could fill until a hook emptied and closed it.
-                $field instanceof Hidden ? $field->isDehydrated() : self::isSaved($field) => $isSame && Arr::has($before, $path)
+                $field instanceof Hidden ? $field->isDehydrated() : self::isSaved($field) => $isSame && self::holds($before, $path)
                     && (! in_array($path, $open ?? [], true) || $this->isHeld($field, $field->getRawState(), $value)),
                 // A list's item loses what it does not save, unless it is an old one, sent back whole.
                 $open === null => $this->isNothing($value) || ($had !== null && $this->isSame($had, $sent)),
@@ -1797,7 +1797,7 @@ class FilamentAnswers
     /** What the settings call the field at a path, in the list named before it. */
     protected static function name(string $within, string $path): string
     {
-        return $within.str_replace('\\.', '.', $path);
+        return $within.self::plain($path);
     }
 
     /**
@@ -1842,7 +1842,13 @@ class FilamentAnswers
     /** @return non-empty-list<string> */
     protected static function steps(string $path): array
     {
-        return array_map(fn (string $step): string => str_replace('\\.', '.', $step), preg_split('/(?<!\\\\)\./', $path) ?: [$path]);
+        return array_map(self::plain(...), preg_split('/\\\\.(*SKIP)(*FAIL)|\./s', $path) ?: [$path]);
+    }
+
+    /** A name as it is, without what marks a dot in it as no way into a group. */
+    protected static function plain(string $name): string
+    {
+        return preg_replace('/\\\\(.)/s', '$1', $name) ?? $name;
     }
 
     /**
@@ -1931,7 +1937,7 @@ class FilamentAnswers
         foreach ($sent as $name => $value) {
             // A dot in a name is not a way into a group: what is withheld or
             // secret is looked for level by level.
-            $path = $at.str_replace('.', '\\.', (string) $name);
+            $path = $at.addcslashes((string) $name, '.\\');
             $isOver = array_filter(array_keys($fields), fn (int|string $field): bool => str_starts_with((string) $field, "{$path}.")) !== [];
 
             if (($isOver || ! isset($fields[$path])) && is_array($value) && ($value === [] ? $isOver || ! $isSaved : ! array_is_list($value))) {

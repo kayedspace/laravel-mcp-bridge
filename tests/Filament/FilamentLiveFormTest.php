@@ -1335,6 +1335,18 @@ describe('a list a person changes in the panel', function (): void {
         }
     });
 
+    it('keeps what no field holds beside a Hidden one of the same spelling, and under any name', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name'), Hidden::make('meta.code')])]);
+        $line = ['name' => 'Pen', 'ref' => 'p1', 'meta.code' => 'imported', 'meta' => ['code' => 'saved'], 'a\\' => ['b' => 'c'], 'd\\.e' => 'f'];
+
+        foreach ([$this->save, $this->adjust] as $call) {
+            $this->expense->refresh()->update(['lines' => [$line]]);
+
+            expect($call(['lines' => [['name' => 'Cap', 'ref' => 'p1']]])->structured['errors'] ?? [])->toBe([])
+                ->and($this->expense->refresh()->lines)->toEqual([['name' => 'Cap'] + $line]);
+        }
+    });
+
     it('is not sent back where it holds a name no agent answers, whether it was guessed or not', function (array $security, string $name): void {
         config()->set('mcp-bridge.security', [...config('mcp-bridge.security'), ...$security]);
         ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name')])]);
