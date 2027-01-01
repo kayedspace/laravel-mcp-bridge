@@ -907,7 +907,7 @@ class FilamentExecutor implements ExecutesTools
             // What the page would not show this person, the preview leaves
             // out, and so with all of it when they may not open the page.
             if (is_array($row)) {
-                $subject = [...$subject, ...$row];
+                $subject = [...$subject, ...$this->redactor->remove($row, $withheld, 'data')];
             }
         }
 

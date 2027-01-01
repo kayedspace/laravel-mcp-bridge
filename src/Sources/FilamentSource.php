@@ -1338,6 +1338,10 @@ class FilamentSource implements PreviewsCalls, Source
             confirmMessage: $confirmMessage,
             rateLimit: is_string($rateLimit) && $rateLimit !== '' ? $rateLimit : null,
             outputFields: $outputFields,
+            // A field it names is never read; what it names inside the value
+            // of one is taken out of the answer, by its path there. The key
+            // is the one field it can name that is shown all the same.
+            outputWithhold: array_values(array_map(fn (string $name): string => Str::start($name, 'data.'), array_diff($this->strings($settings['withhold'] ?? null), $outputFields))),
         );
     }
 

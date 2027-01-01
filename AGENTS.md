@@ -84,11 +84,11 @@ exposure is opt-in and authority is explicit:
   because hiding a tool is not enforcement.
 - A guard that cannot report token abilities fails closed.
 - A Filament form field that is a secret (`password()`, or named by
-  `security.redact` or `security.withhold`) is never an input unless its entry
-  names it in `accept_secrets`, because whatever an agent types passes through
-  the company that runs it. It is refused at compile and again on every call,
-  and what an agent sent for one the entry accepts, or the form refuses, is
-  masked in the audit trail.
+  `security.redact`, or by `security.withhold` itself or with a name above it)
+  is never an input unless its entry names it in `accept_secrets`, because
+  whatever an agent types passes through the company that runs it. It is
+  refused at compile and again on every call, and what an agent sent for one
+  the entry accepts, or the form refuses, is masked in the audit trail.
 - A file reaches a tool only as an upload's id, checked against its owner,
   its server and its end on every call and refused before the tool runs. An
   upload link takes one file at an address whose signature is the secret, so

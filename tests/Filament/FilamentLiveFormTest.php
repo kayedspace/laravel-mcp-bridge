@@ -168,6 +168,22 @@ describe('a field another answer brings into the form', function (): void {
         'not in the form' => [fn (): Component => Group::make(fn (Get $get): array => $get('name') === 'Card' ? [TextInput::make('pin')] : [])],
     ]);
 
+    it('holds what is under a withheld name for a secret, unless its entry takes it', function (): void {
+        ($this->serve)($form = fn (): array => [TextInput::make('title'), Section::make()->statePath('meta')->schema([TextInput::make('note')])]);
+        $this->mcpTool('filament_save_expense');
+        // Named since the manifest was built, it is refused when it is sent.
+        config()->set('mcp-bridge.security.withhold', ['meta']);
+
+        expect(($this->save)(['meta' => ['note' => 'hunter2']])->structured['errors'] ?? [])->toHaveKey('meta.note')
+            ->and(json_encode(($this->trail)()))->not->toContain('hunter2')
+            ->and(app(ManifestCompiler::class)->compile()->refusals['filament:'.ExpenseResource::class.':edit:save'][0]->message)->toContain('meta.note: security.withhold names it');
+
+        ($this->serve)($form, ['accept_secrets' => ['meta.note']]);
+        expect(($this->save)(['meta' => ['note' => 'hunter2']])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->meta['note'])->toBe('hunter2')
+            ->and(json_encode(($this->trail)()))->not->toContain('hunter2');
+    });
+
     it('takes a list whose new item shows a file or a secret nobody sent', function (Closure $field): void {
         Storage::fake('receipts');
         ($this->serve)(itemBringsIn($field));
@@ -1664,6 +1680,21 @@ describe('a list a person changes in the panel', function (): void {
     })->with([
         'of the resource' => [['lines', 'meta'], []],
         'of security.withhold' => [[], ['lines', 'data.meta']],
+    ]);
+
+    it('is read without what is withheld inside the value of a field, and so is a confirmation', function (array $settings, array $security): void {
+        ExpenseResource::$infolist = fn (): array => [TextEntry::make('title'), TextEntry::make('meta'), TextEntry::make('lines')];
+        config()->set('mcp-bridge.security.withhold', $security);
+        config()->set('mcp-bridge.sources.filament.resources', [ExpenseResource::class => ['operations' => ['get'], 'scopes' => ['expenses:write'], 'abilities' => ['change-expenses'], 'withhold' => $settings]]);
+        ($this->serve)(fn (): array => [TextInput::make('title')], ['confirm' => true, 'preview' => ['meta', 'lines']]);
+        $this->expense->update(['meta' => ['note' => 'Late', 'pin' => 'hunter2'], 'lines' => [['name' => 'Pen', 'pin' => 'hunter2']]]);
+        $shown = ['meta' => ['note' => 'Late'], 'lines' => [['name' => 'Pen']]];
+
+        expect($this->callMcpTool('filament_get_expense', ['id' => $this->expense->id], $this->agent)->structured['data'])->toBe(['id' => $this->expense->id, 'title' => 'Taxi', ...$shown])
+            ->and(($this->save)(['title' => 'Bus'])->structured['confirmation']['subject'] ?? [])->toBe($shown);
+    })->with([
+        'by the resource' => [['meta.pin', 'lines.*.pin'], []],
+        'by security.withhold' => [[], ['data.meta.pin', 'lines.pin']],
     ]);
 
     it('says of one that was there to send it as it was, and of a new one to leave out what no agent fills', function (): void {

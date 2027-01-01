@@ -283,7 +283,7 @@ Gate::define('view-tickets', fn (User $user): bool => $user->is_staff);
 | `confirm` | `true` or `false`: ask for [confirmation](/guide/security#destructive-calls-and-confirmation) whatever the tool's safety says. Unset, a tool asks when it is destructive and `security.destructive` is `confirm`. |
 | `rate_limit` | A limit for this resource's tools, such as `30/minute`, over `sources.filament.rate_limit`. |
 | `preview` | Fields of the record a confirmation names beside its title. Only a field `get` shows and the resource does not withhold; anything else refuses the tool. |
-| `withhold` | Field names, exactly as the table or infolist names them (`customer.address`), or a name above them (`customer`, for all of a customer's fields), that list and get never read and no answer or preview of this resource's tools ever carries. The record key cannot be withheld, since `get` takes it. `security.withhold` applies on top, to every tool. |
+| `withhold` | Field names, exactly as the table or infolist names them (`customer.address`), a name above them (`customer`, for all of a customer's fields), or a key inside a field's own value (`meta.internal`), that list and get never read and no answer or preview of this resource's tools ever carries. The record key cannot be withheld, since `get` takes it. `security.withhold` applies on top, to every tool. |
 
 ## The fields come from the resource
 
@@ -668,7 +668,7 @@ Whatever an agent fills in passes through the company that runs it. An action, a
 
 - a `TextInput` the form marks with `password()`, whatever it is called;
 - a field `security.redact` names, such as `client_secret` or `api_token`;
-- a field `security.withhold` names.
+- a field `security.withhold` names, itself or by a name above it: `address` names `address.city` too.
 
 A name is matched as the whole path or its last segment, inside a `Repeater`, a `Builder` or a nested state path too. Under `expose = all` this keeps every create and edit form that sets a password from becoming a tool; `mcp-bridge:lint` reports such a refusal as an error when the action is listed and a warning when `all` found it.
 

@@ -252,8 +252,8 @@ class FilamentActionRunner
     /**
      * Why a form field would hand the agent's AI company a secret, or null
      * when it would not: the form marks it as a password, or it is named in
-     * `security.redact` or `security.withhold`, matched as those match an
-     * output key. Read from the setting, never evaluated, and a closure
+     * `security.redact` or `security.withhold`, itself or with a name above
+     * it, matched as those match an output key. Read from the setting, never evaluated, and a closure
      * counts as yes: the same field is a password for whoever it is one for.
      */
     public function secret(Component $component, string $path): ?string
@@ -278,7 +278,7 @@ class FilamentActionRunner
     {
         return match (true) {
             $this->redactor->isSecret($path) => 'security.redact names it',
-            $this->redactor->isWithheld($path) => 'security.withhold names it',
+            $this->redactor->isFieldWithheld($path) => 'security.withhold names it',
             default => null,
         };
     }
