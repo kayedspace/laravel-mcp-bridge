@@ -1389,6 +1389,14 @@ describe('a list a person changes in the panel', function (): void {
         expect(($this->save)(['lines' => $sent = [['name' => 'Trip', 'stops' => [['city' => 'Giza']], 'fees' => []]]])->structured['errors'] ?? [])->toBe([])
             ->and($this->expense->refresh()->lines)->toEqual($sent);
 
+        // A new one that reads as what is left of it is not it, whether that one is there as it was or changed.
+        foreach ([['name' => 'Trip'], ['name' => 'Bus']] as $as) {
+            $this->expense->update(['lines' => $one = [['name' => 'Trip', 'stops' => [['city' => 'Cairo', 'ref' => 'c1']], 'fees' => [['fee' => '1']]]]]);
+            $result = ($this->save)(['lines' => [['name' => 'Trip', 'stops' => [], 'fees' => [['fee' => '1']]], [...$as, 'stops' => [['city' => 'Cairo']], 'fees' => [['fee' => '1']]]]]);
+            expect($this->expense->refresh()->lines)->toEqual($result->isError ? $one : [['name' => 'Trip', 'stops' => [], 'fees' => [['fee' => '1']]], ...$one])
+                ->and($result->isError)->toBe($as['name'] === 'Bus');
+        }
+
         // With nothing left in any it says nothing of which one it is: that can be the new one.
         $this->expense->update(['lines' => $lines]);
         expect(($this->save)(['lines' => [['name' => 'Trip', 'stops' => [], 'fees' => []], ['name' => 'New', 'stops' => [['city' => 'Luxor']], 'fees' => []]]])->isError)->toBeTrue()

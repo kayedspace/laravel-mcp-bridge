@@ -1280,9 +1280,6 @@ class FilamentAnswers
                 }
             }
 
-            // One that is all in its lists is still that one with fewer of them.
-            $read += isset($rest[$key]) ? [$key => $rest[$key]] : [];
-
             // Unless it is another one, which nobody could have moved there.
             // A person can type what another had where an answer opens it.
             if ($isPinned && isset($could[$key][$here])) {
@@ -1356,7 +1353,16 @@ class FilamentAnswers
             }
         }
 
-        return $matched;
+        // One that is all in its lists is still that one with fewer of them,
+        // where it is no other, and nothing else that was sent could be.
+        $fewer = $matched;
+
+        foreach (array_diff_key($rest, $matched) as $key => $places) {
+            $places = array_values(array_diff($places, $fewer, $torn));
+            $fewer += count($places) === 1 ? [$key => $places[0]] : [];
+        }
+
+        return count($fewer) === count($items) ? $fewer : $matched;
     }
 
     /**
