@@ -17,6 +17,7 @@ use Filament\Forms\Components\Toggle;
 use Filament\Infolists\Components\RepeatableEntry;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Panel;
+use Filament\PanelRegistry;
 use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\Fieldset;
 use Filament\Schemas\Components\Group;
@@ -923,6 +924,26 @@ describe('a list sent', function (): void {
  * the page is filled and saved as a browser does it, and the same items are
  * sent to the tool.
  */
+it('undoes what an action wrote before it failed where the panel says so, and the action does not say otherwise', function (bool $isPanels, ?bool $isOwn, string $title): void {
+    app(PanelRegistry::class)->register(Panel::make()->id('desk')->path('desk')->resources([ExpenseResource::class])->databaseTransactions($isPanels));
+    ($this->serve)(fn (): array => [TextInput::make('title')]);
+    ExpenseResource::$actions = fn (): array => [tap(Action::make('adjust')->action(function (Expense $record): void {
+        $record->update(['title' => 'Half']);
+
+        throw new RuntimeException('Failed half way.');
+    }), fn (Action $action) => $isOwn === null ? null : $action->databaseTransaction($isOwn))];
+    $this->refreshMcpTools();
+
+    expect($this->callMcpTool('filament_adjust_expense', ['id' => $this->expense->id], $this->agent)->isError)->toBeTrue()
+        ->and($this->expense->refresh()->title)->toBe($title)
+        // Only while the call runs: a worker serves another panel next.
+        ->and(Action::make('other')->hasDatabaseTransactions())->toBeFalse();
+})->with([
+    'the panel\'s' => [true, null, 'Taxi'],
+    'the action\'s own' => [true, false, 'Half'],
+    'neither' => [false, null, 'Half'],
+]);
+
 describe('a list a person changes in the panel', function (): void {
     beforeEach(function (): void {
         $this->lists = [

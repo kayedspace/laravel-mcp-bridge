@@ -6,6 +6,7 @@ namespace KayedSpace\McpBridge\Execution;
 
 use BackedEnum;
 use Closure;
+use Filament\Actions\Action;
 use Filament\Facades\Filament;
 use Filament\Models\Contracts\FilamentUser;
 use Filament\Models\Contracts\HasTenants;
@@ -481,7 +482,14 @@ class FilamentExecutor implements ExecutesTools
                 $this->auth->shouldUse($panel->getAuthGuard());
 
                 try {
-                    return $work();
+                    if (! $panel->hasDatabaseTransactions()) {
+                        return $work();
+                    }
+
+                    // Filament gives each action the panel's transaction when a
+                    // request boots the panel, and a tool call boots none.
+                    /** @var TReturn */
+                    return Action::configureUsing(fn (Action $action): Action => $action->databaseTransaction(), during: $work);
                 } finally {
                     $this->auth->shouldUse(is_string($previousDefault) ? $previousDefault : null);
                 }

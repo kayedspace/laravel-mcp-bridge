@@ -4,6 +4,12 @@ Every release of `kayedspace/laravel-mcp-bridge`, newest first, in the shape of 
 
 Each entry says what it means for an application that upgrades and does nothing: a new setting keeps today's behaviour unless the entry says it fixes a bug or a security weakness.
 
+## [Unreleased]
+
+### Fixed
+
+- **An action a tool runs is undone when it fails half way, on a panel with `databaseTransactions()`**, as a click in the panel is. Before, what it had written by then stayed: the panel gives its actions their transaction when a browser's request boots it, and a tool call boots none. An action's own `databaseTransaction(false)` still wins. Create and edit pages were not affected. In every release that serves Filament actions.
+
 ## [0.2.61] - 2027-01-01
 
 What an agent saves through a Filament form is now what a person would have saved in the panel, or the call is refused and says why. Earlier releases could empty or change fields the agent never sent, and said the call had saved. This release also lets an agent send files to Filament forms, and adds a one-use link on which a person sends a file.
