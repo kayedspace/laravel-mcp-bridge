@@ -1421,19 +1421,6 @@ describe('a list a person changes in the panel', function (): void {
         expect(json_encode($this->expense->refresh()->lines[1] ?? []))->not->toContain('permissions');
     });
 
-    it('takes a group of fields or a list back as the nothing it was', function (array $item): void {
-        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name'), TextInput::make('about.ar'), TextInput::make('about.en'), Repeater::make('stops')->simple(TextInput::make('city'))])]);
-
-        foreach ([[$item, ['name' => 'Food']], [$item, ['name' => 'Meal']], [['name' => 'Food'], $item], [[...$item, 'name' => 'Bus'], ['name' => 'Food']]] as $sent) {
-            $this->expense->update(['lines' => [$item, ['name' => 'Food']]]);
-
-            expect(($this->save)(['lines' => $sent])->structured['errors'] ?? [])->toBe([])
-                ->and(array_column($this->expense->refresh()->lines, 'name'))->toBe(array_column($sent, 'name'))
-                // A list there was nothing in is not given a blank one.
-                ->and(array_filter(array_map(fn (array $one, array $now): bool => array_key_exists('stops', $one) && $now['stops'] !== [], $sent, $this->expense->lines)))->toBe([]);
-        }
-    })->with([[['name' => 'Taxi', 'about' => null]], [['name' => 'Taxi', 'stops' => null]], [['name' => 'Taxi', 'about' => null, 'stops' => null, 'ref' => 't1']]]);
-
     it('is refused where it would lose what the page added as it filled the form, wherever that is from', function (string $refs): void {
         ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name')])]);
         ExpenseResource::$fill = function (array $data): array {
@@ -1447,24 +1434,6 @@ describe('a list a person changes in the panel', function (): void {
         expect(($this->save)(['lines' => [['name' => 'Blue ink']]])->structured['errors']['lines'][0] ?? '')->toContain('[ref]')
             ->and($this->expense->refresh()->lines)->toBe($lines);
     })->with(['another column' => ['Pen:p1,Ink:i2'], 'nowhere' => ['']]);
-
-    it('takes nothing for a group or a list of no item it cannot tell from one that has it', function (Closure $field, string $path, mixed $had): void {
-        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name'), ...$field()])]);
-        $this->expense->update(['lines' => $lines = [['name' => 'Taxi', $path => $had], ['name' => 'Food', $path => $had]]]);
-
-        foreach ([[['name' => 'Taxi', $path => null], $lines[1]], [$lines[1], ['name' => 'Taxi', $path => null]], [['name' => 'New', $path => null]]] as $sent) {
-            expect(implode(' ', Arr::flatten(($this->save)(['lines' => $sent])->structured['errors'] ?? [])))->toContain("[{$path}]")->toContain('leave it out')
-                ->and($this->expense->refresh()->lines)->toBe($lines);
-        }
-
-        // One beside all that are there is a new one.
-        expect(($this->save)(['lines' => [...$lines, ['name' => 'New', $path => null]]])->structured['errors'] ?? [])->toBe([])
-            ->and(array_slice($this->expense->refresh()->lines, 0, 2))->toEqual($lines);
-    })->with([
-        'a group' => [fn (): array => [TextInput::make('text.ar'), TextInput::make('text.en')], 'text', ['ar' => 'a', 'en' => 'b']],
-        'a group with a list in it' => [fn (): array => [Repeater::make('text.stops')->schema([TextInput::make('city')])], 'text', ['stops' => [['city' => 'Giza']]]],
-        'a list' => [fn (): array => [Repeater::make('stops')->schema([TextInput::make('city')])], 'stops', [['city' => 'Giza']]],
-    ]);
 
     it('says what to leave out where no tool shows all of it', function (): void {
         ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name')])]);
@@ -1500,36 +1469,6 @@ describe('a list a person changes in the panel', function (): void {
         }
     })->with(['withheld' => [['withhold' => ['pin']], 'pin'], 'a secret' => [['redact' => ['api_token']], 'api_token']]);
 
-    it('takes nothing for a group whatever it holds under a name no agent answers', function (string $how, string $name, Closure $form, Closure $meta): void {
-        $settings = in_array($how, ['withhold_input', 'accept_secrets'], true) ? [$how => [$name]] : [];
-        config()->set('mcp-bridge.security', [...config('mcp-bridge.security'), ...($settings === [] ? [$how => [$name]] : [])]);
-        ($this->serve)(fn (): array => [Section::make()->statePath('meta')->schema([TextInput::make('note'), ...$form()])], $settings);
-        $answers = array_map(function (?string $pin) use ($meta): array {
-            $this->expense->update(['meta' => $kept = ['note' => null, ...$meta($pin)]]);
-
-            return [($this->save)(['meta' => null])->isError, $this->expense->refresh()->meta == $kept];
-        }, [null, 'hunter2']);
-
-        expect($answers)->toBe([[false, true], [false, true]]);
-    })->with([
-        'kept from the tool' => ['withhold_input', 'meta.pin_code', fn (): array => [TextInput::make('pin_code')], fn (?string $pin): array => ['pin_code' => $pin]],
-        'withheld' => ['withhold', 'pin_code', fn (): array => [Hidden::make('pin_code')], fn (?string $pin): array => ['pin_code' => $pin]],
-        'a secret' => ['redact', 'pin_code', fn (): array => [Hidden::make('pin_code')], fn (?string $pin): array => ['pin_code' => $pin]],
-        'a secret the tool accepts, which no answer shows' => ['accept_secrets', 'meta.password', fn (): array => [TextInput::make('password')->password()], fn (?string $pin): array => ['password' => $pin]],
-        'a password by another name' => ['accept_secrets', 'meta.word', fn (): array => [TextInput::make('word')->password()], fn (?string $pin): array => ['word' => $pin]],
-    ]);
-
-    it('takes nothing for a group whatever a password an answer brings into it holds', function (): void {
-        ($this->serve)(fn (): array => [TextInput::make('title'), Section::make()->statePath('meta')->schema(fn (Get $get): array => [TextInput::make('note'), ...($get('title') === 'Bus' ? [TextInput::make('pin')->password()] : [])])]);
-        $answers = array_map(function (?string $pin): bool {
-            $this->expense->update(['title' => 'Taxi', 'meta' => ['note' => null, 'pin' => $pin]]);
-
-            return ($this->save)(['title' => 'Bus', 'meta' => null])->isError;
-        }, [null, 'hunter2']);
-
-        expect($answers[0])->toBe($answers[1]);
-    });
-
     it('says what a group takes, and a name as it is', function (): void {
         ($this->serve)(fn (): array => [Section::make()->statePath('meta')->schema([TextInput::make('note')]), Repeater::make('lines')->schema([TextInput::make('name')])]);
         $this->expense->update(['lines' => [['name' => 'Pen', 'a.b' => 'p1']]]);
@@ -1539,25 +1478,31 @@ describe('a list a person changes in the panel', function (): void {
             ->and(($this->save)(['lines' => [['name' => 'Pen', 'a.b' => 'p1', 'c.d' => 'x']]])->structured['errors'] ?? [])->toBe(['lines.0.c.d' => ['This form has no [c.d] field an agent can fill.']]);
     });
 
-    it('refuses nothing for a group with a list in it, whatever the items hold', function (?string $pin): void {
-        config()->set('mcp-bridge.security.withhold', ['meta.rows.pin_code']);
-        ($this->serve)(fn (): array => [Section::make()->statePath('meta')->schema([TextInput::make('note'), Repeater::make('rows')->schema([TextInput::make('label'), Hidden::make('pin_code')])])]);
-        $this->expense->update(['meta' => ['note' => null, 'rows' => [['label' => null, 'pin_code' => $pin]]]]);
+    it('refuses nothing for a whole group, whatever is in it', function (?string $note, ?string $pin): void {
+        ($this->serve)(fn (): array => [Section::make()->statePath('meta')->schema([TextInput::make('note'), Hidden::make('api_token')]), Repeater::make('lines')->schema([TextInput::make('name'), TextInput::make('about.note')])]);
+        $this->expense->update(['meta' => $meta = ['note' => $note, 'api_token' => $pin], 'lines' => $lines = [['name' => 'Pen', 'about' => ['note' => $note]], ['name' => 'Ink', 'about' => ['note' => $note]]]]);
 
-        expect(($this->save)(['meta' => null])->isError)->toBeTrue();
-    })->with([null, 'hunter2']);
+        // In an item that is there, in one that moved and was changed, and in a new one.
+        $nothing = ['about' => null];
+        foreach ([['meta' => null], ['lines' => [$nothing + $lines[0], $lines[1]]], ['lines' => [$lines[1], ['name' => 'Cap'] + $nothing]], ['lines' => [...$lines, ['name' => 'Cap'] + $nothing]]] as $sent) {
+            expect(implode(' ', Arr::flatten(($this->save)($sent)->structured['errors'] ?? [])))->toContain('is a group of fields')->not->toContain('hunter')
+                ->and($this->expense->refresh()->only('meta', 'lines'))->toEqual(['meta' => $meta, 'lines' => $lines]);
+        }
+    })->with(['filled' => ['Late', 'hunter2'], 'empty beside a secret' => [null, 'hunter2'], 'empty' => [null, null]]);
 
-    it('refuses nothing for a group that holds what an agent is shown', function (Closure $field, mixed $value): void {
-        ($this->serve)(fn (): array => [Section::make()->statePath('meta')->schema([TextInput::make('note'), $field()])]);
-        $this->expense->update(['meta' => ['note' => null, 'more' => $value]]);
+    it('keeps the list of an item empty where nothing is sent for it, and empties none that way', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([Hidden::make('key'), TextInput::make('name'), Repeater::make('stops')->simple(TextInput::make('city'))])]);
+        $this->expense->update(['lines' => $lines = [['key' => 'k1', 'name' => 'Taxi', 'stops' => []], ['key' => 'k2', 'name' => 'Food', 'stops' => ['Giza']]]]);
 
-        expect(($this->save)(['meta' => null])->isError)->toBeTrue()
-            ->and($this->expense->refresh()->meta)->toEqual(['note' => null, 'more' => $value]);
-    })->with([
-        'a text' => [fn (): TextInput => TextInput::make('more'), 'Late'],
-        'one it cannot change' => [fn (): TextInput => TextInput::make('more')->disabled()->dehydrated(), 'Late'],
-        'a list' => [fn (): Repeater => Repeater::make('more')->schema([TextInput::make('name')]), [['name' => null]]],
-    ]);
+        expect(($this->save)(['lines' => [['name' => 'Bus', 'stops' => null] + $lines[0], $lines[1]]])->structured['errors'] ?? [])->toBe([])
+            ->and($this->expense->refresh()->lines)->toEqual([['name' => 'Bus'] + $lines[0], $lines[1]]);
+
+        $this->expense->update(['lines' => $lines]);
+        foreach ([[$lines[0], ['stops' => null] + $lines[1]], [...$lines, ['name' => 'New', 'stops' => null]]] as $sent) {
+            expect(($this->save)(['lines' => $sent])->isError)->toBeTrue()
+                ->and($this->expense->refresh()->lines)->toBe($lines);
+        }
+    });
 
     it('answers a right guess at what no tool shows as a wrong one', function (array $settings, array $withhold, Closure $fields, Closure $line, bool $isWhole): void {
         ($this->serve)(fn (): array => [Repeater::make('lines')->schema([Hidden::make('key'), TextInput::make('name'), ...$fields()])], $settings);

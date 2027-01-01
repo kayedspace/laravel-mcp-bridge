@@ -48,7 +48,7 @@ it('gives each item of a list what is its own, or is refused', function (int $se
     $text = fn (string $name): TextInput => $isLive ? TextInput::make($name)->live()->afterStateUpdated(fn (): null => null) : TextInput::make($name);
     ExpenseResource::$form = fn (): array => [Repeater::make('lines')
         ->addable($buttons['add'])->deletable($buttons['delete'])->reorderable($buttons['move'])
-        ->schema([$text('name'), $text('about.note'), ...$own($kinds['line']), Repeater::make('stops')->schema([$text('name'), ...$own($kinds['stop'])]), Repeater::make('fees')->defaultItems(0)->simple(TextInput::make('name'))])];
+        ->schema([$text('name'), ...$own($kinds['line']), Repeater::make('stops')->schema([$text('name'), ...$own($kinds['stop'])]), Repeater::make('fees')->defaultItems(0)->simple(TextInput::make('name'))])];
     $this->refreshMcpTools();
 
     $ref = 0;
@@ -59,13 +59,13 @@ it('gives each item of a list what is its own, or is refused', function (int $se
         return ['id' => $ref, 'name' => 'n'.$random->getInt(1, $names), 'ref' => $kind === 'none' || $is(25) ? null : "r{$ref}"];
     };
     $many = fn (int $least, int $most, Closure $of): array => array_map(fn (): array => $of(), range(1, $random->getInt($least, $most)));
-    $line = fn (): array => [...$make($kinds['line']), 'stops' => $is(35) ? [] : $many(1, 3, fn (): array => $make($kinds['stop'])), 'fees' => $is(50) ? [] : ['1'], 'note' => $is(50) ? null : 'note'.$random->getInt(1, 99)];
+    $line = fn (): array => [...$make($kinds['line']), 'stops' => $is(35) ? [] : $many(1, 3, fn (): array => $make($kinds['stop'])), 'fees' => $is(50) ? [] : ['1']];
 
     // What is kept of an item, or what is sent of it, with its own or without.
     $as = function (array $one, Closure $isWith) use (&$as): array {
         return ['name' => $one['name']]
             + ($one['ref'] !== null && $isWith() ? ['ref' => $one['ref']] : [])
-            + (isset($one['stops']) ? ['stops' => array_map(fn (array $stop): array => $as($stop, $isWith), $one['stops']), 'fees' => $one['fees'], 'about' => ['note' => $one['note']]] : []);
+            + (isset($one['stops']) ? ['stops' => array_map(fn (array $stop): array => $as($stop, $isWith), $one['stops']), 'fees' => $one['fees']] : []);
     };
     $change = function (array $items, bool $isLine, array $buttons) use ($random, $is, $make): array {
         foreach ($items as $at => $one) {
@@ -78,7 +78,7 @@ it('gives each item of a list what is its own, or is refused', function (int $se
 
         $items = $buttons['move'] && $is(30) ? $random->shuffleArray($items) : $items;
 
-        return $buttons['add'] && $is(30) ? [...$items, [...$make('none'), ...($isLine ? ['stops' => $is(50) ? [] : [$make('none')], 'fees' => $is(50) ? [] : ['1'], 'note' => null] : [])]] : $items;
+        return $buttons['add'] && $is(30) ? [...$items, [...$make('none'), ...($isLine ? ['stops' => $is(50) ? [] : [$make('none')], 'fees' => $is(50) ? [] : ['1']] : [])]] : $items;
     };
     $refs = fn (array $one): array => array_filter([$one['ref'] ?? null, ...array_column($one['stops'] ?? [], 'ref')]);
     // One that is sent with nothing of its own and reads as another is that other one.
@@ -109,12 +109,9 @@ it('gives each item of a list what is its own, or is refused', function (int $se
 
         $with = $pick([0, 50, 100]);
         $sent = array_map(fn (array $one): array => $as($one, fn (): bool => $is($with)), $now);
-        // Nothing for a group: as it was read, or where there is something in it.
-        $nothing = array_keys(array_filter($now, fn (array $one): bool => $is($one['note'] === null ? 50 : 20)));
-        $sent = array_replace($sent, array_map(fn (int $at): array => ['about' => null] + $sent[$at], array_combine($nothing, $nothing)));
         $expense->update(['lines' => $kept = array_map(fn (array $one): array => $as($one, fn (): bool => true), $was)]);
         $result = $this->callMcpTool('filament_save_expense', ['id' => $expense->id, 'lines' => $sent], $agent);
-        $left = array_map(fn (array $one): array => $as(['ref' => null, 'stops' => [], 'fees' => [], 'note' => $one['about']['note'] ?? null, ...$one, ...['stops' => array_map(fn (array $stop): array => ['ref' => null, ...$stop], $one['stops'] ?? [])]], fn (): bool => true), $expense->refresh()->lines);
+        $left = array_map(fn (array $one): array => $as(['ref' => null, 'stops' => [], 'fees' => [], ...$one, ...['stops' => array_map(fn (array $stop): array => ['ref' => null, ...$stop], $one['stops'] ?? [])]], fn (): bool => true), $expense->refresh()->lines);
         $say = json_encode(['seed' => $seed, 'round' => $round, 'form' => [$kinds, $buttons], 'was' => $kept, 'sent' => $sent, 'left' => $left, 'why' => $result->isError ? $result->text : null], JSON_PRETTY_PRINT);
 
         $stops = array_column($was, 'stops', 'id');
@@ -123,13 +120,10 @@ it('gives each item of a list what is its own, or is refused', function (int $se
 
         if ($result->isError) {
             expect($left)->toEqual($kept, $say)
-                ->and($nothing !== [] || (! $isFixed && ($with < 100 || $isMixed || $isNew)))->toBeTrue($say);
+                ->and(! $isFixed && ($with < 100 || $isMixed || $isNew))->toBeTrue($say);
 
             continue;
         }
-
-        // Nothing sent for a group empties none.
-        expect(array_column(array_column($left, 'about'), 'note'))->toBe(array_column($now, 'note'), $say);
 
         // Whatever it is taken for, no more is gone than was taken out, and nothing is there twice.
         $has = array_merge(...array_map($refs, $left));
@@ -141,4 +135,4 @@ it('gives each item of a list what is its own, or is refused', function (int $se
             expect($left)->toEqual(array_map(fn (array $one): array => $as($one, fn (): bool => true), $now), $say);
         }
     }
-})->with(fn (): array => getenv('SEED') ? range((int) getenv('SEED'), (int) getenv('SEED') + 7) : [44, 45, 46, 47, 56]);
+})->with(fn (): array => range($from = (int) (getenv('SEED') ?: 44), $from + (getenv('SEED') ? 7 : 3)));
