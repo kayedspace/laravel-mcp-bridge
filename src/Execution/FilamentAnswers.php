@@ -422,6 +422,11 @@ class FilamentAnswers
                 // Nothing sent for a list there is nothing in. An item nobody
                 // filled is one, but for the blank ones a new record starts with.
                 if ($isList && ! is_array($value) && $this->isNothing($value) && ($this->recordless ? $this->isNothing($was) : Arr::wrap($was) === [])) {
+                    // It stays empty, without the blank ones of a new item.
+                    if ($was === []) {
+                        $field->rawState([]);
+                    }
+
                     $same[$path] = true;
 
                     continue;
@@ -1144,8 +1149,9 @@ class FilamentAnswers
      * was, and none left out but what no agent fills.
      *
      * @param  array<array-key, mixed>  $answers
+     * @param  bool  $isRest  whether its lists may have fewer items, or those in another order, each as it was read
      */
-    protected function isAsRead(FilamentItem $one, array $answers): bool
+    protected function isAsRead(FilamentItem $one, array $answers, bool $isRest = false): bool
     {
         foreach (array_diff_key($this->opened($one->fields, $answers), $one->fields) as $path => $value) {
             // Nothing for a field the form does not show says nothing.
@@ -1160,22 +1166,30 @@ class FilamentAnswers
             if (isset($one->lists[$path]) && (self::holds($answers, $path) || ! array_key_exists($path, $one->closed))) {
                 $rows = $this->rows($field, self::at($answers, $path));
 
-                if (count($rows) !== count($one->lists[$path])) {
+                if ($isRest ? $rows === [] : count($rows) !== count($one->lists[$path])) {
                     return false;
                 }
 
+                $left = $one->lists[$path];
+
                 foreach ($rows as $at => [$type, $row]) {
-                    if ($one->lists[$path][$at]->type !== $type || ! $this->isAsRead($one->lists[$path][$at], $row)) {
+                    $as = array_filter($isRest ? $left : array_intersect_key($left, [$at => true]), fn (FilamentItem $item): bool => $item->type === $type && $this->isAsRead($item, $row, $isRest));
+
+                    if ($as === []) {
                         return false;
                     }
+
+                    unset($left[array_key_first($as)]);
                 }
 
                 continue;
             }
 
-            $held = Arr::get($one->data, $path);
+            $held = self::at($one->data, $path);
+            $sent = self::at($answers, $path);
 
-            if (Arr::has($answers, $path) ? ! $this->isHeld($field, $held, Arr::get($answers, $path)) : ! array_key_exists($path, $one->closed) && ! $this->isNothing($held)) {
+            // Nothing sent for a list there is nothing in is what it was.
+            if (self::holds($answers, $path) ? ! $this->isHeld($field, $held, $sent) && ($held !== [] || ! $this->isNothing($sent)) : ! array_key_exists($path, $one->closed) && ! $this->isNothing($held)) {
                 return false;
             }
         }
@@ -1270,7 +1284,7 @@ class FilamentAnswers
      */
     protected function matched(Closure $ask, array $items, array $answers, array $saved, array $kinds, bool $isEach, bool $isPinned, Closure $isLocking): array
     {
-        $could = $read = $matched = $torn = [];
+        $could = $read = $rest = $matched = $torn = [];
         $heres = array_flip(array_keys($items));
         $losses = fn (int|string $key, int $place): array => $this->losses($saved[$place], $answers[$key], self::isDropped($ask, $key, $place));
         // Whether what one that was there has closed decides what else of it
@@ -1301,8 +1315,13 @@ class FilamentAnswers
 
                 if ($this->isAsRead($one, $answers[$key])) {
                     $read[$key][] = $place;
+                } elseif ($one->own === [] && $this->isAsRead($one, $answers[$key], isRest: true)) {
+                    $rest[$key][] = $place;
                 }
             }
+
+            // One that is all in its lists is still that one with fewer of them.
+            $read += isset($rest[$key]) ? [$key => $rest[$key]] : [];
 
             // Unless it is another one, which nobody could have moved there.
             // A person can type what another had where an answer opens it.

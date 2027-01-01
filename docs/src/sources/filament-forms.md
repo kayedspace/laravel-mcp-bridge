@@ -93,7 +93,7 @@ A list carries no row ids, so which saved item one that is sent is has to be tol
 | An item sent | Is |
 | --- | --- |
 | With a value no new item could have, such as its key | The saved item that has it, renamed or moved as you like. It keeps its other values |
-| As it was read | That item, with those values or without them |
+| As it was read | That item, with those values or without them. One whose only such values are in a list of its own can have fewer items in that list |
 | Where the list's buttons leave nothing else it could be | The one that is left: with no adding, deleting or moving, each is the one in its place |
 | With only a value a person could have typed | Not told by that |
 
@@ -106,7 +106,7 @@ So let the tool that reads the record **show** those fields, and have the agent 
 | A value under a name of `security.redact` or `security.withhold` | Leave it out. It stays with the item |
 | A list whose items hold a file, a secret or a field [no agent fills by setting](#fields-an-agent-never-fills) | Leave the list out |
 
-A list whose items hold no such value is never refused for this, and nor is one of a new record. A total that a hook of the item works out is worked out again.
+A list whose items hold no such value is never refused for this, and nor is one of a new record. What the page makes up as it fills the form, such as a letter for each choice, is no such value where the form has no field for it and the record does not hold it. A total that a hook of the item works out is worked out again.
 
 ## Ask for the choices of a field
 

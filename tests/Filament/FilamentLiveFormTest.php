@@ -1363,6 +1363,33 @@ describe('a list a person changes in the panel', function (): void {
             ->and($this->expense->refresh()->lines)->toBe($lines);
     })->with(['beside one with a key' => [['name' => 'Ink', 'ref' => 'i1']], 'beside one with nothing' => [['name' => 'Ink']]]);
 
+    it('can go from a list in an item where the rest of that one is as it was read', function (array $stops, array $sent, bool $isTaken): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name'), Repeater::make('stops')->schema([TextInput::make('city')])])]);
+        $this->expense->update(['lines' => $lines = [['name' => 'Taxi', 'stops' => $stops], ['name' => 'Food']]]);
+        $result = ($this->save)(['lines' => $now = [['name' => 'Taxi', 'stops' => $sent], ['name' => 'Food']]]);
+
+        expect($result->isError)->toBe(! $isTaken, $result->text)
+            ->and($this->expense->refresh()->lines)->toEqual($isTaken ? [$now[0], [...$now[1], 'stops' => []]] : $lines);
+    })->with([
+        'the only one with a value of its own' => [[['city' => 'Giza'], ['city' => 'Cairo', 'ref' => 'c1'], ['city' => 'Luxor']], [['city' => 'Giza'], ['city' => 'Luxor']], true],
+        'though the rest is in another order' => [[['city' => 'Giza'], ['city' => 'Cairo', 'ref' => 'c1'], ['city' => 'Luxor']], [['city' => 'Luxor'], ['city' => 'Giza']], true],
+        'not where one of the rest is changed' => [[['city' => 'Giza'], ['city' => 'Cairo', 'ref' => 'c1'], ['city' => 'Luxor']], [['city' => 'Giza'], ['city' => 'Aswan']], false],
+        'nor where one reads as the one that is gone' => [[['city' => 'Cairo'], ['city' => 'Cairo', 'ref' => 'c1']], [['city' => 'Cairo']], false],
+    ]);
+
+    it('takes a group of fields or a list back as the nothing it was', function (array $item): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name'), TextInput::make('about.ar'), TextInput::make('about.en'), Repeater::make('stops')->simple(TextInput::make('city'))])]);
+
+        foreach ([[$item, ['name' => 'Food']], [$item, ['name' => 'Meal']], [['name' => 'Food'], $item], [[...$item, 'name' => 'Bus'], ['name' => 'Food']]] as $sent) {
+            $this->expense->update(['lines' => [$item, ['name' => 'Food']]]);
+
+            expect(($this->save)(['lines' => $sent])->structured['errors'] ?? [])->toBe([])
+                ->and(array_column($this->expense->refresh()->lines, 'name'))->toBe(array_column($sent, 'name'))
+                // A list there was nothing in is not given a blank one.
+                ->and(array_filter(array_map(fn (array $one, array $now): bool => array_key_exists('stops', $one) && $now['stops'] !== [], $sent, $this->expense->lines)))->toBe([]);
+        }
+    })->with([[['name' => 'Taxi', 'about' => null]], [['name' => 'Taxi', 'stops' => null]], [['name' => 'Taxi', 'about' => null, 'stops' => null, 'ref' => 't1']]]);
+
     it('is not refused for what the page made up as it filled the form, unless the record has it', function (Closure $fill, mixed $kept, bool $isRecorded): void {
         ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name')])]);
         ExpenseResource::$fill = fn (array $data): array => [...$data, 'lines' => array_map($fill, $kept, array_keys($kept))];
