@@ -93,7 +93,7 @@ An exception thrown inside the call pipeline, by an [`execution.middleware`](/re
 - The audit trail records the call as `failed`.
 - The idempotency key is released, so a retry runs.
 
-An action that ran and reported a problem is **not** an error either. A Filament action that sends a danger notification answers normally, with `status: uncertain`, the code `MCP_BRIDGE_UNCERTAIN` and what to check before trying again, because a client retries an error and part of the work may be saved. See [what an action answers](/sources/filament#what-it-answers).
+An action that ran and reported a problem is **not** an error either. A Filament action that sends a danger notification answers normally, with `status: uncertain`, the code `MCP_BRIDGE_UNCERTAIN` and what to check before trying again, because a client retries an error and part of the work may be saved. See [what an action answers](/sources/filament-actions#what-it-answers).
 
 A confirmation request is **not** an error. It returns normally with the preview text and a handle, as described in the [security model](/guide/security#destructive-calls-and-confirmation).
 

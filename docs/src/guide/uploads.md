@@ -17,7 +17,7 @@ There are two ways to stage one:
 
 `upload_file` is registered on a server only when a tool on that server takes a file. A tool an agent can see is a tool it will eventually try.
 
-An [action](/sources/action) whose own `rules()`, or the FormRequest its `#[McpInput]` names, ask for a file gets the same input, and the `UploadedFile` in the array it is handed. A [Filament form](/sources/filament#files) takes files in its file fields once you switch them on with `sources.filament.files`. A [model](/sources/model), a [job](/sources/job) and a [command](/sources/command) take none: a model tool leaves out a field that is a file, since it would keep the id as the value.
+An [action](/sources/action) whose own `rules()`, or the FormRequest its `#[McpInput]` names, ask for a file gets the same input, and the `UploadedFile` in the array it is handed. A [Filament form](/sources/filament-forms#files) takes files in its file fields once you switch them on with `sources.filament.files`. A [model](/sources/model), a [job](/sources/job) and a [command](/sources/command) take none: a model tool leaves out a field that is a file, since it would keep the id as the value.
 
 ## An upload link
 

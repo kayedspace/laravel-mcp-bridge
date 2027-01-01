@@ -50,7 +50,7 @@ Each server has a catalog of its own: an agent connected to `/mcp` never sees `r
 
 Every tool is placed on exactly one server when the manifest compiles. `ManifestCompiler` asks these in order, and the first that answers wins:
 
-1. **A server whose `groups` claims one of the tool's groups.** A tool's groups come from `#[McpGroup]` or the documentation's group (Scramble `#[Group]`, Scribe `@group`), for a Filament panel's tools also from the `group` of its [own entry](/sources/filament#a-panel-s-own-settings), and for a remote or OpenAPI tool from its server or document key. `*` claims nothing. The code names a concept and the configuration maps it to an endpoint, so one route or one command moves without moving the rest.
+1. **A server whose `groups` claims one of the tool's groups.** A tool's groups come from `#[McpGroup]` or the documentation's group (Scramble `#[Group]`, Scribe `@group`), for a Filament panel's tools also from the `group` of its [own entry](/sources/filament-panels#settings-of-one-panel), and for a remote or OpenAPI tool from its server or document key. `*` claims nothing. The code names a concept and the configuration maps it to an endpoint, so one route or one command moves without moving the rest.
 2. **The module's server**, when `modules.per_module_servers` is on and the tool lives in a module: the server named after the lower-cased module (`ModuleRegistry::server()`).
 3. **`sources.<key>.server`**, when set. The shipped configuration sets it for `command` and `job`, both to `ops`.
 4. **The first server whose `sources` lists the tool's source.**
@@ -124,7 +124,7 @@ Past it, `mcp-bridge:lint` reports `MCP_BRIDGE_LINT_TOO_MANY_TOOLS`, an error th
 
 Past a certain number of tools on one server, listing every one stops helping: the client spends its context on a catalogue instead of the work, and an agent picks worse from forty descriptions than from the five it searched for. When a server holds more than `tool_search_threshold` tools (default `40`), the flat list is replaced by `laravel/mcp`'s search and execute pair, `search_tools` and `execute_tools`, so the catalogue is queried rather than recited. `0` turns it off. The [built-in tools](/sources/#built-in-tools) count towards the threshold.
 
-The threshold counts every tool on the server, not the ones a caller can see, so a server of 120 tools uses search even for a token that sees ten. Count a server with `mcp-bridge:tools --server=ops`, and what one caller sees with `--as` and `--scopes`. A Filament panel served with [`expose = all`](/sources/filament#serving-the-whole-panel) gives two tools per resource, a list and a get, and one per action, so a panel of thirty resources with a few actions each is past a hundred. Past that size:
+The threshold counts every tool on the server, not the ones a caller can see, so a server of 120 tools uses search even for a token that sees ten. Count a server with `mcp-bridge:tools --server=ops`, and what one caller sees with `--as` and `--scopes`. A Filament panel served with [`expose = all`](/sources/filament-panels#serve-the-whole-panel) gives two tools per resource, a list and a get, and one per action, so a panel of thirty resources with a few actions each is past a hundred. Past that size:
 
 - **Leave search on.** It is the default, and it scales: the client holds two tools however many the server has.
 - **Give the panel its own server**, with `sources.filament.server`, so route tools stay a short flat list on `/mcp` and only the panel's server is searched.

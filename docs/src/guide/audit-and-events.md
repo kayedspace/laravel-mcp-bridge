@@ -148,9 +148,9 @@ Redaction is by key name only. A secret an agent passes under an innocuous name 
 
 - **In what the agent receives**, from every tool and from a confirmation's preview, a key equal to an entry is removed at any depth and from the paging. A dotted entry removes a key where the answer nests it so: `customer.address` takes the `address` inside `customer`, at any depth, and leaves every other `address`. The items of a list need no mention, so `lines.price` and `lines.*.price` both name each line's price; under a map, `*` stands for any one key. `data.address` names the record's own address alone, since every answer's records are under `data`. A Filament field, which says such a path in one key (`customer.address`), is matched the same way, and `customer` takes it too. A Filament tool does not name such a field to the agent either, in `output.fields` of an export or in its output schema, nor one `redact` matches.
 - **In the model source's schema**, a column it names is neither filterable nor sortable, because a filter or a sort on it answers what its value is. It stays writable: writing a value shows the agent nothing.
-- **In the audit trail**, nothing changes. The trail records what was sent, and a withheld field is not a secret; list a secret under `redact`. A field of a Filament form is the exception: one named here is a [secret field](/sources/filament#secret-fields) of the form, masked like the rest of them.
+- **In the audit trail**, nothing changes. The trail records what was sent, and a withheld field is not a secret; list a secret under `redact`. A field of a Filament form is the exception: one named here is a [secret field](/sources/filament-forms#secret-fields) of the form, masked like the rest of them.
 
-Use it instead of `redact` for a field that is not a secret: `redact` matches any key that contains an entry, so redacting `address` also takes `billing_address` and `ip_address`. A Filament resource withholds its own fields under [`sources.filament.resources.<resource>.withhold`](/sources/filament#example), which keeps them from being read at all.
+Use it instead of `redact` for a field that is not a secret: `redact` matches any key that contains an entry, so redacting `address` also takes `billing_address` and `ip_address`. A Filament resource withholds its own fields under [`sources.filament.resources.<resource>.withhold`](/sources/filament#settings-of-a-resource), which keeps them from being read at all.
 
 Read at call time for output and at compile time for the model schema and for what a Filament tool offers, as `redact` is. A name you add takes effect on the next call; one you take away needs the manifest rebuilt before a Filament tool sends it again.
 
@@ -160,21 +160,22 @@ Read at call time for output and at compile time for the model schema and for wh
 
 ::: code-group
 
-```php [config/mcp-bridge.php]
+```php [On the code]
+#[McpParam('answers', auditMask: true)]
+public function store(StoreAssessmentRequest $request) { /* ... */ }
+```
+
+```php [In configuration]
+// config/mcp-bridge.php
 'routes' => [
     'api.v1.assessments.store' => ['audit_mask' => ['answers']],
 ],
 ```
 
-```php [A service provider]
+```php [In a service provider]
 McpBridge::routes([
-    'api.v1.assessments.store' => ['audit_mask' => ['answers.*.note']],
+    'api.v1.assessments.store' => ['audit_mask' => ['answers']],
 ]);
-```
-
-```php [The controller]
-#[McpParam('answers', auditMask: true)]
-public function store(StoreAssessmentRequest $request) { /* ... */ }
 ```
 
 :::
@@ -183,7 +184,7 @@ public function store(StoreAssessmentRequest $request) { /* ... */ }
 - **In what the agent receives**, nothing changes: the tool's answer, and every other tool's, still carries the key in full.
 - **Paths are exact.** `answers` is the argument `answers`, not `answers_count`. `*` stands for any one key, a list's index or a map's key, so `answers.*.note` masks the note of every answer, keyed by number or by name. A list's items may also be written without it, `answers.note`, as every field path may.
 - **The three places add up**, as a route's [other lists](/sources/route#three-places-to-declare-a-route) do, and none takes away what another names. The entry and `McpBridge::routes()` are read when the tool is called, so a path added there holds before the manifest is cached again.
-- **A route setting.** `audit_mask` is a route entry, and Filament's configuration has no such key in this release: a Filament tool's arguments are recorded as sent, less what `redact` masks and its form's [secret fields](/sources/filament#secret-fields). The attribute masks any tool it is declared on.
+- **Where it works.** The attribute masks any route, command, job, action or model tool it is declared on, and `audit_mask` is a route's entry. A Filament tool has neither: its arguments are recorded as sent, less what `redact` masks and its form's [secret fields](/sources/filament-forms#secret-fields).
 
 A refused call is recorded with the same arguments masked, and an argument the tool has no input for with its name alone, since it can be a secret whose name is misspelt. Like `redact`, masking does not reach the [`ToolCalled` event](#the-event), which carries the raw arguments.
 

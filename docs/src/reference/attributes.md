@@ -36,7 +36,16 @@ Targets: class, method. Opts something in as a tool and overrides how the agent 
 | `description` | What the agent reads. Falls back to documentation, then to a generated sentence. A route's `routes.<name>.description` entry beats it. |
 | `operations` | On a model, which of `list`, `get`, `create`, `update`, `delete` this model offers. Narrows `sources.model.operations` and never widens it: an operation named here that the configuration does not enable, or a name that is not an operation, is refused with the reason, visible in `mcp-bridge:tools --refused`. |
 
-On a controller class it applies to every action; on a method it overrides the class. On a command, job or action class it is what opts that item in, and the class is the only level there is. On a model it opts the model in and may narrow its operations; a model's tool names are generated and prefixed whatever `name` says, `title` is read, and `description` is not, because each operation describes itself (the lint says so). On a Filament resource of `sources.filament.panel` it opts the resource in, as listing it under `sources.filament.resources` does, and its arguments are not read, because each of the resource's tools names and describes itself (the lint says so). On a relation manager, or a page that manages related records, it opts in the [list of what it shows](#on-a-relation-manager).
+| Placed on | Does |
+| --- | --- |
+| A controller class or method | Opts in every action, or that one. The method overrides the class |
+| A command or a job | Opts it in |
+| An action class, or its `handle()` or other entry method | Opts it in. The method overrides the class |
+| A model | Opts it in, and may narrow its operations. `title` is read; `name` and `description` are not, since each operation names and describes itself |
+| A Filament resource of a panel `sources.filament.panel` names | Opts it in. No argument is read |
+| A relation manager, or a page that manages related records | Opts in the [list of what it shows](#on-a-relation-manager). No argument is read |
+
+`mcp-bridge:lint` reports an argument that is not read.
 
 Read by: `AttributeReader`, then every source's `validate()` (an opted-in item passes the opt-in check), `ToolNamer`, `ManifestCompiler` for the description and title, `ModelSource` for `operations`, `FilamentSource` for a resource's opt-in.
 
@@ -210,7 +219,15 @@ Read by: `ManifestCompiler`, which appends the deprecation notice to the descrip
 #[McpAction(string|array $entry, bool $exclude = false, array $scopes = [], array $abilities = [], ?bool $confirm = null, array $withholdInput = [], ?string $rateLimit = null, array $preview = [])]
 ```
 
-Targets: class; repeatable. On a Filament resource class, one entry of `sources.filament.actions.<Resource>`, keyed as the entry is: `<page>:<action>` or `<page>:<relationship>:<action>`. A list in `entry` gives several entries the same settings. Its own attribute because an action is usually a closure, or a factory method that returns one, with no class or method of its own to carry `#[McpScope]` or `#[McpIgnore]`.
+Targets: class; repeatable. Goes on the Filament **resource class**, one per action, wherever the button is:
+
+```php
+#[McpAction('edit:refund', scopes: ['orders:write'], abilities: ['refund-orders'], confirm: true)]
+#[McpAction(['view:approve', 'notes:table:detach'], exclude: true)]
+class OrderResource extends Resource
+```
+
+`entry` is [where a person clicks](/sources/filament-actions#the-key-names-where-a-person-clicks), and a list of them shares the settings. An action is usually a closure with no class of its own to carry an attribute.
 
 | Parameter | Entry key |
 | --- | --- |
@@ -221,13 +238,13 @@ Targets: class; repeatable. On a Filament resource class, one entry of `sources.
 | `rateLimit` | `rate_limit`, such as `'10/minute'` |
 | `preview` | `preview`: fields a confirmation names beside the record's title |
 
-An entry in configuration for the same action adds to it: either one excludes, either one asks for a confirmation, the lists add up and the entry's rate limit wins. See [declaring on the resource](/sources/filament#declaring-on-the-resource).
+An entry in configuration for the same action adds to it: either one excludes, either one asks for a confirmation, the lists add up and the entry's rate limit wins. `accept_secrets` exists in configuration only. See [declaring an action](/sources/filament-actions#declare-an-action).
 
 Read by: `FilamentSource`, from the resource class alone, never a parent or trait. On any other source it is not read, and `mcp-bridge:lint` reports it as `MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE`.
 
 ### On a relation manager
 
-A relation manager, or a page that extends `ManageRelatedRecords`, takes the attributes of the [list of the records it shows](/sources/filament#related-records), and of that list alone. Each is the form of one setting of its `sources.filament.relations.<Resource>` entry:
+A relation manager, or a page that extends `ManageRelatedRecords`, takes the attributes of the [list of the records it shows](/sources/filament-related-records), and of that list alone. Each is the form of one setting of its `sources.filament.relations.<Resource>` entry:
 
 | Attribute | Entry |
 | --- | --- |

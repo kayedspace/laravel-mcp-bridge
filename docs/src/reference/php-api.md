@@ -70,9 +70,11 @@ The model names its policy with `#[UsePolicy]`: `KayedSpace\McpBridge\Policies\M
 
 `KayedSpace\McpBridge\Integrations\ScrambleParameters::register()` feeds the package's query declarations into Scramble's OpenAPI document. Call it once from a service provider. See [documentation packages](/guide/documentation-packages#feeding-scramble).
 
-## Filament
+## OAuth middleware
 
 `KayedSpace\McpBridge\Http\Middleware\EnsureMcpAccess` asks the `accessMcp` gate before a person approves an OAuth client, and for a server with [a sign-in of its own](/guide/users-agents#a-sign-in-per-server) signs the person in on its guard and binds the token to it; put it on Passport's routes through `passport.middleware`. See [who may use MCP at all](/guide/security#who-may-use-mcp-at-all). `KayedSpace\McpBridge\Http\Middleware\EnsureOAuthServer` is added to every server's endpoint by the package and refuses an OAuth token approved for another server.
+
+## Filament
 
 `KayedSpace\McpBridge\Filament\McpBridgePlugin::make()` is a Filament plugin that adds three pages: `KayedSpace\McpBridge\Filament\Pages\McpTokens`, where a signed-in user issues and revokes their own package tokens, `ManageMcpTokens`, where whoever the `manageMcpTokens` gate allows manages everyone's, and `McpActivity`, where they read the audit trail. Register it with `$panel->plugin(McpBridgePlugin::make())`; `->issueForOthers(false)` leaves `ManageMcpTokens` to see and revoke tokens without issuing any, and `->pages([...])` registers only the pages given, such as a subclass that overrides `tokensQuery()`, `connectionsQuery()`, `owners()`, `issuableTo()` or, on the activity page, `entriesQuery()`. With Passport installed, both pages show `KayedSpace\McpBridge\Filament\Widgets\McpConnections` in their footer. See [Filament](/guide/filament#narrowing-the-pages-for-your-application).
 
@@ -110,7 +112,7 @@ Bind your own implementation in a service provider. Defaults are bound by the pa
 | `Contracts\LocatesModules` | Not bound: the provider builds `ModuleRegistry` with `NwidartLocator`, `PathRepositoryLocator` and `DirectoryLocator` | Add a locator for an in-house module layout, by rebinding `ModuleRegistry`. See [adding a module locator](#adding-a-module-locator). |
 | `Contracts\MapsRules` | Not bound: listed in `schema.rule_mappers` | Say what a validation rule means. See [mapping your own validation rules](#mapping-your-own-validation-rules). |
 | `Contracts\PreviewsCalls` | Implemented by a source | Say what a call would act on, for its confirmation. One method: `preview(ToolCall $call): SourceResult`, whose payload carries `subject` and may carry `heading` and `description`, the words the application shows before the person agrees; a failed result is answered instead of the confirmation. The Filament source implements it. |
-| `Contracts\ResolvesTenant` | Not bound: binding it turns token binding on | Bind each package token to the tenant it was issued in, so the guard refuses it anywhere else. One method: `current(): int\|string\|null`, the current tenant's key or `null`. See [binding tokens to a tenant](/guide/multi-tenancy#binding-tokens-to-a-tenant). The Filament source also reads it, for the tenant a call into [a panel with tenancy](/sources/filament#a-panel-with-tenancy) runs in. |
+| `Contracts\ResolvesTenant` | Not bound: binding it turns token binding on | Bind each package token to the tenant it was issued in, so the guard refuses it anywhere else. One method: `current(): int\|string\|null`, the current tenant's key or `null`. See [binding tokens to a tenant](/guide/multi-tenancy#binding-tokens-to-a-tenant). The Filament source also reads it, for the tenant a call into [a panel with tenancy](/sources/filament-panels#a-panel-with-tenancy) runs in. |
 | `Contracts\ProvidesSchemaContext` | Not bound: named in `schema.context` | Start what rules and Filament resources need while they are read, such as a stand-in tenant. One method: `__invoke(Closure $read): mixed`. See [rules that need request state](/concepts/schema#rules-that-need-request-state). |
 
 ## Middleware around a call

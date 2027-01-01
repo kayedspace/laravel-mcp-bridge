@@ -63,6 +63,11 @@ Why this split:
 
   A source with no code of the application's to carry an attribute (`remote`,
   `openapi`, `resource`) says so and starts with its configuration.
+
+  Filament has five pages, each in that shape: `filament.md` (resources, the
+  fields an agent is shown), `filament-related-records.md`,
+  `filament-actions.md`, `filament-forms.md` and `filament-panels.md`. Split
+  another source the same way once its page passes about 3,000 words.
 - **reference/** is exhaustive and boring on purpose. Every attribute, every
   config key, every command, every helper, every code. A reader arrives with a
   name and wants a row.
@@ -136,6 +141,10 @@ download them. Check that the line is there; the dist archive check in the
   command a person can run.
 - **One name per concept**, the technical one, used everywhere: "tool",
   "source", "manifest", "candidate", "authority", "scope", "ability".
+- **Declarative and short.** Say what a thing does, not why it is good. The
+  result comes first, a paragraph has at most three sentences, and a list of
+  cases is a table. Cut the sentence that argues, reassures or repeats; never
+  the one that says what a call does not do.
 - **Link, do not repeat.** The security rules are stated in full in
   `guide/security.md`. Other pages state the rule that applies in one line and
   link there.
@@ -161,6 +170,9 @@ download them. Check that the line is there; the dist archive check in the
   collisions (`concepts/naming#source-prefixes`, `concepts/naming#collisions`),
   the model source's exposed columns (`sources/model#the-schema-comes-from-the-model`),
   where a route can be declared (`sources/route#three-places-to-declare-a-route`),
+  who sees a Filament field (`sources/filament#who-sees-a-field`), a form's
+  secrets, withheld fields, lists and files (`sources/filament-forms`), a
+  panel's tenancy (`sources/filament-panels#a-panel-with-tenancy`),
   which attribute is read where (`sources/index#which-attributes-apply-where`),
   and the lint findings (`reference/error-codes#lint-findings`).
 - **Name a model tool with its prefix.** `naming.source_prefixes` ships
@@ -189,6 +201,11 @@ Run the row that matches your change. A change is not done until its row is.
 | **A public PHP API** (facade method, trait, contract, event) | `reference/php-api.md`, and `guide/audit-and-events.md` for events. |
 | **A server, module or naming option** | `guide/servers-and-modules.md` or `concepts/naming.md`, plus `reference/configuration.md`. |
 | **A new default** | `reference/configuration.md` and every page that quotes the old default. Grep for the old value. |
+
+What the Filament source relies on inside Filament is in
+`docs/filament-internals.md`, which is for maintainers and not on the site.
+`docs/filament-plugin.md` is the page Filament's plugin directory shows, and
+repeats the essentials on its own.
 
 If a feature fits no row, it is probably a new guide page: add it to
 `guide/`, the sidebar, and the landing page features if it is a headline.

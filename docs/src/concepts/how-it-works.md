@@ -73,7 +73,7 @@ Each candidate's input schema is built in layers that merge into one `InputSchem
 3. resolves the module the code lives in, and applies the module prefix if configured;
 4. refuses a candidate with `MCP_BRIDGE_NAME_TAKEN` when an earlier one already holds its tool name, so a collision costs one tool and never the build; sources compile in the fixed order in [collisions](/concepts/naming#collisions);
 5. builds the description, which carries the safety note, the scopes needed, any `#[McpExample]` and the deprecation notice, because the description is the only text an agent reads;
-6. adds the `confirm` input to any tool that needs confirmation, and `options_for` to a Filament tool whose form has a field with [choices worked out from earlier answers](/sources/filament#choices-worked-out-from-earlier-answers);
+6. adds the `confirm` input to any tool that needs confirmation, and `options_for` to a Filament tool whose form has a field with [choices worked out from earlier answers](/sources/filament-forms#ask-for-the-choices-of-a-field);
 7. assigns limits (timeout and rate limit) and the server the tool belongs on, by the order in [where a tool lands](/guide/servers-and-modules#where-a-tool-lands).
 
 The result is written by `mcp-bridge:cache` to `bootstrap/cache/mcp-bridge.php`, a plain exported PHP array that OPcache keeps warm, like route caching. It carries a format version, and one whose format this version of the package does not know is treated as absent.

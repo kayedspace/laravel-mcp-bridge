@@ -66,11 +66,11 @@ Eight sources make tools and one, `resource`, makes MCP resources. Each one is s
 | `job` | Queued jobs, dispatched as the agent's user | Per class, with a scope and an ability | `/mcp/ops` |
 | `action` | Single-purpose action classes | Per class, with a scope and an ability | `/mcp/ops` |
 | `model` | Eloquent models, through their policies | Per model, with a scope, an ability and a policy method | `/mcp/ops` |
-| `filament` | Filament resources and their relation managers as read tools, and their actions as change tools | Per resource, per list of related records and per action, in config or as attributes on the resource or relation manager class, with scopes and abilities; or the whole panel with `expose = all`, behind a scope per kind and the model's policy or the resource's own check; a form field that is a secret is never an input unless its entry accepts it | `/mcp/ops` |
+| `filament` | Filament resources and their relation managers as read tools, and their actions as change tools | Per resource, related list and action, with attributes or in config, each with a scope and an ability; or a [whole panel](https://laravel-mcp-bridge.kayed.dev/sources/filament-panels#serve-the-whole-panel) at once | `/mcp/ops` |
 | `remote` | Tools re-exported from another MCP server | Per server | `/mcp/ops` |
 | `openapi` | Operations of an API the application calls | Per document | `/mcp/ops` |
 
-The Filament source can serve [several panels](https://laravel-mcp-bridge.kayed.dev/sources/filament#several-panels), each with its own scopes, authority, rate limit, tool prefix and server group. A tool is listed and called only for someone its panel lets in. A [panel with tenancy](https://laravel-mcp-bridge.kayed.dev/sources/filament#a-panel-with-tenancy) also needs an explicit setting and a tenant resolver; each call runs inside that tenant and checks the person's access to it.
+The Filament source can serve [several panels](https://laravel-mcp-bridge.kayed.dev/sources/filament-panels#several-panels), each with its own scopes, authority, rate limit, tool prefix and server group. A tool is listed and called only for someone its panel lets in. A [panel with tenancy](https://laravel-mcp-bridge.kayed.dev/sources/filament-panels#a-panel-with-tenancy) also needs an explicit setting and a tenant resolver; each call runs inside that tenant and checks the person's access to it.
 
 ## Two servers
 

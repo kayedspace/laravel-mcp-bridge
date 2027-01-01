@@ -53,60 +53,64 @@ The pages use Filament's own components, so there is no theme step and nothing t
 
 ## Serving resources
 
-Switch the Filament source on and list the resources an agent may read, each with the scope a token must hold and the ability its owner must pass:
+Switch the Filament source on and name the panel:
 
 ```php
 // config/mcp-bridge.php
 'sources' => [
-    'filament' => [
-        'enabled' => true,
-        'panel' => 'admin',
-        'resources' => [
-            App\Filament\Resources\TicketResource::class => [
-                'scopes' => ['tickets:read'],
-                'abilities' => ['view-tickets'],
-            ],
-        ],
-    ],
+    'filament' => ['enabled' => true, 'panel' => 'admin'],
 ],
+```
+
+Then declare a resource on its class, with the scope a token must hold and the ability its owner must pass:
+
+```php
+use KayedSpace\McpBridge\Attributes\McpAbility;
+use KayedSpace\McpBridge\Attributes\McpOutput;
+use KayedSpace\McpBridge\Attributes\McpScope;
+use KayedSpace\McpBridge\Attributes\McpTool;
+
+#[McpTool]
+#[McpScope('tickets:read')]
+#[McpAbility('view-tickets')]
+#[McpOutput(withhold: ['customer.address'])]
+class TicketResource extends Resource
+{
+    // ...
+}
 ```
 
 ```php
 Gate::define('view-tickets', fn (User $user): bool => $user->is_staff);
 ```
 
-The agent now has `filament_list_tickets` and `filament_get_ticket`.
+Or declare it in configuration, which changes no class:
+
+```php
+'filament' => [
+    'enabled' => true,
+    'panel' => 'admin',
+    'resources' => [
+        App\Filament\Resources\TicketResource::class => [
+            'scopes' => ['tickets:read'],
+            'abilities' => ['view-tickets'],
+            'withhold' => ['customer.address'],
+        ],
+    ],
+],
+```
+
+The agent now has two tools, both read-only:
 
 | Tool | Reads | Fields | Asks |
 | --- | --- | --- | --- |
-| `filament_list_<models>` | The list page's table query, with its scopes, a page at a time | The table's columns | `Resource::canViewAny()` |
-| `filament_get_<model>` | One record, found as the record's own page finds it | The infolist's entries, or the table's columns | `Resource::canView($record)` |
+| `filament_list_tickets` | The list page's table query, with its scopes, a page at a time. It takes the table's `search`, `sort`, `tab` and `filter`, and `fields` to choose columns | The table's columns | `Resource::canViewAny()` |
+| `filament_get_ticket` | One record, found as its own page finds it | The infolist's entries, or the table's columns | `Resource::canView($record)` |
 
-A list takes what the table offers a person: `search`, `sort`, `tab` and a `filter` per table filter, and `fields` to choose its columns, which is also how to ask for one the table keeps toggled off. Both tools are read-only. A record the resource's query hides is not found, with the same answer as one that does not exist.
-
-Fields are the stored values of plain columns and entries. A `hidden()` or `visible()` closure is asked on every call, as the person calling and of the record, so an agent gets a field only where that person sees it. A column hidden from everyone or whose value a closure computes is left out, an image is never sent, and the model's `$hidden` is respected. To keep a field from agents yourself, name it in the entry's `withhold`.
-
-### On the resource class
-
-The same settings can live on the resource, so an application whose resources sit in modules keeps each one's settings beside it:
-
-```php
-use KayedSpace\McpBridge\Attributes\McpAbility;
-use KayedSpace\McpBridge\Attributes\McpAction;
-use KayedSpace\McpBridge\Attributes\McpOutput;
-use KayedSpace\McpBridge\Attributes\McpScope;
-use KayedSpace\McpBridge\Attributes\McpTool;
-
-#[McpTool]
-#[McpScope('orders:read')]
-#[McpAbility('view-orders')]
-#[McpOutput(withhold: ['customer.address'])]
-#[McpAction('edit:refund', scopes: ['orders:write'], abilities: ['refund-orders'], confirm: true)]
-class OrderResource extends Resource
-{
-    // ...
-}
-```
+- **Values are the stored ones**, not what a column renders.
+- **A `hidden()` or `visible()` closure is asked on every call**, as the person calling, so an agent gets a field only where that person sees it.
+- **Left out**: a column hidden from everyone, one a closure computes, an image, and what the model's `$hidden` names.
+- **`withhold`** keeps any other field from agents.
 
 ### The whole panel
 
@@ -154,68 +158,83 @@ A panel can have settings of its own, written as its id keyed to an array:
 ],
 ```
 
-Here the support panel serves everything it shows behind its own scopes, asks its resources who may come in, and names its tools `filament_list_desk_orders`, while the admin panel serves only what you list. A panel's entry also takes `rate_limit`, and a `group` that places its tools on a server of their own.
+Here the support panel serves everything it shows, as `filament_list_desk_orders`, and the admin panel only what you declare. A panel's entry also takes `rate_limit`, `files`, `confirm_changes` and a `group`.
 
 ### A panel with tenancy
 
-A panel with tenancy is served when its entry says `'tenancy' => true` and your application binds the package's `ResolvesTenant` contract, which answers with the key of the tenant the request belongs to and also binds each package token to the tenant it was issued in. Each call then runs inside that tenant, for a person whose `canAccessTenant()` lets them in, with Filament's own scope filtering every record. An agent never names the tenant, and a call with no tenant is refused. [Serving a panel with tenancy](https://laravel-mcp-bridge.kayed.dev/sources/filament#a-panel-with-tenancy) has the rules.
+A panel with tenancy is served when its entry says `'tenancy' => true` and your application binds the package's `ResolvesTenant` contract, which answers with the key of the tenant the request belongs to and also binds each package token to the tenant it was issued in. Each call then runs inside that tenant, for a person whose `canAccessTenant()` lets them in, with Filament's own scope filtering every record. An agent never names the tenant, and a call with no tenant is refused. [Serving a panel with tenancy](https://laravel-mcp-bridge.kayed.dev/sources/filament-panels#a-panel-with-tenancy) has the rules.
 
 ## Serving related records
 
-The table of a relation manager, or of a page that manages related records, is served as a read tool of its own when you list it, by page and relationship:
+The table of a relation manager, or of a page that extends `ManageRelatedRecords`, is a read tool of its own. Declare it on that class:
 
 ```php
-'filament' => [
-    'enabled' => true,
-    'relations' => [
-        App\Filament\Resources\OrderResource::class => [
-            'view:notes' => ['scopes' => ['orders:read'], 'abilities' => ['view-orders']],
-            'payments:table' => ['scopes' => ['payments:read'], 'abilities' => ['view-payments']],
-        ],
+#[McpTool]
+#[McpScope('orders:read')]
+#[McpAbility('view-orders')]
+class NotesRelationManager extends RelationManager
+{
+    // ...
+}
+```
+
+Or in configuration, by page and relationship:
+
+```php
+'relations' => [
+    App\Filament\Resources\OrderResource::class => [
+        'view:notes' => ['scopes' => ['orders:read'], 'abilities' => ['view-orders']],
+        'payments:table' => ['scopes' => ['payments:read'], 'abilities' => ['view-payments']],
     ],
 ],
 ```
 
-| Entry | Is |
-| --- | --- |
-| `view:<relationship>`, `edit:<relationship>` | The relation manager for that relationship on the view or edit page |
-| `<page>:table` | The table of a page that extends `ManageRelatedRecords` |
-
-The agent now has `filament_list_order_related_notes`. It takes the order's key and what the table offers a person: `search`, `sort`, `tab`, `filter` and `fields`. It answers that order's notes alone, to someone who may open the page and whom `canViewForRecord()` lets in. Each row carries the key an action on it takes. The same settings can live on the relation manager as attributes: `#[McpTool]`, `#[McpScope]`, `#[McpAbility]` and `#[McpOutput(withhold: [...])]`. [Related records](https://laravel-mcp-bridge.kayed.dev/sources/filament#related-records) has the rules.
+The agent now has `filament_list_order_related_notes`. It takes the order's key and what the table offers a person, and answers that order's notes alone, to someone who may open the page and whom `canViewForRecord()` lets in. [Related records](https://laravel-mcp-bridge.kayed.dev/sources/filament-related-records) has the rules.
 
 ## Serving actions
 
-An action is served only when you list it, by page and name, with its own scopes and abilities:
+A button, a create page or an edit page becomes a tool that changes something. Declare each on the resource class, keyed by where a person clicks:
 
 ```php
-'filament' => [
-    'enabled' => true,
-    'actions' => [
-        App\Filament\Resources\OrderResource::class => [
-            'edit:refund' => ['scopes' => ['orders:write'], 'abilities' => ['refund-orders']],
-            'table:archive' => ['scopes' => ['orders:write'], 'abilities' => ['archive-orders']],
-            'create:create' => ['scopes' => ['orders:write'], 'abilities' => ['create-orders']],
-        ],
+use KayedSpace\McpBridge\Attributes\McpAction;
+
+#[McpAction('edit:refund', scopes: ['orders:write'], abilities: ['refund-orders'], confirm: true)]
+#[McpAction('create:create', scopes: ['orders:write'], abilities: ['create-orders'])]
+class OrderResource extends Resource
+{
+    // ...
+}
+```
+
+Or in configuration:
+
+```php
+'actions' => [
+    App\Filament\Resources\OrderResource::class => [
+        'edit:refund' => ['scopes' => ['orders:write'], 'abilities' => ['refund-orders'], 'confirm' => true],
+        'create:create' => ['scopes' => ['orders:write'], 'abilities' => ['create-orders']],
     ],
 ],
 ```
 
-| Entry | Is |
+| Key | Is |
 | --- | --- |
 | `index:<action>` | A header action of the list page |
 | `edit:<action>`, `view:<action>` | A header action of the edit or view page |
 | `table:<action>` | A record action of the list page's table |
 | `create:create`, `edit:save` | The create or edit page's own form |
 | `edit:<relationship>:<action>` | An action of a relation manager, such as attach, detach or a create |
+| `<page>:<action>`, `<page>:table:<action>` | An action of a page that manages related records |
 
-The tool is named `filament_<action>_<model>`, such as `filament_refund_order`. It takes the record's key and one argument per field of the action's form, typed from the fields and their validation rules. A call fills the form as a person would, then runs the action with its `authorize()` and `visible()` checks, its validation, its `before()` and `after()` hooks and its notifications, which come back in the answer.
+The tool is `filament_<action>_<model>`, such as `filament_refund_order`. It takes the record's key and one argument per field of the action's form. A call fills the form as a person would and runs the action with its `authorize()` and `visible()` checks, its validation, its hooks and its notifications, which come back in the answer.
 
-- **Confirmation.** By default, an action that asks for confirmation, is coloured `danger` or deletes a record answers first with a preview and a single-use confirmation handle.
-- **Secrets.** A form with a `password()` field is refused until its entry names the field in `accept_secrets`.
-- **Dependent choices.** A select whose options follow earlier answers is asked through the `options_for` argument, which returns the choices and runs nothing. The record to attach or associate is found the same way, by name, with `search`.
-- **Files.** With `'files' => true`, a `FileUpload` or a `SpatieMediaLibraryFileUpload` takes a file the agent sent first or, with the [upload link](https://laravel-mcp-bridge.kayed.dev/guide/uploads#an-upload-link) switched on, one its user sent through it. Filament checks and stores it. Off by default: a form that asks for a file is then refused unless `withhold_input` names the field.
+- **Confirmation.** An action that asks for confirmation, is coloured `danger` or deletes a record answers first with a preview and a single-use handle.
+- **Secrets.** A form with a `password()` field is refused until the action's entry in configuration names the field in `accept_secrets`.
+- **Fields agents never fill.** `withholdInput` on the attribute, or `withhold_input` in the entry, keeps one out while the action is still served.
+- **Dependent choices.** A select whose options follow earlier answers is asked through `options_for`, which returns the choices and runs nothing.
+- **Files.** With `'files' => true`, a `FileUpload` or a `SpatieMediaLibraryFileUpload` takes a file the agent sent first, or one its user sent through an [upload link](https://laravel-mcp-bridge.kayed.dev/guide/uploads#an-upload-link).
 
-Bulk actions, wizards and buttons that only open a URL are not served, and `mcp-bridge:lint` says why for each.
+Bulk actions, wizards and buttons that only open a URL are not served, and `mcp-bridge:tools --refused` says why for each. [Actions](https://laravel-mcp-bridge.kayed.dev/sources/filament-actions) and [forms](https://laravel-mcp-bridge.kayed.dev/sources/filament-forms) have the rules.
 
 ## Connecting an agent
 
@@ -294,7 +313,7 @@ php artisan vendor:publish --tag=mcp-bridge-translations
 
 | Topic | Page |
 | --- | --- |
-| Every setting, refusal and edge case of resources, related records and actions | [Filament resources](https://laravel-mcp-bridge.kayed.dev/sources/filament) |
+| Every setting and refusal | [Resources](https://laravel-mcp-bridge.kayed.dev/sources/filament), [related records](https://laravel-mcp-bridge.kayed.dev/sources/filament-related-records), [actions](https://laravel-mcp-bridge.kayed.dev/sources/filament-actions), [forms](https://laravel-mcp-bridge.kayed.dev/sources/filament-forms), [panels](https://laravel-mcp-bridge.kayed.dev/sources/filament-panels) |
 | The token and activity pages, and narrowing them for a team or tenant | [Filament guide](https://laravel-mcp-bridge.kayed.dev/guide/filament) |
 | Scopes, abilities, confirmation and idempotency | [Security](https://laravel-mcp-bridge.kayed.dev/guide/security) |
 | Binding tokens to a tenant | [Multi-tenancy](https://laravel-mcp-bridge.kayed.dev/guide/multi-tenancy) |
