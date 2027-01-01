@@ -1378,6 +1378,24 @@ describe('a list a person changes in the panel', function (): void {
         'one of them' => [fn (Get $get): bool => $get('key') === 'k1', '200'],
     ]);
 
+    it('is told by what one of them has locked, wherever that one was', function (): void {
+        $line = [Hidden::make('locked'), TextInput::make('name'), TextInput::make('price')->disabled(fn (Get $get): bool => (bool) $get('locked'))->dehydrated()];
+        $of = fn (?bool $locked, string $name, string $price): array => [...($locked === null ? [] : ['locked' => $locked]), 'name' => $name, 'price' => $price];
+        ($this->serve)(fn (): array => [Repeater::make('lines')->addable(false)->schema($line)]);
+        $this->expense->update(['lines' => [$of(false, 'Pen', '1'), $of(false, 'Ink', '2'), $of(true, 'Cap', '3')]]);
+
+        expect(($this->save)(['lines' => [$of(null, 'Cap 2', '3'), $of(null, 'Pen 2', '9')]])->structured['errors'] ?? [])->toBe([])
+            ->and($this->expense->refresh()->lines)->toBe([$of(true, 'Cap 2', '3'), $of(false, 'Pen 2', '9')]);
+
+        // And among blocks of another type.
+        ($this->serve)(fn (): array => [Builder::make('lines')->addable(false)->deletable(false)->blocks([Block::make('note')->schema([TextInput::make('text')]), Block::make('line')->schema($line)])]);
+        [$note, $block] = [fn (string $text): array => ['type' => 'note', 'data' => ['text' => $text]], fn (mixed ...$is): array => ['type' => 'line', 'data' => $of(...$is)]];
+        $this->expense->update(['lines' => [$note('A'), $block(true, 'Cap', '3'), $block(false, 'Pen', '1'), $note('B')]]);
+
+        expect(($this->save)(['lines' => [$block(null, 'Cap 2', '3'), $note('A'), $note('B'), $block(null, 'Pen 2', '9')]])->structured['errors'] ?? [])->toBe([])
+            ->and($this->expense->refresh()->lines)->toBe([$block(true, 'Cap 2', '3'), $note('A'), $note('B'), $block(false, 'Pen 2', '9')]);
+    });
+
     it('is nobody\'s where the list in it is as the form started it', function (): void {
         ($this->serve)(fn (): array => [TextInput::make('title')]);
         ExpenseResource::$actions = fn (): array => [

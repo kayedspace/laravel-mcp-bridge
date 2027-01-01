@@ -1189,9 +1189,14 @@ class FilamentAnswers
         // is. Asking each item sent of each saved one takes long, and only
         // then does a new one not answer for them all.
         $shut = fn (int|string $key, ?int $place): array => [...$ask($key, $place)['closed'], ...$ask($key, $place)['refused']];
-        $isLocked = function () use (&$locked, $heres, $items, $saved, $shut): bool {
-            return $locked ??= array_filter($heres, fn (int $here, int|string $key): bool => isset($saved[$here]) && $saved[$here]->type === ($items[$key]['type'] ?? null)
-                && (array_diff($shut($key, $here), $shut($key, null)) !== [] || array_diff($shut($key, null), $shut($key, $here)) !== []), ARRAY_FILTER_USE_BOTH) !== [];
+        $isLocked = function () use (&$locked, $items, $saved, $shut): bool {
+            return $locked ??= array_filter($saved, function (FilamentItem $one, int $place) use ($items, $shut): bool {
+                // By the one in its place, or else any other that could be it.
+                $keys = array_keys(array_filter($items, fn (array $item): bool => ($item['type'] ?? null) === $one->type));
+                $key = in_array($here = array_keys($items)[$place] ?? null, $keys, true) ? $here : $keys[0] ?? null;
+
+                return $key !== null && (array_diff($shut($key, $place), $shut($key, null)) !== [] || array_diff($shut($key, null), $shut($key, $place)) !== []);
+            }, ARRAY_FILTER_USE_BOTH) !== [];
         };
 
         foreach ($heres as $key => $here) {
