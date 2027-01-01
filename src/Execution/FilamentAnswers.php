@@ -19,9 +19,7 @@ use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\StateCasts\KeyValueStateCast;
 use Filament\Schemas\Schema;
 use Illuminate\Contracts\Support\Arrayable;
-use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Arr;
-use Illuminate\Support\Enumerable;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use KayedSpace\McpBridge\Data\Field;
@@ -59,9 +57,6 @@ class FilamentAnswers
 
     /** @var array<string, array<string, array<string, true>>> what is empty in the items a list had and no field holds, by the list's name and the item's type */
     protected array $empties = [];
-
-    /** @var array<string, array{list<string>, list<string>}> every name and value the record has under a name of its own, or none where nobody can tell, and all it has elsewhere */
-    protected array $recorded = [];
 
     /** @var array<string, array{list<array<array-key, mixed>>, mixed, string|null}> each list as it was last filled, by its state path: what the form held around it, what it holds, and why it is refused */
     protected array $filled = [];
@@ -938,7 +933,7 @@ class FilamentAnswers
                 $lists += $items === [] ? [] : [$path => $this->saved($field, self::name("{$name}.", (string) $path), $items)];
             }
 
-            $parts[$key] = [$type, is_array($data) ? $data : [], $closed + $open, $paths, $lists, $bare];
+            $parts[$key] = [$type, is_array($data) ? $data : [], $closed + $open, $paths, $lists];
         }
 
         foreach (array_intersect_key($parts, $schemas) as $key => [$type]) {
@@ -948,10 +943,8 @@ class FilamentAnswers
 
         $list->rawState($held);
 
-        $all = fn (string $path): array => array_filter(array_map(fn (array $part): mixed => self::at($part[1], $path), $parts), fn (mixed $one): bool => ! $this->isNothing($one));
-
-        return array_map(function (array $part) use ($name, $blanks, $again, $all): FilamentItem {
-            [$type, $data, $fields, $paths, $lists, $bare] = $part;
+        return array_map(function (array $part) use ($name, $blanks, $again): FilamentItem {
+            [$type, $data, $fields, $paths, $lists] = $part;
             $blank = $blanks[$type ?? ''] ?? [];
             $closed = array_map(fn (string $path): mixed => self::at($data, $path), array_combine($paths, $paths));
 
@@ -963,8 +956,7 @@ class FilamentAnswers
             }
 
             $own = array_filter($closed, fn (mixed $value, string|int $path): bool => ! $this->isLike($default = self::at($blank, (string) $path), $value)
-                && ($this->isSame($default, self::at($again[$type ?? ''] ?? [], (string) $path)) || $this->wasThere($value))
-                && ! (in_array((string) $path, $bare, true) && $this->isMadeUp($name, (string) $path, $value, $all((string) $path))), ARRAY_FILTER_USE_BOTH);
+                && ($this->isSame($default, self::at($again[$type ?? ''] ?? [], (string) $path)) || $this->wasThere($value)), ARRAY_FILTER_USE_BOTH);
 
             return new FilamentItem($type, $data, $fields, $closed, $own, $blank, $lists);
         }, array_values($parts));
@@ -981,76 +973,6 @@ class FilamentAnswers
         return $this->isStarted
             ? array_filter(Arr::flatten($this->defaults, 1), fn (mixed $given): bool => $this->isSame($given, $value)) !== []
             : ! $this->isNothing($value);
-    }
-
-    /**
-     * Whether the page made up what an item holds and the form has no field
-     * for, as it filled the form: the record has neither that name nor that
-     * value there, nor every item's value anywhere else. The page makes it
-     * again each time, and no agent can read it anywhere, so nothing is lost
-     * with it. Where the record has nothing under the list's name nobody can
-     * tell, and it is not.
-     *
-     * @param  array<array-key, mixed>  $all  what the items of the list have there
-     */
-    protected function isMadeUp(string $name, string $path, mixed $value, array $all): bool
-    {
-        [$there, $elsewhere] = $this->recorded[$at = Str::before($name, '.')] ??= $this->recorded($at);
-        $steps = self::steps($path);
-        // Yes is anywhere, and so is one letter of a few.
-        $isIn = fn (mixed $one, array $texts): bool => array_filter(Arr::flatten(Arr::wrap($one)), fn (mixed $text): bool => is_scalar($text) && ! is_bool($text) && $text !== '' && in_array((string) $text, $texts, true)) !== [];
-
-        return $there !== [] && ! in_array(end($steps), $there, true) && ! $isIn($value, $there)
-            && array_filter($all, fn (mixed $one): bool => ! $isIn($one, $elsewhere)) !== [];
-    }
-
-    /** @return array{list<string>, list<string>} every name and value the record has under one of its own, or none where nobody can tell, and all it has elsewhere */
-    protected function recorded(string $at): array
-    {
-        $record = $this->schema->getRecord();
-
-        // Never a method of its own, which could do anything.
-        return [
-            self::texts(match (true) {
-                is_array($record) => $record[$at] ?? null,
-                $record === null => null,
-                $record->relationLoaded($at) => $record->getRelation($at),
-                $record->hasAttribute($at) => $record->getAttribute($at),
-                default => null,
-            }) ?? [],
-            array_merge(...array_map(fn (mixed $one): array => self::texts($one) ?? [], array_values(Arr::except($record instanceof Model ? [...$record->getAttributes(), ...$record->getRelations()] : $record ?? [], $at)))),
-        ];
-    }
-
-    /** @return list<string>|null every name and value in this one, or null where nobody can tell */
-    protected static function texts(mixed $of): ?array
-    {
-        $left = [$of];
-        $there = [];
-
-        while ($left !== []) {
-            $one = array_pop($left);
-            $one = match (true) {
-                $one instanceof Model => $one->getAttributes(),
-                $one instanceof Enumerable => $one->all(),
-                $one instanceof Arrayable => $one->toArray(),
-                $one instanceof BackedEnum => $one->value,
-                // As the database keeps it, with no cast asked.
-                is_string($one) && Str::startsWith($one, ['[', '{']) && Str::isJson($one) => json_decode($one, true),
-                default => $one,
-            };
-
-            if (is_array($one)) {
-                array_push($there, ...(array_is_list($one) ? [] : array_map(strval(...), array_keys($one))));
-                array_push($left, ...array_values($one));
-            } elseif (is_scalar($one)) {
-                $there[] = (string) $one;
-            } elseif ($one !== null) {
-                return null;
-            }
-        }
-
-        return $there;
     }
 
     protected function isLike(mixed $one, mixed $other): bool

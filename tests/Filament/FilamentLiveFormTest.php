@@ -1420,23 +1420,19 @@ describe('a list a person changes in the panel', function (): void {
         }
     })->with([[['name' => 'Taxi', 'about' => null]], [['name' => 'Taxi', 'stops' => null]], [['name' => 'Taxi', 'about' => null, 'stops' => null, 'ref' => 't1']]]);
 
-    it('is not refused for what the page made up as it filled the form, unless the record has it', function (Closure $fill, mixed $kept, bool $isRecorded, array $meta = []): void {
+    it('is refused where it would lose what the page added as it filled the form, wherever that is from', function (string $refs): void {
         ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name')])]);
-        ExpenseResource::$fill = fn (array $data): array => [...$data, 'lines' => array_map($fill, $kept, array_keys($kept))];
-        $this->expense->update(['lines' => $kept, 'meta' => $meta]);
-        $result = ($this->save)(['lines' => [['name' => 'Pen'], ['name' => 'Cap']]]);
+        ExpenseResource::$fill = function (array $data): array {
+            $refs = array_column(array_map(fn (string $one): array => explode(':', $one), array_filter(explode(',', (string) $data['answer']))), 1, 0);
 
-        expect($result->isError)->toBe($isRecorded, $result->text)
-            ->and(array_column($this->expense->refresh()->lines, 'name'))->toBe($isRecorded ? array_column($kept, 'name') : ['Pen', 'Cap']);
-    })->with([
-        'a letter for each text' => [fn (string $name, int $at): array => ['name' => $name, 'letter' => 'ab'[$at]], ['Pen', 'Ink'], false],
-        'another name for what it has' => [fn (array $line, int $at): array => ['name' => $line['name'], 'line_id' => $line['id']], [['name' => 'Pen', 'id' => 7], ['name' => 'Ink', 'id' => 8]], true],
-        'the name it has in another item' => [fn (array $line, int $at): array => ['name' => $line['name'], 'letter' => 'ab'[$at]], [['name' => 'Pen', 'letter' => 'x'], ['name' => 'Ink']], true],
-        'the key each has on the record' => [fn (array $line, int|string $at): array => [...$line, 'slug' => $at], ['pen' => ['name' => 'Pen'], 'ink' => ['name' => 'Ink']], true],
-        'what each has in another column' => [fn (array $line, int $at): array => [...$line, 'ref' => ['p1', 'i2'][$at]], [['name' => 'Pen'], ['name' => 'Ink']], true, ['refs' => ['Pen' => 'p1', 'Ink' => 'i2']]],
-        'a letter one of them has in another column' => [fn (array $line, int $at): array => [...$line, 'letter' => 'ab'[$at]], [['name' => 'Pen'], ['name' => 'Ink']], false, ['answer' => 'b']],
-        'that each can be changed' => [fn (array $line, int $at): array => [...$line, 'is_open' => true], [['name' => 'Pen', 'paid' => false], ['name' => 'Ink', 'paid' => false]], false, ['is_new' => true]],
-    ]);
+            return [...$data, 'lines' => array_map(fn (array $line): array => [...$line, 'ref' => $refs[$line['name']] ?? "{$line['name']} made up"], $data['lines'])];
+        };
+        $this->expense->update(['answer' => $refs, 'lines' => $lines = [['name' => 'Pen'], ['name' => 'Ink']]]);
+
+        // Nobody can tell from here whether the page can read it again.
+        expect(($this->save)(['lines' => [['name' => 'Blue ink']]])->structured['errors']['lines'][0] ?? '')->toContain('[ref]')
+            ->and($this->expense->refresh()->lines)->toBe($lines);
+    })->with(['another column' => ['Pen:p1,Ink:i2'], 'nowhere' => ['']]);
 
     it('is not sent back where it holds a name no agent answers, whether it was guessed or not', function (array $security, string $name): void {
         config()->set('mcp-bridge.security', [...config('mcp-bridge.security'), ...$security]);

@@ -86,7 +86,7 @@ A list is replaced whole: a multiple select, a `CheckboxList`, a `TagsInput`, a 
 
 ### What no agent fills in an item
 
-An item can hold values an agent never fills: a `Hidden` key, a disabled price, or a reference an import wrote that the form has no field for. The list's description names the fields among them. Such a value stays with **its own item**, and a list that would lose one is refused.
+An item can hold values an agent never fills: a `Hidden` key, a disabled price, or what the form has no field for, such as a reference an import wrote or a key the page adds in `mutateFormDataBeforeFill()`. The list's description names the fields among them. Such a value stays with **its own item**, and a list that would lose one is refused.
 
 A list carries no row ids, so which saved item one that is sent is has to be told, and it is never guessed:
 
@@ -104,9 +104,10 @@ So let the tool that reads the record **show** those fields, and have the agent 
 | A saved item with values of its own is missing, and one that was sent could be it or a new one | Send the item as it was read, or make the two changes in two calls: one that leaves the old item out, one that adds the new one |
 | A value no saved item has, values of two items in one, or one item sent twice | Send each with its own |
 | A value under a name of `security.redact` or `security.withhold` | Leave it out. It stays with the item |
+| An item sent without a key the page adds to each one and only the page needs | Work it out where the page shows it, and leave it out of the form's data |
 | A list whose items hold a file, a secret or a field [no agent fills by setting](#fields-an-agent-never-fills) | Leave the list out |
 
-A list whose items hold no such value is never refused for this, and nor is one of a new record. What the page makes up as it fills the form, such as a letter for each choice, is no such value where the form has no field for it and the record does not hold it. A total that a hook of the item works out is worked out again.
+A list whose items hold no such value is never refused for this, and nor is one of a new record. A total that a hook of the item works out is worked out again.
 
 ## Ask for the choices of a field
 
