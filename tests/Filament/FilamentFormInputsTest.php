@@ -159,6 +159,8 @@ describe('the limits a form publishes', function (): void {
     });
 
     it('never publishes the day the manifest was built', function (): void {
+        // Not in the month of the example its description writes a date as.
+        $this->travelTo('2031-05-06');
         serveExpenseForm(fn (): array => [DatePicker::make('answer')->minDate(now())]);
 
         expect(described($this->mcpTool('filament_create_expense')->input->get('answer')))
@@ -661,6 +663,8 @@ describe('an answer to one field of a form', function (): void {
             TextInput::make('answer'),
         ]);
 
+        $this->expense->update(['lines' => []]);
+
         ($this->send)('filament_save_expense', false, ['lines' => [['name' => 'a'], ['name' => 'b', 'code' => 'Own']]]);
 
         expect($this->expense->refresh()->lines)->toEqual([['name' => 'a', 'code' => 'A'], ['name' => 'b', 'code' => 'Own']])
@@ -877,6 +881,7 @@ describe('an answer to one field of a form', function (): void {
 
     it('is refused for a field a list\'s item closes, unless it is empty', function (Closure $list, Closure $as, Closure $size, string $says): void {
         serveExpenseForm(fn (): array => $list([TextInput::make('kind'), $size(TextInput::make('size'))]));
+        $this->expense->update(['lines' => []]);
         $send = fn (array $items): ToolResult => ($this->send)('filament_save_expense', false, ['lines' => $as($items)]);
         $errors = $send([['kind' => 'bag', 'size' => 3]])->structured['errors'] ?? [];
 
