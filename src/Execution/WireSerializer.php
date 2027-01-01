@@ -124,39 +124,20 @@ class WireSerializer
     }
 
     /**
-     * The fields that carry a staged file rather than a value, as path => id.
-     *
-     * They are kept out of the body: the executor turns each id into a real
-     * UploadedFile and attaches it where the application's own file rules
-     * will find it.
-     *
-     * @return array<string, string>
-     */
-    public function uploads(ToolCall $call): array
-    {
-        $uploads = [];
-
-        foreach ($call->definition->input->fields as $field) {
-            if ($field->format !== Uploads::FORMAT || $field->hidden) {
-                continue;
-            }
-
-            $value = $call->argument($field->path);
-
-            if (is_string($value) && $value !== '') {
-                $uploads[$field->path] = $value;
-            }
-        }
-
-        return $uploads;
-    }
-
-    /**
      * @return array<array-key, mixed>
      */
     protected function collect(ToolCall $call, WireIn $in): array
     {
         $values = [];
+        $twins = [];
+
+        // A hidden field is out of these, and one filled from the actor is
+        // filled: a route's controller usually sets it itself, and a value it
+        // then overwrites costs nothing, while a body that omits it entirely
+        // is how a non-nullable column fails. Only where the request creates:
+        // on an update the field is the record's owner, and the policy that
+        // allowed the update was never asked about reassigning it.
+        $arguments = $call->visibleArguments($this->creates($call));
 
         foreach ($call->definition->input->fields as $field) {
             if ($field->wire?->in !== $in) {
@@ -167,35 +148,8 @@ class WireSerializer
             // because the application does not fill it: the request expects
             // it from whoever is calling.
             if ($field->filledFrom === 'confirmation') {
-                $base = $call->argument((string) Str::beforeLast($field->path, '_confirmation'));
+                $twins[$field->path] = data_get($arguments, (string) Str::beforeLast($field->path, '_confirmation'));
 
-                if ($base !== null) {
-                    $values[$field->wire->name] = $base;
-                }
-
-                continue;
-            }
-
-            // Filled from the actor, not from the agent and not from
-            // nowhere: a route's controller usually sets this itself, and a
-            // value it then overwrites costs nothing, while a body that
-            // omits it entirely is how a non-nullable column fails. Only
-            // where the request creates: on an update the field is the
-            // record's owner, and the policy that allowed the update was
-            // never asked about reassigning it.
-            if ($field->filledFrom === 'auth') {
-                $value = $this->creates($call) ? $call->filledFromActor() : null;
-
-                if ($value !== null) {
-                    $values[$field->wire->name] = $value;
-                }
-
-                continue;
-            }
-
-            // Every other hidden field is the application's to fill, never
-            // the agent's.
-            if ($field->hidden) {
                 continue;
             }
 
@@ -205,12 +159,7 @@ class WireSerializer
                 continue;
             }
 
-            // A staged file travels as a file, not as the id the agent sent.
-            if ($field->format === Uploads::FORMAT) {
-                continue;
-            }
-
-            $value = $call->argument($field->path);
+            $value = data_get($arguments, $field->path);
 
             if ($value === null) {
                 continue;
@@ -218,6 +167,14 @@ class WireSerializer
 
             Arr::set($values, $field->path, $this->value($field, $this->bounded($field, $value)));
         }
+
+        // After the group one can be in, which is copied whole.
+        foreach (array_filter($twins, fn (mixed $twin): bool => $twin !== null) as $path => $twin) {
+            Arr::set($values, $path, $twin);
+        }
+
+        // A staged file travels as a file, not as the id the agent sent.
+        Arr::forget($values, array_keys(Uploads::in($call)));
 
         return $values;
     }

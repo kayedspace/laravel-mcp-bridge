@@ -9,6 +9,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
 use KayedSpace\McpBridge\Contracts\StoresAudit;
 use KayedSpace\McpBridge\Data\AuditEntry;
+use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\FilamentActionTarget;
 use KayedSpace\McpBridge\Data\RouteTarget;
 use KayedSpace\McpBridge\Data\ToolCall;
@@ -43,20 +44,24 @@ class AuditRecorder
             status: $status,
             durationMs: $durationMs,
             confirmed: $call->confirm !== null,
-            masked: $this->masked($call->definition, $result),
+            // A secret whose name is misspelt is still one, and no setting
+            // knows the name, whoever refused the call.
+            masked: [...$this->masked($call->definition, $result), ...$call->definition->input->undeclared($call->arguments)],
         ));
     }
 
     /**
      * A call to a name no tool has. There is no definition, so the name as
-     * sent stands in for one, cut to fit, under the source `unknown`.
+     * sent stands in for one, cut to fit, under the source `unknown`. Nothing
+     * says which argument is a secret or a whole file either, as with
+     * `upload_file` while it is switched off, so only their names are kept.
      *
      * @param  array<string, mixed>  $arguments
      */
     public function recordUnknown(string $name, string $server, Authenticatable $actor, array $arguments, ?string $client, string $requestId, ToolResult $result): void
     {
         if ($this->enabled()) {
-            $this->store->record($this->entry(mb_substr($name, 0, 255), 'unknown', $server, $actor, $arguments, $client, $requestId, Outcome::Refused, $result));
+            $this->store->record($this->entry(mb_substr($name, 0, 255), 'unknown', $server, $actor, array_fill_keys(array_keys($arguments), '[redacted]'), $client, $requestId, Outcome::Refused, $result));
         }
     }
 
@@ -112,10 +117,16 @@ class AuditRecorder
             $entries = $this->config->array('mcp-bridge.sources.filament.actions', [])[$definition->target->resource] ?? null;
             $entry = is_array($entries) ? ($entries[$definition->target->entry()] ?? null) : null;
 
-            foreach (is_array($entry) && is_array($entry['accept_secrets'] ?? null) ? $entry['accept_secrets'] : [] as $path) {
-                // A form built per record takes its answers under `data`.
-                $paths = is_string($path) ? [...$paths, $path, "data.{$path}"] : $paths;
-            }
+            $paths = array_filter([...$paths, ...(is_array($entry) && is_array($entry['accept_secrets'] ?? null) ? $entry['accept_secrets'] : [])], 'is_string');
+
+            // A form built per record takes its answers under `data`, and so
+            // does each block of a Builder, which no setting names.
+            $paths = array_merge(...array_map(fn (string $path): array => array_reduce(
+                explode('.', Field::unstarred($path)),
+                fn (array $named, string $segment): array => [...array_map(fn (string $at): string => "{$at}{$segment}.", $named), ...array_map(fn (string $at): string => "{$at}data.{$segment}.", $named)],
+                [''],
+            ), array_values($paths)));
+            $paths = array_map(fn (string $path): string => rtrim($path, '.'), $paths);
         }
 
         return array_values(array_filter($paths, 'is_string'));

@@ -28,8 +28,16 @@ class CaseResource extends Resource
 
     protected static ?string $slug = 'cases';
 
+    /** Set by a test, for a confirmation that names the record by it. */
+    public static ?string $titled = null;
+
     /** Set by a test, for layouts that show the records a ticket is linked to. */
     public static bool $linked = false;
+
+    public static function getRecordTitleAttribute(): ?string
+    {
+        return self::$titled;
+    }
 
     public static function lead(): bool
     {

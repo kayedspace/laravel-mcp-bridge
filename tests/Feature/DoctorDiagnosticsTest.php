@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Contracts\Http\Kernel;
+use Illuminate\Filesystem\Filesystem;
 use Illuminate\Foundation\Http\Middleware\InvokeDeferredCallbacks;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\Schema;
@@ -14,9 +15,12 @@ use KayedSpace\McpBridge\Doctor\Diagnostics\CacheStoreIsShared;
 use KayedSpace\McpBridge\Doctor\Diagnostics\GuardsAreDefined;
 use KayedSpace\McpBridge\Doctor\Diagnostics\KillSwitchIsClear;
 use KayedSpace\McpBridge\Doctor\Diagnostics\ManifestIsCurrent;
+use KayedSpace\McpBridge\Doctor\Diagnostics\SchemaFallbackIsRead;
 use KayedSpace\McpBridge\Doctor\Diagnostics\StdioActorResolves;
 use KayedSpace\McpBridge\Doctor\Diagnostics\TablesExist;
+use KayedSpace\McpBridge\Doctor\Diagnostics\ToolsFitTheirLimits;
 use KayedSpace\McpBridge\Http\Middleware\EnsureMcpAccess;
+use KayedSpace\McpBridge\McpBridgeServiceProvider;
 use KayedSpace\McpBridge\Security\KillSwitch;
 use KayedSpace\McpBridge\Security\ScopeRepository;
 use KayedSpace\McpBridge\Tests\Fixtures\AgentUser;
@@ -198,4 +202,35 @@ it('says nothing of the owner column when the guard\'s users are not models', fu
     config()->set('auth.providers.users.model', null);
 
     expect(app(Checkup::class)->ownerKeyType())->toBeNull();
+});
+
+it('fails on a server that holds too many tools, and on a schema document nobody can read', function (): void {
+    expect(app(ToolsFitTheirLimits::class)->check()->status)->toBe(Status::Skip)
+        ->and(app(SchemaFallbackIsRead::class)->check()->status)->toBe(Status::Skip)
+        ->and(app(Doctor::class)->registered())->toContain(ToolsFitTheirLimits::class, SchemaFallbackIsRead::class);
+
+    defineApiRoutes();
+    config(['mcp-bridge.servers.default.max_tools' => 1, 'mcp-bridge.schema.openapi' => '/no/such/document.json']);
+
+    expect(app(ToolsFitTheirLimits::class)->check())->status->toBe(Status::Fail)->summary->toContain('default')
+        ->and(app(SchemaFallbackIsRead::class)->check()->status)->toBe(Status::Fail);
+});
+
+it('publishes only the migrations the application has no copy of', function (): void {
+    $directory = sys_get_temp_dir().'/'.uniqid('migrations');
+    mkdir($directory.'/migrations', recursive: true);
+    app()->useDatabasePath($directory);
+    $offered = fn (): array => array_map(basename(...), array_values((new ReflectionMethod(McpBridgeServiceProvider::class, 'unpublishedMigrations'))->invoke(new McpBridgeServiceProvider(app()))));
+    $all = array_map(basename(...), glob(__DIR__.'/../../database/migrations/*.php') ?: []);
+
+    expect($offered())->toBe($all);
+
+    // As published a year later, each under a date of its own.
+    foreach (array_slice($all, 0, -1) as $migration) {
+        touch($directory.'/migrations/'.preg_replace('/^\d{4}/', '2027', $migration));
+    }
+
+    expect($offered())->toBe(array_slice($all, -1));
+
+    (new Filesystem)->deleteDirectory($directory);
 });

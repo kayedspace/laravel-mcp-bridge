@@ -10,6 +10,7 @@ use KayedSpace\McpBridge\Data\ToolDefinition;
 use KayedSpace\McpBridge\Execution\IdempotencyKeys;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Resources\ResourceRegistry;
+use KayedSpace\McpBridge\Uploads\UploadLinks;
 use KayedSpace\McpBridge\Uploads\Uploads;
 use ReflectionClass;
 
@@ -139,13 +140,18 @@ class Instructions
     /** @param list<ToolDefinition> $definitions */
     protected function uploads(array $definitions): ?string
     {
-        if (! $this->config->boolean('mcp-bridge.uploads.enabled', true)) {
-            return null;
-        }
+        $inline = $this->config->boolean('mcp-bridge.uploads.enabled', true);
+        $link = UploadLinks::enabled($this->config);
 
         foreach ($definitions as $definition) {
             if (Uploads::wanted($definition->input)) {
-                return 'Where a tool takes a file, call upload_file first and pass the reference it returns in the file argument.';
+                return match (true) {
+                    $link => 'Where a tool takes a file, call request_upload first and give the user the link it returns, then pass its upload_id in the file argument once the file is sent. '
+                        .($inline ? 'For a small file you hold yourself, upload_file takes its contents instead. ' : '')
+                        .'MCP_BRIDGE_UPLOAD_PENDING: the file has not arrived yet; ask the user, then make the same call again.',
+                    $inline => 'Where a tool takes a file, call upload_file first and pass the upload_id it returns in the file argument.',
+                    default => null,
+                };
             }
         }
 

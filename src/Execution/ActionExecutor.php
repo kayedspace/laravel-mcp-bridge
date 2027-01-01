@@ -13,8 +13,10 @@ use Illuminate\Contracts\Validation\Factory as ValidationFactory;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Routing\Redirector;
 use Illuminate\Routing\Route;
+use Illuminate\Support\Arr;
 use Illuminate\Validation\ValidationException;
 use KayedSpace\McpBridge\Contracts\ExecutesTools;
 use KayedSpace\McpBridge\Data\ClassTarget;
@@ -26,6 +28,7 @@ use KayedSpace\McpBridge\Schema\FormRequestReader;
 use KayedSpace\McpBridge\Schema\ParameterMapper;
 use KayedSpace\McpBridge\Schema\ParameterSchema;
 use KayedSpace\McpBridge\Support\Keys;
+use KayedSpace\McpBridge\Uploads\UploadStore;
 use ReflectionMethod;
 use RuntimeException;
 use Throwable;
@@ -54,6 +57,7 @@ class ActionExecutor implements ExecutesTools
         protected AttributeReader $attributes,
         protected SignatureRecords $records,
         protected McpBridgeManager $bridge,
+        protected UploadStore $uploads,
     ) {}
 
     public function execute(ToolCall $call): SourceResult
@@ -137,6 +141,13 @@ class ActionExecutor implements ExecutesTools
         // an action without rules is no more reachable than one with them.
         $arguments = $call->visibleArguments();
 
+        // The file itself, as a browser's upload is, for the id of a staged one.
+        foreach ($this->uploads->claimed($call) as $path => $file) {
+            Arr::set($arguments, $path, $file);
+        }
+
+        $arguments = Keys::strings($arguments);
+
         $request = $this->attributes->read($target->class, $target->method)->input?->request;
 
         if ($request !== null) {
@@ -218,7 +229,11 @@ class ActionExecutor implements ExecutesTools
             $route->setParameter($name, $record);
         }
 
-        $request = $class::createFrom(Request::create('/', 'POST', $arguments));
+        // Beside the input and not in it, as a browser sends one.
+        $files = array_filter(Arr::dot($arguments), fn (mixed $value): bool => $value instanceof UploadedFile);
+        Arr::forget($arguments, array_keys($files));
+
+        $request = $class::createFrom(Request::create('/', 'POST', $arguments, files: Arr::undot($files)));
         $request->setContainer($this->container);
         $request->setRedirector($this->container->make(Redirector::class));
         $request->setUserResolver(fn (): Authenticatable => $actor);

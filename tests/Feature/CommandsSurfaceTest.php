@@ -318,7 +318,7 @@ describe('mcp-bridge:export', function (): void {
 
         $before = collect(json_decode((string) file_get_contents($path), true))
             ->reject(fn (array $tool): bool => $tool['name'] === 'list_courses')
-            ->map(fn (array $tool): array => $tool['name'] === 'get_course' ? [...$tool, 'description' => 'Older words.'] : $tool)
+            ->map(fn (array $tool): array => $tool['name'] === 'get_course' ? [...$tool, 'description' => 'Older words.', 'authority' => [...$tool['authority'], 'scopes' => ['older'], 'confirm' => true]] : $tool)
             ->push(['name' => 'retired_tool'])
             ->values()
             ->all();
@@ -327,7 +327,7 @@ describe('mcp-bridge:export', function (): void {
         $this->artisan("mcp-bridge:export --diff={$path}")
             ->expectsOutputToContain('+ list_courses')
             ->expectsOutputToContain('- retired_tool')
-            ->expectsOutputToContain('~ get_course (description)')
+            ->expectsOutputToContain('~ get_course (description, authority.scopes, authority.confirm)')
             ->assertExitCode(1);
 
         unlink($path);

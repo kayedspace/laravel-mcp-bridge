@@ -17,6 +17,7 @@ use KayedSpace\McpBridge\Lint\Linter;
 use KayedSpace\McpBridge\Manifest\CompileResult;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Tests\Fixtures\Http\EchoRouteController;
+use KayedSpace\McpBridge\Tests\Fixtures\Http\HandoverController;
 use KayedSpace\McpBridge\Tests\Fixtures\Http\ParcelController;
 
 /** Routes that answer their own name, each made a tool. */
@@ -135,3 +136,21 @@ it('tells apart two domains that share a path', function (): void {
         ->and(toolFor($tools, 'admin.stats')->input->get('day')?->type->value)->toBe('integer')
         ->and(toolFor($tools, 'shop.stats')->input->get('day')?->type->value)->toBe('string');
 });
+
+it('takes what an agent never sends out of a group and a list, before it is confirmed and when it runs', function (string $verb): void {
+    $tools = pathRoutes(fn () => Route::match([$verb], 'handovers', HandoverController::class)->name('handovers.store'));
+    $tool = toolFor($tools, 'handovers.store');
+    $run = fn (array $arguments, ?string $confirm = null): ToolResult => app(ToolRunner::class)->run(callTool($tool, $arguments, confirm: $confirm));
+    $sent = fn (int $owner, string $internal): array => [
+        'meta' => ['label' => 'ok', 'owner' => $owner, 'internal' => $internal, 'pin' => '12'],
+        'lines' => [['name' => 'a', 'owner' => $owner, 'internal' => $internal], ['name' => 'b']],
+    ];
+
+    // Agreed to with one set of them, and called with another.
+    $handle = $run($sent(1, 'a'))->structured['confirmation']['handle'] ?? null;
+    $answer = $run($sent(27, 'b'), $handle);
+    $owner = $verb === 'post' ? ['owner' => 1] : [];
+
+    expect($answer->isError)->toBeFalse($answer->text)
+        ->and($answer->structured['data'])->toEqual(['meta' => ['label' => 'ok', 'pin' => '12', ...$owner], 'lines' => [['name' => 'a', ...$owner], ['name' => 'b', ...$owner]]]);
+})->with(['a create' => 'post', 'an update' => 'put']);

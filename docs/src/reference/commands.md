@@ -19,7 +19,7 @@ All commands are registered when the application runs in the console. Two groups
 | [`mcp-bridge:kill`](#mcp-bridge-kill) | Switch a tool, source, server or everything off. |
 | [`mcp-bridge:prune-audit`](#mcp-bridge-prune-audit) | Delete old audit entries. |
 | [`mcp-bridge:prune-tokens`](#mcp-bridge-prune-tokens) | Delete tokens that stopped working. |
-| [`mcp-bridge:prune-uploads`](#mcp-bridge-prune-uploads) | Delete staged files never used. |
+| [`mcp-bridge:prune-uploads`](#mcp-bridge-prune-uploads) | Delete old staged files. |
 
 ## mcp-bridge:install
 
@@ -115,7 +115,7 @@ php artisan mcp-bridge:export [--format=json] [--path=] [--diff=]
 
 Compiles fresh and writes every tool as JSON (the default) or Markdown (`--format=markdown`) to standard output, or to `--path`. The Markdown lists each tool's description, source, target, safety, scopes and visible inputs. Read it the way an agent would.
 
-`--diff` compares the compiled tools with an earlier JSON export instead of writing them: `+` a tool that is new, `-` one that is gone, `~` one that changed, with the keys that differ (`description`, `input`, `authority` and so on). It exits `0` when nothing differs, `1` when something does and `2` when the file is not an export, so a CI step can fail a pull request that changes what agents can reach:
+`--diff` compares the compiled tools with an earlier JSON export instead of writing them: `+` a tool that is new, `-` one that is gone, `~` one that changed, with the keys that differ (`description`, `input`, `authority.scopes` and so on). It exits `0` when nothing differs, `1` when something does and `2` when the file is not an export, so a CI step can fail a pull request that changes what agents can reach, and the same command says what an upgrade of this package changed:
 
 ```bash
 php artisan mcp-bridge:export --path=tools.json   # committed
@@ -145,13 +145,17 @@ Runs these checks and prints `ok` or `look at this` for each:
 - each `auth:` guard named in a server's middleware is defined (and tells you to "define it in config/auth.php");
 - each `throttle:` limiter named is defined (and tells you to "define it in a service provider");
 - when `local` is on, who stdio calls run as: the service account, or a `security.local_actor` that resolves to a user;
-- when `sources.filament` is on, that `filament/filament` is installed and that the panel `sources.filament.panel` names is registered, because without either the source compiles to no tools rather than failing;
+- when `sources.filament` is on, that `filament/filament` is installed, that it and Livewire have [what the source relies on](/sources/filament#filament-versions), and that the panel `sources.filament.panel` names is registered, because without any of these the source leaves tools out rather than failing;
 - "OpenAPI schema fallback": when `schema.openapi` is set, that the document it names can be read, or that `dedoc/scramble` is installed and generates one, because otherwise a route without rules gets no fields from it;
 - the cache store: `cache.default` must not resolve to the `array` or `null` driver, because confirmation handles, idempotency keys and job statuses live in the cache and need a store every worker shares;
 - "Call middleware": each class in `execution.middleware` exists and has a `handle()` method, because a missing one stops every call;
 - the compiled manifest: fine when the file exists or `discovery.cache` is off. Outside production a missing file is fine too ("compiled on demand; run mcp-bridge:cache in your deploy"); in production it fails until the file is written;
+- `Tools on server [<key>]`: a server with a [`max_tools`](/reference/configuration#servers) holds no more than it;
 - the `tokens`, `audit` and `kills` tables exist ("run migrate");
+- "Upload columns": the [table of staged files](/guide/uploads#ownership-and-lifetime) has the columns for the server and tenant of each ("run migrate"). It is left out while the table does not exist, unless `uploads.link.enabled` is on;
 - when `ResolvesTenant` is bound, the tokens table has its `binding` column, without which every token is refused ("run migrate");
+- `OAuth sign-in [<key>]`: a server with a [sign-in of its own](/guide/users-agents#a-sign-in-per-server) has what Passport needs to follow it;
+- "Audit context column": when `AddsAuditContext` is bound, the audit table has the `context` column its answers are kept in ("run migrate");
 - "Audit rows written": with the `database` audit driver, that Laravel's `InvokeDeferredCallbacks` middleware is global or on each server's route, because without it no row is written, which is usual in an application that kept its `app/Http/Kernel.php` from Laravel 10 ([what to add](/guide/getting-started#install));
 - "Token owner key type": the tokens table's `tokenable_id` can hold the keys of the `mcp-bridge` guard's user model (an integer column for integer keys, a text or `uuid` column for uuids, a text column for ulids), because otherwise every token issued fails; it names the [`database.morph_key_type`](/reference/configuration#database) value to set;
 - what the kill switch has turned off.
@@ -183,7 +187,7 @@ Prints ready-to-paste setup for one client. The URL is `app.url` plus the chosen
 
 A command-configured client is run through its binary on the PATH; when the binary is missing, `--apply` fails and prints the command to run where it is. A merged file keeps every other server already listed in it, and then holds the token, so keep it out of version control. `--token` is required with `--apply` over HTTP.
 
-`--skill` also writes the server's instructions, the text a client receives at `initialize`, as a Claude Code skill at `.claude/skills/<app>-mcp/SKILL.md` under the application's base path, for a team that keeps skills in the repository. See [what the agent is told](/guide/ai-agents#what-the-agent-is-told).
+`--skill` also writes the server's instructions, the text a client receives at `initialize`, as a Claude Code skill at `.claude/skills/<app>-mcp/SKILL.md` under the application's base path, for a team that keeps skills in the repository. The client's entry and this file are both named for `app.name`, whichever `--server` they are for, so those of a second server replace the first's: rename the first before you add another. See [what the agent is told](/guide/ai-agents#what-the-agent-is-told).
 
 `--stdio` prints the setup for running the application as a subprocess instead, and `--apply` applies that the same way: each client's own stdio form running `php artisan mcp:start <server>`, as an `mcp add` command or a block with `command` and `args`. It warns when `local` is off or `security.local_actor` names nobody, because a subprocess carries no token. See [over stdio](/guide/connecting-clients#over-stdio).
 
@@ -242,4 +246,4 @@ Deletes tokens that were revoked or expired more than `--days` ago. They are kep
 php artisan mcp-bridge:prune-uploads [--older-than=]
 ```
 
-Deletes staged files, and their rows, that were created longer ago than the window, whether or not a tool claimed them. `--older-than` takes `30s`, `5m`, `2h` or `1d` style durations and defaults to `uploads.ttl`. A file its disk does not delete keeps its row, so the next run tries it again, and the command says how many were kept and exits non-zero once it has been through the rest.
+Deletes staged files, and their rows, older than the window, whether or not a tool claimed them. A file sent through a link counts from when it arrived, and a link that got no file goes once it has ended. `--older-than` takes `30s`, `5m`, `2h` or `1d` style durations and defaults to `uploads.ttl`. A file its disk does not delete keeps its row, so the next run tries it again, and the command says how many were kept and exits non-zero once it has been through the rest.

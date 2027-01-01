@@ -12,6 +12,8 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use KayedSpace\McpBridge\Contracts\ExecutesTools;
 use KayedSpace\McpBridge\Data\ClassTarget;
 use KayedSpace\McpBridge\Data\SourceResult;
@@ -70,6 +72,8 @@ class ModelExecutor implements ExecutesTools
             return SourceResult::failed(404, ['message' => 'No such record.'], null, [
                 'code' => 'MCP_BRIDGE_NOT_FOUND',
             ]);
+        } catch (ValidationException $exception) {
+            return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => $exception->errors()]);
         } catch (HttpException $exception) {
             // A filter, sort or include the declaration does not allow: the
             // query layer answers 400 with the allowed names, as for a route.
@@ -190,7 +194,7 @@ class ModelExecutor implements ExecutesTools
         // Not filled from the actor here: the field is the record's owner,
         // and the policy that allowed the update was asked "may update",
         // never "may reassign".
-        $record->fill($this->attributes($call, except: [$record->getKeyName()], fill: false));
+        $record->fill($this->withHeld($record, $call, $this->attributes($call, except: [$record->getKeyName()], fill: false)));
 
         if (! $record->save()) {
             return $this->cancelled('updated');
@@ -254,22 +258,14 @@ class ModelExecutor implements ExecutesTools
     {
         $attributes = [];
 
+        // A model write has no controller to fill a field from the actor, so
+        // it is filled here. Without it the field is hidden from the agent
+        // and set by nobody, which a non-nullable column turns into a failure
+        // every time rather than a security measure.
+        $arguments = $call->visibleArguments($fill);
+
         foreach ($call->definition->input->fields as $field) {
-            // A model write has no controller to fill this, so the executor
-            // does. Without it the field is hidden from the agent and set by
-            // nobody, which a non-nullable column turns into a failure every
-            // time rather than a security measure.
-            if ($field->filledFrom === 'auth' && ! in_array($field->path, $except, true)) {
-                $value = $fill ? $call->filledFromActor() : null;
-
-                if ($value !== null) {
-                    $attributes[$field->path] = $value;
-                }
-
-                continue;
-            }
-
-            if ($field->wire?->in !== WireIn::Body || $field->hidden) {
+            if ($field->wire?->in !== WireIn::Body && $field->filledFrom !== 'auth') {
                 continue;
             }
 
@@ -277,13 +273,56 @@ class ModelExecutor implements ExecutesTools
                 continue;
             }
 
-            $value = $call->argument($field->path);
+            $value = data_get($arguments, $field->path);
 
             if ($value !== null) {
-                $attributes[$field->path] = $value;
+                Arr::set($attributes, $field->path, $value);
             }
         }
 
+        /** @var array<string, mixed> $attributes */
+        return $attributes;
+    }
+
+    /**
+     * The attributes of an update with what an agent is never offered, such
+     * as a file or the owner inside a group, as the record has it: a column
+     * that holds a group is written whole. A list's items carry no key to
+     * find theirs by, so a list that holds one is kept whole, and refused
+     * when it is sent.
+     *
+     * @param  array<string, mixed>  $attributes
+     * @return array<string, mixed>
+     */
+    protected function withHeld(Model $record, ToolCall $call, array $attributes): array
+    {
+        // Whether or not the model shows them, which says nothing of a write.
+        $saved = (clone $record)->setVisible([])->setHidden([])->setAppends([])->attributesToArray();
+        $errors = [];
+
+        foreach ($call->definition->input->fields as $field) {
+            $top = explode('.', $field->path, 2)[0];
+
+            if (! $field->hidden || $top === $field->path || ! is_array($attributes[$top] ?? null)) {
+                continue;
+            }
+
+            $path = Str::before($field->path, '.*');
+
+            if ($path !== $field->path && Arr::get($attributes, $path) !== null) {
+                if (Arr::get($saved, $path, []) !== []) {
+                    $errors[$path] = ["[{$path}] holds [{$field->path}], which is never taken from an agent, so a list sent would lose what is saved there; leave [{$path}] out."];
+                }
+            } elseif (Arr::has($saved, $path)) {
+                Arr::set($attributes, $path, Arr::get($saved, $path));
+            }
+        }
+
+        if ($errors !== []) {
+            throw ValidationException::withMessages($errors);
+        }
+
+        /** @var array<string, mixed> $attributes */
         return $attributes;
     }
 

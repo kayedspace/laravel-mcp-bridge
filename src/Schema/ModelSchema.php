@@ -232,12 +232,21 @@ class ModelSchema
     protected function fromRules(string $model, string $rules): InputSchema
     {
         $schema = InputSchema::empty();
+        $files = [];
 
         foreach ($this->requests->rulesFor($rules, [Str::snake(class_basename($model)) => $model]) as $path => $rule) {
-            $schema = $schema->with($this->rules->map((string) $path, $rule, WireIn::Body));
+            $schema = $schema->with($field = $this->rules->map((string) $path, $rule, WireIn::Body));
+
+            // Filled as it is sent, so a file's column would keep the id of
+            // an upload: storing a file is work for a route or an action.
+            // Hidden rather than left out, so one sent inside its group is
+            // taken out of it, and a list that is nothing but files as well.
+            if ($field->file !== []) {
+                $files = [...$files, $field->path, (string) preg_replace('/\.\*$/', '', $field->path)];
+            }
         }
 
-        return $schema->sorted();
+        return $schema->hiding($files, 'file')->sorted();
     }
 
     /**
@@ -272,10 +281,11 @@ class ModelSchema
     {
         // A withheld column stays writable, since writing it shows the agent
         // nothing, but a filter or a sort on it would answer what its value is.
-        // The same goes for one the model leaves out of `$visible`.
+        // The same goes for one the model leaves out of `$visible`. Matched by
+        // its path in the answer, so `data.email` names it too.
         return array_values(array_filter(
             $this->exposed($model),
-            fn (string $attribute): bool => ! $this->redactor->isWithheld($attribute) && $this->shows($model, $attribute),
+            fn (string $attribute): bool => ! $this->redactor->isWithheld("data.{$attribute}") && $this->shows($model, $attribute),
         ));
     }
 

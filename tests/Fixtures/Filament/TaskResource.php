@@ -9,6 +9,7 @@ use Filament\Forms\Components\TextInput;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Resources\Pages\Page;
 use Filament\Resources\Resource;
+use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
@@ -29,6 +30,9 @@ class TaskResource extends Resource
     {
         // Reads the parent as the page holds it, which a build has only a blank one of.
         return $schema->components([
+            // Shown, and named as the inputs a tool has of its own.
+            TextInput::make('id')->disabled(),
+            Section::make()->disabled()->schema([TextInput::make('project_id')]),
             TextInput::make('title')->required()->helperText(fn (Page $livewire): string => 'In '.$livewire->getParentRecord()?->getAttribute('name')),
         ]);
     }

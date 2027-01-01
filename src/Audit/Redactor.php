@@ -49,7 +49,7 @@ class Redactor
             $here = [...$at, $key];
 
             $masked[$name] = match (true) {
-                $this->isSecret($name), $this->isMasked($here, $paths) => '[redacted]',
+                $this->isSecret($name), $this->isMasked($here, $paths, ! is_array($value) && $value !== null) => '[redacted]',
                 is_array($value) => $this->mask($value, $paths, $here),
                 default => $value,
             };
@@ -63,19 +63,26 @@ class Redactor
      * list's items may also go unstarred, as every field path may:
      * `answers.*.note` and `answers.note` name each answer's note.
      *
+     * A single value where an answer belongs is masked as well: a list of one
+     * field takes its values bare, and a text can hold the whole answer.
+     *
      * @param  list<array-key>  $segments
      * @param  list<string>  $paths
+     * @param  bool  $isSingle  whether a value is there that holds no others
      */
-    protected function isMasked(array $segments, array $paths): bool
+    protected function isMasked(array $segments, array $paths, bool $isSingle): bool
     {
-        $named = implode('.', array_filter($segments, 'is_string'));
+        // PHP keeps a name that is a number, such as `123`, as an index, so
+        // a path may name each of them or leave it out.
+        $unstarred = '/^'.implode('', array_map(fn (int|string $key): string => is_int($key) ? "(?:{$key}\\.)?" : preg_quote("{$key}.", '/'), $segments)).($isSingle ? '/' : '$/D');
 
         foreach ($paths as $path) {
             $pattern = explode('.', $path);
+            $pattern = $isSingle ? array_slice($pattern, 0, count($segments)) : $pattern;
             $starred = count($pattern) === count($segments)
                 && array_filter(array_map(fn (string $want, int|string $key): bool => $want !== '*' && $want !== (string) $key, $pattern, $segments)) === [];
 
-            if ($starred || Field::unstarred($path) === $named) {
+            if ($starred || preg_match($unstarred, Field::unstarred($path).'.') === 1) {
                 return true;
             }
         }
@@ -99,7 +106,7 @@ class Redactor
         foreach ($values as $key => $value) {
             $path = is_string($key) ? ($at === '' ? $key : "{$at}.{$key}") : $at;
 
-            if (is_string($key) && ($this->isSecret($key) || $this->isWithheld($path, $withheld))) {
+            if (is_string($key) && ($this->isSecret($key) || $this->isFieldWithheld($key, $withheld, $at))) {
                 continue;
             }
 
@@ -133,6 +140,27 @@ class Redactor
     {
         foreach ([...$this->withheld(), ...$also] as $name) {
             if ($this->endsIn($path, $name)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether a key is withheld, or a name above it that it says itself: a
+     * Filament field says in one key what another answer nests, and
+     * `customer` takes all of a customer there too.
+     *
+     * @param  list<string>  $also  names one tool withholds besides `security.withhold`
+     * @param  string  $at  the keys that lead to it
+     */
+    public function isFieldWithheld(string $field, array $also = [], string $at = ''): bool
+    {
+        foreach (explode('.', $field) as $segment) {
+            $at = $at === '' ? $segment : "{$at}.{$segment}";
+
+            if ($this->isWithheld($at, $also)) {
                 return true;
             }
         }

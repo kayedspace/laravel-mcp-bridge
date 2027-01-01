@@ -1,16 +1,16 @@
 # The security model
 
-Every tool is something an agent can reach into your application with. So exposure is opt-in, and authority is explicit. This page states each rule, where it is enforced and what to do about it. Read it before you expose anything that is not an HTTP route.
+Every tool is something an agent can reach into your application with, so exposure is opt-in and authority is explicit. Read this page before you expose anything that is not an HTTP route.
 
 ## The rules
 
 1. **Only HTTP routes follow the configured `mode`.** A route arrives wrapped in middleware, a guard and usually a policy, and a tool call inherits all of it.
-2. **Every other source is opt-in per item, in every mode**, and must declare both `#[McpScope]` and `#[McpAbility]`. Model tools additionally need a policy with a method for the operation. The one source-level opt-in is the Filament source's [`expose = all`](/sources/filament#serving-the-whole-panel), which the application sets on purpose: each tool it serves still needs a configured scope for its kind and an ability with an answer behind it, the model policy's method or, with `authority = resource`, the resource's own check, and is refused without either.
-3. **Scopes and abilities are checked when listing and again when calling**, because hiding a tool is not enforcement. A call to a tool the caller cannot see is answered as a tool error, "No tool named [...] is available to you", in the same words as a name that does not exist, so the answer never says which names are worth asking for. The same words come back past `tool_search_threshold`, through `execute_tools`. Both are in the [audit trail](/guide/audit-and-events#what-gets-recorded) as refusals with `MCP_BRIDGE_UNKNOWN_TOOL`, since a token trying names is what an operator wants to see.
+2. **Every other source is opt-in per item, in every mode**, and must declare both `#[McpScope]` and `#[McpAbility]`. Model tools additionally need a policy with a method for the operation. The one source-level opt-in is the Filament source's [`expose = all`](/sources/filament-panels#serve-the-whole-panel), set on purpose: each tool it serves still needs a configured scope and an ability with an answer behind it, and is refused without either.
+3. **Scopes and abilities are checked when listing and again when calling**, because hiding a tool is not enforcement. A tool the caller cannot see and a name that does not exist get the same answer, "No tool named [...] is available to you", through `execute_tools` too, so it never says which names are worth asking for. Both are refusals in the [audit trail](/guide/audit-and-events#what-gets-recorded), `MCP_BRIDGE_UNKNOWN_TOOL`.
 4. **A guard that cannot report token abilities fails closed.**
 5. **Confirmation handles are single use**, bound to the tool, the actor and the exact arguments.
 
-The asymmetry in rules 1 and 2 is the whole model. A route brings its own protection and a tool call inherits it; nothing else has any to inherit, so it has to be granted:
+A route brings its own protection and a tool call inherits it. Nothing else has any to inherit, so it has to be granted:
 
 ```mermaid
 flowchart TD
@@ -41,14 +41,25 @@ Every refusal above happens at build time, so a tool that should not exist never
 | Job | `#[McpTool]` on the class, in every mode. | Mandatory. | Constructor buildable from JSON. |
 | Action | `#[McpTool]` on the class, in every mode. | Mandatory. | Signature buildable from JSON, or `rules()`. |
 | Model | `#[McpTool]` on the model, in every mode. | Mandatory. | A registered policy with a method for each operation. |
-| Filament | Listed in `sources.filament.resources`, per list of related records in `sources.filament.relations`, or per action in `sources.filament.actions`, or declared with `#[McpTool]` on the resource or relation manager class or `#[McpAction]` on the resource, in every mode; or every resource, list of related records and action on each panel `sources.filament.panel` names when `sources.filament.expose` is `all`, less what an entry excludes. | `scopes` and `abilities` in that resource's, list's or action's entry, or its attributes, mandatory; a list of related records and an action never borrow their resource's. Under `all`, an entry without them takes `sources.filament.scopes.read` or `.write` and the model policy's `viewAny` (`create` for a create), or with `sources.filament.authority = resource` the resource's own `canAccess()` (and `canCreate()`), and is refused when either is missing or the resource has no answer of its own. A list of related records also needs an answer for those records, such as their own policy's `viewAny`. | A panel that registers the resource, without tenancy or with [its tenancy switched on](/sources/filament#a-panel-with-tenancy) in its entry. No form field that is a secret (`password()`, or named by `security.redact` or `security.withhold`) unless the entry's `accept_secrets` names it. Every call is let into the panel as Filament's own middleware would, then asks `canViewAny()` or `canView()` through the panel's guard and reads through the resource's own query. A list of related records finds its owner through that query, opens the owner's page, asks `canViewForRecord()` or the page's `canAccess()`, and reads that owner's records alone. An action also finds its record through that query, asks the page's own `canEdit()` or `canView()` and its own `authorize()`, and is marked destructive, so confirmed, when Filament would have asked the person to confirm it. |
+| Filament | `#[McpTool]` on the resource or relation manager class, `#[McpAction]` on the resource, or an entry under `sources.filament`, in every mode. With `expose = all`, everything the panel shows, less what is excluded. | Mandatory, for the resource, each list of related records and each action apart: none borrows another's. Under `all`, the configured scope and the policy's or the resource's own answer stand in. | The panel lets the person in, and its own checks allow the record. See [Filament tools](#filament-tools-pass-the-panel-too). |
 | Resource | Listed in `sources.resource.expose`, on servers that list `resource` in `sources`. The `records` template goes instead to every server that carries a model `get` tool. | `sources.resource.scopes`, checked on listing and on reading: `*` is any authenticated caller, `[]` is nobody. The server's middleware runs first, and a `records` read also passes the `get` tool's own gate. | None. |
 | Remote | Configured under `sources.remote.servers`, narrowed by `only` and `except`. | `scopes` and `abilities` in that config block, mandatory. | None. |
 | OpenAPI | Configured under `sources.openapi.documents`, narrowed by `only` and `except`. | `scopes` and `abilities` in that config block, mandatory. | A JSON request body, or none. |
 
 Which endpoint each tool is served from is decided separately; see [where a tool lands](/guide/servers-and-modules#where-a-tool-lands). With the shipped configuration only route tools are on `default`, and everything else is on `ops` behind `auth:mcp-bridge`.
 
-A Filament tool is listed only for someone its panel lets in, with the panel's guard, `canAccessPanel()` and email verification rule checked before it is offered. A panel with tenancy also needs a tenant the person may enter. These checks run again on every call, because a tool's declared abilities cannot grant entry to a panel that refuses the person. So does each `hidden()` and `visible()` closure of the resource's columns and entries, as that person and of that record: an agent is given a field only where the person would see it, and a closure that fails shows nothing. See [who sees a field](/sources/filament#who-sees-a-field). See [how Filament tools run](/sources/filament#how-it-runs) and [a panel with tenancy](/sources/filament#a-panel-with-tenancy).
+### Filament tools pass the panel too
+
+A declared scope and ability never grant entry to a panel that refuses the person. Beside them, when listing and again on every call:
+
+- **The panel.** Its guard, `canAccessPanel()` and its email verification rule are asked before a tool is offered. A panel with tenancy is refused unless [its entry switches tenancy on](/sources/filament-panels#a-panel-with-tenancy), and then needs a tenant the person may enter.
+- **The record.** A call asks `canViewAny()` or `canView()` through the panel's guard and reads through the resource's own query.
+- **Related records.** The owner is found through that same query and its page opened, `canViewForRecord()` or the page's `canAccess()` is asked, and only that owner's records are read. The list also needs an answer for those records, such as their own policy's `viewAny`.
+- **An action.** Its record is found the same way, then the page's own `canEdit()` or `canView()` and the action's `authorize()` are asked. It is marked destructive, so confirmed, when Filament would have asked the person to confirm it.
+- **Each field.** A `hidden()` or `visible()` closure of a column or entry is asked as that person and of that record. An agent is given a field only where the person would see it, and a closure that fails shows nothing. See [who sees a field](/sources/filament#who-sees-a-field).
+- **Under `expose = all`.** A tool without authority of its own takes `sources.filament.scopes.read` or `.write`, and the model policy's `viewAny` (`create` for a create) or, with `authority = resource`, the resource's own `canAccess()` (and `canCreate()`). It is refused when either is missing or the resource has no answer of its own.
+
+Each check is described in [what a call checks](/sources/filament#what-a-call-checks).
 
 ## Routes follow the mode
 
@@ -334,7 +345,7 @@ For OAuth, point the server's middleware at Passport's guard, as [OAuth with Pas
 
 ## Requiring a policy
 
-`security.require_policy` refuses any write tool whose bound model has no registered policy, route tools included.
+`security.require_policy` refuses a route that writes when a model bound to it has no registered policy. Model tools have a setting of their own, `sources.model.require_policy`, which is on.
 
 ```php
 // config/mcp-bridge.php
@@ -345,9 +356,9 @@ For OAuth, point the server's middleware at Passport's guard, as [OAuth with Pas
 
 With it on, `POST api/courses` binding `Course` becomes a tool only once a `CoursePolicy` is registered, and `mcp-bridge:tools --refused` names the model the policy is missing for.
 
-This is stricter than Laravel itself, where a route without a policy is a route without a policy and the controller is trusted to have thought about it. An endpoint an agent reaches is worth holding to a higher bar than one a developer wrote a form for, and this is the switch for saying so. It is off by default, because on is a change to what your existing routes expose.
+It is off by default, because switching it on changes what your existing routes expose.
 
-It reads bound models only. A route that binds nothing has no model for a policy to be missing from, and inferring one from the URI would refuse tools over a guess.
+It reads bound models only: a route that binds nothing has no model for a policy to be missing from.
 
 ## Destructive calls and confirmation
 
@@ -359,6 +370,7 @@ Safety is inferred where it can be done with confidence and declared everywhere 
 | Command | Destructive, unless `sources.command.destructive_by_default` is `false` or the class says `#[IsReadOnly]` or `#[IsDestructive(false)]`. |
 | Job, action | Not destructive. The declaration decides. |
 | Model | From the operation: list and get are read-only, update is idempotent, delete is destructive. |
+| Filament | Its lists and `get` only read. An action is destructive by [what its button says](/sources/filament-actions#confirmations). |
 | Remote | The remote's own `readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint`. A missing destructive hint counts as destructive. |
 | OpenAPI | From the verb, as for a route. |
 
@@ -366,9 +378,17 @@ Override any of it with `laravel/mcp`'s `#[IsReadOnly]`, `#[IsDestructive]`, `#[
 
 The description of a destructive tool says what it does to the data: "Deletes data." for a `DELETE` route or OpenAPI operation, a model tool's delete and Filament's `DeleteAction` and `ForceDeleteAction`, "Removes the link, not the record." for a `DetachAction` and a `DissociateAction`, and "May make a change that is hard to undo." for any other, since a command, a payment or a restore is destructive here without deleting anything.
 
-A destructive tool needs confirmation when `security.destructive` is `confirm` (the default). `#[McpConfirm]` asks for confirmation regardless of that setting, and carries the message the user sees. A Filament entry's `confirm` says it either way, `true` or `false`, and beats `security.destructive`: `confirm: false` lets one destructive action run without asking where the rest still ask. It never turns off a confirmation the resource's own `#[McpConfirm]` or `#[McpAction(confirm: true)]` asks for, as a route's entry never does. Only `security.destructive = deny` is beyond its reach, since a tool that is never exposed asks nothing.
+A destructive tool needs confirmation when `security.destructive` is `confirm` (the default). `#[McpConfirm]` asks for one regardless of that setting, and carries the message the user sees.
 
-A source that can tell what a call would act on says so in the confirmation. The Filament source names the record by its title, when the resource has a `recordTitleAttribute` that neither `withhold` nor the model's `$hidden` keeps back, and the fields its entry lists under `preview`, under `confirmation.subject` and at the front of the text. It finds the record as the call would, as the caller, so a record they could not act on is answered as not found rather than named, and `security.redact` and `security.withhold` apply to the preview as to any answer. With `sources.filament.modal_in_confirmation` on, it also states the action's own modal heading and description for the record, as `confirmation.heading` and `confirmation.description`. Those are sentences the application wrote, which redaction and withholding cannot reach, so the setting is off by default; turn it on only where the modals say nothing the person may not pass to the agent.
+A Filament entry's `confirm` beats `security.destructive` either way: `confirm: false` lets one destructive action run without asking where the rest still ask. It never turns off a confirmation the resource's own `#[McpConfirm]` or `#[McpAction(confirm: true)]` asks for, and `security.destructive = deny` is beyond its reach.
+
+Without a message of its own, a confirmation names the tool and what it would run. A Filament tool's says it in the panel's words: "This will run the "Archive" action on one order, as the edit page in the desk panel offers it."
+
+A Filament confirmation also says what it would act on, under `confirmation.subject` and at the front of the text:
+
+- **The record's title**, when the resource has a `recordTitleAttribute` that neither `withhold` nor the model's `$hidden` keeps back, and the fields its entry lists under `preview`. `security.redact` and `security.withhold` apply as to any answer.
+- **Found as the call would find it**, as the caller, so a record they could not act on is answered as not found rather than named.
+- **The modal's own words**, `confirmation.heading` and `confirmation.description`, only with `sources.filament.modal_in_confirmation` on. Those are sentences the application wrote, which redaction and withholding cannot reach: turn it on only where the modals say nothing the person may not pass to the agent.
 
 `security.destructive` has three behaviours:
 
@@ -378,9 +398,9 @@ A source that can tell what a call would act on says so in the confirmation. The
 | `allow` | A destructive tool is exposed and runs without asking. `#[McpConfirm]` still applies per tool. |
 | `deny` | A destructive tool is never exposed. It appears under `mcp-bridge:tools --refused` with the reason, and the lint reports it. |
 
-`deny` is a floor for a whole environment: a production deployment can refuse every destructive tool without having to audit which ones were opted in. It applies to routes as well, since a destructive route is the case it most needs to cover.
+`deny` is a floor for a whole environment, and applies to routes as well.
 
-The protocol is stateless, so confirmation is a two-step handshake rather than an error, and the handle carries its own contents:
+Confirmation is a two-step handshake, not an error:
 
 1. The agent calls the tool. The result is not an error. It carries a preview, `errorCode` `MCP_BRIDGE_CONFIRMATION_REQUIRED` and structured content `confirmation: { required, handle, expires_in }`. The handle is in the preview text as well, so a client that reads only text can confirm.
 2. The user agrees. The agent calls again with the handle in the `confirm` argument.
@@ -403,9 +423,7 @@ sequenceDiagram
   S-->>A: Refused: that handle is spent
 ```
 
-The last two lines are the point of the handshake. A dropped connection and a retry is the normal case, not the adversarial one, and it must not delete twice.
-
-The handle is encrypted with the application key and carries its own contents: the tool name, the actor, a fingerprint of the arguments and an expiry. So it survives Octane workers and several app servers, and:
+The handle is encrypted with the application key and holds the tool name, the actor, a fingerprint of the arguments and an expiry, so it survives Octane workers and several app servers:
 
 - changing any argument invalidates it;
 - it works only for the tool it was issued for and the actor it was issued to, in the same tenant when [`ResolvesTenant`](/guide/multi-tenancy#binding-tokens-to-a-tenant) is bound;
@@ -421,7 +439,11 @@ Single use depends on `Cache::add` being atomic across every process that serves
 
 ## Tenancy
 
-An MCP request is a request like any other, so tenancy that a middleware on the server initialises from the domain or the URL is initialised for every tool the call reaches, route or not. That holds only when the tenancy middleware runs before `auth:`, because the guard finds a token's owner through your tenant-scoped user model, and only on hosts that identify a tenant. A call made outside HTTP (`mcp-bridge:call`, stdio, a direct `ToolRunner` call) has no middleware to identify one, so it is `execution.middleware` that initialises the tenant there. A Filament panel with tenancy is served only when its entry says so, and then inside the tenant `ResolvesTenant` names and the person belongs to, never one an agent names: see [a panel with tenancy](/sources/filament#a-panel-with-tenancy). Binding `ResolvesTenant` also binds each of the package's tokens to the tenant it was issued in, so the guard refuses it anywhere else. An OAuth token is Passport's, which binding does not cover: it stays in its tenant only because your user model is tenant scoped, and on a user model that is not, it works at every tenant's host. See [multi-tenant applications](/guide/multi-tenancy#oauth-on-a-tenant-s-host).
+- **Over HTTP**, a tenancy middleware on the server initialises the tenant for every tool the call reaches, route or not. It must run before `auth:`, because the guard finds a token's owner through your tenant-scoped user model, and it works only on hosts that identify a tenant.
+- **Outside HTTP** (`mcp-bridge:call`, stdio, a direct `ToolRunner` call) there is no such middleware, so `execution.middleware` initialises the tenant.
+- **A Filament panel with tenancy** is served only when its entry says so, inside the tenant `ResolvesTenant` names and the person belongs to, never one an agent names. See [a panel with tenancy](/sources/filament-panels#a-panel-with-tenancy).
+- **Package tokens** are bound to the tenant they were issued in once `ResolvesTenant` is bound, and the guard refuses them anywhere else.
+- **OAuth tokens** are Passport's, which that binding does not cover. One stays in its tenant only because your user model is tenant scoped; on a user model that is not, it works at every tenant's host. See [multi-tenant applications](/guide/multi-tenancy#oauth-on-a-tenant-s-host).
 
 ## Identity and authority outlive dispatch
 
@@ -433,9 +455,11 @@ An MCP request is a request like any other, so tenancy that a middleware on the 
 ## What leaves the application
 
 - **Redaction.** Keys containing any entry of `security.redact` are removed from what the agent receives and masked in the audit trail, matched loosely by key name, and a model column it names is left out of the model source's filters, sorts and writes. Details and limits are in [redaction](/guide/audit-and-events#redaction).
-- **Withholding.** Keys named exactly in `security.withhold`, a Filament resource's own `withhold` fields (its entry's or its `#[McpOutput(withhold:)]`, and for [related records](/sources/filament#what-is-kept-back) those of the list, of their own resource and of the owner's by path), and a route's (`sources.route.withhold`, `routes.<name>.withhold`, `#[McpOutput(withhold:)]`), never reach an agent; a route's `withhold_input` keeps fields out of what an agent may send, see [withholding fields](/sources/route#withholding-fields). Redaction is for secrets, and its loose match is right for them: `token` should take `api_token`. It is wrong for a field that is merely not the agent's business: redacting `address` also hides `billing_address` and `ip_address`. Withholding matches the name exactly, so `address` hides each `address`, a customer's among them, and `customer.address` that one alone. See [withholding](/guide/audit-and-events#withholding).
-- **Masking one tool's arguments.** `routes.<name>.audit_mask`, `McpBridge::routes()` or `#[McpParam('x', auditMask: true)]` masks named arguments of one tool in the audit trail only, by exact path (`answers`, `answers.*.note`), and leaves every answer alone. `redact` is for secrets everywhere, matched loosely; this is for one tool's arguments that should not sit in the trail. `audit_mask` is a route setting; Filament's configuration has no such key in this release. See [masking one tool's arguments](/guide/audit-and-events#masking-one-tool-s-arguments).
-- **Secrets going in.** Redaction and withholding guard what an agent reads; a secret an agent is asked to type passes through the company that runs the agent just the same. A Filament form field marked `password()`, or named by `security.redact` or `security.withhold`, is therefore refused as an input, at compile and again on every call, unless the entry's `accept_secrets` names it. See [secret fields](/sources/filament#secret-fields). A field a resource withholds from reads is still an input unless `withhold_input` names it too, which keeps it out of every action's input and leaves its saved value alone. See [fields an agent never fills](/sources/filament#fields-an-agent-never-fills).
+- **Withholding.** Keys named exactly never reach an agent: those in `security.withhold`, a route's (`#[McpOutput(withhold:)]`, `routes.<name>.withhold`, `sources.route.withhold`) and a Filament resource's (`#[McpOutput(withhold:)]` or its entry's; for [related records](/sources/filament-related-records#what-is-kept-back) those of the list, of their own resource and of the owner's by path). `address` hides each `address`, a customer's among them, and `customer.address` that one alone. Redaction is for secrets and matches loosely: redacting `address` would hide `billing_address` and `ip_address` too. See [withholding](/guide/audit-and-events#withholding).
+- **Fields an agent may not send.** A route's `withhold_input` keeps fields out of what an agent may send. See [withholding fields](/sources/route#withholding-fields).
+- **Masking one tool's arguments.** `#[McpParam('x', auditMask: true)]`, or a route's `audit_mask`, masks named arguments of one tool in the audit trail, by exact path (`answers`, `answers.*.note`), and leaves every answer alone. A Filament tool has neither. See [masking one tool's arguments](/guide/audit-and-events#masking-one-tool-s-arguments).
+- **Secrets going in.** A secret an agent is asked to type passes through the company that runs the agent. A Filament form field marked `password()`, or named by `security.redact` or `security.withhold`, is therefore refused as an input, at compile and again on every call, unless the entry's `accept_secrets` names it. See [secret fields](/sources/filament-forms#secret-fields). A field a resource only withholds from reads is still an input unless `withhold_input` names it too. See [fields an agent never fills](/sources/filament-forms#fields-an-agent-never-fills).
+- **Files going in.** A tool takes a file only as an `upload_id` that belongs to the caller, on the server and in the tenant it was staged for, checked on every call before the tool runs. Its owner can use it again until it expires. A Filament form takes files only where [`sources.filament.files`](/sources/filament-forms#files) says so. A [one-use upload link](/guide/uploads#an-upload-link) is off until you switch it on, and whoever holds a link can send its one file unless `uploads.link.guard` names a guard on which the person it was made for must be signed in.
 - **Errors.** A 5xx never carries internals. `security.expose_error_details` (default `false`) appends the exception message; leave it off outside local development.
 - **Cache hints.** `tools/list` is filtered per caller, so the cache scope is `private`. Asking for `public` is downgraded to `private` as soon as any tool on the server declares a scope or ability.
 - **Resources.** There are five `app://` resources. Four describe an application's shape: `routes` and `schema` name only the tools the caller may see on that server, and `routes` gives the methods, URIs and names of the routes discovery finds, never the controllers behind them. `schedule` and `config` say something about the application's behaviour and are off unless you list them in `sources.resource.expose`. `config` is a fixed, curated summary and never the configuration itself. The fifth, the `records` template, reads one record through a model `get` tool and is off unless listed too.

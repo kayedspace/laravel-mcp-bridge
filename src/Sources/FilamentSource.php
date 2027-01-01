@@ -46,6 +46,7 @@ use KayedSpace\McpBridge\Execution\FilamentExecutor;
 use KayedSpace\McpBridge\Query\QueryDefinition;
 use KayedSpace\McpBridge\Query\QuerySchema;
 use KayedSpace\McpBridge\Schema\FormRequestReader;
+use KayedSpace\McpBridge\Security\AuthorityRequirement;
 use KayedSpace\McpBridge\Security\PolicyRequirement;
 use KayedSpace\McpBridge\Support\ReadsAttributes;
 use ReflectionClass;
@@ -95,6 +96,7 @@ class FilamentSource implements PreviewsCalls, Source
         protected PolicyRequirement $policies,
         protected AttributeReader $attributes,
         protected FilamentFieldReader $fields,
+        protected AuthorityRequirement $authority,
     ) {}
 
     public function key(): string
@@ -170,6 +172,26 @@ class FilamentSource implements PreviewsCalls, Source
                     ]],
                 );
             }
+
+            foreach ($this->unmatched((string) $key, $resource, $serving['panel'], $configured[$resource] ?? [], $offered, $excluded) as $candidate) {
+                $candidates[$candidate->id] = $candidate;
+            }
+        }
+
+        $actions = [];
+        // The input each relationship's row key goes to, by resource and
+        // relationship, where an action served takes one.
+        $rowKeys = [];
+
+        foreach ($entries as $key => $list) {
+            foreach ($list as $entry => [$settings, $listed]) {
+                $actions[] = $candidate = $this->actionCandidate((string) $key, $servings[$key]['resource'], $servings[$key]['panel'], $entry, $settings, $listed);
+                ['related' => $row, 'relation' => $relation, 'excluded' => $switchedOff, 'problems' => $problems] = $candidate->meta;
+
+                if (is_array($row) && is_string($relation) && $switchedOff === false && $problems === [] && $this->authority->refusals($this->key(), $candidate) === []) {
+                    $rowKeys[$key][$relation] = true;
+                }
+            }
         }
 
         // Grouped by the name each would take, so one name is one tool.
@@ -177,18 +199,14 @@ class FilamentSource implements PreviewsCalls, Source
 
         foreach ($this->relationEntriesServed($servings, $excluded) as $key => $list) {
             foreach ($list as $entry => $listed) {
-                $candidate = $this->relationCandidate((string) $key, $servings[$key]['resource'], $servings[$key]['panel'], $entry, $listed);
+                $candidate = $this->relationCandidate((string) $key, $servings[$key]['resource'], $servings[$key]['panel'], $entry, $listed, $rowKeys[$key] ?? []);
 
                 $named[$candidate->suggestedName ?? $candidate->id][] = $candidate;
             }
         }
 
-        foreach ($entries as $key => $list) {
-            foreach ($list as $entry => [$settings, $listed]) {
-                $candidate = $this->actionCandidate((string) $key, $servings[$key]['resource'], $servings[$key]['panel'], $entry, $settings, $listed);
-
-                $named[$candidate->suggestedName ?? $candidate->id][] = $candidate;
-            }
+        foreach ($actions as $candidate) {
+            $named[$candidate->suggestedName ?? $candidate->id][] = $candidate;
         }
 
         foreach ($named as $group) {
@@ -200,6 +218,49 @@ class FilamentSource implements PreviewsCalls, Source
         ksort($candidates);
 
         return array_values($candidates);
+    }
+
+    /**
+     * The entries that switch off an action or a list no page of the
+     * resource has, such as a mistyped one: what they were meant for is
+     * served, so the lint says so rather than nobody.
+     *
+     * @param  array<string, array<array-key, mixed>>  $actions  the resource's action entries, each with its settings
+     * @param  array{entries: list<string>, problems: array<string, string>}  $offered  what `expose = all` found on its pages
+     * @param  list<string>  $excluded  the resources whose tools are switched off
+     * @return list<ToolCandidate>
+     */
+    protected function unmatched(string $serving, string $resource, ?Panel $panel, array $actions, array $offered, array $excluded): array
+    {
+        $isUnmatched = function (string $entry) use ($resource, $panel, $offered, $excluded): bool {
+            [$page, $relation, $action] = [...explode(':', $entry), '', ''];
+
+            // Not one of a page that could not be read, or of records whose
+            // own resource is switched off: neither was looked for.
+            return ! in_array($entry, $offered['entries'], true)
+                && ! isset($offered['problems'][$page === 'table' ? 'index' : $page])
+                && ! in_array(FilamentActionRunner::relatedResource($resource, $page, $action === '' ? null : $relation, $panel), $excluded, true);
+        };
+        $isExcluded = fn (array $settings): bool => $this->excluded($settings);
+        $tables = $this->relationTables($resource);
+        $lists = array_diff_key(array_filter($this->entries('relations')[$resource] ?? [], $isExcluded), $tables);
+
+        /** @var class-string $resource */
+        return array_map(function (string $entry) use ($serving, $resource, $panel): ToolCandidate {
+            [$page, $name] = [...explode(':', $entry, 2), ''];
+
+            return new ToolCandidate(
+                source: $this->key(),
+                id: "filament:{$serving}:{$entry}",
+                target: new FilamentActionTarget($resource, $panel?->getId() ?? '', $page, $name),
+                meta: ['opted_in' => true, 'ignored' => false, 'listed' => false, 'class' => $resource, 'operation' => 'excluded', 'page' => $page, 'problems' => [
+                    "excludes [{$entry}], which its pages do not have, so nothing is switched off",
+                ]],
+            );
+        }, [
+            ...array_filter(array_keys(array_filter($actions, $isExcluded)), $isUnmatched),
+            ...array_keys($lists),
+        ]);
     }
 
     /**
@@ -1106,6 +1167,7 @@ class FilamentSource implements PreviewsCalls, Source
         $key = null;
         $secrets = [];
         $unfillable = [];
+        $unreadable = false;
         // What the attributes alone withhold, which the call is given in
         // its target, since it reads no attributes.
         $declaredInput = $this->strings($this->declaredOn($resource)['actions'][$entry]['withhold_input'] ?? null);
@@ -1140,13 +1202,14 @@ class FilamentSource implements PreviewsCalls, Source
 
                 $relatedTo = $managed ?? $relation;
                 $relatedModel = $relatedTo === null ? null : $this->relationship($model, $relatedTo)?->getRelated();
-                $read = $this->actions->read($resource, $page, $action, $relation, $withheld, $relatedTo === null ? null : fn (array $columns): bool => $this->searchable(
+                $read = $this->actions->takingFiles($this->executor->setting($panel, 'files') === true)->read($resource, $page, $action, $relation, $withheld, $relatedTo === null ? null : fn (array $columns): bool => $this->searchable(
                     $columns,
                     ['withhold' => $this->withheldRelated($resource, $page, $relation ?? 'table', $relatedTo, $panel)],
                     $relatedModel ?? $model,
                 ) && ($relatedModel === null || $this->shows($relatedModel, array_values(array_diff($columns, ['*'])))));
                 $problems = $read['problems'];
                 $unfillable = $read['unfillable'];
+                $unreadable = $read['unreadable'];
 
                 if ($unfillable !== []) {
                     $problems[] = 'its form requires '.implode(', ', array_map(fn (string $path): string => "[{$path}]", $unfillable)).', which withhold_input keeps an agent from filling, and with no record to fill it from the form could never be submitted';
@@ -1179,6 +1242,7 @@ class FilamentSource implements PreviewsCalls, Source
                 }
             } catch (Throwable $exception) {
                 $problems[] = 'cannot be read without a request: '.$exception->getMessage();
+                $unreadable = true;
             }
         }
 
@@ -1187,14 +1251,15 @@ class FilamentSource implements PreviewsCalls, Source
         $shown = $read['label'] ?? Str::headline($action);
         $relationship = $managed ?? $relation;
         $related = $relationship === null ? null : Str::lower(Str::headline($relationship));
-        $description = match (true) {
+        $does = match (true) {
             $managed !== null && $relation === null => "Run the \"{$shown}\" action on one {$label}'s {$related}, as the header of its {$page} page in {$where} offers it.",
             $relation !== null => "Run the \"{$shown}\" action on one {$label}'s {$related}, as the {$related} table on its {$page} page in {$where} offers it.",
             $page === 'create' => "Create one {$label} with the form of its create page in {$where}.",
-            $page === 'edit' && $action === 'save' => "Change one {$label} with the form of its edit page in {$where}. Send only the fields to change; the rest keep their values.",
+            $page === 'edit' && $action === 'save' => "Change one {$label} with the form of its edit page in {$where}.",
             $page === 'index' => "Run the \"{$shown}\" action from the {$label} list page in {$where}.",
             default => "Run the \"{$shown}\" action on one {$label}, as ".($page === 'table' ? "the {$label} table" : "the {$page} page")." in {$where} offers it.",
-        }.($read['description'] === null ? '' : ' '.preg_replace('/[^.!?؟]$/u', '$0.', $read['description']))
+        };
+        $description = $does.($page === 'edit' && $relation === null && $action === 'save' ? ' Send only the fields to change; the rest keep their values.' : '').($read['description'] === null ? '' : ' '.preg_replace('/[^.!?؟]$/u', '$0.', $read['description']))
             .($table === [] ? '' : ' Where the table does not show the '.($relation === null ? 'record' : 'row').' by default, send the '.implode(' or ', array_map(fn (string $input): string => Str::singular($input), array_keys($table))).' that does.');
 
         /** @var class-string $resource a missing class is refused by validate(), and the target is only ever read back */
@@ -1208,7 +1273,11 @@ class FilamentSource implements PreviewsCalls, Source
                 $action,
                 $this->strings($settings['preview'] ?? null),
                 $relation,
-                $this->strings($this->declaredOn($resource)['settings']['withhold'] ?? null),
+                array_values(array_unique([
+                    ...$this->strings($this->declaredOn($resource)['settings']['withhold'] ?? null),
+                    // On a related record, what its list is kept from showing.
+                    ...($relationship === null ? [] : $this->withheldRelated($resource, $page, $relation ?? 'table', $relationship, $panel)),
+                ])),
                 array_values(array_unique($declaredInput)),
             ),
             suggestedName: match (true) {
@@ -1243,10 +1312,11 @@ class FilamentSource implements PreviewsCalls, Source
                 'excluded' => $excluded,
                 'secrets' => array_keys($secrets),
                 'unfillable' => $unfillable,
+                'unreadable' => $unreadable,
                 'problems' => $problems,
             ],
             // Any value that is not empty asks, so a typo never runs unasked.
-            declared: $this->declared($settings, fallback: is_string($limit) ? $limit : null, asks: (bool) $this->executor->setting($panel, 'confirm_changes')),
+            declared: $this->declared($settings, confirmMessage: $this->asking($does), fallback: is_string($limit) ? $limit : null, asks: (bool) $this->executor->setting($panel, 'confirm_changes')),
             consequence: $read['consequence'],
         );
     }
@@ -1272,7 +1342,20 @@ class FilamentSource implements PreviewsCalls, Source
             confirmMessage: $confirmMessage,
             rateLimit: is_string($rateLimit) && $rateLimit !== '' ? $rateLimit : null,
             outputFields: $outputFields,
+            // A field it names is never read; what it names inside the value
+            // of one is taken out of the answer, by its path there. The key
+            // is the one field it can name that is shown all the same.
+            outputWithhold: array_values(array_map(fn (string $name): string => Str::start($name, 'data.'), array_diff($this->strings($settings['withhold'] ?? null), $outputFields))),
         );
+    }
+
+    /**
+     * What a confirmation says will happen, for the person who reads it. What
+     * the target is, said otherwise, names classes.
+     */
+    protected function asking(string $does): string
+    {
+        return 'This will '.lcfirst($does);
     }
 
     /**
@@ -1286,7 +1369,7 @@ class FilamentSource implements PreviewsCalls, Source
     protected function unknownPreview(array $settings, array $shown, string $resource): ?string
     {
         $withheld = $this->strings($this->settings($resource)['withhold'] ?? null);
-        $unknown = array_values(array_diff($this->strings($settings['preview'] ?? null), array_diff($shown, $withheld)));
+        $unknown = array_values(array_diff($this->strings($settings['preview'] ?? null), array_filter($shown, fn (string $field): bool => ! self::isUnder($withheld, $field))));
 
         return $unknown === []
             ? null
@@ -1357,6 +1440,7 @@ class FilamentSource implements PreviewsCalls, Source
         }
 
         $label = $model === null ? 'record' : Str::lower(Str::headline(class_basename($model)));
+        $description = $this->describe($resource, $label, $operation, $panel, $key);
 
         /** @var class-string $resource a missing class is refused by validate(), and the target is only ever read back */
         return new ToolCandidate(
@@ -1370,7 +1454,7 @@ class FilamentSource implements PreviewsCalls, Source
                 $this->strings($this->declaredOn($resource)['settings']['withhold'] ?? null),
             ),
             suggestedName: $model === null ? null : $this->namer->forModel($this->nouns[$serving] ?? $model::class, $operation),
-            description: $this->describe($resource, $label, $operation, $panel, $key),
+            description: $description,
             groups: array_values(array_unique([...$this->declaredOn($resource)['declarations']->groups, ...$this->panelGroups($panel)])),
             safety: Safety::readOnly(),
             // For the lint, which warns of an attribute this source does not read.
@@ -1394,10 +1478,7 @@ class FilamentSource implements PreviewsCalls, Source
             // The key first, so every row of a list carries what `get` takes.
             // A withheld field is never read, so it cannot reach an answer by
             // any later path.
-            declared: $this->declared($settings, $key === null ? [] : array_values(array_diff(
-                array_unique([$key, ...$read['fields']]),
-                array_diff($this->strings($settings['withhold'] ?? null), [$key]),
-            )), $this->declaredOn($resource)['declarations']->confirm?->message, is_string($limit) ? $limit : null),
+            declared: $this->declared($settings, $key === null ? [] : array_values(array_unique([$key, ...array_filter($read['fields'], $this->kept($settings))])), $this->declaredOn($resource)['declarations']->confirm->message ?? $this->asking($description), is_string($limit) ? $limit : null),
         );
     }
 
@@ -1406,8 +1487,10 @@ class FilamentSource implements PreviewsCalls, Source
      * its page, or the page that manages them, shows them. Its authority is
      * its own entry's, as an action's is: who may read orders has not been
      * given leave to read what is written about them.
+     *
+     * @param  array<string, true>  $rowKeys  the relationships whose row key an action served takes, as their words
      */
-    protected function relationCandidate(string $serving, string $resource, ?Panel $panel, string $entry, bool $listed): ToolCandidate
+    protected function relationCandidate(string $serving, string $resource, ?Panel $panel, string $entry, bool $listed, array $rowKeys = []): ToolCandidate
     {
         $id = "filament:{$serving}:list:{$entry}";
         $settings = $this->relationSettings($resource, $entry);
@@ -1458,9 +1541,13 @@ class FilamentSource implements PreviewsCalls, Source
                     $name = FilamentActionRunner::relatedKeyName($livewire::getRelationshipName(), $related);
                     $linked = $relates instanceof BelongsToMany && $livewire->getTable()->hasPivotRecordKeys();
                     $keys = [$related->getKeyName(), ...($linked ? [$name] : [])];
-                    $acts = $linked
-                        ? " One can be here twice, so a tool that acts on one takes the {$name} of its row."
-                        : " A tool that acts on one of them takes its {$related->getKeyName()} as {$name}.";
+                    // Named only where something takes it: a related resource's
+                    // own tools take the key by its own name.
+                    $acts = match (true) {
+                        ! isset($rowKeys[Str::lower(Str::headline($livewire::getRelationshipName()))]) => '',
+                        $linked => " One can be here twice, so a tool that acts on one takes the {$name} of its row.",
+                        default => " A tool that acts on one of them takes its {$related->getKeyName()} as {$name}.",
+                    };
                     $read = $this->fields->readTable($livewire->getTable());
                     [$table, $omitted] = $this->tableInputs(fn (): array => $this->actions->readTable($livewire), $settings, $related, $panel);
                     $read['omitted'] = [...$read['omitted'], ...$omitted];
@@ -1483,6 +1570,7 @@ class FilamentSource implements PreviewsCalls, Source
 
         $label = $owner === null ? 'record' : Str::lower(Str::headline(class_basename($owner)));
         $shown = Str::lower(Str::headline($relationship ?? $relation));
+        $does = "List one {$label}'s {$shown}, as the {$shown} table on its {$page} page in {$this->panelWords($panel)} shows them, a page at a time.";
 
         /** @var class-string $resource a missing class is refused by validate(), and the target is only ever read back */
         return new ToolCandidate(
@@ -1494,7 +1582,7 @@ class FilamentSource implements PreviewsCalls, Source
             suggestedName: $owner === null || $relationship === null ? null : $this->namer->sanitised(
                 $this->namer->forAction($this->nouns[$serving] ?? $owner, 'list').'_related_'.Str::snake($relationship),
             ),
-            description: "List one {$label}'s {$shown}, as the {$shown} table on its {$page} page in {$this->panelWords($panel)} shows them, a page at a time.{$acts}",
+            description: $does.$acts,
             groups: array_values(array_unique([...$this->declaredOn($resource)['declarations']->groups, ...$declarations->groups, ...$this->panelGroups($panel)])),
             safety: Safety::readOnly(),
             declarations: $declarations->raw,
@@ -1516,10 +1604,7 @@ class FilamentSource implements PreviewsCalls, Source
                 'table' => $table,
                 'problems' => $problems,
             ],
-            declared: $this->declared($settings, array_values(array_diff(
-                array_unique([...$keys, ...$read['fields']]),
-                array_diff($this->strings($settings['withhold'] ?? null), $keys),
-            )), $declarations->confirm?->message, is_string($limit) ? $limit : null),
+            declared: $this->declared($settings, array_values(array_unique([...$keys, ...array_filter($read['fields'], $this->kept($settings))])), $declarations->confirm->message ?? $this->asking($does), is_string($limit) ? $limit : null),
         );
     }
 
@@ -1665,9 +1750,10 @@ class FilamentSource implements PreviewsCalls, Source
     }
 
     /**
-     * Whether a column may be offered as an input: not one the resource
-     * withholds, nor one `security.withhold` or `security.redact` names, nor,
-     * for the rows of a model, one its `$hidden` names.
+     * Whether a column may be named to an agent, as an input or as a field it
+     * is sent: not one the resource withholds, nor one `security.withhold` or
+     * `security.redact` names, nor, for the rows of a model, one its
+     * `$hidden` names.
      *
      * @param  array<array-key, mixed>  $settings
      * @return Closure(string): bool
@@ -1676,10 +1762,34 @@ class FilamentSource implements PreviewsCalls, Source
     {
         $withheld = $this->strings($settings['withhold'] ?? null);
 
-        return fn (string $column): bool => ! in_array($column, $withheld, true)
-            && ! $this->redactor->isWithheld($column)
-            && ! $this->redactor->isSecret($column)
-            && ($model === null || ! $this->hidden($model, $column, fn (Model $model, string $attribute): bool => in_array($attribute, $model->getHidden(), true)));
+        return function (string $column) use ($withheld, $model): bool {
+            $column = self::dotted($column);
+
+            return ! self::isUnder($withheld, $column)
+                && ! $this->redactor->isFieldWithheld($column)
+                // By its path in the answer too: `data.status` names the row's own
+                // status, which a filter may call by its table.
+                && ! $this->redactor->isFieldWithheld($model === null ? $column : Str::chopStart($column, $model->getTable().'.'), at: 'data')
+                && ! $this->redactor->isSecret($column)
+                && ($model === null || ! $this->hidden($model, $column, fn (Model $model, string $attribute): bool => in_array($attribute, $model->getHidden(), true)));
+        };
+    }
+
+    /** A key inside a JSON column, which a query names `meta->note`, as a field of it is named. */
+    protected static function dotted(string $column): string
+    {
+        return str_replace('->', '.', $column);
+    }
+
+    /**
+     * Whether one of the names is a column's, or holds it as `customer` does
+     * `customer.email`.
+     *
+     * @param  list<string>  $names
+     */
+    protected static function isUnder(array $names, string $column): bool
+    {
+        return array_filter($names, fn (string $name): bool => str_starts_with("{$column}.", "{$name}.")) !== [];
     }
 
     /**
@@ -1701,7 +1811,7 @@ class FilamentSource implements PreviewsCalls, Source
      */
     protected function hidden(Model $model, string $column, Closure $hides): bool
     {
-        $path = explode('.', Str::chopStart($column, $model->getTable().'.'));
+        $path = explode('.', self::dotted(Str::chopStart($column, $model->getTable().'.')));
         $attribute = array_pop($path);
 
         // Only what stands before a dot is called as a relationship: a filter

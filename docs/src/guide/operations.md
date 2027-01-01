@@ -11,7 +11,7 @@ php artisan optimize
 
 A deploy that caches piece by piece runs `php artisan mcp-bridge:cache` after `config:cache` instead.
 
-`mcp-bridge:cache` writes `bootstrap/cache/mcp-bridge.php` as a plain exported PHP array, like route caching, so a request costs a file read that OPcache has already warmed rather than a discovery pass. It fails the build with a clear message if two tools want one name.
+`mcp-bridge:cache` writes `bootstrap/cache/mcp-bridge.php` as a plain exported PHP array, like route caching, so a request costs a file read that OPcache has already warmed rather than a discovery pass. Two tools that want one name do not fail it: the later one is refused, and the lint reports it.
 
 `mcp-bridge:lint` belongs in CI rather than the deploy, so a declaration that will not work stops the merge instead of the release. It exits non-zero on an error:
 
@@ -27,11 +27,11 @@ A cached manifest is the thing most often out of date. The symptoms: a new route
 
 - **Rebuild on every deploy**, through `optimize` or after `config:cache`, as above.
 - **Rebuild after any change to a declaration or to compile-time configuration** (`mode`, a source's `enabled`, `naming`, `servers`). Those are decided when the manifest compiles.
-- **Rebuild after upgrading the package.** A manifest written by a different version is treated as absent, so the server compiles on demand until you rebuild rather than misreading the old file.
+- **Rebuild after upgrading the package.** A manifest whose format this version does not know is treated as absent, and the server compiles on demand until you rebuild. One whose format is the same is served as it is, without what the new version would compile.
 - **Reload long-lived processes.** Under Octane, run `php artisan octane:reload` after `mcp-bridge:cache`; restart a stdio server.
 - **Go back to compiling on demand** with `php artisan mcp-bridge:clear`, which removes the file. That is the comfortable setting locally.
 
-What does **not** need a rebuild: token scopes and revocation, the kill switch, `security.*` values read at call time (`confirm_handle_ttl`, `expose_error_details`, and `redact` for output and the audit), `output.*` and `audit.*`. `redact` also shapes the model source's schema, which does need a rebuild. The [configuration reference](/reference/configuration) marks every key read at call time.
+What does **not** need a rebuild: token scopes and revocation, the kill switch, `security.confirm_handle_ttl`, `security.expose_error_details`, `output.*` and `audit.*`. Three of these also shape a schema, which does need a rebuild: `security.redact` and `security.withhold` those of model and Filament tools, and `output.max_items` the page size a list offers. The [configuration reference](/reference/configuration) marks every key read at call time.
 
 `mcp-bridge:tools`, `mcp-bridge:call` and `mcp-bridge:describe` read what the server reads. `mcp-bridge:tools --refused`, `mcp-bridge:lint` and `mcp-bridge:export` compile fresh, so they show what a rebuild would produce.
 
@@ -39,7 +39,7 @@ What does **not** need a rebuild: token scopes and revocation, the kill switch, 
 
 1. **Authentication on every server.** `middleware` on each server in `config/mcp-bridge.php` names a guard you have defined (`php artisan mcp-bridge:doctor` checks).
 2. **A shared cache.** Confirmation handles are spent through `Cache::add`, idempotency keys are claimed and job statuses kept in the cache, and each of those holds only in a store every worker shares. Use Redis, the database or Memcached, never the `array` or `null` driver. `mcp-bridge:doctor` fails while `cache.default` resolves to either.
-3. **The migrations run.** Tokens, the audit trail, staged uploads and the kill switch each have a table. `mcp-bridge:doctor` checks the `tokens`, `audit` and `kills` tables.
+3. **The migrations run.** Tokens, the audit trail, staged uploads and the kill switch each have a table. `mcp-bridge:doctor` checks the `tokens`, `audit` and `kills` tables, and the columns of the uploads table.
 4. **A worker for the agent queue.** Job tools dispatch to `sources.job.queue` (`mcp-bridge`). Without a worker for that queue, jobs are accepted and never run. In Horizon, give it its own supervisor so agent work is visible and bounded.
 5. **Narrow namespaces.** Set `sources.command.namespaces` when commands are exposed.
 6. **Scoped tokens.** Issue tokens with only the scopes an agent needs and an expiry. Do not leave the 90-day default in place for something that needs a day.
@@ -90,7 +90,7 @@ php artisan mcp-bridge:kill --all --revive
 
 A killed tool is neither listed nor callable (`MCP_BRIDGE_DISABLED`, "Do not retry"), and a client that cached its list a minute ago is stopped too, because the switch is checked on both. It is stored in the `mcp_bridge_kills` table with no expiry, so it does not turn itself back on and `cache:clear` does not revive it. Every listing and every call asks, so workers read the table through the cache for ten seconds at a time, and a flush costs one query. The command clears that cached copy, so with a shared cache store every worker and every server sees the change on its next listing or call, and none goes longer than ten seconds without it.
 
-`upload_file` and `job_status`, which [the server adds itself](/sources/#built-in-tools), are switched off with everything and with their server, by name, and by `--source=upload` and `--source=job`.
+`upload_file`, `request_upload` and `job_status`, which [the server adds itself](/sources/#built-in-tools), are switched off with everything and with their server, by name, and by `--source=upload` and `--source=job`.
 
 The table comes from the package's migrations. Until it exists nothing is switched off, rather than every call failing for want of the switch's storage, and `mcp-bridge:doctor` reports the missing table. `mcp-bridge:doctor` also shows what is switched off.
 

@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
 use KayedSpace\McpBridge\Data\ToolResult;
+use KayedSpace\McpBridge\Execution\FilamentActionRunner;
 use KayedSpace\McpBridge\Lint\Finding;
 use KayedSpace\McpBridge\Lint\Linter;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
@@ -28,6 +29,7 @@ use KayedSpace\McpBridge\Tests\Fixtures\Filament\PersonResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Project;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\ProjectResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\ProjectResource\RelationManagers\MembersRelationManager;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\ProjectResource\RelationManagers\TasksRelationManager;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Task;
 
 /** The authority every tool here gets, unless a test says otherwise. */
@@ -193,6 +195,66 @@ describe('discovery', function (): void {
             ->and($tool->description)->toContain("List one project's members, as the members table on its view page in the works panel shows them");
     });
 
+    it('names the input a row\'s key goes to only where a tool it serves takes it', function (array $actions, bool $named, string $destructive = 'confirm'): void {
+        config()->set('mcp-bridge.security.destructive', $destructive);
+        serveRelations([ProjectResource::class => ['view:tasks' => PROJECT_AUTHORITY]]);
+        serveRelatedActions([ProjectResource::class => $actions]);
+
+        $description = $this->mcpTool('filament_list_project_related_tasks')->description;
+
+        $named
+            ? expect($description)->toContain('A tool that acts on one of them takes its id as task_id.')
+            : expect($description)->not->toContain('task_id');
+    })->with([
+        'no action at all' => [[], false],
+        'one on a row' => [['view:tasks:dissociate' => PROJECT_AUTHORITY], true],
+        'one on a row, on another page' => [['edit:tasks:dissociate' => PROJECT_AUTHORITY], true],
+        'one that is switched off' => [['view:tasks:dissociate' => [...PROJECT_AUTHORITY, 'exclude' => true]], false],
+        'one in the table\'s header' => [['view:tasks:associate' => PROJECT_AUTHORITY], false],
+        'one that is refused for its missing ability' => [['view:tasks:dissociate' => ['scopes' => ['projects']]], false],
+        'a destructive one where none is served' => [['view:tasks:dissociate' => PROJECT_AUTHORITY], false, 'deny'],
+        'one on the rows of another relationship' => [['view:members:detach' => PROJECT_AUTHORITY], false],
+    ]);
+
+    it('names it for a relationship of two words, as the action takes it', function (): void {
+        $relationship = new ReflectionProperty(TasksRelationManager::class, 'relationship');
+        $relationship->setValue(null, 'openTasks');
+
+        try {
+            serveRelations([ProjectResource::class => ['view:openTasks' => PROJECT_AUTHORITY]]);
+            serveRelatedActions([ProjectResource::class => ['view:openTasks:dissociate' => PROJECT_AUTHORITY]]);
+
+            expect($this->mcpTool('filament_list_project_related_open_tasks')->description)->toContain('takes its id as open_task_id.')
+                ->and($this->mcpTool('filament_dissociate_project_open_tasks')->input->fields)->toHaveKey('open_task_id');
+
+            $project = Project::query()->create(['name' => 'Bridge']);
+            $task = Task::query()->create(['title' => 'Paint', 'project_id' => $project->id, 'done' => false]);
+            $result = $this->confirmMcpTool('filament_dissociate_project_open_tasks', ['id' => $project->id, 'open_task_id' => $task->id], projectAgent());
+
+            expect($result->isError)->toBeFalse($result->text)
+                ->and($task->refresh()->project_id)->toBeNull();
+        } finally {
+            $relationship->setValue(null, 'tasks');
+        }
+    });
+
+    it('names it on a page that manages related records', function (): void {
+        $authority = ['scopes' => ['orders:write'], 'abilities' => ['see-projects']];
+        config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => $authority]);
+        serveRelations([OrderResource::class => ['notes:table' => $authority]]);
+
+        expect($this->mcpTool('filament_list_order_related_notes')->description)->not->toContain('note_id');
+
+        serveRelatedActions([OrderResource::class => ['notes:table:pin' => $authority]]);
+
+        expect($this->mcpTool('filament_list_order_related_notes')->description)->toContain('takes its id as note_id.');
+    });
+
+    it('names a row\'s key as every other input is named', function (): void {
+        expect(FilamentActionRunner::relatedKeyName('slotRules', new Person))->toBe('slot_rule_id')
+            ->and(FilamentActionRunner::relatedKeyName('members', new Person))->toBe('member_id');
+    });
+
     it('takes the owner, and the search, sort, tab, filters and fields of the table', function (): void {
         serveRelations([ProjectResource::class => ['view:members' => PROJECT_AUTHORITY]]);
         $input = $this->mcpTool('filament_list_project_related_members')->input->fields;
@@ -293,7 +355,7 @@ describe('reading', function (): void {
         $result = $this->callMcpTool('filament_list_project_related_tasks', ['id' => $project->id], projectAgent());
 
         expect($result->isError)->toBeTrue()
-            ->and($result->structured['message'] ?? $result->text)->toContain('may not see these related records');
+            ->and($result->structured['message'] ?? $result->text)->toContain('does not show these related records');
     });
 
     it('keeps what the table\'s own query leaves out, on the page that manages the records', function (): void {
@@ -393,6 +455,28 @@ describe('what is withheld', function (): void {
         serveRelations([OrderResource::class => ['view:notes' => [...PROJECT_AUTHORITY, ...$entry]]]);
 
         expect(json_encode($this->callMcpTool('filament_list_order_related_notes', ['id' => $order->id], $admin)->structured))->not->toContain('Fragile');
+    })->with([
+        'the entry' => [[], ['withhold' => ['body']]],
+        'the related resource' => [[OrderNoteResource::class => [...PROJECT_AUTHORITY, 'withhold' => ['body']]], []],
+        'the owner, through the relationship' => [[OrderResource::class => [...PROJECT_AUTHORITY, 'withhold' => ['notes.body']]], []],
+    ]);
+
+    it('names no field that is withheld or redacted everywhere', function (): void {
+        config()->set('mcp-bridge.security.withhold', ['pivot.role']);
+        config()->set('mcp-bridge.security.redact', ['salary']);
+        serveRelations([ProjectResource::class => ['view:members' => PROJECT_AUTHORITY]]);
+
+        expect($this->mcpTool('filament_list_project_related_members')->output?->fields)->toContain('id', 'name')->not->toContain('pivot.role')->not->toContain('salary');
+    });
+
+    it('tells an action on a related record what its list keeps from agents', function (array $resources, array $entry): void {
+        serveRelations([OrderResource::class => ['edit:notes' => [...PROJECT_AUTHORITY, ...$entry]]]);
+        NotesRelationManager::$linkedResource = OrderNoteResource::class;
+        config()->set('mcp-bridge.sources.filament.resources', $resources);
+        config()->set('mcp-bridge.sources.filament.actions', [OrderResource::class => ['edit:notes:reword' => PROJECT_AUTHORITY]]);
+        $this->refreshMcpTools();
+
+        expect(collect($this->mcpTools()->definitions)->firstWhere('candidateId', 'filament:'.OrderResource::class.':edit:notes:reword')?->target->withhold)->toContain('body');
     })->with([
         'the entry' => [[], ['withhold' => ['body']]],
         'the related resource' => [[OrderNoteResource::class => [...PROJECT_AUTHORITY, 'withhold' => ['body']]], []],

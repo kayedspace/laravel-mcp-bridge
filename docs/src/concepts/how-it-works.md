@@ -36,7 +36,7 @@ The first three happen at build time, when you run `php artisan mcp-bridge:cache
 
 ## 1. Discovery
 
-A `Source` finds candidates. There are nine: `route`, `command`, `job`, `action`, `model`, `filament`, `resource`, `remote` and `openapi`. A source:
+A `Source` finds candidates. Eight make tools: `route`, `command`, `job`, `action`, `model`, `filament`, `remote` and `openapi`. The ninth, `resource`, makes MCP resources. A source:
 
 - **finds** things that could become tools, as `ToolCandidate` objects, in a stable sorted order so an unchanged application always compiles to an identical manifest;
 - **builds** the input schema for a candidate;
@@ -45,9 +45,9 @@ A `Source` finds candidates. There are nine: `route`, `command`, `job`, `action`
 
 A source never decides whether a call is allowed and never shapes its own output. That is what stops nine sources from becoming nine security models. See [the sources](/sources/) for what each one finds and what it needs.
 
-Discovery reads your code with reflection and static analysis, so `mcp-bridge:cache` never calls a controller and never queries your database. A few steps do run code or reach the network, because the declaration lives there:
+Discovery reads your code with reflection and static analysis, and never calls a controller. A few steps do run code or reach the network, because the declaration lives there:
 
-- `rules()` is called on a FormRequest, a `spatie/laravel-data` class or an action that declares it. A FormRequest is built on a blank request, with its route bound to blank models and a blank user, inside the [`schema.context`](/concepts/schema#rules-that-need-request-state) the application provides. A `rules()` that still throws degrades to no rules, and the lint reports it.
+- `rules()` is called on a FormRequest, a `spatie/laravel-data` class or an action that declares it. A FormRequest is built on a blank request, with its route bound to blank models and a blank user, inside the [`schema.context`](/concepts/schema#rules-that-need-request-state) the application provides. Whatever your `rules()` does, such as a query for the allowed values, happens then. A FormRequest whose `rules()` still throws gives no fields, and the lint reports it; an action whose own `rules()` throws is refused.
 - Remote MCP servers are asked for their tool lists, and OpenAPI documents given as URLs are fetched, when the manifest compiles.
 - With `integrations.scramble.responses` on, Scramble's generator runs over every documented route to infer the responses.
 
@@ -73,10 +73,10 @@ Each candidate's input schema is built in layers that merge into one `InputSchem
 3. resolves the module the code lives in, and applies the module prefix if configured;
 4. refuses a candidate with `MCP_BRIDGE_NAME_TAKEN` when an earlier one already holds its tool name, so a collision costs one tool and never the build; sources compile in the fixed order in [collisions](/concepts/naming#collisions);
 5. builds the description, which carries the safety note, the scopes needed, any `#[McpExample]` and the deprecation notice, because the description is the only text an agent reads;
-6. adds the `confirm` input to any tool that needs confirmation, and `options_for` to a Filament tool whose form has a field with [choices worked out from earlier answers](/sources/filament#choices-worked-out-from-earlier-answers);
+6. adds the `confirm` input to any tool that needs confirmation, and `options_for` to a Filament tool whose form has a field with [choices worked out from earlier answers](/sources/filament-forms#ask-for-the-choices-of-a-field);
 7. assigns limits (timeout and rate limit) and the server the tool belongs on, by the order in [where a tool lands](/guide/servers-and-modules#where-a-tool-lands).
 
-The result is written by `mcp-bridge:cache` to `bootstrap/cache/mcp-bridge.php`, a plain exported PHP array that OPcache keeps warm, like route caching. It carries a format version: a manifest written by a different version of the package is treated as absent, so it is rebuilt rather than misread.
+The result is written by `mcp-bridge:cache` to `bootstrap/cache/mcp-bridge.php`, a plain exported PHP array that OPcache keeps warm, like route caching. It carries a format version, and one whose format this version of the package does not know is treated as absent.
 
 A connected client is served from that file when it exists, so a file that predates a change lists the old surface: see [keeping the manifest current](/guide/operations#keeping-the-manifest-current).
 
@@ -93,7 +93,7 @@ client call
        ScopeGate::check()           kill switch, scopes, abilities, rate limit, confirmation
        IdempotencyKeys::claim()     replay a retried write instead of running it twice
        execution.middleware         your classes: tenancy, tracing, metering
-       Source::execute()            route | command | job | action | model | remote | openapi
+       Source::execute()            route | command | job | action | model | filament | remote | openapi
        OutputShaper / ErrorMapper   unwrap, redact, trim, or map the failure
        AuditRecorder + ToolCalled   one audit row and one event, whatever happened
   -> structured content + text back to the client
@@ -107,7 +107,7 @@ A connected client, `mcp-bridge:call` and the [testing helpers](/guide/testing) 
 
 Three properties of this step are worth knowing:
 
-- **Route calls are real requests.** `RouteExecutor` builds a request on the outer request's host with the caller's address, sets `Accept: application/json`, adds `X-Request-Id`, `X-Mcp-Tool` and `X-Mcp-Client` headers, forwards the outer `Authorization` header and the `execution.forward_headers`, and hands it to the HTTP kernel, so global middleware and the exception handler apply as they would for a REST client. Your code can [detect an agent call](/reference/php-api#the-facade) without forking a controller.
+- **Route calls are real requests.** `RouteExecutor` builds a request on the outer request's host with the caller's address, sets `Accept: application/json`, adds `X-Request-Id`, `X-Mcp-Tool` and `X-Mcp-Client` headers, forwards the outer `Authorization` header (not under a service account, whose token it is not) and the `execution.forward_headers`, and hands it to the HTTP kernel, so global middleware and the exception handler apply as they would for a REST client. Your code can [detect an agent call](/reference/php-api#the-facade) without forking a controller.
 - **State is isolated.** The outer request and the resolved user are captured before the call and restored after it.
 - **Failures are mapped.** Validation errors, missing records, authorisation failures and server errors come back as tool errors an agent can act on. See [output and errors](/concepts/output-and-errors).
 

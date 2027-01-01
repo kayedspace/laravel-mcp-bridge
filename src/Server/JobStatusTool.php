@@ -26,8 +26,8 @@ use Laravel\Mcp\Server\Tool;
  *
  * On every server that carries a job tool, because a tool that answers
  * "accepted" owes the agent a way to ask what happened next. Answered only
- * to the actor who queued the job, and an id that is not theirs reads the
- * same as one that never existed.
+ * to the actor who queued the job, on the server and in the tenant they
+ * queued it in, and any other id reads the same as one that never existed.
  */
 class JobStatusTool extends Tool
 {
@@ -109,7 +109,7 @@ class JobStatusTool extends Tool
 
         $record = $this->statuses->find($id);
 
-        if ($record === null || ! $this->statuses->belongsTo($record, $actor)) {
+        if ($record === null || ! $this->statuses->belongsTo($record, $actor, $this->keys->current())) {
             $this->record($id, $actor, $request, Outcome::Refused);
 
             return Response::error('No job with that id was queued by you. Do not retry.');

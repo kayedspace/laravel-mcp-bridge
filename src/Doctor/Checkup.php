@@ -22,18 +22,21 @@ use KayedSpace\McpBridge\Audit\DatabaseAuditLogger;
 use KayedSpace\McpBridge\Contracts\AddsAuditContext;
 use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Contracts\StoresAudit;
+use KayedSpace\McpBridge\Execution\FilamentActionRunner;
 use KayedSpace\McpBridge\Execution\FilamentExecutor;
 use KayedSpace\McpBridge\Http\Middleware\EnsureMcpAccess;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Models\McpKill;
 use KayedSpace\McpBridge\Models\McpToken;
+use KayedSpace\McpBridge\Models\McpUpload;
 use KayedSpace\McpBridge\Schema\OpenApiFallback;
 use KayedSpace\McpBridge\Security\ActorResolver;
 use KayedSpace\McpBridge\Security\KillSwitch;
 use KayedSpace\McpBridge\Security\OAuthServers;
 use KayedSpace\McpBridge\Security\ScopeRepository;
 use KayedSpace\McpBridge\Server\GeneratedServer;
+use KayedSpace\McpBridge\Uploads\UploadLinks;
 use ReflectionFunction;
 use Throwable;
 
@@ -74,6 +77,7 @@ class Checkup
             $this->cache(),
             ...$this->middleware(),
             $this->manifest(),
+            ...$this->toolLimits(),
             ...$this->tables(),
             $this->auditFlush(),
             $this->killSwitch(),
@@ -233,7 +237,9 @@ class Checkup
      * The Filament source switched on with nothing to read through. Without
      * Filament it is never registered, and a panel that is not there refuses
      * every resource, and both compile to no tools rather than failing, so
-     * the silence is broken here. Null when the source is off.
+     * the silence is broken here. So is that of a Filament that lacks what
+     * the source relies on, which refuses every action and leaves the lists
+     * without their inputs. Null when the source is off.
      */
     public function filament(): ?Check
     {
@@ -243,6 +249,10 @@ class Checkup
 
         if (! class_exists(Filament::class)) {
             return new Check('Filament source', false, 'install filament/filament, or turn sources.filament off');
+        }
+
+        if (($unsupported = $this->app->make(FilamentActionRunner::class)->unsupported()) !== null) {
+            return new Check('Filament source', false, "{$unsupported}: ".FilamentActionRunner::REMEDY);
         }
 
         // Asked of the executor, so the doctor and a call read the setting alike.
@@ -347,6 +357,28 @@ class Checkup
         );
     }
 
+    /**
+     * Only of a server that sets `max_tools`.
+     *
+     * @return list<Check>
+     */
+    public function toolLimits(): array
+    {
+        $checks = [];
+
+        foreach ($this->manifest->limits() as $server => ['tools' => $tools, 'limit' => $limit, 'problem' => $problem]) {
+            $checks[] = new Check(
+                "Tools on server [{$server}]",
+                $problem === null,
+                $problem === null
+                    ? "{$tools} of {$limit}"
+                    : "{$problem}; serve fewer, or change servers.{$server}.max_tools",
+            );
+        }
+
+        return $checks;
+    }
+
     /** @return list<Check> */
     public function tables(): array
     {
@@ -361,7 +393,7 @@ class Checkup
             }
         }
 
-        return array_values(array_filter([...$checks, $this->tokenBinding(), $this->auditContext(), $this->ownerKeyType()]));
+        return array_values(array_filter([...$checks, $this->tokenBinding(), $this->auditContext(), $this->uploadColumns(), $this->ownerKeyType()]));
     }
 
     /**
@@ -476,7 +508,34 @@ class Checkup
         return new Check(
             'Audit context column',
             $present,
-            $present ? '' : 'run migrate, or republish the migrations: AddsAuditContext is bound, and audit rows have no context column, so its answers are dropped',
+            $present ? '' : 'run migrate, or publish the migrations again and then migrate: AddsAuditContext is bound, and audit rows have no context column, so its answers are dropped',
+        );
+    }
+
+    /**
+     * No columns to keep what server, tenant and link a staged file is of:
+     * nothing can be staged. Null for an application that never made the
+     * table, which takes no files, unless links are on.
+     */
+    public function uploadColumns(): ?Check
+    {
+        try {
+            $upload = new McpUpload;
+            $schema = $upload->getConnection()->getSchemaBuilder();
+
+            if (! $schema->hasTable($upload->getTable()) && ! UploadLinks::enabled($this->config)) {
+                return null;
+            }
+
+            $present = $schema->hasColumn($upload->getTable(), 'received_at');
+        } catch (Throwable) {
+            return null;
+        }
+
+        return new Check(
+            'Upload columns',
+            $present,
+            $present ? '' : 'run migrate, or publish the migrations again and then migrate: the table of staged files is missing, or has no columns for the server and tenant of each, so no file can be staged',
         );
     }
 

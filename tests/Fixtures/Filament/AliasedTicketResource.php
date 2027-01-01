@@ -23,6 +23,7 @@ class AliasedTicketResource extends TicketResource
             ])
             ->filters([
                 SelectFilter::make('state')->options(['open' => 'Open'])->attribute('tickets.status'),
+                SelectFilter::make('city')->options(['cairo' => 'Cairo'])->attribute('tickets.notes->place->city'),
                 TrashedFilter::make(),
             ]);
     }

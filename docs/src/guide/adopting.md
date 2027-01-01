@@ -39,7 +39,7 @@ An application that already has an API, commands and a domain layer has the most
    ```
 
    Locally the manifest compiles on demand, so there is nothing to rebuild. Compare the answer with the REST response.
-4. **Check the schema against your REST docs.** `mcp-bridge:export --format=markdown` shows exactly what an agent reads. If you use Scramble or Scribe, `mcp-bridge:lint` reports where your documentation and your MCP attributes disagree.
+4. **Check the schema against your REST docs.** `mcp-bridge:export --format=markdown` writes every tool's description and inputs as an agent reads them; `mcp-bridge:tools --as=<user> --scopes=<scopes>` lists the ones a particular person gets. If you use Scramble or Scribe, `mcp-bridge:lint` reports where your documentation and your MCP attributes disagree.
 5. **Add write endpoints.** The FormRequest is the schema and the same rules reject the same input. A `DELETE` route is destructive already. Mark any other destructive operation so it confirms, with a message that names the consequence:
 
    ```php

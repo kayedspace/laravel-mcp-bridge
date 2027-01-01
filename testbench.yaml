@@ -3,6 +3,9 @@ laravel: '@testbench'
 providers:
   - Workbench\App\Providers\WorkbenchServiceProvider
 
+env:
+  - MCP_BRIDGE_UPLOAD_LINK=true
+
 migrations:
   - workbench/database/migrations
 

@@ -15,6 +15,8 @@ use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Foundation\Console\AboutCommand;
 use Illuminate\Foundation\Exceptions\Handler;
 use Illuminate\Foundation\Http\Kernel;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
+use Illuminate\Foundation\Http\Middleware\VerifyCsrfToken;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -58,9 +60,11 @@ use KayedSpace\McpBridge\Doctor\Diagnostics\KillSwitchIsClear;
 use KayedSpace\McpBridge\Doctor\Diagnostics\ManifestIsCurrent;
 use KayedSpace\McpBridge\Doctor\Diagnostics\PackageIsEnabled;
 use KayedSpace\McpBridge\Doctor\Diagnostics\RateLimitersAreDefined;
+use KayedSpace\McpBridge\Doctor\Diagnostics\SchemaFallbackIsRead;
 use KayedSpace\McpBridge\Doctor\Diagnostics\ServersAreRouted;
 use KayedSpace\McpBridge\Doctor\Diagnostics\StdioActorResolves;
 use KayedSpace\McpBridge\Doctor\Diagnostics\TablesExist;
+use KayedSpace\McpBridge\Doctor\Diagnostics\ToolsFitTheirLimits;
 use KayedSpace\McpBridge\Execution\FilamentExecutor;
 use KayedSpace\McpBridge\Execution\RouteExecutor;
 use KayedSpace\McpBridge\Http\Controllers\ApiActivityController;
@@ -68,6 +72,7 @@ use KayedSpace\McpBridge\Http\Controllers\ApiConnectionsController;
 use KayedSpace\McpBridge\Http\Controllers\ApiTokensController;
 use KayedSpace\McpBridge\Http\Controllers\PanelActivityController;
 use KayedSpace\McpBridge\Http\Controllers\PanelTokensController;
+use KayedSpace\McpBridge\Http\Controllers\UploadController;
 use KayedSpace\McpBridge\Http\Middleware\Authorize;
 use KayedSpace\McpBridge\Http\Middleware\EnsureMcpAccess;
 use KayedSpace\McpBridge\Http\Middleware\EnsureOAuthServer;
@@ -97,6 +102,7 @@ use KayedSpace\McpBridge\Sources\OpenApiSource;
 use KayedSpace\McpBridge\Sources\RemoteSource;
 use KayedSpace\McpBridge\Sources\RouteSource;
 use KayedSpace\McpBridge\Sources\SourceRegistry;
+use KayedSpace\McpBridge\Uploads\UploadLinks;
 use Laravel\Doctor\Facades\Doctor;
 use Laravel\Mcp\Facades\Mcp;
 use Laravel\Mcp\Server\McpServiceProvider;
@@ -221,6 +227,7 @@ class McpBridgeServiceProvider extends ServiceProvider
         $this->loadTranslationsFrom(__DIR__.'/../resources/lang', 'mcp-bridge');
         $this->registerPanel();
         $this->registerTokenApi();
+        $this->registerUploadLinks();
         $this->registerDiagnostics();
 
         if ($this->app->runningInConsole()) {
@@ -241,11 +248,14 @@ class McpBridgeServiceProvider extends ServiceProvider
                 __DIR__.'/../resources/lang' => $this->app->langPath('vendor/mcp-bridge'),
             ], 'mcp-bridge-translations');
 
+            // The one page the application's own users see.
+            $this->publishes([
+                __DIR__.'/../resources/views/upload.blade.php' => $this->app->resourcePath('views/vendor/mcp-bridge/upload.blade.php'),
+            ], 'mcp-bridge-upload-page');
+
             // Published copies get fresh timestamps, so an application that
             // takes them must also call McpBridgeManager::ignoreMigrations().
-            $this->publishesMigrations([
-                __DIR__.'/../database/migrations' => $this->app->databasePath('migrations'),
-            ], ['mcp-bridge', 'mcp-bridge-migrations']);
+            $this->publishesMigrations($this->unpublishedMigrations(), ['mcp-bridge', 'mcp-bridge-migrations']);
 
             $this->commands([
                 CacheCommand::class,
@@ -266,6 +276,30 @@ class McpBridgeServiceProvider extends ServiceProvider
                 DescribeCommand::class,
             ]);
         }
+    }
+
+    /**
+     * The migrations the application has no copy of yet, by name without the
+     * date. Laravel gives a published copy a new date each time and so finds
+     * none of them again: publishing for the one a release adds wrote a
+     * second copy of each, and `migrate` stopped at a table that exists.
+     *
+     * @return array<string, string>
+     */
+    protected function unpublishedMigrations(): array
+    {
+        $directory = $this->app->databasePath('migrations');
+        $undated = fn (string $path): string => (string) preg_replace('/^\d{4}_\d{2}_\d{2}_\d{6}_/', '', basename($path));
+        $published = array_map($undated, glob($directory.'/*.php') ?: []);
+        $migrations = [];
+
+        foreach (glob(__DIR__.'/../database/migrations/*.php') ?: [] as $migration) {
+            if (! in_array($undated($migration), $published, true)) {
+                $migrations[$migration] = $directory.'/'.basename($migration);
+            }
+        }
+
+        return $migrations;
     }
 
     /**
@@ -316,6 +350,35 @@ class McpBridgeServiceProvider extends ServiceProvider
     }
 
     /**
+     * The page behind an upload link, registered only when links are on, as
+     * the token API is: it takes a file from someone who is not signed in.
+     *
+     * Without the CSRF check, whose token a shell has not got. What the
+     * check is for, a request another site made the browser send, needs the
+     * signed address first.
+     */
+    protected function registerUploadLinks(): void
+    {
+        $config = $this->app->make(Repository::class);
+
+        if (! UploadLinks::enabled($config)) {
+            return;
+        }
+
+        $domain = $config->get('mcp-bridge.uploads.link.domain');
+
+        Route::group([
+            'prefix' => $config->string('mcp-bridge.uploads.link.path', 'mcp-bridge/upload'),
+            'middleware' => $config->array('mcp-bridge.uploads.link.middleware', ['web']),
+            'excluded_middleware' => [PreventRequestForgery::class, VerifyCsrfToken::class],
+            ...(is_string($domain) && $domain !== '' ? ['domain' => $domain] : []),
+        ], function (): void {
+            Route::get('{upload}', [UploadController::class, 'show'])->name(UploadLinks::ROUTE)->whereUuid('upload');
+            Route::post('{upload}', [UploadController::class, 'store'])->name(UploadLinks::ROUTE.'.store')->whereUuid('upload');
+        });
+    }
+
+    /**
      * This package's checks beside the framework's in `php artisan doctor`,
      * when `laravel/doctor` is installed. The checks are `Checkup`'s, the
      * same ones `mcp-bridge:doctor` prints, so an operator who already runs
@@ -335,8 +398,10 @@ class McpBridgeServiceProvider extends ServiceProvider
             StdioActorResolves::class,
             FilamentSourceIsReady::class,
             CacheStoreIsShared::class,
+            SchemaFallbackIsRead::class,
             CallMiddlewareExists::class,
             ManifestIsCurrent::class,
+            ToolsFitTheirLimits::class,
             TablesExist::class,
             AuditRowsAreWritten::class,
             KillSwitchIsClear::class,

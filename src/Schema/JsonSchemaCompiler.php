@@ -13,6 +13,7 @@ use Illuminate\JsonSchema\Types\Type;
 use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\InputSchema;
 use KayedSpace\McpBridge\Enums\FieldType;
+use KayedSpace\McpBridge\Uploads\Uploads;
 
 /**
  * Turns the intermediate representation into Illuminate\JsonSchema types and
@@ -238,6 +239,7 @@ class JsonSchemaCompiler
     {
         $parts = array_filter([
             $field->description,
+            $field->file === [] ? null : Uploads::DESCRIPTION,
             $field->unexpressible === []
                 ? null
                 : 'Also validated: '.implode(', ', $field->unexpressible).'.',

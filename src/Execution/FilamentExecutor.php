@@ -35,6 +35,7 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use JsonSerializable;
+use KayedSpace\McpBridge\Audit\Redactor;
 use KayedSpace\McpBridge\Contracts\ExecutesTools;
 use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Data\Field;
@@ -44,7 +45,9 @@ use KayedSpace\McpBridge\Data\FilamentTarget;
 use KayedSpace\McpBridge\Data\SourceResult;
 use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\Discovery\FilamentFieldReader;
+use KayedSpace\McpBridge\Enums\FieldType;
 use KayedSpace\McpBridge\McpBridgeManager;
+use KayedSpace\McpBridge\Uploads\Uploads;
 use Throwable;
 use WeakMap;
 
@@ -100,6 +103,7 @@ class FilamentExecutor implements ExecutesTools
         protected FilamentActionRunner $actions,
         protected ExceptionHandler $exceptions,
         protected FilamentFieldReader $fields,
+        protected Redactor $redactor,
     ) {}
 
     /**
@@ -326,13 +330,16 @@ class FilamentExecutor implements ExecutesTools
             // in, for this person and record, is stated whenever there is one.
             $words = $this->config->boolean('mcp-bridge.sources.filament.modal_in_confirmation', false);
             $clock = array_filter($call->definition->input->fields, fn (Field $field): bool => in_array('filament:zone', $field->origin, true)) !== [];
-            // An answer only the form can refuse: one to a form built per
-            // record, or to a field kept from agents. Refused here, nobody is
-            // asked to agree to it and no secret among them is written down.
+            // An answer only the form can refuse: one to a field kept from
+            // agents, or a group or a list, whatever was sent for it, where
+            // the form can have a field the tool was compiled without. Refused
+            // here, nobody is asked to agree to it and no secret among them is
+            // written down.
             $refusable = array_filter(
                 $call->definition->input->fields,
-                fn (Field $field): bool => ($field->hidden || in_array('filament:data', $field->origin, true))
-                    && array_key_exists(explode('.', $field->path, 2)[0], $call->arguments),
+                fn (Field $field): bool => array_intersect(['filament:form', 'filament:data'], $field->origin) !== []
+                    && array_key_exists($top = explode('.', $field->path, 2)[0], $call->arguments)
+                    && ($field->hidden || in_array($field->type, [FieldType::Array, FieldType::Object], true) || is_array($call->arguments[$top])),
             ) !== [];
 
             if (! $target instanceof FilamentActionTarget || ! $subject->successful() || (! $words && ! $clock && ! $refusable)) {
@@ -350,10 +357,13 @@ class FilamentExecutor implements ExecutesTools
             }
 
             if (! $modal->successful() || ! is_array($subject->payload) || ! is_array($modal->payload)) {
-                return $words || isset($modal->meta['audit_mask']) ? $modal : $subject;
+                return $words || $modal->status === 422 || isset($modal->meta['audit_mask']) ? $modal : $subject;
             }
 
-            return SourceResult::ok([...$subject->payload, ...($words ? $modal->payload : array_intersect_key($modal->payload, ['time_zones' => true]))]);
+            return SourceResult::ok(
+                [...$subject->payload, ...($words ? $modal->payload : array_intersect_key($modal->payload, ['time_zones' => true]))],
+                meta: array_intersect_key($modal->meta, ['audit_mask' => true]),
+            );
         });
     }
 
@@ -382,7 +392,7 @@ class FilamentExecutor implements ExecutesTools
         }
 
         try {
-            return $this->entered($call->actor, $panel, $resource, function () use ($call, $target, $resource, $work): SourceResult {
+            return $this->entered($call->actor, $panel, $resource, function () use ($call, $target, $resource, $work, $panel): SourceResult {
                 // What every page of the resource asks on mount, before its
                 // own check, of each resource it is nested under as well. It
                 // is canViewAny() unless the resource says otherwise. Asked
@@ -392,6 +402,17 @@ class FilamentExecutor implements ExecutesTools
                     if (! $asked::canAccess()) {
                         throw new AuthorizationException;
                     }
+                }
+
+                // Asked on the call too, so switching files off holds before
+                // the manifest is built again.
+                $files = $this->setting($panel, 'files') === true ? [] : Uploads::in($call);
+
+                if ($files !== []) {
+                    return SourceResult::failed(422, [
+                        'message' => 'The input was not valid.',
+                        'errors' => array_map(fn (): array => ['This form takes no file from an agent any more; leave it out.'], $files),
+                    ]);
                 }
 
                 return $this->actions->underParents($resource, $call, fn (): SourceResult => $work($target, $resource));
@@ -851,13 +872,18 @@ class FilamentExecutor implements ExecutesTools
         $subject = [];
         $titleAttribute = $resource::getRecordTitleAttribute();
 
-        // Keyed by the attribute it comes from, so a withheld or redacted
-        // title leaves the preview the way the field itself would, and one
-        // the model hides is left out as it is of an answer. Without one,
+        // Withheld by its path in the answer, or by its name alone.
+        $withheld = array_values(array_filter($this->withheld($resource, $target), 'is_string'));
+        $isWithheld = fn (string $field): bool => $this->redactor->isFieldWithheld($field, $withheld, 'data');
+
+        // Keyed by the attribute it comes from, so a redacted title leaves
+        // the preview the way the field itself would, and one the model or
+        // the page hides is left out as it is of an answer. Without one,
         // Filament's title is the model's label, which names no record.
         if ($record !== null && $titleAttribute !== null
             && ! self::hides($record, $titleAttribute)
-            && ! in_array($titleAttribute, $this->withheld($resource, $target), true)) {
+            && ! $isWithheld($titleAttribute)
+            && $this->showsTitle($resource, $record, $titleAttribute)) {
             $title = $resource::getRecordTitle($record);
             $subject[$titleAttribute] = trim(strip_tags($title instanceof Htmlable ? $title->toHtml() : (string) $title));
         }
@@ -869,7 +895,7 @@ class FilamentExecutor implements ExecutesTools
 
             if ($input !== null && in_array('filament:form', $input->origin, true)) {
                 $subject[$field] = $call->visibleArguments()[$field] ?? null;
-            } elseif ($record !== null) {
+            } elseif ($record !== null && ! $isWithheld($field)) {
                 $fromRecord[] = $field;
             }
         }
@@ -881,11 +907,33 @@ class FilamentExecutor implements ExecutesTools
             // What the page would not show this person, the preview leaves
             // out, and so with all of it when they may not open the page.
             if (is_array($row)) {
-                $subject = [...$subject, ...$row];
+                $subject = [...$subject, ...$this->redactor->remove($row, $withheld, 'data')];
             }
         }
 
         return SourceResult::ok(['subject' => $subject]);
+    }
+
+    /**
+     * Whether a confirmation may name the record by its title. A panel names
+     * it so in a page's heading, whatever its fields say; an agent is told
+     * only what the resource shows this person under that name, or nothing
+     * where it shows something else there. One it has no field for is the
+     * panel's word alone.
+     *
+     * @param  class-string<resource>  $resource
+     */
+    protected function showsTitle(string $resource, Model $record, string $attribute): bool
+    {
+        $read = $this->fields->read($resource, 'get');
+
+        if (! in_array($attribute, $read['asked'], true)) {
+            return ! isset($read['omitted'][$attribute]);
+        }
+
+        $row = $this->shownRow($resource, $record, [$attribute]);
+
+        return is_array($row) && array_key_exists($attribute, $row);
     }
 
     /**
@@ -963,7 +1011,7 @@ class FilamentExecutor implements ExecutesTools
 
         foreach ($fields as $field) {
             if (isset($shown[$field])) {
-                $row[$field] = $this->showing($this->value($record, explode('.', $field)), $shown[$field]);
+                $row[$field] = $this->showing($this->value($record, explode('.', $field), $shown[$field]), $shown[$field]);
             }
         }
 
@@ -996,18 +1044,21 @@ class FilamentExecutor implements ExecutesTools
     /**
      * One dotted field, walked the way Filament walks a column name: through
      * relations, across every record of a to-many one, and into an array
-     * cast. A model's `$hidden` is its word that an attribute is not for
-     * output, and a column does not overrule it.
+     * cast, whose lists only a repeatable entry walks. A model's `$hidden` is
+     * its word that an attribute is not for output, and a column does not
+     * overrule it.
      *
      * @param  list<string>  $segments
+     * @param  mixed  $shown  what is shown of it: one answer per item in a repeatable entry
      */
-    protected function value(mixed $value, array $segments): mixed
+    protected function value(mixed $value, array $segments, mixed $shown = true): mixed
     {
         foreach ($segments as $index => $segment) {
-            if ($value instanceof Collection) {
+            if ($value instanceof Collection || (is_array($shown) && is_array($value) && array_is_list($value))) {
                 $rest = array_slice($segments, $index);
+                $items = $value instanceof Collection ? $value->values()->all() : $value;
 
-                return $value->map(fn (mixed $item): mixed => $this->value($item, $rest))->values()->all();
+                return array_map(fn (mixed $item, int $at): mixed => $this->value($item, $rest, is_array($shown) ? $shown[$at] ?? null : $shown), $items, array_keys($items));
             }
 
             if ($value instanceof Model) {

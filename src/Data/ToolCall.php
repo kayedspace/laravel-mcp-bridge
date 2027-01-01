@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace KayedSpace\McpBridge\Data;
 
 use Illuminate\Contracts\Auth\Authenticatable;
-use Illuminate\Support\Arr;
+use KayedSpace\McpBridge\Support\Paths;
 
 /**
  * One call in flight. The actor is never null: a tool that cannot resolve a
@@ -70,11 +70,13 @@ final readonly class ToolCall
      * advertised schema is the courtesy rather than the enforcement: an agent
      * that sends `user_id` anyway, because it guessed or because it read the
      * REST documentation, must not have it forwarded. Every executor that
-     * takes the agent's arguments takes these instead.
+     * takes the agent's arguments takes these instead, and a group or a list
+     * is read from them too: what is hidden inside one travels with it.
      *
+     * @param  bool  $fills  whether a field filled from the actor is, which only a call that makes a record wants; left out otherwise
      * @return array<string, mixed>
      */
-    public function visibleArguments(): array
+    public function visibleArguments(bool $fills = true): array
     {
         $arguments = $this->arguments;
 
@@ -86,13 +88,8 @@ final readonly class ToolCall
             // A field filled from the actor is handed over as the actor's
             // value, whatever the agent sent; every other hidden field is
             // simply not the agent's.
-            $value = $field->filledFrom === 'auth' ? $this->filledFromActor() : null;
-
-            if ($value === null) {
-                Arr::forget($arguments, $path);
-            } else {
-                Arr::set($arguments, $path, $value);
-            }
+            $value = $fills && $field->filledFrom === 'auth' ? $this->filledFromActor() : null;
+            $arguments = $value === null ? Paths::forget($arguments, $path) : Paths::set($arguments, $path, $value);
         }
 
         /** @var array<string, mixed> $arguments */

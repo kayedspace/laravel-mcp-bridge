@@ -83,7 +83,7 @@ If your users already create personal access tokens, for example on a Jetstream 
 3. Issue tokens with abilities named after your scopes. The package checks them through Sanctum's `tokenCan()`:
 
    ```php
-   $plainText = $user->createToken('Claude', ['courses:read'])->plainText;
+   $plainText = $user->createToken('Claude', ['courses:read'])->plainTextToken;
    ```
 
 A Sanctum token with the `*` ability holds every scope, the same as a package token with `*`.
@@ -146,7 +146,7 @@ With the [Filament plugin](/guide/filament#oauth-connections) on, the person see
 
 `laravel/mcp`'s flow grants each token the single scope `mcp:use`, and the consent screen says only "Use MCP server". Route tools without `#[McpScope]` work as they are. A tool that declares a scope is refused, because the token holds none, until you bind [`GrantsMcpScopes`](/guide/security#scope-levels): then a token holding only `mcp:use` holds whatever the signed-in person holds, asked at every call. Add [`security.default_scopes`](/guide/security#scope-levels) and the route tools without a scope ask for a read or a write one too, so a person who may only read is held to reading.
 
-Any client can register itself through the dynamic registration endpoint, so treat the person's answer as what they may do through any agent. Turn people on with the [`accessMcp` gate](#decide-who-may-connect): an OAuth user it turns away sees no tool and is refused every call, the `upload_file` tool included.
+Any client can register itself through the dynamic registration endpoint, so treat the person's answer as what they may do through any agent. Turn people on with the [`accessMcp` gate](#decide-who-may-connect): an OAuth user it turns away sees no tool and is refused every call, the `upload_file` and `request_upload` tools included.
 
 ### A sign-in per server
 
@@ -285,7 +285,7 @@ Add a custom connector with the address `https://your-app.com/mcp`. With OAuth s
 ## What users can see and stop
 
 - **Activity.** The panel's activity page shows every call an agent made as the user, allowed or refused, with secrets redacted. See [activity](/guide/panel#activity).
-- **Revoking.** Revoking a token stops the agent at its next request. Revoking a package or Sanctum token also stops the jobs it already queued; a job queued with a Passport token is checked on the account and its abilities only.
+- **Revoking.** Revoking a token stops the agent at its next request, and stops the jobs it already queued, whether it is a package, Sanctum or Passport token.
 - **Kill switch.** You, as the operator, can switch off one tool or everything with `php artisan mcp-bridge:kill`, without a deploy.
 
 ## Before you invite users

@@ -38,14 +38,15 @@ class OutputShaper
             );
         }
 
+        $answer = $this->plain($result->payload);
         $withheld = $this->withheld($definition);
         // Paging and meta are read from the answer as the agent may see it,
         // so withholding a key such as `meta` takes them along, and so does
         // `included` its records. The rows are flattened from the raw answer,
         // which a JSON:API reference needs.
-        $envelope = $this->redactor->remove($result->payload, $withheld);
+        $envelope = $this->redactor->remove($answer, $withheld);
         $pagination = $this->pagination($envelope);
-        $payload = $this->flatten(array_key_exists('included', $envelope) ? $result->payload : Arr::except($result->payload, 'included'));
+        $payload = $this->flatten(array_key_exists('included', $envelope) ? $answer : Arr::except($answer, 'included'));
 
         $maxItems = $definition->output->maxItems ?? $this->config->integer('mcp-bridge.output.max_items', 25);
         // A row's related records cost what the row costs, so they count
@@ -92,6 +93,32 @@ class OutputShaper
             errorCode: is_string($code) ? $code : null,
             meta: $trimmed['truncated'] || $nestedTruncated ? ['truncated' => true] : [],
         );
+    }
+
+    /**
+     * The answer as the JSON it becomes. An action answers with whatever it
+     * likes, and a model, a collection or a data object inside an array is
+     * opaque until it is encoded, which is after every key was looked at and
+     * every list cut.
+     *
+     * @param  array<array-key, mixed>  $payload
+     * @return array<array-key, mixed>
+     */
+    protected function plain(array $payload): array
+    {
+        $opaque = false;
+
+        array_walk_recursive($payload, function (mixed $value) use (&$opaque): void {
+            $opaque = $opaque || is_object($value);
+        });
+
+        if (! $opaque) {
+            return $payload;
+        }
+
+        $plain = json_decode((string) json_encode($payload, JSON_PARTIAL_OUTPUT_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PRESERVE_ZERO_FRACTION), true);
+
+        return is_array($plain) ? $plain : [];
     }
 
     /**

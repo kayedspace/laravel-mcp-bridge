@@ -6,8 +6,10 @@ use Dedoc\Scramble\Attributes\Parameter as ScrambleParameter;
 use Illuminate\Support\Facades\Route;
 use KayedSpace\McpBridge\Data\ClassTarget;
 use KayedSpace\McpBridge\Data\ToolCandidate;
+use KayedSpace\McpBridge\Doctor\Checkup;
 use KayedSpace\McpBridge\Lint\Finding;
 use KayedSpace\McpBridge\Lint\Linter;
+use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Tests\Fixtures\BookingRequest;
 use KayedSpace\McpBridge\Tests\Fixtures\RequestStateController;
 use KayedSpace\McpBridge\Tests\Fixtures\RulesTenant;
@@ -187,6 +189,55 @@ describe('documentation divergence', function (): void {
     'dedoc/scramble is not installed.',
 );
 
+describe('servers.<key>.max_tools', function (): void {
+    beforeEach(function (): void {
+        defineApiRoutes();
+        $this->count = count(app(ManifestRepository::class)->forServer('default'));
+    });
+
+    it('fails on a server that holds more tools than its limit, and drops none of them', function (): void {
+        config(['mcp-bridge.servers.default.max_tools' => $this->count - 1]);
+
+        $findings = findingsOf(lint(), 'MCP_BRIDGE_LINT_TOO_MANY_TOOLS');
+        $check = collect(app(Checkup::class)->toolLimits())->sole();
+
+        expect($findings)->toHaveCount(1)
+            ->and($findings[0]->level)->toBe(Finding::ERROR)
+            ->and($findings[0]->subject)->toBe('servers.default.max_tools')
+            ->and($findings[0]->message)->toContain("[default] holds {$this->count} tools")->toContain('limit of '.($this->count - 1))
+            ->and($check->ok)->toBeFalse()
+            ->and($check->detail)->toContain("holds {$this->count} tools")
+            ->and(app(ManifestRepository::class)->forServer('default'))->toHaveCount($this->count);
+    });
+
+    it('passes at the limit, and says how near it is', function (): void {
+        config(['mcp-bridge.servers.default.max_tools' => (string) $this->count]);
+
+        expect(findingsOf(lint(), 'MCP_BRIDGE_LINT_TOO_MANY_TOOLS'))->toBe([])
+            ->and(collect(app(Checkup::class)->toolLimits())->sole())->ok->toBeTrue()->detail->toBe("{$this->count} of {$this->count}");
+    });
+
+    it('has no limit when unset, and counts each server for itself', function (): void {
+        config(['mcp-bridge.servers.ops.max_tools' => 0]);
+
+        expect(findingsOf(lint(), 'MCP_BRIDGE_LINT_TOO_MANY_TOOLS'))->toBe([])
+            ->and(collect(app(Checkup::class)->toolLimits())->sole()->ok)->toBeTrue();
+    });
+
+    it('fails on a limit it cannot read, rather than have none', function (mixed $limit): void {
+        config(['mcp-bridge.servers.default.max_tools' => $limit]);
+
+        expect(findingsOf(lint(), 'MCP_BRIDGE_LINT_TOO_MANY_TOOLS')[0]->message)->toContain('not a whole number')
+            ->and(collect(app(Checkup::class)->toolLimits())->sole()->ok)->toBeFalse();
+    })->with(['many', -1, 2.5, true]);
+
+    it('is not asked of a lint of one source, which counts only a part', function (): void {
+        config(['mcp-bridge.servers.default.max_tools' => 0]);
+
+        expect(findingsOf(lint(only: 'route'), 'MCP_BRIDGE_LINT_TOO_MANY_TOOLS'))->toBe([]);
+    });
+});
+
 it('fails the command when something is broken, and passes when nothing is', function (): void {
     defineApiRoutes();
 
@@ -296,3 +347,20 @@ it('says each reason a field was left out once, with every field it covers, in t
         .' Left out as a sort on a withheld, redacted or hidden field: sort.secret, sort.code.',
     );
 });
+
+it('advises on what was left out: a field, an input of a list, or both', function (array $omitted, array $says, array $never): void {
+    $candidate = new ToolCandidate(source: 'filament', id: 'filament:Tickets:list', target: new ClassTarget('Tickets'), meta: ['omitted' => $omitted]);
+
+    $hint = (string) (fn (): array => $this->omittedFields($candidate))->call(app(Linter::class))[0]->hint;
+
+    expect($hint)->toContain(...$says);
+
+    foreach ($never as $words) {
+        expect($hint)->not->toContain($words);
+    }
+})->with([
+    'a field' => [['summary' => 'its value is computed by a closure'], ['Give it a plain attribute'], ['form field']],
+    'a filter' => [['filter.mine' => 'its form has no field an agent can fill'], ['form field'], ['Give it a plain attribute']],
+    'the search' => [['search' => 'the table searches a withheld, redacted or hidden field'], ['form field'], ['Give it a plain attribute']],
+    'both' => [['summary' => 'its value is computed by a closure', 'sort.secret' => 'a sort on a withheld, redacted or hidden field'], ['Give it a plain attribute', 'form field'], []],
+]);

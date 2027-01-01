@@ -82,7 +82,7 @@ A failure is mapped to a message the agent can act on. The agent receives the me
 
 Executors that already know the code say so rather than having it guessed back from a status. Command, job and remote failures use `MCP_BRIDGE_COMMAND_FAILED`, `MCP_BRIDGE_JOB_FAILED`, `MCP_BRIDGE_REMOTE_ERROR` and `MCP_BRIDGE_REMOTE_UNAVAILABLE`. The gate adds `MCP_BRIDGE_SCOPE`, `MCP_BRIDGE_FORBIDDEN`, `MCP_BRIDGE_DISABLED`, `MCP_BRIDGE_RATE_LIMITED` and the confirmation codes, an argument no field declares is refused with `MCP_BRIDGE_UNKNOWN_ARGUMENT` and the names the tool accepts, and an idempotency key still in use answers `MCP_BRIDGE_IN_FLIGHT`. The full list is in the [error codes reference](/reference/error-codes).
 
-A call to a tool the caller cannot see is a tool error, not a protocol error, with no code and no audit row, in the same words as a name that does not exist. See [the security model](/guide/security#the-rules).
+A call to a tool the caller cannot see is a tool error, not a protocol error, in the same words as a name that does not exist. The answer carries no code, and the [audit trail](/guide/audit-and-events) records it as `MCP_BRIDGE_UNKNOWN_TOOL`. See [the security model](/guide/security#the-rules).
 
 `security.expose_error_details` is for local debugging; leave it off elsewhere.
 
@@ -93,7 +93,7 @@ An exception thrown inside the call pipeline, by an [`execution.middleware`](/re
 - The audit trail records the call as `failed`.
 - The idempotency key is released, so a retry runs.
 
-An action that ran and reported a problem is **not** an error either. A Filament action that sends a danger notification answers normally, with `status: uncertain`, the code `MCP_BRIDGE_UNCERTAIN` and what to check before trying again, because a client retries an error and part of the work may be saved. See [what an action answers](/sources/filament#what-it-answers).
+An action that ran and reported a problem is **not** an error either. A Filament action that sends a danger notification answers normally, with `status: uncertain`, the code `MCP_BRIDGE_UNCERTAIN` and what to check before trying again, because a client retries an error and part of the work may be saved. See [what an action answers](/sources/filament-actions#what-it-answers).
 
 A confirmation request is **not** an error. It returns normally with the preview text and a handle, as described in the [security model](/guide/security#destructive-calls-and-confirmation).
 
@@ -106,7 +106,7 @@ Every tool that is not read-only offers an optional `idempotency_key` input whil
 - **What the key is bound to.** The tool, the actor, the tenant when [`ResolvesTenant`](/guide/multi-tenancy#binding-tokens-to-a-tenant) is bound, and the exact arguments. One agent's key cannot collide with another's, the same key on a different tool is a different operation, and a key reused with different arguments is a different call rather than a replay.
 - **Replay happens after the gate.** The authority checks run first on every call, replays included. A token that has since lost the scope is refused rather than handed what the token that held it received, and a refusal claims no key, which is what keeps a destructive tool callable with one: the first call is answered with a confirmation handle, and the second gets to run. The cost is that a retry spends a rate-limit slot.
 - **Only an answer that is not an error is remembered.** A call that failed releases its key, so an agent that corrects a validation error and retries with the same key gets the corrected call run, not the old error.
-- **A call still running answers `MCP_BRIDGE_IN_FLIGHT`.** The first call holds its key until it answers, however long that takes, so a retry never runs the write beside it. Within the tool's timeout the retry is told to wait. After it, since nothing interrupts a tool, the first call may still be running or its process may have died with part of the work done, so the retry is told to check the work and to use a new key if it was not done. A key whose call died is held for `execution.idempotency.ttl`.
+- **A call still running answers `MCP_BRIDGE_IN_FLIGHT`.** The first call holds its key until it answers, however long that takes, so a retry never runs the write beside it. Within the tool's timeout the retry is told to wait. After it, since nothing interrupts a tool, the first call may still be running or its process may have died with part of the work done, so the retry is told to check the work and to use a new key if it was not done. A key whose call died is held for `execution.idempotency.ttl`, and for a day at the least.
 - **A replay is marked.** It carries `meta.replayed`, and both calls are audited and fire `ToolCalled`, because an agent that retried is something an operator should be able to see.
 - **How long it lasts.** The answer is kept for `execution.idempotency.ttl` (default `24h`), in the cache.
 

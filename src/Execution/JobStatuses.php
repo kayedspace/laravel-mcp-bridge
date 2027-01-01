@@ -7,8 +7,10 @@ namespace KayedSpace\McpBridge\Execution;
 use Illuminate\Config\Repository;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Cache\Repository as Cache;
+use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
+use KayedSpace\McpBridge\Contracts\ResolvesTenant;
 use KayedSpace\McpBridge\Data\ToolCall;
 use KayedSpace\McpBridge\Support\Duration;
 use Throwable;
@@ -25,7 +27,7 @@ use Throwable;
  * the dispatch, the record is worth nothing once the agent has its answer,
  * and a table would need pruning for rows nobody reads twice.
  *
- * @phpstan-type JobRecord array{status: string, tool: string, job: string, actor_type: string, actor_id: string, queued_at: string, started_at: string|null, finished_at: string|null, error: string|null}
+ * @phpstan-type JobRecord array{status: string, tool: string, job: string, actor_type: string, actor_id: string, server?: string, tenant?: string|null, queued_at: string, started_at: string|null, finished_at: string|null, error: string|null}
  */
 class JobStatuses
 {
@@ -42,6 +44,7 @@ class JobStatuses
     public function __construct(
         protected Cache $cache,
         protected Repository $config,
+        protected Application $app,
     ) {}
 
     /**
@@ -60,6 +63,8 @@ class JobStatuses
             'job' => class_basename($class),
             'actor_type' => $call->actor::class,
             'actor_id' => is_scalar($actor) ? (string) $actor : '',
+            'server' => $call->definition->server,
+            'tenant' => $this->tenant(),
             'queued_at' => Date::now()->toIso8601String(),
             'started_at' => null,
             'finished_at' => null,
@@ -107,19 +112,36 @@ class JobStatuses
     }
 
     /**
-     * Whether this actor queued the job. The same answer for an id that
-     * does not exist and one that is somebody else's, so an agent cannot
-     * tell the two apart by probing.
+     * Whether this actor queued the job, on this server and in this tenant,
+     * where a class and an id can be another person's. The same answer for
+     * an id that does not exist and one that is somebody else's, so an agent
+     * cannot tell the two apart by probing.
      *
-     * @param  JobRecord  $record
+     * One that is known on one side alone is another tenant, unless
+     * `execution.middleware` can have entered it around the job: nothing
+     * enters it around the question.
+     *
+     * @param  JobRecord  $record  without a server and a tenant when an earlier release wrote it
      */
-    public function belongsTo(array $record, Authenticatable $actor): bool
+    public function belongsTo(array $record, Authenticatable $actor, string $server): bool
     {
         $identifier = $actor->getAuthIdentifier();
+        $tenant = $this->tenant();
+        $queuedIn = array_key_exists('tenant', $record) ? $record['tenant'] : $tenant;
+        $isEntered = $this->config->array('mcp-bridge.execution.middleware', []) !== [];
 
         return $record['actor_type'] === $actor::class
             && is_scalar($identifier)
-            && $record['actor_id'] === (string) $identifier;
+            && $record['actor_id'] === (string) $identifier
+            && ($record['server'] ?? $server) === $server
+            && ($queuedIn === $tenant || ($isEntered && ($tenant === null || $queuedIn === null)));
+    }
+
+    protected function tenant(): ?string
+    {
+        $tenant = $this->app->bound(ResolvesTenant::class) ? $this->app->make(ResolvesTenant::class)->current() : null;
+
+        return $tenant === null ? null : (string) $tenant;
     }
 
     /** @param JobRecord $record */

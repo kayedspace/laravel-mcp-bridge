@@ -56,6 +56,21 @@ final readonly class InputSchema
     }
 
     /**
+     * The names of the arguments no field declares. None for a tool that
+     * declares nothing: a remote tool with a free-form schema reads the same
+     * as one with no inputs.
+     *
+     * @param  array<array-key, mixed>  $arguments
+     * @return list<string>
+     */
+    public function undeclared(array $arguments): array
+    {
+        $declared = array_map(fn (Field $field): string => explode('.', $field->path, 2)[0], $this->fields);
+
+        return $declared === [] ? [] : array_values(array_diff(array_map('strval', array_keys($arguments)), $declared));
+    }
+
+    /**
      * The named fields present but invisible: the executor still knows their
      * wire, and the agent is never shown them and never taken at its word
      * about them.

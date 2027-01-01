@@ -26,11 +26,13 @@ use KayedSpace\McpBridge\Data\FilamentActionTarget;
 use KayedSpace\McpBridge\Data\ToolDefinition;
 use KayedSpace\McpBridge\Data\ToolResult;
 use KayedSpace\McpBridge\Discovery\FilamentFieldReader;
+use KayedSpace\McpBridge\Doctor\Checkup;
 use KayedSpace\McpBridge\Enums\FieldType;
 use KayedSpace\McpBridge\Enums\Outcome;
 use KayedSpace\McpBridge\Events\ToolCalled;
 use KayedSpace\McpBridge\Execution\FilamentActionRunner;
 use KayedSpace\McpBridge\Execution\FilamentExecutor;
+use KayedSpace\McpBridge\Lint\Finding;
 use KayedSpace\McpBridge\Lint\Linter;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
@@ -43,6 +45,7 @@ use KayedSpace\McpBridge\Tests\Fixtures\Filament\LedgerResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Order;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderNote;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderNoteResource;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderPolicy;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\EditOrder;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\ListOrders;
@@ -53,6 +56,7 @@ use KayedSpace\McpBridge\Tests\Fixtures\Filament\PanelUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\UnverifiedPanelUser;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Voucher;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\VoucherResource;
+use KayedSpace\McpBridge\Uploads\UploadStore;
 use Livewire\LivewireManager;
 use Livewire\Mechanisms\DataStore;
 
@@ -530,6 +534,31 @@ describe('calling', function (): void {
             ->not->toHaveKey('subject');
     });
 
+    it('says what will run in words a person reads, never by the names of classes', function (): void {
+        config()->set('mcp-bridge.sources.filament.confirm_changes', true);
+        config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => [...ORDER_AUTHORITY, 'confirm' => true]]);
+        config()->set('mcp-bridge.sources.filament.relations', [OrderResource::class => ['view:notes' => [...ORDER_AUTHORITY, 'confirm' => true]]]);
+        configureOrderActions(array_fill_keys(['edit:archive', 'table:rename', 'create:create', 'edit:save', 'edit:notes:delete'], ORDER_AUTHORITY));
+        $order = order($this->owner);
+        $note = OrderNote::query()->create(['order_id' => $order->id, 'body' => 'Call']);
+
+        foreach ([
+            'filament_archive_order' => [['id' => $order->id], 'This will run the "Archive" action on one order, as the edit page in the desk panel offers it.'],
+            'filament_rename_order' => [['id' => $order->id, 'title' => 'New'], 'This will run the "Rename" action on one order, as the order table in the desk panel offers it.'],
+            'filament_create_order' => [['title' => 'New'], 'This will create one order with the form of its create page in the desk panel.'],
+            'filament_save_order' => [['id' => $order->id, 'title' => 'New'], 'This will change one order with the form of its edit page in the desk panel.'],
+            'filament_delete_order_notes' => [['id' => $order->id, 'note_id' => $note->id], 'This will run the "Delete" action on one order\'s notes, as the notes table on its edit page in the desk panel offers it.'],
+            'filament_list_orders' => [[], 'This will list orders as the desk panel shows them in its table, a page at a time.'],
+            'filament_list_order_related_notes' => [['id' => $order->id], 'This will list one order\'s notes, as the notes table on its view page in the desk panel shows them, a page at a time.'],
+        ] as $tool => [$arguments, $says]) {
+            $asked = $this->callMcpTool($tool, $arguments, $this->owner);
+
+            expect($asked->errorCode)->toBe('MCP_BRIDGE_CONFIRMATION_REQUIRED', $tool)
+                ->and($asked->text)->toContain($says.' Arguments:')
+                ->and($asked->text)->not->toContain('OrderResource');
+        }
+    });
+
     it('states what the action\'s modal states for the record when asked to, and leaves out Filament\'s own defaults', function (): void {
         configureOrderActions(['edit:book' => ORDER_AUTHORITY, 'edit:archive' => ORDER_AUTHORITY, 'edit:settle' => ORDER_AUTHORITY]);
         $order = order($this->owner, ['title' => 'Printer']);
@@ -839,6 +868,27 @@ describe('expose = all', function (): void {
             ->and($this->mcpTools()->names())->toContain('filament_list_orders', 'filament_archive_order');
     });
 
+    it('warns of an exclusion that names nothing, since what it was meant for is still served', function (string $setting, string $entry, bool $isWarned): void {
+        config()->set("mcp-bridge.sources.filament.{$setting}", [OrderResource::class => [$entry => ['exclude' => true]]]);
+        $warned = fn (): array => collect(app(Linter::class)->lint(only: 'filament'))->where('level', 'warning')->filter(fn (Finding $finding): bool => str_ends_with($finding->subject, ":{$entry}"))->pluck('message')->all();
+
+        expect($warned())->toHaveCount($isWarned ? 1 : 0)
+            ->and(implode(' ', $warned()))->toContain(...($isWarned ? [$entry, 'nothing is switched off'] : ['']));
+
+        // Nothing is served that nobody listed, so there is nothing to switch off.
+        config()->set('mcp-bridge.sources.filament.expose', 'listed');
+
+        expect($warned())->toBe([]);
+    })->with([
+        'a mistyped action' => ['actions', 'edit:delet', true],
+        'a page that is not there' => ['actions', 'edits:delete', true],
+        'a mistyped relationship' => ['actions', 'edit:note:create', true],
+        'an action' => ['actions', 'edit:delete', false],
+        'an action of a relation manager' => ['actions', 'edit:notes:create', false],
+        'a mistyped list' => ['relations', 'view:note', true],
+        'a list' => ['relations', 'view:notes', false],
+    ]);
+
     it('asks first for every change and no read once confirm_changes says so, and an entry that says no still wins', function (): void {
         config()->set('mcp-bridge.sources.filament.confirm_changes', true);
         config()->set('mcp-bridge.sources.filament.actions', [OrderResource::class => ['table:touch' => ['confirm' => false]]]);
@@ -1056,6 +1106,18 @@ describe('every shape a person can drive', function (): void {
             ->and($this->order->fresh()?->title)->toBe('Renamed')
             ->and($this->order->fresh()?->status)->toBe('draft')
             ->and($this->order->fresh()?->user_id)->toBe($this->owner->id);
+    });
+
+    it('serves a record action of a relation manager whose form asks for the related record', function (): void {
+        configureOrderActions(['edit:notes:reword' => ORDER_AUTHORITY]);
+        $note = OrderNote::query()->create(['order_id' => $this->order->id, 'body' => 'Call the courier']);
+        $reword = fn (array $data): ToolResult => $this->callMcpTool('filament_reword_order_notes', ['id' => $this->order->id, 'note_id' => $note->id, 'data' => $data], $this->owner);
+
+        expect($this->mcpTool('filament_reword_order_notes')->input->get('data')?->description)->toContain('body', 'reason')
+            // Named as it is sent.
+            ->and($reword(['body' => ''])->structured['errors'] ?? [])->toHaveKey('data.body')
+            ->and($reword(['body' => 'Wait'])->isError)->toBeFalse()
+            ->and($note->refresh()->body)->toBe('Wait');
     });
 
     it('runs a relation manager\'s header and record actions, on the owner\'s page, for a person it shows them to', function (): void {
@@ -2065,7 +2127,7 @@ describe('entering a panel that requires a verified email', function (): void {
 /** Stand in a release that renamed one member, as the next one may. */
 function breakFilamentContract(): void
 {
-    app()->bind(FilamentActionRunner::class, fn ($app) => new class($app->make(LivewireManager::class), $app->make(DataStore::class), $app, $app->make('events'), $app->make(Redactor::class), $app->make(FilamentFieldReader::class)) extends FilamentActionRunner
+    app()->bind(FilamentActionRunner::class, fn ($app) => new class($app->make(LivewireManager::class), $app->make(DataStore::class), $app, $app->make('events'), $app->make(Redactor::class), $app->make(FilamentFieldReader::class), $app->make(UploadStore::class)) extends FilamentActionRunner
     {
         protected function contract(): array
         {
@@ -2088,6 +2150,60 @@ describe('a Filament that lacks what running an action relies on', function (): 
             ->firstWhere('subject', 'filament:'.OrderResource::class.':edit:publish');
 
         expect($finding?->level)->toBe('error');
+    });
+
+    it('fails the doctor, naming the member, the versions and what to update', function (): void {
+        expect(app(Checkup::class)->filament()?->ok)->toBeTrue();
+
+        breakFilamentContract();
+        $check = app(Checkup::class)->filament();
+
+        expect($check?->ok)->toBeFalse()
+            ->and($check?->detail)->toContain(FilamentActionRunner::versions().' lacks ['.InteractsWithActions::class.'::callMountedActionNow]')
+            ->toContain('update filament/filament to 5.12.1 or later, and livewire/livewire with it')
+            ->toContain('update kayedspace/laravel-mcp-bridge');
+    });
+
+    it('is one lint error that says what stops being served, even where only lists and gets are', function (): void {
+        config()->set('mcp-bridge.sources.filament.actions', []);
+        config()->set('mcp-bridge.sources.filament.relations', []);
+
+        expect(collect(app(Linter::class)->lint())->firstWhere('code', 'MCP_BRIDGE_LINT_FILAMENT_UNSUPPORTED'))->toBeNull();
+
+        breakFilamentContract();
+        $findings = collect(app(Linter::class)->lint())->where('code', 'MCP_BRIDGE_LINT_FILAMENT_UNSUPPORTED');
+
+        expect($findings)->toHaveCount(1)
+            ->and($findings->first()?->level)->toBe('error')
+            ->and($findings->first()?->subject)->toBe('sources.filament')
+            ->and($findings->first()?->message)->toContain('::callMountedActionNow]')->toContain('no search, sort, tab or filter')
+            ->and($findings->first()?->hint)->toContain('Update filament/filament to 5.12.1 or later')
+            // Said for the source, so never for one the lint was not asked about.
+            ->and(collect(app(Linter::class)->lint(only: 'route'))->where('code', 'MCP_BRIDGE_LINT_FILAMENT_UNSUPPORTED'))->toBeEmpty();
+    });
+
+    it('sends nobody to their configuration for a listed action or related list the installed Filament cannot serve', function (): void {
+        config()->set('mcp-bridge.sources.filament.relations', [OrderResource::class => ['edit:notes' => ORDER_AUTHORITY]]);
+        breakFilamentContract();
+
+        $refused = collect(app(Linter::class)->lint(only: 'filament'))->where('code', 'MCP_BRIDGE_SOURCE_REFUSED');
+
+        expect($refused->pluck('subject'))->toContain('filament:'.OrderResource::class.':edit:publish', 'filament:'.OrderResource::class.':list:edit:notes')
+            ->and($refused->pluck('level')->unique()->values()->all())->toBe(['error'])
+            ->and($refused->pluck('hint')->unique()->values()->all())->toHaveCount(1)
+            ->and($refused->first()?->hint)->toContain('no setting or declaration serves it')
+            ->toContain('Update filament/filament to 5.12.1 or later');
+    });
+
+    it('says it once for a whole panel, not for each action and related list expose = all found', function (): void {
+        config()->set('mcp-bridge.sources.filament.expose', 'all');
+        config()->set('mcp-bridge.sources.filament.scopes', ['read' => 'orders:read', 'write' => 'orders:write']);
+        config()->set('mcp-bridge.sources.filament.actions', []);
+        Gate::policy(Order::class, OrderPolicy::class);
+        breakFilamentContract();
+
+        expect(collect(app(Linter::class)->lint(only: 'filament'))->where('level', '!=', 'note')->pluck('code')->all())
+            ->toBe(['MCP_BRIDGE_LINT_FILAMENT_UNSUPPORTED']);
     });
 
     it('refuses at call time from a manifest compiled before the upgrade, naming the version, and writes nothing', function (): void {

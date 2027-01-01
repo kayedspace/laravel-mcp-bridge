@@ -10,7 +10,9 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use KayedSpace\McpBridge\Contracts\ExecutesTools;
 use KayedSpace\McpBridge\Data\RouteTarget;
 use KayedSpace\McpBridge\Data\SourceResult;
@@ -84,6 +86,8 @@ class RouteExecutor implements ExecutesTools
             $previous = $this->handoff($call, $request);
 
             return $this->result($this->kernel->handle($request));
+        } catch (ValidationException $exception) {
+            return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => $exception->errors()]);
         } catch (Throwable $exception) {
             // The kernel renders what a route throws, so anything arriving
             // here left the kernel itself.
@@ -324,18 +328,11 @@ class RouteExecutor implements ExecutesTools
     /**
      * Staged files, attached where a browser upload would have put them, so
      * the FormRequest's own `file`, `image`, `mimes` and `dimensions` rules
-     * run unchanged. An id that is not this caller's, or has expired, simply
-     * does not arrive, and the application's `required` rule says so.
+     * run unchanged.
      */
     protected function attachUploads(Request $request, ToolCall $call): void
     {
-        foreach ($this->wire->uploads($call) as $path => $id) {
-            $file = $this->uploads->claim($id, $call->actor);
-
-            if ($file !== null) {
-                $request->files->set($path, $file);
-            }
-        }
+        $request->files->add(Arr::undot($this->uploads->claimed($call)));
     }
 
     /**

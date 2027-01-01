@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Route;
 use KayedSpace\McpBridge\Data\SourceResult;
 use KayedSpace\McpBridge\Data\ToolDefinition;
@@ -186,4 +187,27 @@ describe('input', function (): void {
         expect($result->isError)->toBeFalse()
             ->and($result->structured['data'])->toBe(['customer' => 'Acme']);
     });
+});
+
+it('reads an object inside an answer as the JSON it becomes, so nothing in it is missed', function (): void {
+    config(['mcp-bridge.security.withhold' => ['address']]);
+    $customer = new class(['name' => 'Huda', 'address' => 'Nile St 1', 'api_token' => 'k-1']) extends Model
+    {
+        protected $guarded = [];
+    };
+    $line = new class
+    {
+        public string $sku = 'A';
+
+        public string $password = 'k-2';
+
+        /** @var list<int> */
+        public array $sizes = [1, 2, 3];
+    };
+    config(['mcp-bridge.output.max_items' => 2]);
+
+    $shaped = app(OutputShaper::class)->shape(new SourceResult(200, ['customer' => $customer, 'lines' => collect([$line]), 'total' => 10.0]), definition());
+
+    expect($shaped->structured['data'])->toBe(['customer' => ['name' => 'Huda'], 'lines' => [['sku' => 'A', 'sizes' => [1, 2]]], 'total' => 10.0])
+        ->and($shaped->text)->not->toContain('k-1')->not->toContain('k-2')->not->toContain('Nile St 1');
 });

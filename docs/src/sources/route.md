@@ -1,39 +1,20 @@
 # Routes
 
-HTTP routes are the primary source, and the only one that follows the configured [`mode`](/reference/configuration#top-level). A route arrives already wrapped in middleware, a guard, a FormRequest and usually a policy, and a tool call inherits all of it.
+A route becomes a tool: list courses, create a draft, publish one. It is the primary source, and the only one that follows the configured [`mode`](/reference/configuration#top-level).
 
-## What it exposes
+A route already comes with middleware, a guard, a FormRequest and usually a policy, and a tool call goes through all of it. In the default `opt-in` mode you still name each route you serve. What `read-only` and `opt-out` serve is on the [security page](/guide/security#routes-follow-the-mode).
 
-Any route bound to a controller action: `[CourseController::class, 'index']`, or an invokable controller. Closure routes are never tools, because they carry no attributes and no FormRequest to infer a schema or an opt-in from.
+## Three places to declare a route
 
-A route must also pass the structural filter in `discovery`:
-
-| Key | Effect |
-| --- | --- |
-| `prefixes` | The URI must equal a prefix or start with `prefix/`. Default `['api']`; `*` is any. |
-| `include` | The route's URI, name or controller must match one of these `Str::is` patterns. Default `['*']`. |
-| `exclude` | A match on URI, name or controller removes the route. Default `['api/*/webhooks/*', 'api/internal/*']`. |
-| `methods` | HTTP methods considered; `*` is any. `HEAD` and `OPTIONS` are never tools. |
-| `domains` | Hosts to discover from. Default `['*']`. |
-| `middleware` | Patterns a route's middleware must all match. A requirement list, so empty requires nothing. |
-
-Every allowlist reads the same way: `*` is everything and an empty list is nothing. `exclude` is the other kind and takes away from what the allowlists granted. A wildcard in `prefixes` also declares no prefix to strip from derived names, so `api/v1/courses` becomes `list_api_courses` rather than `list_courses`; name the real prefix, or name the tools with `#[McpTool(name: ...)]`.
-
-When one route answers both `PUT` and `PATCH`, they collapse into a single update tool.
-
-## What it needs to be opted in
-
-In the default `opt-in` mode, `#[McpTool]` on the controller action, or on the controller class to cover every action in it (a method-level attribute overrides the class). `#[McpIgnore]` excludes a route in any mode and wins over every opt-in. What `read-only` and `opt-out` expose is on the [security page](/guide/security#routes-follow-the-mode).
-
-Scopes and abilities are optional here. Declare `#[McpScope]` and `#[McpAbility]` when you want the tool to demand more than the route does, for example a narrow token scope for an agent.
-
-### Three places to declare a route
-
-A named route can be opted in, asked to confirm and given abilities in any of three places. Use whichever keeps your allow-list where your team looks for it.
+Put an attribute on the controller action, or on the controller class to cover every action in it. A named route can be declared in configuration or from a service provider instead:
 
 ::: code-group
 
 ```php [Attribute]
+use KayedSpace\McpBridge\Attributes\McpAbility;
+use KayedSpace\McpBridge\Attributes\McpConfirm;
+use KayedSpace\McpBridge\Attributes\McpTool;
+
 #[McpTool]
 #[McpConfirm('Publish this course to every subscriber?')]
 #[McpAbility('manage-courses')]
@@ -67,47 +48,36 @@ public function boot(): void
 
 :::
 
-An entry takes the same keys wherever it is written: `tool`, `confirm` (`true`, or the message to show), `abilities`, `name`, `title`, `description`, `rate_limit`, the [withholding](#withholding-fields) keys and [`audit_mask`](/guide/audit-and-events#masking-one-tool-s-arguments). `McpBridge::routes()` writes into the `routes` setting, so a module's provider can add its own routes to the application's file.
+`McpBridge::routes()` writes into the `routes` setting, so a module can add its own routes to the application's file.
 
-When a route is declared in more than one place:
+### Settings, on the action or in an entry
 
-- **One value** (`name`, `title`, `description`, `rate_limit`, the confirmation message) comes from the service provider, then the file, then the attribute.
-- **Exposure guards add up.** The route is a tool if any place opts it in, and asks for confirmation if any place asks. Abilities, withheld fields and masked arguments are the union of all three. No place takes away what another asks for: `'confirm' => false` does not remove an `#[McpConfirm]`.
-- **`#[McpIgnore]` wins** over every opt-in, as do exclusions in your API documentation.
+| Setting | On the action or its controller | In `routes.<name>` |
+| --- | --- | --- |
+| Served | `#[McpTool]` | `'tool' => true` |
+| Name, title, description | `#[McpTool(name:, title:, description:)]` | `name`, `title`, `description` |
+| Who may call it, beside the route's own checks | `#[McpScope]`, `#[McpAbility]` | `abilities` |
+| Confirmation | `#[McpConfirm('Publish now?')]`, `#[IsDestructive]` | `confirm`: `true`, or the message |
+| Rate limit | `#[McpRateLimit(10)]` | `rate_limit`: `'10/minute'` |
+| How long to expect | `#[McpTimeout(120)]` | None: `sources.route.timeout` is for every route |
+| Server | `#[McpGroup('reports')]`, for a server whose `groups` claims it | None: `sources.route.server` is for every route |
+| An input's description, example or values | `#[McpParam('note', description:, example:, enum:)]` | None |
+| Inputs no agent sends | `#[McpParam('discount', withhold: true)]` | `withhold_input` |
+| Keys left out of the answer | `#[McpOutput(withhold: ['margin'])]` | `withhold` |
+| Arguments masked in the audit trail | `#[McpParam('note', auditMask: true)]` | [`audit_mask`](/guide/audit-and-events#masking-one-tool-s-arguments) |
+| Never served | `#[McpIgnore]` | None: `discovery.exclude` takes patterns |
 
-An entry needs `'tool' => true` to opt a route in: one that only renames a route or sets its limit changes nothing about whether it is served. Only a named route can be declared outside its code; an unnamed one takes the attribute. Entries are read when the manifest compiles, so with `discovery.cache` on, run `mcp-bridge:cache` after changing them, as after changing an attribute. `mcp-bridge:lint` warns about an entry whose route discovery never finds (`MCP_BRIDGE_LINT_UNKNOWN_ROUTE`).
+Scopes and abilities are optional here: add them where a tool should ask for more than its route does. Declared on both the controller and the action, one value such as the name comes from the action, and scopes, abilities and withheld names add up.
 
-## Withholding fields
+### When more than one place declares it
 
-Some fields are not an agent's business even on a route it may call: a margin in a list's rows, the owner of a record an agent creates. Name them, for every route tool or for one route:
+- **One value**, such as the name, the description, the rate limit or the confirmation message, comes from the service provider, then the file, then the attribute.
+- **Lists and guards add up.** The route is a tool if any place opts it in, and asks for confirmation if any place asks. `'confirm' => false` does not remove an `#[McpConfirm]`.
+- **`#[McpIgnore]` wins** over every opt-in, as does an exclusion in your API documentation.
 
-```php
-// config/mcp-bridge.php
-'sources' => [
-    'route' => [
-        'withhold' => ['internal_notes'],   // removed from every route tool's answer
-        'withhold_input' => ['owner_id'],   // taken from no agent on any route tool
-    ],
-],
+An entry without `'tool' => true` renames or limits a route and does not opt it in. Entries are read when the manifest compiles, so run `mcp-bridge:cache` after changing one. `mcp-bridge:lint` reports an entry whose route is never found as `MCP_BRIDGE_LINT_UNKNOWN_ROUTE`.
 
-'routes' => [
-    'api.v1.invoices.store' => [
-        'withhold' => ['margin'],
-        'withhold_input' => ['discount', 'lines.*.price'],
-    ],
-],
-```
-
-The attribute twins are `#[McpOutput(withhold: ['margin'])]` and `#[McpParam('discount', withhold: true)]`, and `McpBridge::routes()` takes the same keys. Every place adds to the others.
-
-- **Output.** A withheld key is removed from the answer at any depth, from `included`, `meta` and `pagination` too, matched as [`security.withhold`](/guide/audit-and-events#withholding) matches: the exact name, or for a dotted one such as `customer.address` the `address` inside `customer`. Paging and related records are read from the answer once withheld, so withholding `meta` takes the `pagination` read from it along, and withholding `included` its records, inlined or not. Withholding a JSON:API relationship also drops the records it pointed at from `included`. The names are read when the tool is called, so one added to the configuration holds before the manifest is cached again. Output names do not touch the input: a list tool still takes `filter.margin` if the route allows it, as `security.withhold` does not either, so withhold the input too where a filter would give the value away a row at a time. The tool's advertised output schema still names a withheld key when `#[McpOutput(fields:)]` or API documentation lists it, as it does for `security.withhold`: leave the key out of `fields` too. Withholding shapes a successful answer only; an error answer's `message` and `errors` reach the agent as the route wrote them, so keep withheld values out of error messages.
-- **Input.** A withheld field is left out of the tool's input and refused by name, with a `422`, when an agent sends it anyway, so the agent knows its value did not count. A field of a list's items is named with or without its `*`, `lines.*.price` or `lines.price`, as on every source: the whole `lines` list is then withheld, since its items carry no key and a list an agent sent could not keep the values it never saw. The configuration's names are read again on every call, so a name added there is refused before the manifest is cached again.
-
-A required field the agent may not send makes every call fail the route's own validation; fill it in the controller, or with [`security.fill_from_auth`](/reference/configuration#security) when it is the acting user. A withheld field sent to a tool that asks for confirmation is refused when the confirmed call runs, after the confirmation step, so the agent is asked to confirm a call that will then be refused.
-
-## Example
-
-An ordinary controller. Nothing is written for agents except the attributes.
+## A controller, as tools
 
 ```php
 use KayedSpace\McpBridge\Attributes\AllowFilter;
@@ -153,50 +123,129 @@ class CourseController extends Controller
 }
 ```
 
-With routes named `api.courses.index`, `api.courses.store`, `api.courses.show` and `api.courses.destroy`, this compiles to `list_courses`, `create_course`, `get_course` and `delete_course`. `list_courses` offers the `title` and `status` filters and the two sorts, and `ApiQuery` applies the same declaration to the real query, so the two cannot drift. The `store` schema is the rules of `CourseStoreRequest`, `show` takes a typed `course` id, and `destroy` asks for confirmation before it runs.
+| Route | Tool | What the agent sees |
+| --- | --- | --- |
+| `api.courses.index` | `list_courses` | The two filters and the two sorts, which `ApiQuery` applies to the query as well |
+| `api.courses.show` | `get_course` | A required `course` id |
+| `api.courses.store` | `create_course` | The rules of `CourseStoreRequest`, as a schema |
+| `api.courses.destroy` | `delete_course` | The same id, and a confirmation before it runs |
 
-A path parameter the action types as a string-backed enum, such as `CourseStatus $status` for `{status}`, lists the enum's values, so an agent sends `published` rather than guessing. A `where` constraint that lets fewer values through shortens the list, and so does `#[McpParam('status', enum: ['draft', 'published'])]`. That attribute changes what the agent is told, not what the route accepts. A parameter the application binds itself with `Route::bind()` has no list, since its binding decides which values it takes.
+## What it exposes
 
-A FormRequest whose rules read the bound model or the user, such as an update request that ignores its own row in a `unique` rule, is read on its route with blank models and a blank user; see [rules that need request state](/concepts/schema#rules-that-need-request-state). A controller parameter typed as a user model is a route-bound record like any other, under the route's own authorisation, so the [user parameter](/sources/action#user-parameters) rule of jobs and actions does not apply.
+A route bound to a controller action, `[CourseController::class, 'index']`, or to an invokable controller. A closure route is never a tool, since it has no attributes and no FormRequest. A route that answers both `PUT` and `PATCH` is one update tool.
 
-Customising what the agent sees, with the attributes that apply to routes:
+It must also pass the filter in `discovery`:
 
-```php
-use KayedSpace\McpBridge\Attributes\McpAbility;
-use KayedSpace\McpBridge\Attributes\McpExample;
+| Key | Default | Keeps a route when |
+| --- | --- | --- |
+| `prefixes` | `['api']` | Its URI is a prefix, or starts with `prefix/`. |
+| `include` | `['*']` | Its URI, name or controller matches a pattern. |
+| `exclude` | `['api/*/webhooks/*', 'api/internal/*']` | None of the three matches. No attribute brings it back. |
+| `methods` | `GET`, `POST`, `PUT`, `PATCH`, `DELETE` | Its method is listed. `HEAD` and `OPTIONS` are never tools. |
+| `domains` | `['*']` | Its host is listed. |
+| `middleware` | `[]` | Its middleware matches every pattern listed. |
+
+`*` is everything and an empty list is nothing, but for `middleware`, where an empty list asks for nothing. With `*` in `prefixes` there is no prefix to strip from a name, so `api/v1/courses` becomes `list_api_courses`: list the real prefix, or name the tool.
+
+## Inputs
+
+Path parameters, the FormRequest's rules, your API documentation and the attributes merge into one schema. See [how a schema is built](/concepts/schema).
+
+- **An enum in the path**, such as `CourseStatus $status` for `{status}`, lists its values. A `where` constraint or `#[McpParam('status', enum: ['draft', 'published'])]` shortens the list. The attribute changes what the agent is told, not what the route accepts. A parameter bound with `Route::bind()` has no list.
+- **Rules that read the record or the user**, such as a `unique` rule that ignores its own row, are read with a blank record and a blank user. See [rules that need request state](/concepts/schema#rules-that-need-request-state).
+- **A list endpoint** takes typed filters, sorts and pages. See [list endpoints](/guide/list-endpoints).
+- **A file rule**, such as `file`, `image` or `mimes`, takes the id of a file sent first. See [file uploads](/guide/uploads).
+- **Scramble and Scribe** annotations enrich the schema, and can hide a route. See [documentation packages](/guide/documentation-packages).
+
+A parameter typed as a user model is a record like any other, under the route's own authorisation: the [user parameter](/sources/action#user-parameters) rule of jobs and actions does not apply.
+
+## Withholding fields
+
+Keep a field of the answer from agents, or refuse one they send. Name it for one route, or for every route tool:
+
+::: code-group
+
+```php [Attribute]
+use KayedSpace\McpBridge\Attributes\McpOutput;
 use KayedSpace\McpBridge\Attributes\McpParam;
-use KayedSpace\McpBridge\Attributes\McpRateLimit;
-use KayedSpace\McpBridge\Attributes\McpScope;
 use KayedSpace\McpBridge\Attributes\McpTool;
 
-#[McpTool(name: 'publish_course', description: 'Publish a course.')]
-#[McpScope('courses:write')]
-#[McpAbility('manage-courses')]
-#[McpRateLimit(10)]
-#[McpParam('note', description: 'Shown to subscribers.', example: 'Now live')]
-#[McpExample(input: ['course' => 12], description: 'publish course 12')]
-public function publish(int $course): JsonResponse { /* ... */ }
+#[McpTool]
+#[McpOutput(withhold: ['margin'])]
+#[McpParam('discount', withhold: true)]
+public function store(InvoiceStoreRequest $request) { /* ... */ }
 ```
+
+```php [One route, in configuration]
+'routes' => [
+    'api.v1.invoices.store' => [
+        'withhold' => ['margin'],
+        'withhold_input' => ['discount', 'lines.*.price'],
+    ],
+],
+```
+
+```php [Every route]
+'sources' => [
+    'route' => [
+        'withhold' => ['internal_notes'],
+        'withhold_input' => ['owner_id'],
+    ],
+],
+```
+
+:::
+
+Every place adds to the others. The names in configuration are read on every call, so one added there holds before the manifest is cached again.
+
+**Output.** A withheld key is removed at any depth, from `included`, `meta` and `pagination` too. `margin` is the exact name, and `customer.address` is the `address` inside `customer`, as in [`security.withhold`](/guide/audit-and-events#withholding).
+
+- Withholding `meta` takes the `pagination` read from it along, and withholding a JSON:API relationship takes the records it pointed at out of `included`.
+- It does not touch the input. A list still takes `filter.margin` if the route allows it, which tells the value a row at a time: withhold that input as well.
+- The advertised output schema still names a key that `#[McpOutput(fields:)]` or API documentation lists. Leave it out of `fields` too.
+- An error answer is not shaped: its `message` and `errors` reach the agent as the route wrote them.
+
+**Input.** A withheld field is left out of the schema, and refused by name with a `422` when an agent sends it anyway.
+
+- A field of a list's items, `lines.*.price` or `lines.price`, takes the whole `lines` list out, since an agent's list could not keep the values it never saw.
+- A required field that is withheld makes every call fail the route's validation. Fill it in the controller, or with [`security.fill_from_auth`](/reference/configuration#security) when it is the acting user.
+- On a tool that asks for confirmation, the refusal comes when the confirmed call runs.
 
 ## How a route tool runs
 
-`RouteExecutor` builds a request for the route's URI and verb, substitutes path parameters, puts query inputs in the query string and write inputs in a JSON body, and hands it to the HTTP kernel. The route behaves exactly as for a REST client: the global middleware (trimmed input, maintenance mode, whatever your application adds, such as tenant or locale resolution), the route's own middleware, FormRequest validation and policies all run, and an exception the route throws reaches your exception handler, so it is reported and rendered as it would be for any request.
+`RouteExecutor` builds a request for the route's URI and verb and hands it to the HTTP kernel. Path inputs go into the path, those of a read into the query string, those of a write into a JSON body. The global middleware, the route's middleware, the FormRequest and the policies all run, and an exception reaches your exception handler, as for a REST client.
 
-- The request is made on the outer request's scheme and host, with the caller's IP address, so a URL the route builds points at the application and an IP-keyed throttle sees the agent. From a console (`mcp-bridge:call`, a stdio server) the host is `app.url`.
-- A path parameter agents never see, such as the `user_id` in `people/{user_id}/orders`, is the signed-in person's id on every method when [`security.fill_from_auth`](/reference/configuration#security) or `fromAuth: true` hides it. Declare `#[McpParam('user_id', fromAuth: false)]` on a tool that is about someone else, and let its policy decide. A tool whose path needs a parameter hidden any other way is refused when it compiles, since nothing would fill it.
-- A path value that is missing or empty, or that holds a `.` or `..` segment, answers `MCP_BRIDGE_VALIDATION` and nothing is called.
-- It reaches the tool's own route or none. A path value is part of the address, so `all` sent for `parcels/{parcel}` names `parcels/all`; when the router matches a route other than the tool's, by path or by domain, the call answers `MCP_BRIDGE_NOT_FOUND` and nothing is called.
-- The outer `Authorization` header is forwarded, and the already-authenticated user is handed to each guard in `security.guards`, and with `security.route_guards` on to each guard the route's `auth:` middleware names whose provider model is the user's, so that middleware passes without authenticating twice.
-- The headers in `execution.forward_headers` (`Accept-Language` and `User-Agent` by default) are copied from the outer request. Nothing else is: the outer request is the MCP call, and most of what it carries describes that call.
-- The request carries `X-Request-Id`, `X-Mcp-Tool` and, when the client named itself, `X-Mcp-Client`. In your controller, `$request->isMcp()`, `$request->mcpTool()` and `$request->mcpClient()` read them; see [request macros](/reference/php-api#request-macros).
-- A route must answer JSON. HTML produces `MCP_BRIDGE_NON_JSON`, and a redirect is reported as a failure naming where it went.
-- The JSON your exception handler renders for a validation error, a missing model, an authorisation failure, an HTTP exception or maintenance mode is mapped to a [tool error](/concepts/output-and-errors). The class name of a missing model, or of an enum that has no case for a path value, is removed from the message.
-- Terminating middleware does not run for the sub-request, because Laravel's own would flush what the outer request deferred. What a route defers with `defer()` still runs, at the end of the request that carried the tool call.
-- Your code can [tell an agent call from a REST call](/reference/php-api#the-facade) without forking a controller.
+What the request carries:
 
-## Safety is inferred from the verb
+- **The outer scheme, host and IP address**, so a URL the route builds points at the application, and a throttle by address sees the agent. From a console the host is `app.url`.
+- **The signed-in user**, on each guard in `security.guards` and, with `security.route_guards` on, each guard the route's `auth:` middleware names whose provider model is the user's. The outer `Authorization` header is forwarded.
+- **The headers in `execution.forward_headers`**, `Accept-Language` and `User-Agent` by default, and no other.
+- **`X-Request-Id`, `X-Mcp-Tool`** and, when the client names itself, `X-Mcp-Client`. Read them with [`$request->isMcp()`, `mcpTool()` and `mcpClient()`](/reference/php-api#request-macros), or [tell an agent call apart anywhere](/reference/php-api#the-facade).
 
-`GET` is read-only and idempotent, `PUT` is idempotent, `DELETE` is destructive and idempotent, anything else is a plain write. `DELETE` therefore asks for confirmation by default. A `POST` that destroys data is not inferred as destructive, so say so:
+Path parameters:
+
+- One that agents never see, such as `user_id` in `people/{user_id}/orders`, is the signed-in person's id when [`security.fill_from_auth`](/reference/configuration#security) or `fromAuth: true` hides it. On a tool about someone else, declare `#[McpParam('user_id', fromAuth: false)]` and let its policy decide. A parameter hidden any other way refuses the tool at compile, since nothing would fill it.
+- A value that is missing or empty, or holds a `.` or `..` segment, answers `MCP_BRIDGE_VALIDATION`.
+- A call reaches the tool's own route or none. `all` sent for `parcels/{parcel}` is the address `parcels/all`: when that is another route, the call answers `MCP_BRIDGE_NOT_FOUND` and nothing runs.
+
+The answer:
+
+- It must be JSON. HTML answers `MCP_BRIDGE_NON_JSON`, and a redirect is a failure that names where it went.
+- A validation error, a missing model, a refusal, an HTTP exception and maintenance mode become a [tool error](/concepts/output-and-errors), without the class name of a model or an enum.
+- Terminating middleware does not run for this request. What the route defers with `defer()` runs at the end of the request that carried the call.
+
+## Safety
+
+The verb decides:
+
+| Verb | Tool |
+| --- | --- |
+| `GET` | Read only, idempotent |
+| `PUT` | Idempotent |
+| `DELETE` | Destructive, idempotent: asks for confirmation by default |
+| Any other | A plain write |
+
+A `POST` that destroys data says so:
 
 ```php
 #[McpTool(description: 'Purge archived courses.')]
@@ -205,21 +254,16 @@ public function publish(int $course): JsonResponse { /* ... */ }
 public function purge(): JsonResponse { /* ... */ }
 ```
 
-## List endpoints, files and documentation
-
-- A list endpoint becomes a typed, filterable tool. See [list endpoints](/guide/list-endpoints).
-- A `file` or `image` rule becomes a staged-upload id. See [file uploads](/guide/uploads).
-- Scramble and Scribe annotations enrich the schema and can hide a route. See [documentation packages](/guide/documentation-packages).
-
 ## Configuration
 
 | Key | Default | Effect |
 | --- | --- | --- |
-| `mode` | `opt-in` | Which discovered routes become tools. |
-| `sources.route.enabled` | `true` | Switch the whole source off. |
-| `discovery.*` | see above | The structural filter. |
-| `security.guards` | `['mcp-bridge', 'sanctum']` | Guards handed the authenticated user. |
-| `execution.forward_headers` | `['Accept-Language', 'User-Agent']` | Outer request headers copied onto the sub-request. |
-| `execution.idempotency.header` | `null` | A header such as `Idempotency-Key` sent to every route that writes. See [a route that takes its own key](/concepts/output-and-errors#a-route-that-takes-its-own-key). |
-| `sources.route.withhold`, `sources.route.withhold_input` | `[]` | Fields every route tool withholds from its answer, and from its input. See [withholding fields](#withholding-fields). |
-| `routes` | `[]` | Entries keyed by route name. See [three places to declare a route](#three-places-to-declare-a-route). |
+| `mode` | `opt-in` | Which of the routes found become tools. |
+| `sources.route.enabled` | `true` | Switches the source off. |
+| `sources.route.withhold`, `sources.route.withhold_input` | `[]` | [Fields](#withholding-fields) every route tool leaves out of its answer, and takes from no agent. |
+| `sources.route.rate_limit`, `timeout`, `server` | unset | The default of every route tool. |
+| `routes` | `[]` | [Entries](#three-places-to-declare-a-route) by route name. |
+| `discovery.*` | [above](#what-it-exposes) | Which routes are found. |
+| `security.guards` | `['mcp-bridge', 'sanctum']` | Guards handed the signed-in user. |
+| `execution.forward_headers` | `['Accept-Language', 'User-Agent']` | Headers copied from the outer request. |
+| `execution.idempotency.header` | `null` | A header such as `Idempotency-Key`, sent to every route that writes. See [a route that takes its own key](/concepts/output-and-errors#a-route-that-takes-its-own-key). |

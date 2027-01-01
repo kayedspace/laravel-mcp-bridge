@@ -4,6 +4,141 @@ Every release of `kayedspace/laravel-mcp-bridge`, newest first, in the shape of 
 
 Each entry says what it means for an application that upgrades and does nothing: a new setting keeps today's behaviour unless the entry says it fixes a bug or a security weakness.
 
+## [0.2.61] - 2027-01-01
+
+What an agent saves through a Filament form is now what a person would have saved in the panel, or the call is refused and says why. Earlier releases could empty or change fields the agent never sent, and said the call had saved. This release also lets an agent send files to Filament forms, and adds a one-use link on which a person sends a file.
+
+Read **Upgrading** first: it tells you what to run, which tools appear, and what is refused that was taken before.
+
+### Upgrading
+
+This is a patch release with breaking changes, so `composer update` brings it to an application that requires `^0.2`. Read the lines marked "Breaking" before you do.
+
+#### First
+
+- Run `php artisan migrate`: the table of staged files has new columns, and no file can be staged without them. `mcp-bridge:doctor` says when they are missing. An application that published the migrations runs `php artisan vendor:publish --tag=mcp-bridge-migrations` first, which writes only the ones it has no copy of.
+- Rebuild the manifest with `php artisan mcp-bridge:cache` (or `optimize`). A manifest an earlier release cached is ignored until then, so each process compiles its own.
+- **Check records that agents changed through a Filament form with v0.2.60 or earlier.** A save could empty or change fields the agent never sent: see **Saves that changed or lost data** below. The audit trail lists the calls that changed a record.
+- `mcp-bridge:doctor` and `mcp-bridge:lint` fail where they passed when `sources.filament` is on and the installed Filament is older than 5.11.1. Nothing else changes for such an application: v0.2.60 already stopped serving its Filament actions there. A deploy or a CI step that runs either of them stops until Filament is updated.
+
+#### Served or saved now
+
+- **Breaking: a Filament form that was refused because its words or its fields ask for the record is now served**, under `expose = all` as when it is listed. Each such tool needs the scope and the ability its other tools need. There are three kinds:
+  - on any page, an edit page's save included: a form whose label, help text, hint, section heading or tab's label is worked out from the record and failed for a blank one;
+  - on a table's row, or a relation manager's: any form that asks for the record, such as one built with `schema(fn (Order $record) => [...])`, or one with a field that `visible(fn (Order $record) => ...)` shows for some rows;
+  - on any page: a form with a field that no agent fills and that is named as an input the tool has of its own, such as a disabled `id`, or a disabled `project_id` that shows the parent.
+
+  Run `php artisan mcp-bridge:tools` to see what was added, and switch one off with `'exclude' => true` under `sources.filament.actions`, or `#[McpAction(exclude: true)]`.
+- **Breaking: the tool that reads a record now answers a `RepeatableEntry` over a list kept in a column**, such as an `array` cast, with one value per item. Before, the tool listed its fields and never answered them. Name them in `withhold` to keep them from agents.
+- **Breaking: answers that a Filament form dropped without a word are now saved**: the fields of a layout with `relationship()`, which are written to the related record, a `CheckboxList` with `relationship()` on a record that exists, an empty list for a multiple `Select` with `relationship()`, and the rows of a `Repeater` with `relationship()` for a record that has none. Name a field in `withhold_input` to keep agents from filling it.
+- **Breaking: a tool whose request asks for a file with `extensions`, or with one of Laravel's `File` rules, takes an `upload_id` for it**, so a server whose tools ask for a file only this way now offers `upload_file`. Before, the input read as text and no file could be sent. Set `uploads.enabled` to `false` to offer it on no server.
+
+#### Refused now, or no longer an input
+
+- **Breaking: a Filament form refuses by name what it dropped before**: a name that the form does not have inside a group or a list's items, a name beside the `type` and `data` of a `Builder` block, a map of items where a list of them is taken, a `Hidden` field there, a field the form does not show for the record or the other answers, `null` or a text for a whole group, and for a `Repeater` or a `Builder` that has items, which it emptied, or is in a new item, a text that is no object for a `KeyValue`, which it emptied as well, and a `Repeater` with `relationship()` for a record that has rows already. An item that is sent back with the `Hidden` values it was read with is taken, as long as they are one item's and are sent once, and so is a field that is not shown or is disabled and is sent as the form holds it.
+- **Breaking: a field the form disables is no longer an input.** One disabled for every record, by `disabled()`, `disabledOn('edit')` or a disabled section around it, goes from the tool. One that a closure disables for some records stays, and is refused by name when it is disabled for the record of the call, unless it is sent as the record has it. Remove `disabled()` for a field that agents should fill.
+- **Breaking: a field the form only shows, by `readOnly()`, is no longer an input either.** It goes from the tool as a disabled one does, and one that a closure makes read-only is refused by name when it is. What the form works out in it is saved as before. Remove `readOnly()` for a field that agents should fill.
+- **Breaking: a `Repeater` or a `Builder` is refused where the call would lose what no agent fills of its items**, such as a `Hidden` key, a price that is disabled, or a reference an import wrote that the form has no field for. Before, an item sent without them, or with `null` for one, was saved without them, and the call said it saved. Each item that is there is now sent as it was read, these values included, with the changes to its other fields, and a new item in the place of another takes two calls: one that leaves the old one out, and one that adds the new one. An agent can send only what it was shown, so let the tool that reads the record show those fields. A list whose saved items have a field an agent can fill and no tool shows, such as one the resource's `withhold` names, is refused whole: each was emptied by a list sent without it.
+- **Breaking: a `Repeater` or a `Builder` takes from an agent what its buttons let a person do.** With `addable(false)`, `deletable(false)` or `reorderable(false)`, a list with more items, with fewer, or in another order is refused by name, and so is more of a block than its `maxItems()`. Before, any list was saved. Items with no value that no agent fills can still be sent in another order, as each could be typed over in its place.
+- **Breaking: a form field under a name of `security.withhold` is a secret**, as the field of that very name is: with `address` in the list, a Filament form that asks for `address.city` is refused. Before, an agent could fill it, and the audit trail showed what it sent. Name the field in the entry's `accept_secrets` to serve the form with it, or in `withhold_input` to serve it without. Security weakness.
+- **Breaking: a list whose items hold a field of `security.fill_from_auth`, written `lines.*.owner_id`, or a key of a `KeyValue`, written `lines.*.tags.owner_id`, is no longer an input on a record that exists**, and is refused by name when it is sent. A create takes it, with the signed-in person in every item.
+- **Breaking: a file an agent stages with `upload_file` is used on the server it was sent to**, and in the tenant `ResolvesTenant` names there. Its id is refused on any other. A file staged before the upgrade is taken as before, and so is one your own code stages without naming a server.
+- **A staged file that cannot be used is refused before the tool runs.** An `upload_id` that is not the caller's, has expired or never was answers `MCP_BRIDGE_VALIDATION` on its input. Before, the file was left out and the call went on, so a tool whose file is optional ran without it and said nothing.
+
+#### Named or taken otherwise
+
+- **Breaking: the row key of a relationship with more than one word is written in snake case**: an action on a row of `orderItems` takes `order_item_id`, where it took `orderItem_id`. So is the key in each row of a list where a table lets a record be attached twice. A relationship of one word, such as `notes` with its `note_id`, is as it was. An agent reads the new name from the tool; change it in a script or a test that calls one by name.
+- **Breaking: `withhold_input` with one field of a group that has a label of its own**, such as a `Fieldset` with `statePath('address')`, takes only that field out of the input, as it does for a group without a label. Before, the whole group went. Name the group itself to keep all of it from agents.
+
+### Added
+
+- **A one-use link the user opens to send a file.** Set `uploads.link.enabled`, or `MCP_BRIDGE_UPLOAD_LINK=true`, and a server whose tools take a file offers `request_upload`: the agent gives the user a link, the user sends the file on its page or a shell sends it with `curl`, and the agent passes the `upload_id` on. The file never goes through the agent, so it can be of any size you allow. A file is checked against the tool's own rules before it is stored, and a call made before it arrives answers `MCP_BRIDGE_UPLOAD_PENDING`. Off by default. Whoever holds a link can send its one file, unless `uploads.link.guard` names a guard the person must be signed in on. The page is in English and Arabic, can be published with `--tag=mcp-bridge-upload-page`, and its path, domain and middleware are settings. An application that published `config/mcp-bridge.php` adds the `link` block under `uploads` first, since the variable does nothing without it. One that caches routes runs `route:cache`.
+- **An agent can send files to a Filament form.** Set `sources.filament.files` to `true`, or `files` in one panel's entry, and a `FileUpload`, a `SpatieMediaLibraryFileUpload` or another file field takes the `upload_id` of a file sent first. Filament checks and stores the file as it does a person's. One file takes the place of the one that is there, several are added, and a field that is sent none is left as it is: an agent cannot remove a file. Off by default, and on it also serves the forms that were refused only for asking for a file. A field inside a list, or in a form built per record, still takes none.
+- `servers.<key>.max_tools`: how many tools a server may hold. Past it, `mcp-bridge:lint` reports `MCP_BRIDGE_LINT_TOO_MANY_TOOLS`, an error, and `mcp-bridge:doctor` and `php artisan doctor` fail, each with the count and the limit. No tool is dropped. Unset, there is no limit, as before.
+
+### Security
+
+- **An agent can no longer fill a `Hidden` field by sending it inside its group or a list's item.** It is refused by name, as it is at the top of a form, and a saved item's `Hidden` values go back with that item alone.
+- **A name in `withhold` or `security.withhold` takes what is under it out of a Filament tool**, as it does where an answer nests it: `customer` takes the field `customer.email`, its sort and its filter. Before, only the whole name was compared, so the field was sent. A key inside the value of one field, such as `meta.internal` of a JSON column shown whole, is taken out of the answer and of a confirmation.
+- **What a list's item holds under a name of `security.redact` or `security.withhold` is refused and masked, though the form has no such field.** A list sent as it was saved was taken, and the value was written to the audit trail as it was sent.
+- **An agent can no longer change a field the form disables**, in a list's items as well, whether the record, another answer or the field's own value disables it. One with `disabled()->dehydrated()`, such as a total the form works out, was saved as the agent sent it. One with `disabled()` alone was offered as an input, and the call said it saved while nothing changed.
+- **An answer for a field the form does not show is refused by name**, in a group and in a list's items as well, and the refusal says to send the answer that shows it. Before, the call said it saved while nothing changed. One with `dehydratedWhenHidden()` was saved, though nobody could change it in the panel.
+- **A field that an answer brings into a Filament form is held to what one that was always there is**, in a group and in a list's items. A file field took any text as the path of a stored file, whatever `sources.filament.files` says, and a password was saved and written readable in the audit trail. Both are refused by name, before anybody is asked to confirm. So is a list whose saved items hold one, which would be lost.
+- **A field filled from the signed-in person is out of an agent's hands inside a group and a list as well.** `meta.owner_id` could be sent to a form built per record, and `lines.*.owner_id` to any form with such a list. A `KeyValue` named `meta` keeps the `owner_id` the record has, whatever is sent for it, and holds the signed-in person's where a record is made.
+- **A Filament form runs no `afterStateUpdated()` before the person has agreed.** A tool that asks for a confirmation fills the form first, to say what the call would do, and ran the hooks of the fields it was sent, so one that writes, such as a hook that deletes the files of an item taken out of a list, had done it by the time the person was asked. The answers are now set without them. An answer that only a hook or a rule of the form refuses is refused once the person has agreed.
+- **`options_for` offers no choice of a field nobody could choose in**: one in a hidden section or list, or one that is disabled. A refusal no longer lists the choices of a field that `withhold_input` names.
+- **A confirmation no longer names a record by a title this person is not shown**, by a `visible()` closure on its column or entry, or by an entry of `withhold` such as `data.title`.
+- **A secret that `accept_secrets` serves inside a `Builder` block is masked in the audit trail.** Before, it was written as it was sent.
+- An entry of `security.withhold` that names a field by its path in the answer, such as `data.email`, also takes it out of the filters and sorts of the model source and of a Filament list. Before, the value was not sent, but an agent could still filter and sort by it, which tells what it is. An entry that is the field's name alone, such as `email`, already did both.
+- A Filament list offers no filter and no sort on a key inside a column kept from agents, such as `meta->note` with `meta` in `withhold`, in `security.withhold` or in the model's `$hidden`.
+- **A route, an action or a job no longer gets a hidden input that an agent sends inside a group or a list.** A `Hidden` input such as `meta.source`, and one filled from the signed-in person such as `meta.owner_id`, was replaced or left out at the top of the input only: inside its group it travelled as the agent sent it. A confirmation did not show it, and it could be changed after the person had agreed.
+- **A model tool keeps to the same inside a group.** On an update, a value the agent may not send stays as the record has it. A list whose items hold one is refused on an update, since nothing says which item of the record is which.
+- **An object inside an action's answer is held to `security.redact` and `security.withhold`**, and to the limits on lists and texts. A model, a collection or a data object inside the array an action returns was sent as it encodes itself, with every key it has.
+- **A file in a call that is refused no longer reaches the audit trail.** A call to `upload_file` where it is switched off, or to a name no tool has, was written down with everything it carried, and only names in `security.redact` were masked. The names of the arguments are kept and their values are not.
+- **What is sent under a name the tool has no input for is kept out of the audit trail**, where its name is still written. Before, a password sent under a misspelt name was written as it was sent. So is all of a list that a Filament form refuses as a whole, such as one it disables, since nothing looks for such a name inside it.
+- **A secret in a Filament list of single values, a `Repeater` with `simple()`, is masked in the audit trail**, whether `accept_secrets` takes it or the form refuses it, and so is a name such a list does not have. So is a single value sent where a route's `audit_mask` names a field inside it. Before, each was written as it was sent.
+- **A Filament list whose items each show their own fields is held to the files of them all.** Where one item shows a file and another a text under the same name, a list sent could drop the saved file, and now it is refused by name. A `Hidden` value in an item whose name `security.redact` or `security.withhold` holds is refused though the list is sent back as it was. It was let through, and `security.withhold`'s names were written readable in the audit trail.
+- **`job_status` answers only on the server and in the tenant a job was queued in.** With a database per tenant, the person with the same id in another tenant could read the status of a job, had they its id.
+- **A file staged with `upload_file` belongs to its server and its tenant**, as one sent through a link does. Before, the person with the same id in another tenant could use it, had they its id.
+
+### Fixed
+
+#### Saves that changed or lost data
+
+- **A Filament save no longer changes fields the agent did not send.** Sending one field of a group, such as `{"address": {"city": "Cairo"}}` for a `Section` with `statePath('address')`, emptied the group's other fields, though the tool says the rest keep their values. On a create page they lost their defaults. A group is now opened at every level, in an edit page's form, an action's and one built per record alike.
+- **A field with `formatStateUsing()` is no longer formatted twice.** Any call that filled a form changed such a field even when it was not sent: a price kept as `1000` cents and shown as `10` pounds was saved as `10` cents after an agent changed the title. Inside a group or a list's items, one that was sent was formatted as well.
+- **An item of a list keeps what no agent fills when an agent changes it.** An item of a `Repeater` or a `Builder` sent with its key and a new name lost its other `Hidden` values, those of its disabled fields, such as a price the form works out, and what the form has no field for, and the call said it saved. An item sent with any of these values, or as it was read, is now known as the saved one that has it, and keeps the rest. Where nothing says which one an item is, the call is refused and says what would be lost.
+- **A field inside a group, or inside a list's items, is answered as one at the top is**: it takes the value as sent and its `afterStateUpdated()` runs. Before, a hook there never ran, so a field that writes another when it changes did nothing. What was sent for a field of an item stands, whatever the hook of a later one writes there.
+- A file field that was sent no file is saved as the record had it. Before, an empty one was changed from `null` to `[]`, files kept under names of their own lost the names, and a group got an empty field it did not have.
+- **An answer that the form already holds fires no `afterStateUpdated()`**, as a browser sends no change for it. Before, sending a value back unchanged ran the hook, so one that clears what depends on the field emptied it.
+- A `Repeater` with a `default()` list takes the items an agent sends on a create page. Before, the defaults were saved instead. An item starts with the defaults of its own fields, as one a person adds does.
+- A field that an earlier field's hook resets is still given its answer when it is a list, as it was when it is one value.
+
+#### Filament forms
+
+- **A form that opens in a modal is read for its own action.** `disabledOn('edit')`, `hiddenOn('edit')` or a closure that takes `$operation` was asked before the action was known, so the field was described as it is on no page.
+- **A table's row action whose form asks for the record is served**, as the documentation says and as an edit or view page's is. Its form is read for a blank row, and every call is held to the form of the row it acts on.
+- **An agent is no longer told words worked out from an empty record.** A label, a help text, a hint, a section heading or a tab's label such as `helperText(fn (Order $record) => "Remaining {$record->balance}")` was read for a blank record on an edit or view page, so it could say "Remaining 0.00" of every record, and one that failed for a blank record refused the whole form. They are now left out of what the agent reads, with an action's own label and modal description. The panel shows them as before.
+- A form built per record takes the answers of a group that also holds a `Hidden` field or a file, and the answer for a field that another answer brings into the form. Before, it refused the whole group, and the field.
+- A group that holds a field filled from the signed-in person, by `security.fill_from_auth`, takes the answers for its other fields on a record that exists. Before, the whole group was dropped without a word.
+- An edit action's form requires no field, as an edit page's does not, since it opens with the record's own values. Before, its tool marked a `required()` field as required, though a call without it saved. Filament still refuses one that is sent empty.
+- The fields of a list's item that are inside a group or a layout, such as `items.*.name.en`, are described like the others. Before, an agent learned of them only from the refusal. A refusal for a password there names its real path, such as `items.box.pin`, which `accept_secrets` takes.
+- The description of a `Repeater` or a `Builder` tells the agent first that it replaces the whole list, so every item is sent with all of its fields. On a form that opens with the record's values, one of several choices, tags or keys and values says the same. Before, the tool only said that what is not sent keeps its value, which holds for a field and not for what is in it.
+- The description of a `Repeater` or a `Builder` names the fields of its items that no agent fills, and the buttons to add, delete or move one that the form does not give.
+- The description of a `Repeater` with `relationship()` says that it is taken only while the record has no rows saved.
+- An invalid answer in a list's items is named by the item's place, `lines.1.price`, in the message as well. Before, it was named by a key Filament makes up, which the agent never sees.
+- A call that a form built per record refuses names the answer as the agent sends it, `data.reason`, as its other refusals do. Before, a required or invalid answer was reported as `reason`, which the tool does not take.
+- `options_for` searches a field of a list's items for the text sent as `search`. Before, it was answered as if nothing was searched for.
+
+#### Filament reads and confirmations
+
+- A Filament tool no longer names, in its output schema and in `output.fields` of `mcp-bridge:export`, a field that `security.withhold` or `security.redact` keeps from every agent. The value was never sent. An export compared with one from v0.2.60 shows each such name removed.
+- A confirmation from a Filament tool says what will happen in the panel's words, such as "This will run the "Archive" action on one order, as the edit page in the desk panel offers it." Before, it named the PHP classes behind the tool. The message of a resource's or a relation manager's own `#[McpConfirm]` still wins.
+- A record whose page does not show a relationship says so when an agent asks for its related records. Before, the answer read as if only the person lacked the permission.
+- The list of a record's related records says which input takes a row's key only where a tool you serve takes one. Before, it named an input such as `note_id` even when no tool had it.
+
+#### Files
+
+- A staged file on a remote disk, such as S3, reaches the tool. Before, only a local disk worked.
+- A tool takes a file inside a group, such as `details.scan`, and a list of files, such as `photos.*`, and its FormRequest gets them where a browser would put them. Before, neither reached it.
+- A file is asked for where the request says so with `extensions` or one of Laravel's `File` rules, as with `file` and `image`. Before, the input read as text.
+- An action whose `rules()`, or the FormRequest its `#[McpInput]` names, ask for a file is given the file. Before, it was given the upload's id, which its own rule refused.
+- A model tool described by a FormRequest leaves out the fields that are files. Before, it offered them and wrote the upload's id in the column.
+- A file input is no longer held to its size limit as if that were a number of characters: `max:20` on a file, which means 20 KB, told the agent that the id could have 20 characters. The limit is said in words with its unit.
+- A confirmation names each file the call sends, by its input, name and size. Before, it showed only the id.
+- A staged file whose row cannot be written is deleted from the disk again. Before, it stayed there and nothing knew of it.
+- An input of a re-exported tool that takes an upload of its own application no longer adds `upload_file` to the server: the id would mean nothing there.
+
+#### Commands and calls
+
+- `mcp-bridge:doctor`, and `php artisan doctor`, fail when the installed Filament or Livewire lacks a member the Filament source relies on. Before, they passed while no action or list of related records was served. The check names the member, the installed versions and what to update.
+- `mcp-bridge:lint` reports the same once, as `MCP_BRIDGE_LINT_FILAMENT_UNSUPPORTED`, and says that lists have no `search`, `sort`, `tab` or `filter` there, which nothing said before. An action or a list of related records that you list is still an error of its own, and its advice is to update Filament. Before, it was to change the configuration, which could not help.
+- `mcp-bridge:lint` warns of an action that `sources.filament.expose = all` found and that is not served because its form cannot be built for a blank record, with what failed. Before, only `--all` showed it, so an action you use in the panel could be missing without a word, and some such refusals said the table has no action of that name. A warning does not fail the lint.
+- `mcp-bridge:lint` names a Filament list's filter that has no input because its form has no field an agent can fill, such as one of your own whose form is only text. Before, it was left out without a word. Its advice for a filter, a sort or a search that was left out is about those now, where it was about table columns.
+- `mcp-bridge:lint` warns of an entry or a `#[McpAction]` that excludes an action or a list no page of the resource has, under `expose = all`. Before, a mistyped `edit:delet` switched off nothing and said nothing.
+- `mcp-bridge:export --diff` names what changed inside a key that holds keys of its own, such as `authority.scopes`, where it said `authority`.
+- An idempotency key is held for a day at least while its call runs. With a short `execution.idempotency.ttl`, a retry of a call that took longer ran it twice.
+
 ## [0.2.60] - 2026-12-30
 
 An agent finds more of a Filament panel as a person does: related records, nested resources, rows a filter shows, and the values and forms that were left out or refused. Several security weaknesses are fixed too, most of them outside Filament: look for "Security weakness" under Fixed.
@@ -13,6 +148,7 @@ An agent finds more of a Filament panel as a person does: related records, neste
 This is a patch release with breaking changes, so `composer update` brings it to an application that requires `^0.2`. Read the lines marked "Breaking" before you do.
 
 - **Breaking: `sources.filament.expose = all` serves more.** Each relation manager on a view or edit page, and each page that extends `ManageRelatedRecords`, now has a tool that lists what it shows, behind `scopes.read` and an answer for both ends: the `viewAny` of the owner's policy and of the related model's, or with `authority = resource` the resource's own check and the relation manager's. One without such an answer is refused, and `mcp-bridge:lint` warns of it. Run `php artisan mcp-bridge:tools` to see what was added, and switch a list off with `'exclude' => true` under `sources.filament.relations`, or `#[McpIgnore]` on the relation manager. With `expose = listed` no list is added.
+- **Breaking: Filament older than 5.11.1 loses its actions.** No Filament action or list of related records is served on one, and every other list has no `search`, `sort`, `tab` or `filter`, where v0.2.59 served them on 5.10. Update Filament before you upgrade, to 5.12.1 or later, which is the lowest version this package is tested with.
 - **An attach or associate action you serve now names the records it can take**, as its dropdown does, to an agent that may run it. Before, the agent had to know the key. Name the title in the related resource's `withhold` to keep it back.
 - **Breaking: a form refused only because a limit's closure needs a record is now served**, under `expose = all` as when it is listed. See the first fix below.
 - **Breaking: a form with a file upload is now served when `withhold_input` names the file**, on the action or the resource. If yours does already, `php artisan mcp-bridge:tools` shows the tool it gains.
@@ -421,6 +557,7 @@ Filament resources and actions as tools, multi-tenant token binding, person-leve
 
 The first release: routes, Artisan commands, jobs, actions, models, resources, remote MCP servers and OpenAPI documents as MCP tools on top of `laravel/mcp`, with scopes and abilities checked at listing and at call, confirmation for destructive work, rate limits, an audit trail, package tokens, a token panel at `/mcp-bridge`, and the `mcp-bridge:*` commands.
 
+[0.2.61]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.60...v0.2.61
 [0.2.60]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.59...v0.2.60
 [0.2.59]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.58...v0.2.59
 [0.2.58]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.57...v0.2.58

@@ -29,12 +29,13 @@ return [
             'tools' => [],       // your own laravel/mcp Tool classes, served beside the generated ones
             'resources' => [],   // your own laravel/mcp Resource classes
             'page_size' => null, // items on one page of a list, 1 to 50; null is laravel/mcp's 15
+            'max_tools' => null, // the lint and the doctor fail past this many tools; none is dropped. null is no limit
             // OAuth through Passport with this server's own sign-in, chosen by the client's
             // resource indicator: ['guard' => 'web', 'login' => 'login'], the guard a person
             // approves a client on (required) and the route name or URL a guest is sent to. A token
             // approved here works on this server only, and this server takes no OAuth token
             // approved elsewhere. Needs passport.guard null and EnsureMcpAccess in
-            // passport.middleware. null is Passport's one sign-in, as before.
+            // passport.middleware. null is Passport's one sign-in.
             'oauth' => null,
         ],
 
@@ -46,6 +47,7 @@ return [
             'groups' => ['ops'],
             'sources' => ['command', 'job', 'action', 'model', 'filament', 'remote', 'openapi'], // a source on no server lands on default
             'page_size' => null, // as on default
+            'max_tools' => null, // as on default
             'oauth' => null, // as on default
         ],
     ],
@@ -121,6 +123,7 @@ return [
             //     'scopes' => ['read' => 'support:read', 'write' => 'support:write'],
             //     'rate_limit' => '30/minute',
             //     'confirm_changes' => true,
+            //     'files' => true,       // agents may send files to its forms
             //     'prefix' => 'desk',    // the word its tool names carry: filament_list_desk_orders
             //     'group' => 'support',  // a group a server's `groups` can claim
             //     'tenancy' => true,     // serve a panel with tenancy, inside the tenant ResolvesTenant names
@@ -195,6 +198,9 @@ return [
             // Every create, edit and action asks for a confirmation, not only a destructive
             // one; an entry's `'confirm' => false` lets one run unasked. Reads never ask.
             'confirm_changes' => false,
+            // The file fields of a form take the id of a file sent first, through upload_file or
+            // an upload link. Off, a form that asks for one is served only when withhold_input names it.
+            'files' => false,
             // A confirmation also states the action's own modalHeading() and
             // modalDescription(), worked out for the record. Off by default:
             // they are the application's sentences, which withhold and redact
@@ -390,6 +396,19 @@ return [
         'disk' => 'local',
         'max_kb' => 10240,
         'ttl' => '24h',   // how long a staged file waits to be used
+
+        // The request_upload tool: a one-use link the user opens to send a
+        // file, so it never passes through the agent. Whoever holds the link
+        // can send it, unless a guard says who has to be signed in.
+        'link' => [
+            'enabled' => env('MCP_BRIDGE_UPLOAD_LINK', false),
+            'path' => 'mcp-bridge/upload',
+            'domain' => null,
+            'middleware' => ['web'],
+            'guard' => null,      // such as 'web': only the person the link was made for
+            'ttl' => '30m',       // how long the link waits for its file
+            'max_kb' => 204800,   // PHP's own upload limits hold as well
+        ],
     ],
 
     'audit' => [

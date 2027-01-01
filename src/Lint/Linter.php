@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace KayedSpace\McpBridge\Lint;
 
 use Illuminate\Config\Repository;
+use Illuminate\Contracts\Container\Container;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Arr;
 use KayedSpace\McpBridge\Attributes\AllowFields;
@@ -35,7 +36,9 @@ use KayedSpace\McpBridge\Data\Refusal;
 use KayedSpace\McpBridge\Data\RouteTarget;
 use KayedSpace\McpBridge\Data\ToolCandidate;
 use KayedSpace\McpBridge\Discovery\AttributeReader;
+use KayedSpace\McpBridge\Execution\FilamentActionRunner;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
+use KayedSpace\McpBridge\Manifest\ManifestRepository;
 use KayedSpace\McpBridge\Schema\FormRequestReader;
 use KayedSpace\McpBridge\Security\AuthorityRequirement;
 use KayedSpace\McpBridge\Sources\SourceRegistry;
@@ -58,8 +61,10 @@ class Linter
         protected PromptScanner $prompts,
         protected AuthorityRequirement $authority,
         protected ManifestCompiler $compiler,
+        protected ManifestRepository $manifest,
         protected FormRequestReader $requests,
         protected Repository $config,
+        protected Container $container,
     ) {}
 
     /**
@@ -80,7 +85,7 @@ class Linter
             }
 
             if ($key === 'filament') {
-                $findings = [...$findings, ...$this->filamentScopes()];
+                $findings = [...$findings, ...$this->filamentScopes(), ...$this->filamentUnsupported()];
             }
 
             if ($key === 'route') {
@@ -135,6 +140,11 @@ class Linter
             }
         }
 
+        // One source holds only a part of what a server serves.
+        if ($only === null) {
+            $findings = [...$findings, ...$this->tooManyTools()];
+        }
+
         if ($exposed === 0) {
             $findings[] = Finding::warning(
                 'MCP_BRIDGE_LINT_EMPTY',
@@ -142,6 +152,31 @@ class Linter
                 'This application exposes no tools.',
                 'Add #[McpTool] to an action. mcp-bridge:tools --refused lists what was found and why it is not exposed.',
             );
+        }
+
+        return $findings;
+    }
+
+    /**
+     * Counted from a fresh compile, as everything else here is: a cached
+     * manifest answers for the build that wrote it.
+     *
+     * @return list<Finding>
+     */
+    protected function tooManyTools(): array
+    {
+        $findings = [];
+        $limited = array_filter($this->config->array('mcp-bridge.servers', []), fn (mixed $server): bool => is_array($server) && isset($server['max_tools']));
+
+        foreach ($limited === [] ? [] : $this->manifest->limits($this->compiler->compile()->definitions) as $server => ['problem' => $problem]) {
+            if ($problem !== null) {
+                $findings[] = Finding::error(
+                    'MCP_BRIDGE_LINT_TOO_MANY_TOOLS',
+                    "servers.{$server}.max_tools",
+                    "The server [{$server}] {$problem}. Every tool is still served.",
+                    'Serve fewer, or raise the limit. php artisan mcp-bridge:tools --server='.$server.' lists them.',
+                );
+            }
         }
 
         return $findings;
@@ -189,6 +224,32 @@ class Linter
         }
 
         return $findings;
+    }
+
+    /**
+     * A Filament that lacks a member the source relies on refuses every
+     * action and list of related records and leaves the other lists without
+     * their inputs. Said once, since no entry is at fault and a panel served
+     * whole would otherwise only have notes about it.
+     *
+     * @return list<Finding>
+     */
+    protected function filamentUnsupported(): array
+    {
+        $unsupported = $this->unsupportedFilament();
+
+        return $unsupported === null ? [] : [Finding::error(
+            'MCP_BRIDGE_LINT_FILAMENT_UNSUPPORTED',
+            'sources.filament',
+            "{$unsupported}, which this source relies on, so no Filament action or list of related records is served, and every other list has no search, sort, tab or filter.",
+            ucfirst(FilamentActionRunner::REMEDY).'.',
+        )];
+    }
+
+    /** Resolved only once the source is found, since without Filament it cannot be made. */
+    protected function unsupportedFilament(): ?string
+    {
+        return $this->container->make(FilamentActionRunner::class)->unsupported();
     }
 
     /**
@@ -242,16 +303,29 @@ class Linter
             // that cannot run headless is the panel being a panel.
             if ($refusal->code === 'MCP_BRIDGE_SOURCE_REFUSED' && $candidate->source === 'filament') {
                 $listed = ($candidate->meta['listed'] ?? true) !== false;
+                $operation = $candidate->meta['operation'] ?? null;
+                // Whatever its entry says, the installed Filament serves none of these.
+                $unsupported = in_array($operation, ['action', 'relation'], true) && $this->unsupportedFilament() !== null;
                 // A page whose actions could not be listed hides every one of them.
-                $resource = in_array($candidate->meta['operation'] ?? null, ['list', 'get', 'page', 'relation'], true);
+                $resource = ! $unsupported && in_array($operation, ['list', 'get', 'page', 'relation'], true);
 
                 if ($listed) {
                     $findings[] = Finding::error(
                         $refusal->code,
                         $candidate->id,
                         $refusal->message,
-                        'It is listed under sources.filament or declared on the resource, so something has to change: the configuration, the declaration or the resource.',
+                        $unsupported
+                            ? 'It is listed under sources.filament or declared on the resource, and no setting or declaration serves it on the installed Filament. '.ucfirst(FilamentActionRunner::REMEDY).'.'
+                            : 'It is listed under sources.filament or declared on the resource, so something has to change: the configuration, the declaration or the resource.',
                     );
+                } elseif ($operation === 'excluded') {
+                    // Nobody means to serve it, so what it lacks to be a tool says nothing.
+                    return [Finding::warning(
+                        $refusal->code,
+                        $candidate->id,
+                        $refusal->message,
+                        'sources.filament.expose is all, so what this entry or attribute was meant to switch off is served unless something else keeps it back. An entry is a page and an action, such as edit:delete, with the relationship between them for a relation manager, such as edit:notes:create.',
+                    )];
                 } elseif ($resource) {
                     $findings[] = Finding::warning(
                         $refusal->code,
@@ -275,6 +349,14 @@ class Linter
                         $candidate->id,
                         $refusal->message,
                         'sources.filament.expose is all, and this action would be served but for a field withhold_input names that its form requires. Leave the action out with exclude, or take the field out of withhold_input.',
+                    );
+                } elseif (($candidate->meta['unreadable'] ?? false) === true) {
+                    // An action that works in the panel, lost to one closure.
+                    $findings[] = Finding::warning(
+                        $refusal->code,
+                        $candidate->id,
+                        $refusal->message,
+                        'sources.filament.expose is all, and this action is not served because its form cannot be built when the manifest compiles, with nobody signed in and a blank record. Let its closures answer for one, such as `$record->created_at?->format(\'Y\')`, or leave the action out with exclude.',
                     );
                 } elseif ($all) {
                     $findings[] = Finding::note($refusal->code, $candidate->id, $refusal->message);
@@ -379,6 +461,9 @@ class Linter
             return [];
         }
 
+        // What a list takes, as its source names it, beside the fields it shows.
+        $inputs = array_filter(array_keys($omitted), fn (int|string $name): bool => preg_match('/^(search|table|(sort|filter)\..+)$/', (string) $name) === 1);
+
         // Said once per reason, with every field it covers: a resource
         // whose fields share one reason would otherwise repeat it per field.
         $byReason = [];
@@ -407,7 +492,10 @@ class Linter
             'MCP_BRIDGE_LINT_FIELDS_OMITTED',
             $candidate->id,
             implode(' ', $sentences),
-            'A field hidden from everyone, hidden by JavaScript, or computed by a closure never reaches an agent. Give it a plain attribute, and a hidden() or visible() closure where only some people may see it, which is asked on every call.',
+            implode(' ', array_filter([
+                count($inputs) === count($omitted) ? null : 'A field hidden from everyone, hidden by JavaScript, or computed by a closure never reaches an agent. Give it a plain attribute, and a hidden() or visible() closure where only some people may see it, which is asked on every call.',
+                $inputs === [] ? null : 'A list takes a filter that has a form field an agent can fill, and a search, sort or filter only on what an agent may read. Without it the list answers all the same, not narrowed by it.',
+            ])),
         )];
     }
 

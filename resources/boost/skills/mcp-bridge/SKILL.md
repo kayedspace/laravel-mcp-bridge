@@ -82,44 +82,55 @@ An action or job that takes a user model has to say whose it is:
 candidate is refused. An action shaped `handle(Course $course, array $data)`
 names the FormRequest that validates `$data` with `#[McpInput]`.
 
-A Filament resource becomes a list and a get tool, and a header or record
-action a change tool, once it is listed under `sources.filament.resources` or
-`sources.filament.actions` with its own scopes and abilities, or for every
-resource and action on the panel, or on each of a list of them in
-`sources.filament.panel`, with `sources.filament.expose = 'all'`, which
-takes `sources.filament.scopes.read` and `.write` and the model policy's
-`viewAny` (`create` for a create), and `'exclude' => true` per entry. With
-`sources.filament.authority = 'resource'` the default ability asks the
-resource's own `canAccess()` (and `canCreate()`) instead of the policy. A panel
-in that list written `'support' => [...]` takes its own `expose`, `authority`,
-`scopes`, `rate_limit`, `prefix` (the word its tool names carry) and `group`,
-and a resource two panels register is served through both. A panel with
-tenancy is refused unless its entry says `'tenancy' => true` and
-`ResolvesTenant` is bound; the tenant is the one the request belongs to, never
-an input. They read
-through the resource's own query and policies, and a column's or entry's
-`hidden()` and `visible()` closures are asked on every call as the person
-calling, so an agent gets a field only where they would see it; name one agents
-must never read in `withhold`. A list takes `fields` to choose its columns,
-which is also how to ask for one the table keeps toggled off. A form field marked `password()`,
-or named by `security.redact` or `security.withhold`, refuses the action unless
-the entry lists it in `accept_secrets`. A field named in `withhold_input`, on
-the resource or the entry, is never taken from an agent and keeps the form's
-value, while the action is still served. A tool whose select works its options
-out from earlier answers takes `options_for` to ask for them, as
-`<repeater>.*.<field>` in a repeater's items; in a form built per record every
-choice field is asked for that way, as `data.<field>`. A button that only opens
-a page or shows a record is not a tool.
-A `ManageRelatedRecords` page's actions are `<page>:<action>` and
-`<page>:table:<action>`. What a relation manager shows is a read tool of its
-own, `filament_list_<model>_related_<relationship>`, once
-`sources.filament.relations` lists it as `view:<relationship>` (or
-`<page>:table` for a `ManageRelatedRecords` page) with its own scopes and
-abilities, or the relation manager carries `#[McpTool]`, `#[McpScope]` and
-`#[McpAbility]`; `expose = 'all'` serves each whose related model's policy has
-a `viewAny` too. The record an attach or associate action takes is found with
-`options_for: recordId` and `search`. See the Filament
-source page of the documentation before enabling it.
+A Filament resource becomes a list and a get tool, the table of a relation
+manager a read tool, and a button or a create or edit page a change tool.
+Declare them with attributes, the actions on the resource class:
+
+```php
+#[McpTool]
+#[McpScope('orders:read')]
+#[McpAbility('view-orders')]
+#[McpOutput(withhold: ['customer.address'])]
+#[McpAction('edit:refund', scopes: ['orders:write'], abilities: ['refund-orders'], confirm: true)]
+#[McpAction('create:create', scopes: ['orders:write'], abilities: ['create-orders'])]
+class OrderResource extends Resource { /* unchanged */ }
+
+#[McpTool]
+#[McpScope('orders:read')]
+#[McpAbility('view-orders')]
+class NotesRelationManager extends RelationManager { /* unchanged */ }
+```
+
+Or in `sources.filament` of the config file, under `resources`, `relations`
+(`view:notes`, `<page>:table`) and `actions`, with the same keys in snake
+case. Attributes and entries add up. Turn on `sources.filament.enabled` and
+name the panel either way.
+
+- An action's key is where a person clicks: `index:`, `edit:`, `view:` or
+  `table:<action>`, `create:create`, `edit:save`,
+  `edit:<relationship>:<action>`, and `<page>:<action>` or
+  `<page>:table:<action>` on a `ManageRelatedRecords` page.
+- The whole panel at once is `expose => 'all'` with `scopes.read` and
+  `scopes.write`. The model policy then decides, or the resource's own
+  `canAccess()` with `authority => 'resource'`. `#[McpIgnore]` or
+  `exclude: true` takes something out.
+- `panel` takes several ids, each with settings of its own. A panel with
+  tenancy needs `'tenancy' => true` in its entry and a bound `ResolvesTenant`.
+- A field is withheld from answers with `withhold`, and from forms with
+  `withhold_input` (`withholdInput:` on the attribute). `hidden()` and
+  `visible()` closures are asked on every call as the person calling.
+- A form with a secret (`password()`, or a name in `security.redact` or
+  `security.withhold`) is refused until the action's entry in configuration
+  names the field in `accept_secrets`.
+- A `Repeater` or `Builder` is sent whole: each item that is there as it was
+  read, its `Hidden` and disabled values included. Add or take out an item in
+  a call of its own. A call that would lose such a value is refused.
+- A tool with `options_for` answers the choices of a field for the other
+  answers given, and runs nothing: `slots.*.time` in a list's items,
+  `data.time` in a form built per record, `recordId` with `search` for the
+  record to attach.
+
+Read the Filament pages of the documentation before serving actions.
 
 Model tools are named with the `model_` prefix (`model_list_courses`,
 `model_get_course`), so they sit beside the routes for the same model. They
@@ -131,6 +142,12 @@ A tool the caller lacks a scope or ability for is not listed, and a call to
 it is answered as a tool error saying no such tool is available, exactly as
 for a name that does not exist. To see what one person gets, run
 `mcp-bridge:tools --as=<user> --scopes=<scopes>`.
+
+A route or an action whose rules ask for a file takes the `upload_id` of one
+sent first: `upload_file` takes a small file as base64, and with
+`uploads.link.enabled` on `request_upload` gives a one-use link the user opens
+to send any other. A Filament form's file fields take one only with
+`sources.filament.files` on.
 
 A name collision does not fail the build: the later candidate is refused with
 `MCP_BRIDGE_NAME_TAKEN`, and `mcp-bridge:tools --refused` shows it. Give one

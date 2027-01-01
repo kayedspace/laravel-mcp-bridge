@@ -12,7 +12,7 @@ Every call an agent makes is recorded, whatever became of it. There are two ways
 | `refused` | The gate stopped it: scope, ability, rate limit, kill switch. A confirmation handshake is recorded here too, as the start of a destructive call rather than a non-event, and so is a call an `execution.middleware` class answered before the source ran. |
 | `failed` | The gate passed and the call went wrong: the source answered with a failure, an exception was thrown by a middleware, the source or the shaping, or a Filament action ran and sent a danger notification (`MCP_BRIDGE_UNCERTAIN`). |
 
-"This agent tried and was not allowed" is the entry that matters most, which is why refusals are written down. That includes a call to a tool the caller cannot see, directly or through `execute_tools`: it is a `refused` entry with `MCP_BRIDGE_UNKNOWN_TOOL`. For a tool that exists but is hidden from the caller, the entry names the tool and [`ToolCalled`](#the-event) fires as for any refusal. For a name no tool has, the entry holds the name as sent, cut to 255 characters, under the source `unknown`, and no event fires, since the event carries a tool definition and there is none.
+"This agent tried and was not allowed" is the entry that matters most, which is why refusals are written down. That includes a call to a tool the caller cannot see, directly or through `execute_tools`: it is a `refused` entry with `MCP_BRIDGE_UNKNOWN_TOOL`. For a tool that exists but is hidden from the caller, the entry names the tool and [`ToolCalled`](#the-event) fires as for any refusal. For a name no tool has, the entry holds the name as sent, cut to 255 characters, under the source `unknown`, and the names of its arguments with every value masked, since nothing says which of them is a secret. No event fires, since the event carries a tool definition and there is none.
 
 The trail is an Eloquent model, so the questions an operator asks are queries:
 
@@ -112,7 +112,7 @@ It is asked while the request is still running, though the row is written after 
 McpAuditEntry::query()->where('context->tenant', $tenant->getKey())->latest()->get();
 ```
 
-The column comes from a migration added in v0.2. An application that published the migrations and calls `McpBridgeManager::ignoreMigrations()` publishes again with `php artisan vendor:publish --tag=mcp-bridge-migrations` to get it. Until the column exists every row is still written, without its context, and `mcp-bridge:doctor` reports the missing column while `AddsAuditContext` is bound.
+The column has a migration of its own, so an application that [owns its migrations](/guide/getting-started#install) publishes again to get it. Until the column exists every row is still written, without its context, and `mcp-bridge:doctor` reports the missing column while `AddsAuditContext` is bound.
 
 Put the tables on another database with `database.connection`, and rename them with `database.table_prefix` (default `mcp_bridge_`). Both are read by the package's models, so you say it once.
 
@@ -131,7 +131,7 @@ Put the tables on another database with `database.connection`, and rename them w
 ],
 ```
 
-Matching is loose and case-insensitive, so `new_password`, `password_hint` and `api_token` are all caught. The first two are read at call time, so a change needs no manifest rebuild. The third shapes the compiled schema, so a change to it needs one: see [keeping the manifest current](/guide/operations#keeping-the-manifest-current).
+Matching is loose and case-insensitive, so `new_password`, `password_hint` and `api_token` are all caught. The first two are read at call time, so a change needs no manifest rebuild, except that a Filament tool sends a field whose entry you take away only after one. The third shapes the compiled schema, so a change to it needs one: see [keeping the manifest current](/guide/operations#keeping-the-manifest-current).
 
 Redaction is by key name only. A secret an agent passes under an innocuous name is written as it came, so do not design a tool that takes a secret as an argument. The [`ToolCalled` event](#the-event) carries the raw arguments and is not redacted.
 
@@ -146,13 +146,13 @@ Redaction is by key name only. A secret an agent passes under an innocuous name 
 ],
 ```
 
-- **In what the agent receives**, from every tool and from a confirmation's preview, a key equal to an entry is removed at any depth and from the paging. A dotted entry removes a key where the answer nests it so: `customer.address` takes the `address` inside `customer`, at any depth, and leaves every other `address`. The items of a list need no mention, so `lines.price` and `lines.*.price` both name each line's price; under a map, `*` stands for any one key. `data.address` names the record's own address alone, since every answer's records are under `data`. A Filament field, which says such a path in one key (`customer.address`), is matched the same way.
+- **In what the agent receives**, from every tool and from a confirmation's preview, a key equal to an entry is removed at any depth and from the paging. A dotted entry removes a key where the answer nests it so: `customer.address` takes the `address` inside `customer`, at any depth, and leaves every other `address`. The items of a list need no mention, so `lines.price` and `lines.*.price` both name each line's price; under a map, `*` stands for any one key. `data.address` names the record's own address alone, since every answer's records are under `data`. A Filament field, which says such a path in one key (`customer.address`), is matched the same way, and `customer` takes it too. A Filament tool does not name such a field to the agent either, in `output.fields` of an export or in its output schema, nor one `redact` matches.
 - **In the model source's schema**, a column it names is neither filterable nor sortable, because a filter or a sort on it answers what its value is. It stays writable: writing a value shows the agent nothing.
-- **In the audit trail**, nothing changes. The trail records what was sent, and a withheld field is not a secret; list a secret under `redact`. A field of a Filament form is the exception: one named here is a [secret field](/sources/filament#secret-fields) of the form, masked like the rest of them.
+- **In the audit trail**, nothing changes. The trail records what was sent, and a withheld field is not a secret; list a secret under `redact`. A field of a Filament form is the exception: one named here is a [secret field](/sources/filament-forms#secret-fields) of the form, masked like the rest of them.
 
-Use it instead of `redact` for a field that is not a secret: `redact` matches any key that contains an entry, so redacting `address` also takes `billing_address` and `ip_address`. A Filament resource withholds its own fields under [`sources.filament.resources.<resource>.withhold`](/sources/filament#example), which keeps them from being read at all.
+Use it instead of `redact` for a field that is not a secret: `redact` matches any key that contains an entry, so redacting `address` also takes `billing_address` and `ip_address`. A Filament resource withholds its own fields under [`sources.filament.resources.<resource>.withhold`](/sources/filament#settings-of-a-resource), which keeps them from being read at all.
 
-Read at call time for output and at compile time for the model schema, as `redact` is.
+Read at call time for output and at compile time for the model schema and for what a Filament tool offers, as `redact` is. A name you add takes effect on the next call; one you take away needs the manifest rebuilt before a Filament tool sends it again.
 
 ## Masking one tool's arguments
 
@@ -160,21 +160,22 @@ Read at call time for output and at compile time for the model schema, as `redac
 
 ::: code-group
 
-```php [config/mcp-bridge.php]
+```php [On the code]
+#[McpParam('answers', auditMask: true)]
+public function store(StoreAssessmentRequest $request) { /* ... */ }
+```
+
+```php [In configuration]
+// config/mcp-bridge.php
 'routes' => [
     'api.v1.assessments.store' => ['audit_mask' => ['answers']],
 ],
 ```
 
-```php [A service provider]
+```php [In a service provider]
 McpBridge::routes([
-    'api.v1.assessments.store' => ['audit_mask' => ['answers.*.note']],
+    'api.v1.assessments.store' => ['audit_mask' => ['answers']],
 ]);
-```
-
-```php [The controller]
-#[McpParam('answers', auditMask: true)]
-public function store(StoreAssessmentRequest $request) { /* ... */ }
 ```
 
 :::
@@ -183,9 +184,9 @@ public function store(StoreAssessmentRequest $request) { /* ... */ }
 - **In what the agent receives**, nothing changes: the tool's answer, and every other tool's, still carries the key in full.
 - **Paths are exact.** `answers` is the argument `answers`, not `answers_count`. `*` stands for any one key, a list's index or a map's key, so `answers.*.note` masks the note of every answer, keyed by number or by name. A list's items may also be written without it, `answers.note`, as every field path may.
 - **The three places add up**, as a route's [other lists](/sources/route#three-places-to-declare-a-route) do, and none takes away what another names. The entry and `McpBridge::routes()` are read when the tool is called, so a path added there holds before the manifest is cached again.
-- **A route setting.** `audit_mask` is a route entry, and Filament's configuration has no such key in this release: a Filament tool's arguments are recorded as sent, less what `redact` masks and its form's [secret fields](/sources/filament#secret-fields). The attribute masks any tool it is declared on.
+- **Where it works.** The attribute masks any route, command, job, action or model tool it is declared on, and `audit_mask` is a route's entry. A Filament tool has neither: its arguments are recorded as sent, less what `redact` masks and its form's [secret fields](/sources/filament-forms#secret-fields).
 
-A refused call is recorded with the same arguments masked. Like `redact`, masking does not reach the [`ToolCalled` event](#the-event), which carries the raw arguments.
+A refused call is recorded with the same arguments masked, and an argument the tool has no input for with its name alone, since it can be a secret whose name is misspelt. Like `redact`, masking does not reach the [`ToolCalled` event](#the-event), which carries the raw arguments.
 
 ## Log context
 
@@ -201,7 +202,7 @@ Context rides on a queued job, so a line the job writes later carries them too. 
 
 ## The event
 
-`KayedSpace\McpBridge\Events\ToolCalled` is dispatched once per call, whether or not the audit is switched on. The audit answers a question afterwards by reading rows. The event answers it as it happens, which is what a metrics counter, an alert on a run of refusals or a per-tenant usage meter needs, and none of those should have to poll a table.
+`KayedSpace\McpBridge\Events\ToolCalled` is dispatched once per call to a tool that exists, whether or not the audit is switched on. The audit answers a question afterwards by reading rows. The event answers it as it happens, which is what a metrics counter, an alert on a run of refusals or a per-tenant usage meter needs, and none of those should have to poll a table.
 
 ```php
 use Illuminate\Support\Facades\Event;

@@ -31,6 +31,7 @@ Other sources start from a different first layer:
 | Job | The constructor's typed parameters. A user parameter is the caller or an agent's choice, as the code declares. |
 | Action | The request named by `#[McpInput]`, or `rules()` when the action has them, plus the records and users of its signature; otherwise `handle()` or `__invoke()` parameters. |
 | Model | `$fillable` and casts for writes, the key for `get` and `delete`, and the query layer for `list`. |
+| Filament | What the table searches, sorts and filters by for a list, the record's key for a `get`, and the [fields of the form](/sources/filament-forms#what-each-field-takes) for an action. |
 | Remote | The remote tool's own `inputSchema`, as it stands. |
 | OpenAPI | The operation's `path` and `query` parameters and its `application/json` request body, with references resolved. See [OpenAPI documents](/sources/openapi#the-schema-comes-from-the-document). |
 
@@ -48,7 +49,7 @@ The rule reader understands the common rules and records what it cannot express,
 | `min`, `max`, `size`, `between` | Bounds, interpreted by the field's type. A value outside them is sent as the agent wrote it, and your rule refuses it; only a `per_page` over its maximum is lowered. |
 | `regex` | A `pattern`. |
 | `exists:table,column` | A description: "The id of an existing ...". |
-| `file`, `image`, `mimes`, `mimetypes`, `dimensions` | A staged-upload id. See [file uploads](/guide/uploads). |
+| `file`, `image`, `mimes`, `mimetypes`, `extensions`, `dimensions`, `File` rules | A staged-upload id, with `min`, `max`, `size` and `between` said in KB. See [file uploads](/guide/uploads). |
 | `date_format`, and the rules that compare the field with another field or a value: `after`, `after_or_equal`, `before`, `before_or_equal`, `date_equals`, `same`, `different`, `gt`, `gte`, `lt`, `lte`, `in_array`, `required_if`, `required_unless`, `required_with`, `required_with_all`, `required_without`, `required_without_all`, `required_if_accepted`, `required_if_declined`, `accepted_if`, `declined_if`, `prohibited_if`, `prohibited_unless`, `prohibits` and the `missing_*` rules | Said in words in the description, because the schema subset cannot express them: `after_or_equal:starts_on` reads "Also validated: it must be on or after starts_on." The other field is named as the agent sends it, or on a Filament form by its label. A rule whose other field cannot be read says "further checks run when it is sent". |
 | `confirmed` | On a route, a hidden `<field>_confirmation` filled from the field, so the agent sends the value once. Elsewhere, "it must match `<field>_confirmation`" in the description. |
 
@@ -62,7 +63,7 @@ Inputs travel to the route the way the verb implies: `GET` and `DELETE` inputs g
 
 The manifest is compiled once for every user and every tenant, with no live request, so a FormRequest is read the way the framework builds one, minus the validation: from a blank request, on its route bound to blank instances of the models the action type-hints, with a blank instance of the guard provider's user model, and `rules()` called through the container. A rule that reads `$this->route('course')->id` or `$this->user()->getKey()` therefore reads, with a null where the value would be.
 
-What the application itself starts, such as a tenant, it starts in `schema.context`: a class implementing `KayedSpace\McpBridge\Contracts\ProvidesSchemaContext`, resolved from the container and run around every reading. The [Filament source](/sources/filament#compiling-with-nobody-signed-in) reads its resources' tables, infolists, tabs and forms inside the same context.
+What the application itself starts, such as a tenant, it starts in `schema.context`: a class implementing `KayedSpace\McpBridge\Contracts\ProvidesSchemaContext`, resolved from the container and run around every reading. The [Filament source](/sources/filament-panels#compiling-with-nobody-signed-in) reads its resources' tables, infolists, tabs and forms inside the same context.
 
 ```php
 use Closure;

@@ -23,9 +23,12 @@ use KayedSpace\McpBridge\Data\ToolResult;
 use KayedSpace\McpBridge\Enums\Outcome;
 use KayedSpace\McpBridge\Events\ToolCalled;
 use KayedSpace\McpBridge\Manifest\ManifestRepository;
+use KayedSpace\McpBridge\Models\McpUpload;
 use KayedSpace\McpBridge\Output\ErrorMapper;
 use KayedSpace\McpBridge\Output\OutputShaper;
 use KayedSpace\McpBridge\Sources\SourceRegistry;
+use KayedSpace\McpBridge\Uploads\Uploads;
+use KayedSpace\McpBridge\Uploads\UploadStore;
 use Throwable;
 
 /**
@@ -57,6 +60,7 @@ class ToolRunner
         protected Repository $config,
         protected ExceptionHandler $exceptions,
         protected Redactor $redactor,
+        protected UploadStore $uploads,
     ) {}
 
     public function run(ToolCall $call): ToolResult
@@ -76,19 +80,26 @@ class ToolRunner
         // Before the gate, so a destructive call with a typo is refused
         // outright instead of being previewed, confirmed by the user and then
         // refused after the handle was spent. Only for a caller the gate
-        // would list the tool for, so nobody else learns a field name.
-        $unknown = $this->gate->visible($definition, $call->actor) ? $this->unknownArguments($call) : null;
+        // would list the tool for, so nobody else learns a field name. A
+        // file that is not there is found here for the same reason.
+        $mistaken = $this->gate->visible($definition, $call->actor)
+            ? $this->unknownArguments($call) ?? ($this->idempotency->knows($call) ? null : $this->missingFiles($call))
+            : null;
 
-        if ($unknown !== null) {
-            $this->record($call, $unknown, $this->elapsed($started), Outcome::Refused);
+        if ($mistaken !== null) {
+            $this->record($call, $mistaken, $this->elapsed($started), Outcome::Refused);
 
-            return $unknown;
+            return $mistaken;
         }
 
         $refused = $this->gate->check($call);
 
         if ($refused?->errorCode === 'MCP_BRIDGE_CONFIRMATION_REQUIRED' && $source instanceof PreviewsCalls) {
             $refused = $this->previewed($source, $call, $refused);
+        }
+
+        if ($refused?->errorCode === 'MCP_BRIDGE_CONFIRMATION_REQUIRED') {
+            $refused = $this->withFiles($call, $refused);
         }
 
         if ($refused !== null) {
@@ -151,7 +162,8 @@ class ToolRunner
      * is answered instead of the handle, so nobody is asked to agree to a
      * call that would fail on the record it names. What the preview shows
      * is shaped like any answer: a redacted or withheld key never reaches
-     * the person through it.
+     * the person through it. What it says to keep out of the trail is kept
+     * out of the entry of the confirmation as well.
      */
     protected function previewed(PreviewsCalls $source, ToolCall $call, ToolResult $confirmation): ToolResult
     {
@@ -171,6 +183,7 @@ class ToolRunner
             return $this->errors->map($preview, $call->definition);
         }
 
+        $meta = [...$confirmation->meta, ...array_intersect_key($preview->meta, ['audit_mask' => true])];
         $payload = is_array($preview->payload) ? $preview->payload : [];
         $subject = is_array($payload['subject'] ?? null) ? $this->redactor->remove($payload['subject']) : [];
         $says = array_filter(
@@ -179,10 +192,6 @@ class ToolRunner
         );
 
         $zones = is_array($payload['time_zones'] ?? null) ? $payload['time_zones'] : [];
-
-        if ($subject === [] && $says === [] && $zones === []) {
-            return $confirmation;
-        }
 
         $structured = $confirmation->structured ?? [];
         $structured['confirmation'] = [
@@ -200,7 +209,7 @@ class ToolRunner
             structured: $structured,
             isError: $confirmation->isError,
             errorCode: $confirmation->errorCode,
-            meta: $confirmation->meta,
+            meta: $meta,
         );
     }
 
@@ -216,36 +225,94 @@ class ToolRunner
      */
     protected function unknownArguments(ToolCall $call): ?ToolResult
     {
-        $fields = $call->definition->input->fields;
-
-        if ($fields === []) {
-            return null;
-        }
-
-        $declared = [];
-        $visible = [];
-
-        foreach ($fields as $field) {
-            $name = explode('.', $field->path, 2)[0];
-            $declared[$name] = true;
-
-            if (! $field->hidden) {
-                $visible[$name] = true;
-            }
-        }
-
-        $unknown = array_keys(array_diff_key($call->arguments, $declared));
+        $unknown = $call->definition->input->undeclared($call->arguments);
 
         if ($unknown === []) {
             return null;
         }
 
-        return ToolResult::error('MCP_BRIDGE_UNKNOWN_ARGUMENT', sprintf(
-            'Unknown argument [%s]. [%s] accepts: %s.',
-            implode(', ', array_map('strval', $unknown)),
-            $call->definition->name,
-            $visible === [] ? 'no arguments' : implode(', ', array_keys($visible)),
+        $visible = [];
+
+        foreach ($call->definition->input->fields as $field) {
+            if (! $field->hidden) {
+                $visible[explode('.', $field->path, 2)[0]] = true;
+            }
+        }
+
+        return new ToolResult(
+            text: sprintf(
+                'Unknown argument [%s]. [%s] accepts: %s.',
+                implode(', ', $unknown),
+                $call->definition->name,
+                $visible === [] ? 'no arguments' : implode(', ', array_keys($visible)),
+            ),
+            isError: true,
+            errorCode: 'MCP_BRIDGE_UNKNOWN_ARGUMENT',
+        );
+    }
+
+    /**
+     * An upload the call names that it cannot use: one that is not there
+     * for this caller, or a link its file has not arrived through. A call
+     * that only asks a field's choices uses none.
+     */
+    protected function missingFiles(ToolCall $call): ?ToolResult
+    {
+        if ($call->asksOptions()) {
+            return null;
+        }
+
+        try {
+            $uploads = $this->uploads->sent($call);
+        } catch (Throwable $exception) {
+            $this->exceptions->report($exception);
+
+            return $this->errors->map(SourceResult::failed(500, null, $exception), $call->definition);
+        }
+
+        $unknown = array_filter($uploads, is_null(...));
+
+        if ($unknown !== []) {
+            return $this->errors->map(SourceResult::failed(422, [
+                'message' => 'The input was not valid.',
+                'errors' => array_map(fn (): array => [Uploads::UNKNOWN], $unknown),
+            ]), $call->definition);
+        }
+
+        $awaited = array_filter($uploads, fn (?McpUpload $upload): bool => $upload?->isAwaited() === true);
+
+        return $awaited === [] ? null : ToolResult::error('MCP_BRIDGE_UPLOAD_PENDING', sprintf(
+            'No file has arrived yet for [%s], so nothing was done. Once it was sent through its upload link, make the same call again.',
+            implode(', ', array_keys($awaited)),
         ));
+    }
+
+    /**
+     * The confirmation, naming each file by its name and size: an upload id
+     * tells the person who agrees nothing.
+     */
+    protected function withFiles(ToolCall $call, ToolResult $confirmation): ToolResult
+    {
+        $files = [];
+
+        foreach ($this->uploads->sent($call) as $input => $upload) {
+            $files[] = ['input' => $input, 'name' => $upload?->name, 'size' => $upload?->size];
+        }
+
+        if ($files === []) {
+            return $confirmation;
+        }
+
+        $structured = $confirmation->structured ?? [];
+        $structured['confirmation'] = [...(is_array($structured['confirmation'] ?? null) ? $structured['confirmation'] : []), 'files' => $files];
+
+        return new ToolResult(
+            text: 'It sends these files, each size in bytes: '.json_encode($files, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE).'. '.$confirmation->text,
+            structured: $structured,
+            isError: $confirmation->isError,
+            errorCode: $confirmation->errorCode,
+            meta: $confirmation->meta,
+        );
     }
 
     /**

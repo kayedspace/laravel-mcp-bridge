@@ -82,4 +82,6 @@ The agent sees `list_courses` with a typed input schema built from `CourseIndexR
 - [Get started](/guide/getting-started): install, expose one endpoint, connect a client and watch a tool work.
 - [Read the security model](/guide/security) before exposing anything that is not a route.
 - Understand the [four-step pipeline](/concepts/how-it-works): discovery, schema, compilation, running.
+- Serve a [Filament panel](/sources/filament): its resources, relation managers and buttons.
+- Running [more than one tenant](/guide/multi-tenancy)? Bind each token to its tenant.
 - Look up an [attribute](/reference/attributes), a [config key](/reference/configuration) or an [Artisan command](/reference/commands).

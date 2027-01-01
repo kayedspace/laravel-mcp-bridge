@@ -121,7 +121,12 @@ export default withMermaid(defineConfig({
         { text: 'Jobs', link: '/sources/job' },
         { text: 'Actions', link: '/sources/action' },
         { text: 'Models', link: '/sources/model' },
-        { text: 'Filament resources', link: '/sources/filament' },
+        { text: 'Filament resources', link: '/sources/filament', items: [
+          { text: 'Related records', link: '/sources/filament-related-records' },
+          { text: 'Actions', link: '/sources/filament-actions' },
+          { text: 'Forms', link: '/sources/filament-forms' },
+          { text: 'Panels', link: '/sources/filament-panels' },
+        ] },
         { text: 'Resources', link: '/sources/resource' },
         { text: 'Remote servers', link: '/sources/remote' },
         { text: 'OpenAPI documents', link: '/sources/openapi' },

@@ -31,16 +31,17 @@ Typical `MCP_BRIDGE_SOURCE_REFUSED` messages:
 - "The model [x] has no registered policy": register one with `Gate::policy()` or the policy auto-discovery convention.
 - "needs [CoursePolicy::delete()]; a policy that does not answer for an operation did not mean to allow it": add the method, or drop `delete` from `sources.model.operations`.
 - "cannot be built from an agent's arguments: rows: it has no type": type the constructor or method parameter, or use `#[McpIgnore]`.
+- "filament/filament [...] with livewire/livewire [...] lacks [...]": the installed Filament is older than the source needs, or newer than this package knows. No setting changes it: update Filament to a [tested version](/sources/filament#filament-versions), or this package.
 - A Filament resource names a panel that is not registered: register that panel or correct `sources.filament.panel` or the resource's `panel` entry. `mcp-bridge:doctor` names missing panels. An empty panel list serves none; `null` selects Filament's default panel.
-- A Filament panel scopes records to a tenant: follow [a panel with tenancy](/sources/filament#a-panel-with-tenancy). Its own panel entry must set `tenancy` to `true`, `ResolvesTenant` must be bound, and a panel that requires a tenant subscription is refused.
+- A Filament panel scopes records to a tenant: follow [a panel with tenancy](/sources/filament-panels#a-panel-with-tenancy). Its own panel entry must set `tenancy` to `true`, `ResolvesTenant` must be bound, and a panel that requires a tenant subscription is refused.
 
 **3. It was never found.** Check, for a route: it is a controller action (not a closure); its method is in `discovery.methods`; its URI starts with an entry of `discovery.prefixes`; it matches `discovery.include` if set; it does not match `discovery.exclude` (note the shipped excludes). For a command, job, action or model: `sources.<key>.enabled` is `true`, and the class is under `paths`. For a command, it must extend `Illuminate\Console\Command`.
 
-**4. The tool is on another server.** With the shipped configuration only route tools are on `/mcp`; command, job, action, model, remote and OpenAPI tools are on `/mcp/ops`, behind `auth:mcp-bridge`. A group or a per-module server can move a tool too. The `Server` column of `mcp-bridge:tools` says where each one is, and [where a tool lands](/guide/servers-and-modules#where-a-tool-lands) says why.
+**4. The tool is on another server.** With the shipped configuration only route tools are on `/mcp`; the tools of every other source are on `/mcp/ops`. A group or a per-module server can move a tool too. The `Server` column of `mcp-bridge:tools` says where each one is, and [where a tool lands](/guide/servers-and-modules#where-a-tool-lands) says why.
 
 **5. It is hidden from this actor.** A tool is not listed to an actor who lacks a [scope](/concepts/how-it-works#glossary) or ability it declares, and a call to it is answered "No tool named [...] is available to you", exactly as for a name that does not exist. Try `mcp-bridge:tools` for what exists, then check the token's scopes with `mcp-bridge:tokens`, and call it with those scopes: `mcp-bridge:call <tool> --as=<user> --scopes=courses:read`.
 
-A Filament tool also needs the actor to pass the panel's guard, `canAccessPanel()` and email verification checks. A panel with tenancy needs the resolver to name a tenant the actor may enter before tools are listed. See [how it runs](/sources/filament#how-it-runs) and [a panel with tenancy](/sources/filament#a-panel-with-tenancy), including the requirements for calls outside HTTP.
+A Filament tool also needs the actor to pass the panel's guard, `canAccessPanel()` and email verification checks. A panel with tenancy needs the resolver to name a tenant the actor may enter before tools are listed. See [how it runs](/sources/filament#what-a-call-checks) and [a panel with tenancy](/sources/filament-panels#a-panel-with-tenancy), including the requirements for calls outside HTTP.
 
 **6. It is switched off.** `mcp-bridge:kill --list`.
 
@@ -75,14 +76,17 @@ The agent reads the message. The code is in `mcp-bridge:call`, the audit trail a
 | `MCP_BRIDGE_RATE_LIMITED` | "Retry after n seconds." | Per-tool limit. Raise `#[McpRateLimit]` or `sources.<key>.rate_limit`. |
 | `MCP_BRIDGE_INVALID_RATE_LIMIT` | "has a rate limit that cannot be read." | The manifest was built before the compiler refused such a limit. Run `mcp-bridge:lint`, fix the value it names, then `mcp-bridge:cache`. |
 | `MCP_BRIDGE_UNKNOWN_TOOL` | "No tool named [x] is available to you." | The tool is hidden from this caller, or no tool has that name: see step 5 above. |
-| `MCP_BRIDGE_DISABLED` | "is switched off." | The kill switch. `mcp-bridge:kill --revive`. |
+| `MCP_BRIDGE_DISABLED` | "is switched off." | The kill switch. `mcp-bridge:kill --list` says what is off, and `mcp-bridge:kill <tool> --revive` turns it back on. |
+| `MCP_BRIDGE_ACCESS` | "This account does not have access to these tools." | The application's [`accessMcp` gate](/guide/security#who-may-use-mcp-at-all) denied the account. |
 | `MCP_BRIDGE_CONFIRMATION_REQUIRED` | The preview text. | Not a failure. Call again with the `confirm` handle. |
 | `MCP_BRIDGE_CONFIRMATION_EXPIRED` | "That confirmation is no longer valid ..." | Used, expired, forged or arguments changed. Call again without the handle for a fresh preview. |
+| `MCP_BRIDGE_IN_FLIGHT` | "A call with this idempotency key ..." | A call with the same `idempotency_key` is still running, or died. See [retries](/concepts/output-and-errors#retries-and-idempotency-keys). |
 | `MCP_BRIDGE_CANCELLED` | "The application stopped this, so the record was not deleted." | An observer or a listener returned `false` from a model event, such as `deleting`, during a model tool's write. The record was not changed. |
-| `MCP_BRIDGE_FILAMENT_STOPPED` | "The action stopped before it finished." | A Filament action called `halt()` or `cancel()` before it finished. What it wrote earlier stays written unless it runs in a database transaction. See [Filament actions](/sources/filament#actions). |
+| `MCP_BRIDGE_FILAMENT_STOPPED` | "The action stopped before it finished." | A Filament action called `halt()` or `cancel()` before it finished. What it wrote earlier stays written unless it runs in a database transaction. See [Filament actions](/sources/filament-actions). |
 | `MCP_BRIDGE_FILAMENT_FAILED` | "The action reported that it failed." | A Filament action called `failure()`. The message carries its failure notification. |
 | `MCP_BRIDGE_UNCERTAIN` | "The action ran, but it reported a problem." | A Filament action or page form finished and sent a danger notification. Read the notification and the record: part of the work may be saved. |
-| `MCP_BRIDGE_VALIDATION` | Field-by-field messages. | The route's rules rejected the input. Check the schema with `mcp-bridge:export`. |
+| `MCP_BRIDGE_VALIDATION` | Field-by-field messages. | The route's rules rejected the input: check the schema with `mcp-bridge:export`. An `upload_id` that is not the caller's, has expired or never was is answered the same way: send the file again. |
+| `MCP_BRIDGE_UPLOAD_PENDING` | "No file has arrived yet for [x], so nothing was done." | The file was not sent through its [upload link](/guide/uploads#an-upload-link) yet. Make the same call again once it is. |
 | `MCP_BRIDGE_UNKNOWN_ARGUMENT` | "Unknown argument [x]." | A field the FormRequest validates is missing from the tool: its `rules()` threw when read, so the tool has none of its fields. `mcp-bridge:lint` reports it as `MCP_BRIDGE_LINT_RULES_UNREADABLE` with the exception. Rules are read with a blank route model and a blank user; start anything else they need, such as a tenant, in [`schema.context`](/concepts/schema#rules-that-need-request-state), then `mcp-bridge:cache`. |
 | `MCP_BRIDGE_SERVER_ERROR` | Names a class in `execution.middleware`. | The class does not exist, so every call stops. Fix the configuration; `mcp-bridge:doctor` reports it under "Call middleware". |
 | `MCP_BRIDGE_SERVER_ERROR` | "The application failed to handle the call." | An exception, from a route, a source, a call middleware or the shaping. It is in your exception handler's log. See [errors](/concepts/output-and-errors#errors). |

@@ -56,7 +56,7 @@ php artisan mcp-bridge:connect claude --token=mcpb_... --apply
 
 ## Sources
 
-Nine sources can produce tools. Each one is switched on in `config/mcp-bridge.php`, and only routes and resources are on after install.
+Eight sources make tools and one, `resource`, makes MCP resources. Each one is switched on in `config/mcp-bridge.php`, and only routes and resources are on after install.
 
 | Source | Exposes | How an item is exposed | Served on |
 | --- | --- | --- | --- |
@@ -66,22 +66,22 @@ Nine sources can produce tools. Each one is switched on in `config/mcp-bridge.ph
 | `job` | Queued jobs, dispatched as the agent's user | Per class, with a scope and an ability | `/mcp/ops` |
 | `action` | Single-purpose action classes | Per class, with a scope and an ability | `/mcp/ops` |
 | `model` | Eloquent models, through their policies | Per model, with a scope, an ability and a policy method | `/mcp/ops` |
-| `filament` | Filament resources and their relation managers as read tools, and their actions as change tools | Per resource, per list of related records and per action, in config or as attributes on the resource or relation manager class, with scopes and abilities; or the whole panel with `expose = all`, behind a scope per kind and the model's policy or the resource's own check; a form field that is a secret is never an input unless its entry accepts it | `/mcp/ops` |
+| `filament` | Filament resources and their relation managers as read tools, and their actions as change tools | Per resource, related list and action, with attributes or in config, each with a scope and an ability; or a [whole panel](https://laravel-mcp-bridge.kayed.dev/sources/filament-panels#serve-the-whole-panel) at once | `/mcp/ops` |
 | `remote` | Tools re-exported from another MCP server | Per server | `/mcp/ops` |
 | `openapi` | Operations of an API the application calls | Per document | `/mcp/ops` |
 
-The Filament source can serve [several panels](https://laravel-mcp-bridge.kayed.dev/sources/filament#several-panels), each with its own scopes, authority, rate limit, tool prefix and server group. A tool is listed and called only for someone its panel lets in. A [panel with tenancy](https://laravel-mcp-bridge.kayed.dev/sources/filament#a-panel-with-tenancy) also needs an explicit setting and a tenant resolver; each call runs inside that tenant and checks the person's access to it.
+The Filament source can serve [several panels](https://laravel-mcp-bridge.kayed.dev/sources/filament-panels#several-panels), each with its own scopes, authority, rate limit, tool prefix and server group. A tool is listed and called only for someone its panel lets in. A [panel with tenancy](https://laravel-mcp-bridge.kayed.dev/sources/filament-panels#a-panel-with-tenancy) also needs an explicit setting and a tenant resolver; each call runs inside that tenant and checks the person's access to it.
 
 ## Two servers
 
-The package serves two MCP endpoints, so the tools a product agent needs and the tools an operator needs never share one catalog or one token.
+The package serves two MCP endpoints, so the tools a product agent needs and the tools an operator needs never share one catalog.
 
 | Server | Path | Serves | Meant for |
 | --- | --- | --- | --- |
 | `default` | `/mcp` | Your API routes and resources | Agents acting for your users, with the same rights those users have in the app |
 | `ops` | `/mcp/ops` | Commands, jobs, actions, models, Filament resources and actions, remote servers and OpenAPI documents | Operators and internal agents running the application |
 
-Each server has its own middleware and rate limiter (`throttle:mcp` and `throttle:mcp-ops`) and both authenticate with the package's token guard. A tool can move to another server with `#[McpGroup]`, a source can move in `servers.*.sources`, and you can add servers of your own. See [servers and modules](https://laravel-mcp-bridge.kayed.dev/guide/servers-and-modules).
+Each server has its own middleware and rate limiter (`throttle:mcp` and `throttle:mcp-ops`). Both take the package's tokens, so the scope and ability each `ops` tool declares are what keep an ordinary token off it. A tool can move to another server with `#[McpGroup]`, a source can move in `servers.*.sources`, and you can add servers of your own. See [servers and modules](https://laravel-mcp-bridge.kayed.dev/guide/servers-and-modules).
 
 ### Already using laravel/mcp?
 
@@ -90,6 +90,9 @@ Your own servers keep working beside the package's. To serve your hand-written `
 ```php
 'servers' => [
     'default' => [
+        'path' => '/mcp',
+        'middleware' => ['auth:mcp-bridge', 'throttle:mcp'],
+        'sources' => ['route', 'resource'],
         'tools' => [App\Mcp\Tools\CurrentWeather::class],
         'resources' => [App\Mcp\Resources\StaffHandbook::class],
     ],
@@ -118,6 +121,8 @@ The mode applies to routes only. Commands, jobs, actions and models stay opt-in 
 
 List endpoints come out typed. Allowed filters, sorts, includes and fields become structured inputs, read from attributes, from route model binding, or from an existing Spatie Query Builder chain by static analysis. Scramble and Scribe attributes feed the same schema.
 
+An endpoint or an action that asks for a file takes one from an agent too, and so does a Filament form once you switch its file fields on. The agent sends a small file itself or, with the [upload link](https://laravel-mcp-bridge.kayed.dev/guide/uploads#an-upload-link) switched on, gives its user a one-use link. Your own file rules decide what is accepted.
+
 ## Authorization
 
 A route arrives already protected, so a route tool inherits everything: middleware, guard, FormRequest and policy. A tool can take permissions away, never add one.
@@ -138,14 +143,13 @@ class RecalculateStats extends Command
 }
 ```
 
-Without both attributes the command is not exposed, and `mcp-bridge:lint` fails your CI.
+Without both attributes the command is not exposed, and `mcp-bridge:lint` fails your CI. A model tool also needs a policy method for each operation. Scopes and abilities are checked when tools are listed and again on every call.
 
-To decide who may use MCP at all, for example only subscribers, define an `accessMcp` gate. It covers every tool on a server, and receives the server's key:
+To decide who may use MCP at all, for example only subscribers, define an `accessMcp` gate. It covers every tool the package generates on a server, and receives the server's key. Your own hand-written tools authorize themselves:
 
 ```php
 Gate::define('accessMcp', fn (User $user, string $server): bool => $user->subscribed());
 ```
- A model tool also needs a policy method for each operation. Scopes and abilities are checked when tools are listed and again on every call.
 
 Agents retry and guess, so the package plans for it:
 
@@ -158,7 +162,7 @@ The [security guide](https://laravel-mcp-bridge.kayed.dev/guide/security) covers
 
 ## Operating it
 
-Tokens are scoped and expire after 90 days by default. Issue them from the CLI, from the panel at `/mcp-bridge`, behind a gate you define, from Filament, or from your own front end through the JSON token API. Sanctum and Passport tokens work too. The Filament plugin also lists each person's OAuth connections beside their tokens, and gives administrators everyone's tokens and the audit trail of what agents did. In a multi-tenant application a token can be bound to the tenant it was issued in, so it is refused everywhere else.
+Tokens are scoped. One issued from the CLI lasts 90 days unless you say otherwise, and `tokens.max_lifetime` caps every token. Issue them from the CLI, from the panel at `/mcp-bridge`, behind a gate you define, from Filament, or from your own front end through the JSON token API. Sanctum and Passport tokens work too. The Filament plugin also lists each person's OAuth connections beside their tokens, and gives administrators everyone's tokens and the audit trail of what agents did. In a multi-tenant application a token can be bound to the tenant it was issued in, so it is refused everywhere else.
 
 Every call writes one audit row, with sensitive arguments masked, and fires a `ToolCalled` event for metrics and alerts. When an agent misbehaves, switch a tool off without a deploy:
 
@@ -207,7 +211,7 @@ The full documentation lives at **[laravel-mcp-bridge.kayed.dev](https://laravel
 | [Getting started](https://laravel-mcp-bridge.kayed.dev/guide/getting-started) | Install to a working tool |
 | [How it works](https://laravel-mcp-bridge.kayed.dev/concepts/how-it-works) | Discovery, schema, compilation and running |
 | [Sources](https://laravel-mcp-bridge.kayed.dev/sources/) | One page per source |
-| [Attributes](https://laravel-mcp-bridge.kayed.dev/reference/attributes) | All twenty, and what reads each one |
+| [Attributes](https://laravel-mcp-bridge.kayed.dev/reference/attributes) | Every attribute, and what reads it |
 | [Configuration](https://laravel-mcp-bridge.kayed.dev/reference/configuration) | Every key and its default |
 | [Commands](https://laravel-mcp-bridge.kayed.dev/reference/commands) | All sixteen Artisan commands |
 | [Security](https://laravel-mcp-bridge.kayed.dev/guide/security) | The authority model in full |

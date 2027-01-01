@@ -17,10 +17,12 @@ use KayedSpace\McpBridge\Schema\ModelSchema;
 use KayedSpace\McpBridge\Server\GeneratedTool;
 use KayedSpace\McpBridge\Tests\Fixtures\Cohort;
 use KayedSpace\McpBridge\Tests\Fixtures\Course;
+use KayedSpace\McpBridge\Tests\Fixtures\Dossier;
 use KayedSpace\McpBridge\Tests\Fixtures\Enrolment;
 use KayedSpace\McpBridge\Tests\Fixtures\Lesson;
 use KayedSpace\McpBridge\Tests\Fixtures\Member;
 use KayedSpace\McpBridge\Tests\Fixtures\Policies\CoursePolicy;
+use KayedSpace\McpBridge\Tests\Fixtures\Policies\DossierPolicy;
 use KayedSpace\McpBridge\Tests\Fixtures\Policies\MemberPolicy;
 use KayedSpace\McpBridge\Tests\Fixtures\Programme;
 use KayedSpace\McpBridge\Tests\Fixtures\TokenUser;
@@ -145,16 +147,16 @@ describe('the schema', function (): void {
     });
 });
 
-it('keeps a withheld attribute out of filters and sorts, and leaves it writable', function (): void {
+it('keeps a withheld attribute out of filters and sorts, and leaves it writable', function (string $withheld): void {
     Gate::policy(Member::class, MemberPolicy::class);
-    config()->set('mcp-bridge.security.withhold', ['email']);
+    config()->set('mcp-bridge.security.withhold', [$withheld]);
 
     $result = compileModels(['list', 'create']);
 
     expect(toolNamed('model_list_members', $result)->input->get('filter.email'))->toBeNull()
         ->and(toolNamed('model_list_members', $result)->input->get('sort.*')?->enum)->not->toContain('email', '-email')
         ->and(toolNamed('model_create_member', $result)->input->get('email'))->not->toBeNull();
-});
+})->with(['by its name' => 'email', 'by the path the answer has it at' => 'data.email']);
 
 it('keeps hidden and redacted attributes out of filters, sorts and writes', function (): void {
     Gate::policy(Member::class, MemberPolicy::class);
@@ -494,6 +496,54 @@ describe('fields the actor fills', function (): void {
 
         expect(Course::query()->find($theirs->getKey())?->user_id)->toBe(9);
     });
+});
+
+describe('what an agent never sends inside a group or a list', function (): void {
+    beforeEach(function (): void {
+        Gate::policy(Dossier::class, DossierPolicy::class);
+        Schema::create('dossiers', function ($table): void {
+            $table->id();
+            $table->json('meta')->nullable();
+            $table->json('lines')->nullable();
+            $table->timestamps();
+        });
+    });
+
+    it('is filled or left out on a create', function (): void {
+        $created = runModel('model_create_dossier', ['meta' => ['label' => 'a', 'owner' => 99, 'photo' => 'x.png'], 'lines' => [['name' => 'x', 'owner' => 99], ['name' => 'y']]]);
+
+        expect($created->payload['data']['meta'])->toEqual(['label' => 'a', 'owner' => 3])
+            ->and($created->payload['data']['lines'])->toEqual([['name' => 'x', 'owner' => 3], ['name' => 'y', 'owner' => 3]]);
+    });
+
+    it('stays as the record has it on an update, and a list that would lose it is refused', function (): void {
+        $dossier = Dossier::query()->create(['meta' => ['label' => 'a', 'owner' => 9, 'photo' => 'p.png'], 'lines' => [['name' => 'x', 'owner' => 9]]]);
+
+        $updated = runModel('model_update_dossier', ['id' => $dossier->getKey(), 'meta' => ['label' => 'b', 'owner' => 99, 'photo' => 'x.png']]);
+        $refused = runModel('model_update_dossier', ['id' => $dossier->getKey(), 'lines' => [['name' => 'z']]]);
+
+        expect($updated->payload['data']['meta'])->toEqual(['label' => 'b', 'owner' => 9, 'photo' => 'p.png'])
+            ->and($refused->status)->toBe(422)
+            ->and(array_keys($refused->payload['errors']))->toBe(['lines'])
+            ->and($dossier->refresh()->lines)->toEqual([['name' => 'x', 'owner' => 9]]);
+    });
+
+    it('stays in a list the update leaves out, and in a column the model shows nobody', function (bool $hides): void {
+        if ($hides) {
+            Dossier::retrieved(fn (Dossier $dossier) => $dossier->setHidden(['meta', 'lines']));
+        }
+
+        $pages = [['title' => 'one', 'scan' => 's.png']];
+        $dossier = Dossier::query()->create(['meta' => ['label' => 'a', 'owner' => 9, 'photo' => 'p.png', 'pages' => $pages], 'lines' => [['name' => 'x', 'owner' => 9]]]);
+        $update = fn (array $sent): SourceResult => runModel('model_update_dossier', ['id' => $dossier->getKey(), ...$sent]);
+
+        expect($update(['meta' => ['label' => 'b']])->status)->toBe(200)
+            ->and($update(['meta' => ['pages' => [['title' => 'two']]]])->status)->toBe(422)
+            ->and($update(['lines' => [['name' => 'z']]])->status)->toBe(422)
+            ->and($dossier->refresh())
+            ->meta->toEqual(['label' => 'b', 'owner' => 9, 'photo' => 'p.png', 'pages' => $pages])
+            ->lines->toEqual([['name' => 'x', 'owner' => 9]]);
+    })->with(['shown' => false, 'hidden' => true]);
 });
 
 describe('runtime caps', function (): void {

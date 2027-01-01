@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderResource\RelationManagers;
 
+use Filament\Actions\Action;
 use Filament\Actions\CreateAction;
 use Filament\Actions\DeleteAction;
 use Filament\Forms\Components\TextInput;
@@ -12,6 +13,8 @@ use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Str;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\OrderNote;
 
 /** Notes on an order, shown on its pages to an admin only. */
 class NotesRelationManager extends RelationManager
@@ -44,6 +47,15 @@ class NotesRelationManager extends RelationManager
         return $table
             ->columns([TextColumn::make('body')])
             ->headerActions([CreateAction::make()])
-            ->recordActions([DeleteAction::make()]);
+            ->recordActions([
+                DeleteAction::make(),
+                // Asks for what the note says now, as an application's own often does.
+                Action::make('reword')
+                    ->schema(fn (OrderNote $record): array => [
+                        TextInput::make('body')->placeholder(Str::upper((string) $record->body))->required(),
+                        TextInput::make('reason')->visible(fn (OrderNote $record): bool => str_starts_with((string) $record->body, 'Signed')),
+                    ])
+                    ->action(fn (array $data, OrderNote $record) => $record->update(['body' => $data['body']])),
+            ]);
     }
 }

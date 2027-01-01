@@ -105,6 +105,7 @@ afterEach(function (): void {
     if (class_exists(Panel::class)) {
         ViewCase::$resolves = null;
         CaseResource::$linked = false;
+        CaseResource::$titled = null;
     }
 });
 
@@ -279,6 +280,39 @@ describe('the entries of a record', function (): void {
         expect($subject(1, $this->lead))->toBe(['title' => 'Printer jam', 'internal_code' => 'X1', 'notes' => 'Tray 2'])
             ->and($subject(2, $this->member))->toBe(['title' => 'Payroll']);
     });
+
+    it('names the record in a confirmation only by a title this person is shown', function (): void {
+        serveCases(settings: ['confirm' => true]);
+        $subject = function (PanelUser $person): mixed {
+            $this->refreshMcpTools();
+
+            return $this->callMcpTool('filament_get_ticket', ['id' => 2], $person)->structured['confirmation']['subject'] ?? null;
+        };
+        // Shown to the lead alone.
+        CaseResource::$titled = 'internal_code';
+
+        expect($subject($this->lead))->toBe(['internal_code' => 'X2'])
+            ->and($subject($this->member))->toBeNull();
+
+        // On neither the page nor the table, so the panel names the record by it.
+        CaseResource::$titled = 'id';
+        expect($subject($this->member))->toBe(['id' => '2']);
+
+        // What the resource shows under its name is something else, or nothing.
+        CaseResource::$titled = 'archived';
+        expect($subject($this->lead))->toBeNull();
+
+        CaseResource::$titled = 'title';
+        expect($subject($this->member))->toBe(['title' => 'Payroll']);
+    });
+
+    it('keeps out of a confirmation what is withheld by its path in the answer', function (string $setting): void {
+        CaseResource::$titled = 'title';
+        serveCases(settings: ['confirm' => true, 'preview' => ['notes', 'internal_code'], ...($setting === 'withhold' ? ['withhold' => ['data.title', 'data.notes']] : [])]);
+        config()->set('mcp-bridge.security.withhold', $setting === 'security.withhold' ? ['data.title', 'data.notes'] : []);
+
+        expect($this->callMcpTool('filament_get_ticket', ['id' => 1], $this->lead)->structured['confirmation']['subject'] ?? null)->toBe(['internal_code' => 'X1']);
+    })->with(['security.withhold', 'withhold']);
 
     it('leaves out, and has the lint name, an entry only a browser decides', function (): void {
         $note = collect(app(Linter::class)->lint(only: 'filament'))->firstWhere('subject', 'filament:'.CaseResource::class.':get');

@@ -14,6 +14,7 @@ use KayedSpace\McpBridge\Resources\RecordResource;
 use KayedSpace\McpBridge\Resources\ResourceRegistry;
 use KayedSpace\McpBridge\Security\TokenScopes;
 use KayedSpace\McpBridge\Support\Duration;
+use KayedSpace\McpBridge\Uploads\UploadLinks;
 use KayedSpace\McpBridge\Uploads\Uploads;
 use Laravel\Mcp\Enums\CacheScope;
 use Laravel\Mcp\Server;
@@ -102,6 +103,10 @@ class GeneratedServer extends Server
         // uploader is only there when something on this server takes a file.
         if ($config->boolean('mcp-bridge.uploads.enabled', true) && $this->acceptsUploads($manifest, $key)) {
             $this->tools[] = $container->make(UploadTool::class);
+        }
+
+        if (UploadLinks::enabled($config) && $this->acceptsUploads($manifest, $key)) {
+            $this->tools[] = $container->make(RequestUploadTool::class);
         }
 
         // A job tool answers "accepted", so a server that carries one owes

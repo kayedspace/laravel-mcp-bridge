@@ -85,6 +85,17 @@ it('refuses an argument no field declares and names the ones it accepts', functi
         ->and($result->text)->toContain('per_page');
 });
 
+it('keeps what was sent under a name no field declares out of the trail, since it can be a secret misspelt', function (bool $isAllowed) {
+    config(['mcp-bridge.mode' => 'opt-in']);
+    createAuditTable();
+    $definition = $isAllowed ? toolNamed('list_courses') : definition(input: toolNamed('list_courses')->input);
+    $refused = app(ToolRunner::class)->run(callTool($definition, ['per_page' => 2, 'pasword' => 'hunter2'], new TokenUser([], 7)));
+    app(DeferredCallbackCollection::class)->invoke();
+
+    expect($refused->errorCode)->toBe($isAllowed ? 'MCP_BRIDGE_UNKNOWN_ARGUMENT' : 'MCP_BRIDGE_SCOPE')
+        ->and(McpAuditEntry::query()->sole()->arguments)->toBe(['per_page' => 2, 'pasword' => '[redacted]']);
+})->with(['by someone the tool is for' => true, 'by someone without its scope' => false]);
+
 it('lets every argument through to a tool that declares no inputs', function () {
     $result = app(ToolRunner::class)->run(callTool(definition(), ['anything' => 1]));
 
@@ -807,6 +818,24 @@ describe('idempotency keys', function () {
         $keys->record($key, ToolResult::ok('Done.'));
 
         expect($keys->claim($key, $call)?->meta['replayed'] ?? false)->toBeTrue();
+    });
+
+    it('holds a key for the call that has it, however short an answer is kept', function () {
+        config(['mcp-bridge.execution.idempotency.ttl' => '1m']);
+        $call = new ToolCall(
+            definition: toolNamed('create_course'),
+            arguments: ['title' => 'Immunology', 'status' => 'draft'],
+            actor: new TestUser,
+            requestId: 'r',
+            idempotencyKey: 'slow',
+        );
+        $keys = app(IdempotencyKeys::class);
+        $key = (string) $keys->key($call);
+        $keys->claim($key, $call);
+
+        $this->travel(2)->hours();
+
+        expect($keys->claim($key, $call)?->errorCode)->toBe('MCP_BRIDGE_IN_FLIGHT');
     });
 
     it('records a retry of a call still running as refused, and a replay as allowed', function () {

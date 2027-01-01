@@ -68,7 +68,7 @@ beforeEach(function (): void {
     config()->set('mcp-bridge.sources.filament.resources', [TaskResource::class => NESTED_AUTHORITY, TaskCommentResource::class => NESTED_AUTHORITY]);
     config()->set('mcp-bridge.sources.filament.relations', [TaskResource::class => ['view:comments' => NESTED_AUTHORITY]]);
     config()->set('mcp-bridge.sources.filament.actions', [TaskResource::class => array_fill_keys(
-        ['create:create', 'edit:save', 'index:quick', 'table:finish', 'edit:comments:delete'],
+        ['create:create', 'edit:save', 'index:quick', 'table:finish', 'edit:comments:delete', 'edit:comments:reword'],
         NESTED_AUTHORITY,
     )]);
     Gate::define('use-tasks', fn (Authenticatable $user): bool => true);
@@ -107,6 +107,10 @@ it('takes the key of every parent, from the outermost in', function (): void {
         ->and($required('filament_list_task_related_comments'))->toBe(['project_id', 'id'])
         ->and($required('filament_delete_task_comments'))->toBe(['project_id', 'id', 'comment_id'])
         ->and($required('filament_list_task_comments'))->toBe(['project_id', 'task_id'])
+        ->and($required('filament_reword_task_comments'))->toBe(['project_id', 'id', 'comment_id', 'body'])
+        // The forms show these keys and let nobody change them.
+        ->and($this->mcpTool('filament_save_task')->input->get('project_id')?->origin)->toBe(['filament:parent'])
+        ->and($this->mcpTool('filament_save_task')->input->get('id')?->origin)->toBe(['filament:key'])
         ->and($this->mcpTool('filament_list_task_comments')->input->get('project_id')?->description)->toBe('Which project the task belongs to.')
         ->and($this->mcpTool('filament_list_tasks')->description)->toContain("List one project's tasks");
 });

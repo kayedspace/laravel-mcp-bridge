@@ -18,9 +18,9 @@ class PruneUploadsCommand extends Command
     use ReadsInput;
 
     protected $signature = 'mcp-bridge:prune-uploads
-        {--older-than= : How long an unused file is kept, such as 24h; defaults to uploads.ttl}';
+        {--older-than= : How long a staged file is kept, such as 24h; defaults to uploads.ttl}';
 
-    protected $description = 'Delete staged files that were never used';
+    protected $description = 'Delete staged files, used or not, and the upload links that ended with none';
 
     public function handle(FilesystemFactory $filesystem, Repository $config): int
     {
@@ -37,6 +37,19 @@ class PruneUploadsCommand extends Command
         // can reach any more is just a slow disk leak, and once its row is
         // gone nothing knows the file is there, so a file that stays keeps it.
         foreach (McpUpload::query()->where('created_at', '<', $before)->cursor() as $upload) {
+            // A link's file waits from when it arrived.
+            if ($upload->received_at?->greaterThanOrEqualTo($before) === true) {
+                continue;
+            }
+
+            if ($upload->isAwaited()) {
+                // Asked again in the query, since its file can arrive now:
+                // a link still open is not dropped, nor one that has its file.
+                McpUpload::query()->whereKey($upload->id)->whereNull('received_at')->where('expires_at', '<=', Date::now())->delete();
+
+                continue;
+            }
+
             try {
                 $problem = $filesystem->disk($upload->disk)->delete($upload->path) ? null : 'the disk did not delete it.';
             } catch (Throwable $exception) {

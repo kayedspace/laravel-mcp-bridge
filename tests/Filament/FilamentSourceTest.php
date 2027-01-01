@@ -5,6 +5,9 @@ declare(strict_types=1);
 use Filament\Facades\Filament;
 use Filament\Panel;
 use Filament\PanelRegistry;
+use Filament\Schemas\Components\Text;
+use Filament\Tables\Filters\Filter;
+use Filament\Tables\Table;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Artisan;
@@ -149,7 +152,7 @@ describe('discovery', function (): void {
         $candidate = collect(app(ManifestCompiler::class)->compile()->definitions)
             ->firstWhere('name', 'filament_list_tickets');
 
-        expect($candidate?->output?->fields)->toBe(['id', 'title', 'status', 'author.name', 'secret', 'internal_code', 'created_at', 'internal_note'])
+        expect($candidate?->output?->fields)->toBe(['id', 'title', 'status', 'author.name', 'internal_code', 'created_at', 'internal_note'])
             ->and(array_keys($candidate?->input->fields ?? []))->toEqualCanonicalizing(['page', 'per_page', 'fields', 'fields.*', 'search']);
     });
 
@@ -213,6 +216,25 @@ describe('discovery', function (): void {
             ->toContain('because it shows an image, which never reaches an agent: photo.')
             ->toContain('because its value is computed by a closure: reply_summary.')
             ->toContain('because it sits in a layout component with a state path of its own: channel.');
+    });
+
+    it('has the lint name a filter whose form has no field, which would otherwise go unsaid', function (): void {
+        $filters = [
+            Filter::make('mine')->schema([]),
+            Filter::make('explained')->schema([Text::make('Only the open ones')]),
+            Filter::make('urgent')->toggle(),
+        ];
+
+        Table::configureUsing(fn (Table $table): Table => $table->pushFilters($filters), during: function (): void {
+            $note = collect(app(Linter::class)->lint(only: 'filament'))
+                ->where('code', 'MCP_BRIDGE_LINT_FIELDS_OMITTED')
+                ->firstWhere('subject', 'filament:'.TicketResource::class.':list');
+
+            expect($note?->message)->toContain('because their form has no field an agent can fill: filter.mine, filter.explained.')
+                ->and($this->mcpTool('filament_list_tickets')->input->fields)->toHaveKey('filter.urgent')
+                ->not->toHaveKey('filter.mine')
+                ->not->toHaveKey('filter.explained');
+        });
     });
 
     it('prints the lint as one block per finding, with no table to break, errors first', function (): void {
@@ -324,7 +346,9 @@ describe('calling', function (): void {
         $get = $this->callMcpTool('filament_get_ticket', ['id' => 1], ticketAgent())->structured['data'] ?? [];
 
         // The key stays: a list row without it could not be read again.
-        expect($this->mcpTool('filament_list_tickets')->output?->fields)->not->toContain('status')->toContain('id')
+        // Nor is a field named that nobody is sent.
+        expect($this->mcpTool('filament_list_tickets')->output?->fields)->toContain('id')->not->toContain('status')->not->toContain('author.name')->not->toContain('title')
+            ->and($this->mcpTool('filament_get_ticket')->output?->fields)->toContain('id', 'notes')->not->toContain('author.name')->not->toContain('title')
             ->and($list)->toHaveKey('id')->not->toHaveKeys(['status', 'author.name', 'title'])
             ->and($get)->toHaveKey('notes')->not->toHaveKeys(['author.name', 'title']);
     });
@@ -428,6 +452,34 @@ describe('calling', function (): void {
         'what the filter compares' => [['status'], ['title', 'author.name', 'created_at', '-title', '-author.name', '-created_at'], true, false],
     ]);
 
+    it('takes no filter that compares a key inside a withheld column', function (array $withhold, array $security, bool $isOffered): void {
+        app(PanelRegistry::class)->register(Panel::make()->id('aliased')->path('aliased')->resources([AliasedTicketResource::class]));
+        config()->set('mcp-bridge.sources.filament.panel', 'aliased');
+        config()->set('mcp-bridge.sources.filament.resources', [AliasedTicketResource::class => ['scopes' => ['tickets:read'], 'abilities' => ['view-tickets'], 'withhold' => $withhold]]);
+        config()->set('mcp-bridge.security.withhold', $security);
+
+        expect(array_key_exists('filter.city', $this->mcpTool('filament_list_tickets')->input->fields))->toBe($isOffered);
+    })->with([
+        'nothing of it withheld' => [['notes.street'], ['place.street'], true],
+        'the column' => [['notes'], [], false],
+        'the key' => [['notes.place.city'], [], false],
+        'the column by security.withhold' => [[], ['data.notes'], false],
+        'the key by security.withhold' => [[], ['city'], false],
+    ]);
+
+    it('offers nothing on a field withheld by the path the answer has it at', function (): void {
+        app(PanelRegistry::class)->register(Panel::make()->id('aliased')->path('aliased')->resources([AliasedTicketResource::class]));
+        config()->set('mcp-bridge.sources.filament.panel', 'aliased');
+        config()->set('mcp-bridge.sources.filament.resources', [AliasedTicketResource::class => ['scopes' => ['tickets:read'], 'abilities' => ['view-tickets']]]);
+        config()->set('mcp-bridge.security.withhold', ['data.title', 'data.status']);
+
+        $tool = $this->mcpTool('filament_list_tickets');
+
+        expect($tool->input->fields['sort']->enum)->toBe(['author.name', 'created_at', '-author.name', '-created_at'])
+            ->and($tool->input->fields)->not->toHaveKey('filter.state')
+            ->and($tool->output?->fields)->toContain('author.name')->not->toContain('title');
+    });
+
     it('takes no sort, search or filter that compares what the model hides, which no row carries', function (array $hides, array $shows, array $authorHides, array $sorts, bool $search, bool $filter): void {
         [HidingTicket::$hides, HidingTicket::$shows, HidingTicket::$authorHides] = [$hides, $shows, $authorHides];
         app(PanelRegistry::class)->register(Panel::make()->id('hiding')->path('hiding')->resources([HidingTicketResource::class]));
@@ -440,6 +492,8 @@ describe('calling', function (): void {
         expect($input)->toHaveKey('filter.trashed')
             ->and(array_values(array_filter($input['sort']->enum ?? [], fn (string $sort): bool => $sort[0] !== '-')))->toBe($sorts)
             ->and(array_key_exists('search', $input))->toBe($search)
+            // Both compare the notes, this one a key inside them.
+            ->and(array_key_exists('filter.city', $input))->toBe($search)
             ->and(array_key_exists('filter.state', $input))->toBe($filter);
     })->with([
         'nothing' => [[], [], [], ['title', 'author.name', 'created_at'], true, true],
@@ -511,7 +565,7 @@ describe('declared on the resource', function (): void {
         $configured = [asServedBy($this->mcpTool('filament_list_tickets'), TicketResource::class), asServedBy($this->mcpTool('filament_get_ticket'), TicketResource::class)];
 
         expect($declared[0]['groups'])->toBe(['support'])
-            ->and($declared[0]['output']['fields'])->toBe(['id', 'title', 'secret', 'internal_code', 'created_at', 'internal_note'])
+            ->and($declared[0]['output']['fields'])->toBe(['id', 'title', 'internal_code', 'created_at', 'internal_note'])
             ->and($declared[0]['authority']['confirm'])->toBeTrue()
             ->and([...$declared[0], 'groups' => []])->toBe($configured[0])
             ->and([...$declared[1], 'groups' => []])->toBe($configured[1]);

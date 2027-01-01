@@ -27,7 +27,7 @@ A server is one MCP endpoint with its own path, name, middleware and tool surfac
 ],
 ```
 
-The point of two servers is that an operations token and an API token reach different surfaces, not the same one with different filtering. A token that can call `list_courses` cannot even see `recalculate_stats`.
+Each server has a catalog of its own: an agent connected to `/mcp` never sees `recalculate_stats`. The token does not separate them. Both shipped servers take the same package tokens, so what keeps a product agent's token off `/mcp/ops` is the scope and ability each tool there declares, an [`accessMcp` gate](/guide/security#who-may-use-mcp-at-all) that answers per server, or a guard of its own in that server's `middleware`.
 
 | Key | Effect |
 | --- | --- |
@@ -40,6 +40,9 @@ The point of two servers is that an operations token and an API token reach diff
 | `tools` | Your own `laravel/mcp` `Tool` classes, served as they are beside the generated tools. |
 | `resources` | Your own `laravel/mcp` `Resource` classes, served as they are. |
 | `groups` | A tool carrying one of these groups is served from this endpoint whatever source it came from. `*` claims nothing: it means whatever arrives here by source. |
+| `page_size` | Items on one page of a list. See [the size of a page](#the-size-of-a-page). |
+| `max_tools` | The most tools the server may hold. See [a limit on the number of tools](#a-limit-on-the-number-of-tools). |
+| `oauth` | An OAuth sign-in for this server alone. See [a sign-in per server](/guide/users-agents#a-sign-in-per-server). |
 
 `mcp-bridge:connect --server=ops` prints the setup for a specific server.
 
@@ -47,7 +50,7 @@ The point of two servers is that an operations token and an API token reach diff
 
 Every tool is placed on exactly one server when the manifest compiles. `ManifestCompiler` asks these in order, and the first that answers wins:
 
-1. **A server whose `groups` claims one of the tool's groups.** A tool's groups come from `#[McpGroup]` or the documentation's group (Scramble `#[Group]`, Scribe `@group`), and for a remote or OpenAPI tool from its server or document key. `*` claims nothing. The code names a concept and the configuration maps it to an endpoint, so one route or one command moves without moving the rest.
+1. **A server whose `groups` claims one of the tool's groups.** A tool's groups come from `#[McpGroup]` or the documentation's group (Scramble `#[Group]`, Scribe `@group`), for a Filament panel's tools also from the `group` of its [own entry](/sources/filament-panels#settings-of-one-panel), and for a remote or OpenAPI tool from its server or document key. `*` claims nothing. The code names a concept and the configuration maps it to an endpoint, so one route or one command moves without moving the rest.
 2. **The module's server**, when `modules.per_module_servers` is on and the tool lives in a module: the server named after the lower-cased module (`ModuleRegistry::server()`).
 3. **`sources.<key>.server`**, when set. The shipped configuration sets it for `command` and `job`, both to `ops`.
 4. **The first server whose `sources` lists the tool's source.**
@@ -59,7 +62,7 @@ With the shipped configuration that gives:
 | --- | --- | --- | --- |
 | `route` | `default` (`/mcp`) | `auth:mcp-bridge`, `throttle:mcp` | `default` lists `route` |
 | `command`, `job` | `ops` (`/mcp/ops`) | `auth:mcp-bridge`, `throttle:mcp-ops` | `sources.<key>.server` |
-| `action`, `model`, `remote`, `openapi` | `ops` (`/mcp/ops`) | `auth:mcp-bridge`, `throttle:mcp-ops` | `ops` lists the source |
+| `action`, `model`, `filament`, `remote`, `openapi` | `ops` (`/mcp/ops`) | `auth:mcp-bridge`, `throttle:mcp-ops` | `ops` lists the source |
 
 A source listed on no server lands on `default`, which is the application's own API surface. That is why `ops` names every non-route source: a model tool that can delete records should not arrive on `default` because nobody wrote it down.
 
@@ -102,11 +105,26 @@ A client reads a long list a page at a time, and `laravel/mcp` puts 15 tools on 
 
 It matters on a server that lists its tools: one with [tool search](#tool-search) on, which starts past 40 tools, sends two whatever the size.
 
+### A limit on the number of tools
+
+A new resource, or a new action on a Filament page served with `expose = all`, becomes a tool without anyone counting. `servers.<key>.max_tools` says how many tools a server may hold:
+
+```php
+'servers' => [
+    'ops' => [
+        // ...
+        'max_tools' => 240,
+    ],
+],
+```
+
+Past it, `mcp-bridge:lint` reports `MCP_BRIDGE_LINT_TOO_MANY_TOOLS`, an error that fails CI, and `mcp-bridge:doctor` fails, each with the count and the limit. No tool is dropped to fit, because one that disappears without a word is harder to notice than a long list. The count is of the compiled tools, those `mcp-bridge:tools --server=ops` lists: the [built-in tools](/sources/#built-in-tools) and your own `laravel/mcp` classes under `servers.<key>.tools` are not in it. `mcp-bridge:lint --source=...` reads only a part of a server, so it does not check the limit.
+
 ### Tool search
 
 Past a certain number of tools on one server, listing every one stops helping: the client spends its context on a catalogue instead of the work, and an agent picks worse from forty descriptions than from the five it searched for. When a server holds more than `tool_search_threshold` tools (default `40`), the flat list is replaced by `laravel/mcp`'s search and execute pair, `search_tools` and `execute_tools`, so the catalogue is queried rather than recited. `0` turns it off. The [built-in tools](/sources/#built-in-tools) count towards the threshold.
 
-The threshold counts every tool on the server, not the ones a caller can see, so a server of 120 tools uses search even for a token that sees ten. Count a server with `mcp-bridge:tools --server=ops`, and what one caller sees with `--as` and `--scopes`. A Filament panel served with [`expose = all`](/sources/filament#serving-the-whole-panel) gives two tools per resource, a list and a get, and one per action, so a panel of thirty resources with a few actions each is past a hundred. Past that size:
+The threshold counts every tool on the server, not the ones a caller can see, so a server of 120 tools uses search even for a token that sees ten. Count a server with `mcp-bridge:tools --server=ops`, and what one caller sees with `--as` and `--scopes`. A Filament panel served with [`expose = all`](/sources/filament-panels#serve-the-whole-panel) gives two tools per resource, a list and a get, and one per action, so a panel of thirty resources with a few actions each is past a hundred. Past that size:
 
 - **Leave search on.** It is the default, and it scales: the client holds two tools however many the server has.
 - **Give the panel its own server**, with `sources.filament.server`, so route tools stay a short flat list on `/mcp` and only the panel's server is searched.
@@ -137,6 +155,8 @@ An application that already serves its own `laravel/mcp` servers keeps them. Wha
 'servers' => [
     'default' => [
         'path' => '/mcp',
+        'middleware' => ['auth:mcp-bridge', 'throttle:mcp'],
+        'sources' => ['route', 'resource'],
         'tools' => [App\Mcp\Tools\CurrentWeather::class],
         'resources' => [App\Mcp\Resources\StaffHandbook::class],
         'prompts' => [App\Mcp\Prompts\DraftCourseOutline::class],

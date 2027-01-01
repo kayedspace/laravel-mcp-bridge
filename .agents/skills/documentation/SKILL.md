@@ -52,9 +52,22 @@ Why this split:
   not skip.
 - **concepts/** answers "why does it behave like that": the four-step
   pipeline from `AGENTS.md`, schema inference, naming, output and errors.
-- **sources/** has one page per source, always in the same shape: what it
-  exposes, what it needs to be opted in, a working example, how it runs,
-  safety, configuration.
+- **sources/** has one page per source, always in the same shape:
+  1. what it turns into tools, in a line or two;
+  2. how to declare one: **the attribute first**, in a sample that runs, then
+     the other ways (configuration, a service provider) right beside it, in
+     the same section or a `::: code-group`;
+  3. a table of every setting: on the code, and in configuration;
+  4. inputs, what a call does, safety;
+  5. configuration, as a table.
+
+  A source with no code of the application's to carry an attribute (`remote`,
+  `openapi`, `resource`) says so and starts with its configuration.
+
+  Filament has five pages, each in that shape: `filament.md` (resources, the
+  fields an agent is shown), `filament-related-records.md`,
+  `filament-actions.md`, `filament-forms.md` and `filament-panels.md`. Split
+  another source the same way once its page passes about 3,000 words.
 - **reference/** is exhaustive and boring on purpose. Every attribute, every
   config key, every command, every helper, every code. A reader arrives with a
   name and wants a row.
@@ -101,10 +114,16 @@ download them. Check that the line is there; the dist archive check in the
 - **Voice.** British-neutral, plain, confident. Second person ("you") for
   tasks, third person for what the package does. No marketing adjectives, no
   "simply", no "just".
-- **Why, not what.** The code and the reference say what. Prose says why a
-  rule exists: why model tools need a policy, why a handle is single use, why
-  `mode` does not apply to commands. Reuse the reasoning in the code comments
-  and `AGENTS.md`; it is already right.
+- **Declare, then stop.** Say what to write, what it does and what it does not
+  do, in that order. A reason gets one clause, where a reader would otherwise
+  do the wrong thing: why a model tool needs a policy, why `mode` does not
+  apply to commands. The full reasoning is on the security page.
+- **Cut what does not change what the reader does.** No internals nobody can
+  act on, no restating a sample in prose, no list of everything that is fine.
+  At most three sentences to a paragraph. Three cases or more are a list or a
+  table. Never cut what a call does not do, or what is not enforced.
+- **Attributes before configuration**, on every page that shows a setting
+  both have.
 - **No em dashes or en dashes anywhere**, in prose, code, comments or commit
   messages. Use commas, colons or a new sentence. A plain hyphen only inside
   compound words and in command flags. Check before finishing:
@@ -122,6 +141,10 @@ download them. Check that the line is there; the dist archive check in the
   command a person can run.
 - **One name per concept**, the technical one, used everywhere: "tool",
   "source", "manifest", "candidate", "authority", "scope", "ability".
+- **Declarative and short.** Say what a thing does, not why it is good. The
+  result comes first, a paragraph has at most three sentences, and a list of
+  cases is a table. Cut the sentence that argues, reassures or repeats; never
+  the one that says what a call does not do.
 - **Link, do not repeat.** The security rules are stated in full in
   `guide/security.md`. Other pages state the rule that applies in one line and
   link there.
@@ -146,6 +169,11 @@ download them. Check that the line is there; the dist archive check in the
   agent call (`reference/php-api#the-facade`), source prefixes and name
   collisions (`concepts/naming#source-prefixes`, `concepts/naming#collisions`),
   the model source's exposed columns (`sources/model#the-schema-comes-from-the-model`),
+  where a route can be declared (`sources/route#three-places-to-declare-a-route`),
+  who sees a Filament field (`sources/filament#who-sees-a-field`), a form's
+  secrets, withheld fields, lists and files (`sources/filament-forms`), a
+  panel's tenancy (`sources/filament-panels#a-panel-with-tenancy`),
+  which attribute is read where (`sources/index#which-attributes-apply-where`),
   and the lint findings (`reference/error-codes#lint-findings`).
 - **Name a model tool with its prefix.** `naming.source_prefixes` ships
   `model`, so a model tool is `model_get_course`. A bare `get_course` in a
@@ -173,6 +201,11 @@ Run the row that matches your change. A change is not done until its row is.
 | **A public PHP API** (facade method, trait, contract, event) | `reference/php-api.md`, and `guide/audit-and-events.md` for events. |
 | **A server, module or naming option** | `guide/servers-and-modules.md` or `concepts/naming.md`, plus `reference/configuration.md`. |
 | **A new default** | `reference/configuration.md` and every page that quotes the old default. Grep for the old value. |
+
+What the Filament source relies on inside Filament is in
+`docs/filament-internals.md`, which is for maintainers and not on the site.
+`docs/filament-plugin.md` is the page Filament's plugin directory shows, and
+repeats the essentials on its own.
 
 If a feature fits no row, it is probably a new guide page: add it to
 `guide/`, the sidebar, and the landing page features if it is a headline.
@@ -266,8 +299,9 @@ rtk grep -rnP "[\x{2013}\x{2014}]" src .vitepress/config.ts
   a switch. State the rule, the switch, and the consequence of the switch.
 - **Showing a sample that would fail the package's own lint.** A command
   example without `#[McpScope]` and `#[McpAbility]` teaches the wrong thing.
-- **Describing an attribute as if it worked everywhere.** `#[McpParam]` is
-  read for routes only; `#[McpQueue]` for jobs only. Check the reader.
+- **Describing an attribute as if it worked everywhere.** `#[McpQueue]` is
+  read for jobs only, and `#[McpInput]` for routes, actions and models. The
+  lint's `READ_BY` and `READ_ON_RESOURCE` in `Lint/Linter.php` are the truth.
 - **Repeating the security rules on every page.** They drift apart. Link.
 - **Inventing output.** Do not paste "example output" you did not get from
   running the command. Describe it in prose, or run it first.
