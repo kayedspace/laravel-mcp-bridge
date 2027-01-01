@@ -1685,8 +1685,12 @@ describe('a list a person changes in the panel', function (): void {
 
         expect(($this->save)(['lines' => array_map(fn (string $name): array => ['name' => $name], $names)])->structured['errors'] ?? [])->toBe([])
             ->and($this->expense->refresh()->answer)->toBe(">{$typed}")
-            ->and($this->expense->lines)->toEqual(array_map(fn (string $name): array => Arr::keyBy($lines, 'name')[$name], $names));
+            ->and($this->expense->lines)->toEqual(array_map(fn (string $name): array => Arr::keyBy($lines, 'name')[$name] ?? ['key' => null, 'name' => $name], $names));
     })->with([
+        'behind a new one' => [fn (Repeater $list): Component => $list->reorderable(false), ['Bus', 'Pen', 'Ink', 'Key', 'Cap'], 'BusPenInkCap'],
+        'around a new one' => [fn (Repeater $list): Component => $list->reorderable(false), ['Pen', 'Bus', 'Ink', 'Key'], 'BusInk'],
+        'before a new one' => [fn (Repeater $list): Component => $list->reorderable(false), ['Ink', 'Key', 'Cap', 'Bus'], 'Bus'],
+        'behind a new one that can be moved there' => [fn (Repeater $list): Component => $list, ['Bus', 'Pen', 'Ink', 'Key', 'Cap'], 'Bus'],
         'where nobody moves one' => [fn (Repeater $list): Component => $list->reorderable(false), ['Ink', 'Pen', 'Key', 'Cap'], 'InkPen'],
         'past one that keeps its key' => [fn (Repeater $list): Component => $list->reorderable(false), ['Pen', 'Key', 'Ink', 'Cap'], 'Ink'],
         'where one is only taken out' => [fn (Repeater $list): Component => $list->reorderable(false), ['Ink', 'Key', 'Cap'], ''],

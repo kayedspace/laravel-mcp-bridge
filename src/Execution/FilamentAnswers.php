@@ -677,10 +677,12 @@ class FilamentAnswers
         $matched = $isEach ? $this->paired($ask, $items, $saved, $matched) : $matched;
 
         // Nobody moved one where the list has no button for it: they typed in
-        // it what the other had, and the hooks heard of it.
+        // it what the other had, and the hooks heard of it. Nor did a new one
+        // come before it, since a button adds one last, and deleting one only
+        // brings the others up.
         if ($allowed !== null && ! $allowed['move']) {
             $heres = array_flip(array_keys($items));
-            $isPassed = fn (int $place, int|string $key): bool => array_filter($matched, fn (int $other, int|string $of): bool => ($heres[$of] <=> $heres[$key]) !== ($other <=> $place), ARRAY_FILTER_USE_BOTH) !== [];
+            $isPassed = fn (int $place, int|string $key): bool => $heres[$key] > $place || array_filter($matched, fn (int $other, int|string $of): bool => ($heres[$of] <=> $heres[$key]) !== ($other <=> $place), ARRAY_FILTER_USE_BOTH) !== [];
             $matched = array_filter($matched, fn (int $place, int|string $key): bool => $this->losses($saved[$place], []) !== [] || ! $isPassed($place, $key), ARRAY_FILTER_USE_BOTH);
         }
 
