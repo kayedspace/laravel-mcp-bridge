@@ -1599,6 +1599,16 @@ describe('a list a person changes in the panel', function (): void {
             ->and($this->expense->refresh()->lines)->toBe($lines);
     });
 
+    it('is told by what one of them has locked, though its own answers lock it as well', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->addable(false)->deletable(false)->schema([Hidden::make('locked'), TextInput::make('kind'), TextInput::make('name'), TextInput::make('price')->disabled(fn (Get $get): bool => $get('locked') || $get('kind') === 'trade')->dehydrated()])]);
+        $of = fn (bool $locked, string $kind, string $name, string $price): array => ['locked' => $locked, 'kind' => $kind, 'name' => $name, 'price' => $price];
+        $this->expense->update(['lines' => [$of(true, 'trade', 'Cap', '3'), $of(false, 'retail', 'Pen', '9'), $of(false, 'retail', 'Ink', '7')]]);
+        $now = [$of(false, 'trade', 'Pen 2', '9'), $of(true, 'retail', 'Cap 2', '3'), $of(false, 'retail', 'Ink 2', '7')];
+
+        expect(($this->save)(['lines' => array_map(fn (array $line): array => Arr::except($line, 'locked'), $now)])->structured['errors'] ?? [])->toBe([])
+            ->and($this->expense->refresh()->lines)->toEqual($now);
+    });
+
     it('is told by what one of them has locked, though the one in its place does not show it', function (): void {
         ($this->serve)(fn (): array => [Repeater::make('lines')->addable(false)->schema([
             Hidden::make('locked'), TextInput::make('name'), Toggle::make('is_priced'),

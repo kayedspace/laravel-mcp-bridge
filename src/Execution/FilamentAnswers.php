@@ -681,9 +681,17 @@ class FilamentAnswers
         };
         $isLocking = function (int|string $key, int $place) use ($list, $schemas, $name, $saved): bool {
             $one = $saved[$place];
-            [$is, $new] = array_map(fn (?FilamentItem $as): array => $this->asked($list, $schemas[$key], $key, $name, $one->data, $as)['closed'], [$one, null]);
 
-            return $one->closed !== [] && (array_diff($is, $new) !== [] || array_diff($new, $is) !== []);
+            // By the answers it had, and by none, where those close it as well.
+            foreach (array_filter($one->closed, fn (mixed $was, int|string $path): bool => ! $this->isLike(self::at($one->blank, (string) $path), $was), ARRAY_FILTER_USE_BOTH) === [] ? [] : [$one->data, []] as $as) {
+                [$is, $new] = array_map(fn (?FilamentItem $of): array => $this->asked($list, $schemas[$key], $key, $name, $as, $of)['closed'], [$one, null]);
+
+                if (array_diff($is, $new) !== [] || array_diff($new, $is) !== []) {
+                    return true;
+                }
+            }
+
+            return false;
         };
         // Whether a guess at what no agent is told is right is told by nothing.
         $told = array_map(fn (array $answer): array => $this->unbarred([$name], $answer), $answers);
