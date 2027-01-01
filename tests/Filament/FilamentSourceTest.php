@@ -452,6 +452,21 @@ describe('calling', function (): void {
         'what the filter compares' => [['status'], ['title', 'author.name', 'created_at', '-title', '-author.name', '-created_at'], true, false],
     ]);
 
+    it('takes no filter that compares a key inside a withheld column', function (array $withhold, array $security, bool $isOffered): void {
+        app(PanelRegistry::class)->register(Panel::make()->id('aliased')->path('aliased')->resources([AliasedTicketResource::class]));
+        config()->set('mcp-bridge.sources.filament.panel', 'aliased');
+        config()->set('mcp-bridge.sources.filament.resources', [AliasedTicketResource::class => ['scopes' => ['tickets:read'], 'abilities' => ['view-tickets'], 'withhold' => $withhold]]);
+        config()->set('mcp-bridge.security.withhold', $security);
+
+        expect(array_key_exists('filter.city', $this->mcpTool('filament_list_tickets')->input->fields))->toBe($isOffered);
+    })->with([
+        'nothing of it withheld' => [['notes.street'], ['place.street'], true],
+        'the column' => [['notes'], [], false],
+        'the key' => [['notes.place.city'], [], false],
+        'the column by security.withhold' => [[], ['data.notes'], false],
+        'the key by security.withhold' => [[], ['city'], false],
+    ]);
+
     it('offers nothing on a field withheld by the path the answer has it at', function (): void {
         app(PanelRegistry::class)->register(Panel::make()->id('aliased')->path('aliased')->resources([AliasedTicketResource::class]));
         config()->set('mcp-bridge.sources.filament.panel', 'aliased');
@@ -477,6 +492,8 @@ describe('calling', function (): void {
         expect($input)->toHaveKey('filter.trashed')
             ->and(array_values(array_filter($input['sort']->enum ?? [], fn (string $sort): bool => $sort[0] !== '-')))->toBe($sorts)
             ->and(array_key_exists('search', $input))->toBe($search)
+            // Both compare the notes, this one a key inside them.
+            ->and(array_key_exists('filter.city', $input))->toBe($search)
             ->and(array_key_exists('filter.state', $input))->toBe($filter);
     })->with([
         'nothing' => [[], [], [], ['title', 'author.name', 'created_at'], true, true],

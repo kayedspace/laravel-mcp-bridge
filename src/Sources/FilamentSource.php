@@ -1758,13 +1758,23 @@ class FilamentSource implements PreviewsCalls, Source
     {
         $withheld = $this->strings($settings['withhold'] ?? null);
 
-        return fn (string $column): bool => ! self::isUnder($withheld, $column)
-            && ! $this->redactor->isFieldWithheld($column)
-            // By its path in the answer too: `data.status` names the row's own
-            // status, which a filter may call by its table.
-            && ! $this->redactor->isFieldWithheld($model === null ? $column : Str::chopStart($column, $model->getTable().'.'), at: 'data')
-            && ! $this->redactor->isSecret($column)
-            && ($model === null || ! $this->hidden($model, $column, fn (Model $model, string $attribute): bool => in_array($attribute, $model->getHidden(), true)));
+        return function (string $column) use ($withheld, $model): bool {
+            $column = self::dotted($column);
+
+            return ! self::isUnder($withheld, $column)
+                && ! $this->redactor->isFieldWithheld($column)
+                // By its path in the answer too: `data.status` names the row's own
+                // status, which a filter may call by its table.
+                && ! $this->redactor->isFieldWithheld($model === null ? $column : Str::chopStart($column, $model->getTable().'.'), at: 'data')
+                && ! $this->redactor->isSecret($column)
+                && ($model === null || ! $this->hidden($model, $column, fn (Model $model, string $attribute): bool => in_array($attribute, $model->getHidden(), true)));
+        };
+    }
+
+    /** A key inside a JSON column, which a query names `meta->note`, as a field of it is named. */
+    protected static function dotted(string $column): string
+    {
+        return str_replace('->', '.', $column);
     }
 
     /**
@@ -1797,7 +1807,7 @@ class FilamentSource implements PreviewsCalls, Source
      */
     protected function hidden(Model $model, string $column, Closure $hides): bool
     {
-        $path = explode('.', Str::chopStart($column, $model->getTable().'.'));
+        $path = explode('.', self::dotted(Str::chopStart($column, $model->getTable().'.')));
         $attribute = array_pop($path);
 
         // Only what stands before a dot is called as a relationship: a filter
