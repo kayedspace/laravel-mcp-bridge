@@ -1390,10 +1390,10 @@ describe('a list a person changes in the panel', function (): void {
         }
     })->with([[['name' => 'Taxi', 'about' => null]], [['name' => 'Taxi', 'stops' => null]], [['name' => 'Taxi', 'about' => null, 'stops' => null, 'ref' => 't1']]]);
 
-    it('is not refused for what the page made up as it filled the form, unless the record has it', function (Closure $fill, mixed $kept, bool $isRecorded): void {
+    it('is not refused for what the page made up as it filled the form, unless the record has it', function (Closure $fill, mixed $kept, bool $isRecorded, array $meta = []): void {
         ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name')])]);
         ExpenseResource::$fill = fn (array $data): array => [...$data, 'lines' => array_map($fill, $kept, array_keys($kept))];
-        $this->expense->update(['lines' => $kept]);
+        $this->expense->update(['lines' => $kept, 'meta' => $meta]);
         $result = ($this->save)(['lines' => [['name' => 'Pen'], ['name' => 'Cap']]]);
 
         expect($result->isError)->toBe($isRecorded, $result->text)
@@ -1403,6 +1403,9 @@ describe('a list a person changes in the panel', function (): void {
         'another name for what it has' => [fn (array $line, int $at): array => ['name' => $line['name'], 'line_id' => $line['id']], [['name' => 'Pen', 'id' => 7], ['name' => 'Ink', 'id' => 8]], true],
         'the name it has in another item' => [fn (array $line, int $at): array => ['name' => $line['name'], 'letter' => 'ab'[$at]], [['name' => 'Pen', 'letter' => 'x'], ['name' => 'Ink']], true],
         'the key each has on the record' => [fn (array $line, int|string $at): array => [...$line, 'slug' => $at], ['pen' => ['name' => 'Pen'], 'ink' => ['name' => 'Ink']], true],
+        'what each has in another column' => [fn (array $line, int $at): array => [...$line, 'ref' => ['p1', 'i2'][$at]], [['name' => 'Pen'], ['name' => 'Ink']], true, ['refs' => ['Pen' => 'p1', 'Ink' => 'i2']]],
+        'a letter one of them has in another column' => [fn (array $line, int $at): array => [...$line, 'letter' => 'ab'[$at]], [['name' => 'Pen'], ['name' => 'Ink']], false, ['answer' => 'b']],
+        'that each can be changed' => [fn (array $line, int $at): array => [...$line, 'is_open' => true], [['name' => 'Pen', 'paid' => false], ['name' => 'Ink', 'paid' => false]], false, ['is_new' => true]],
     ]);
 
     it('is not sent back where it holds a name no agent answers, whether it was guessed or not', function (array $security, string $name): void {
