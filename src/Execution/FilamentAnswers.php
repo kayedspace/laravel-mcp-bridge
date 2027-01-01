@@ -1109,8 +1109,10 @@ class FilamentAnswers
         // Refused in any new item, whatever the answers are.
         $isSign = fn (FilamentItem $item, string $path, mixed $sent): bool => ($item->fields[$path] ?? null) instanceof Hidden && ! $this->isSame(Arr::get($item->blank, $path), $sent);
 
-        foreach ($one->closed as $path => $value) {
+        // Hidden ones first: where one is another's, the form need not be asked.
+        foreach ([...array_keys(array_filter($one->closed, fn (string $path): bool => ($one->fields[$path] ?? null) instanceof Hidden, ARRAY_FILTER_USE_KEY)), ...array_keys($one->closed)] as $path) {
             $path = (string) $path;
+            $value = $one->closed[$path];
             $sent = Arr::get($answers, $path);
             $field = $one->fields[$path] ?? null;
 
@@ -1178,14 +1180,21 @@ class FilamentAnswers
         $could = $read = $matched = $torn = [];
         $heres = array_flip(array_keys($items));
         $losses = fn (int|string $key, int $place): array => $this->losses($saved[$place], $answers[$key], self::isDropped($ask, $key, $place));
+        // Whether what one that was there has closed decides what else of it
+        // is. Asking each item sent of each saved one takes long, and only
+        // then does a new one not answer for them all.
+        $shut = fn (int|string $key, ?int $place): array => [...$ask($key, $place)['closed'], ...$ask($key, $place)['refused']];
+        $isLocked = function () use (&$locked, $heres, $items, $saved, $shut): bool {
+            return $locked ??= array_filter($heres, fn (int $here, int|string $key): bool => isset($saved[$here]) && $saved[$here]->type === ($items[$key]['type'] ?? null)
+                && (array_diff($shut($key, $here), $shut($key, null)) !== [] || array_diff($shut($key, null), $shut($key, $here)) !== []), ARRAY_FILTER_USE_BOTH) !== [];
+        };
 
         foreach ($heres as $key => $here) {
             $isRefused = fn (string $path): bool => $isEach || self::isAt($ask($key, null)['refused'], $path);
 
             foreach (array_filter($saved, fn (FilamentItem $one): bool => $one->type === ($items[$key]['type'] ?? null)) as $place => $one) {
-                // Asking it of each one there is would take long, and only
-                // the one in its place is as likely as another to be it.
-                $fit = $this->fit($one, $answers[$key], $isRefused, self::isShut($ask, $key, $place === $here ? $here : null));
+                $isShut = fn (string $path): bool => self::isShut($ask, $key, $place === $here || $isLocked() ? $place : null)($path);
+                $fit = $this->fit($one, $answers[$key], $isRefused, $isShut);
 
                 if ($fit !== null && ($isEach || $fit['told'])) {
                     $could[$key][$place] = ($fit['told'] ? 0 : 1) + ($fit['wrong'] ? 2 : 0);

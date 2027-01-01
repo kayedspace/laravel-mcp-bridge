@@ -1301,6 +1301,26 @@ describe('a list a person changes in the panel', function (): void {
         'nothing' => [fn (): array => [[]], null],
     ]);
 
+    it('is not told by its place where each can be moved and what is hidden locks another', function (Closure $list, Closure $lock, string $price): void {
+        ($this->serve)(fn (): array => [$list(Repeater::make('lines')->schema([
+            Hidden::make('key'), TextInput::make('name'), TextInput::make('price')->disabled($lock)->dehydrated(),
+        ]))]);
+        $this->expense->update(['lines' => $lines = [['key' => 'k1', 'name' => 'Pen', 'price' => '100'], ['key' => 'k2', 'name' => 'Ink', 'price' => $price]]]);
+        $sent = [['name' => 'Ink 2', 'price' => '100'], ['name' => 'Pen 2', 'price' => '100']];
+
+        expect(($this->save)(['lines' => $sent])->structured['errors']['lines'][0] ?? '')->toContain('[key]')
+            ->and($this->expense->refresh()->lines)->toBe($lines)
+            // With its key each is known, wherever it is.
+            ->and(($this->save)(['lines' => $sent = [['key' => 'k2', 'name' => 'Ink 2', 'price' => $price], ['key' => 'k1', 'name' => 'Pen 2', 'price' => '100']]])->structured['errors'] ?? [])->toBe([])
+            ->and($this->expense->refresh()->lines)->toBe($sent);
+    })->with([
+        'none can be added' => [fn (Repeater $list): Repeater => $list->addable(false)],
+        'none can be deleted' => [fn (Repeater $list): Repeater => $list->deletable(false)],
+    ])->with([
+        'each' => [fn (Get $get): bool => $get('key') !== null, '100'],
+        'one of them' => [fn (Get $get): bool => $get('key') === 'k1', '200'],
+    ]);
+
     it('is nobody\'s where the list in it is as the form started it', function (): void {
         ($this->serve)(fn (): array => [TextInput::make('title')]);
         ExpenseResource::$actions = fn (): array => [
