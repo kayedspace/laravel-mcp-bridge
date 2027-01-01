@@ -278,7 +278,7 @@ class FilamentActionRunner
     {
         return match (true) {
             $this->redactor->isSecret($path) => 'security.redact names it',
-            $this->redactor->isFieldWithheld($path) => 'security.withhold names it',
+            $this->redactor->isFieldWithheld($path, self::ofBlocks($this->names($this->container->make('config')->get('mcp-bridge.security.withhold')))) => 'security.withhold names it',
             default => null,
         };
     }
@@ -633,7 +633,19 @@ class FilamentActionRunner
      */
     public function isUnshown(string $path, array $withheld): bool
     {
-        return $this->secretName($path) !== null || $this->redactor->isFieldWithheld($path, $withheld, 'data');
+        return $this->secretName($path) !== null || $this->redactor->isFieldWithheld($path, [...$withheld, ...self::ofBlocks($withheld)], 'data');
+    }
+
+    /**
+     * Of these names, those a Builder block's field can have, as the form
+     * says them: a tool reads it under the `data` of its block.
+     *
+     * @param  list<string>  $names
+     * @return list<string>
+     */
+    protected static function ofBlocks(array $names): array
+    {
+        return array_map(fn (string $name): string => str_replace('.data.', '.', $name), array_values(array_filter($names, fn (string $name): bool => str_contains($name, '.data.'))));
     }
 
     /** @return array<string> the target's resource, and on a relationship's form the related one */

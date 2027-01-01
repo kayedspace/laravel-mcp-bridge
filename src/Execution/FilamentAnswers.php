@@ -84,7 +84,7 @@ class FilamentAnswers
     /** What keeps all of an item, which is sent whole: nothing left out of it stays as it was. */
     protected const WHOLE = 'the whole of it as it was read, with your changes in it, since what is left out of an item is emptied';
 
-    /** @var array<string, string> the name of a field an agent can fill in the saved items of a list and no tool shows, by the list's state path */
+    /** @var array<string, string> the name of a field in the saved items of a list that is a secret, or that an agent can fill and no tool shows, by the list's state path */
     protected array $unseen = [];
 
     /** @var array<string, string> why a list sent is not one its field takes, by its state path, kept until every other answer is in and is asked about too */
@@ -1827,9 +1827,13 @@ class FilamentAnswers
                 $within = self::name("{$name}.", (string) $at);
                 $fields = $this->runner->beside($fields, $field instanceof Repeater || $field instanceof BlockList ? $this->listed($field, $within) : [$within => $field]);
 
-                // An agent cannot send back what it was not shown.
-                if (! $this->recordless && ! $this->isStarted && ($isSeen = $this->unseen[(string) $field->getStatePath()] ?? (self::isFillable($field) && $this->isUnshown($field, $within) ? $within : null)) !== null) {
-                    $this->unseen[$path] ??= $isSeen;
+                // An agent cannot send back what it was not shown. A secret is
+                // not told right from wrong either, whoever fills it.
+                $isUnseen = $this->runner->secret($field, $within) !== null || (self::isFillable($field) && $this->isUnshown($field, $within));
+                $unseen = $this->unseen[(string) $field->getStatePath()] ?? ($isUnseen ? $within : null);
+
+                if (! $this->recordless && ! $this->isStarted && $unseen !== null) {
+                    $this->unseen[$path] ??= $unseen;
                 }
             }
         }

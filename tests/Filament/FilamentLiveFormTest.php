@@ -1511,7 +1511,8 @@ describe('a list a person changes in the panel', function (): void {
         'in a group' => [['accept_secrets' => ['lines.api_token.label']], [], fn (): array => [TextInput::make('api_token.label')], fn (string $value): array => ['api_token' => ['label' => $value]], true],
         'in a block' => [['accept_secrets' => ['lines.blocks.api_token']], [], fn (): array => [Builder::make('blocks')->blocks([Block::make('fare')->schema([TextInput::make('api_token')])])], fn (string $value): array => ['blocks' => [['type' => 'fare', 'data' => ['api_token' => $value]]]], true],
         'in a list' => [['accept_secrets' => ['lines.stops.api_token']], [], fn (): array => [Repeater::make('stops')->schema([TextInput::make('api_token')])], fn (string $value): array => ['stops' => [['api_token' => $value]]], true],
-        'one it accepts that is disabled' => [['accept_secrets' => ['lines.api_token']], [], fn (): array => [TextInput::make('api_token')->disabled()->dehydrated()], fn (string $value): array => ['api_token' => $value], false],
+        'one it accepts that is disabled' => [['accept_secrets' => ['lines.api_token']], [], fn (): array => [TextInput::make('api_token')->disabled()->dehydrated()], fn (string $value): array => ['api_token' => $value], true],
+        'a password it accepts that is disabled' => [['accept_secrets' => ['lines.word']], [], fn (): array => [TextInput::make('word')->password()->disabled()->dehydrated()], fn (string $value): array => ['word' => $value], true],
         'what the resource withholds' => [[], ['lines.*.salary'], fn (): array => [TextInput::make('salary')], fn (string $value): array => ['salary' => $value], true],
         'what it withholds and the form disables' => [[], ['lines.*.salary'], fn (): array => [TextInput::make('salary')->disabled()->dehydrated()], fn (string $value): array => ['salary' => $value], false],
         'what it withholds and the form hides' => [[], ['lines.*.salary'], fn (): array => [Hidden::make('salary')], fn (string $value): array => ['salary' => $value], false],
@@ -1519,6 +1520,30 @@ describe('a list a person changes in the panel', function (): void {
         'what it withholds by its name alone' => [[], ['salary'], fn (): array => [TextInput::make('salary')], fn (string $value): array => ['salary' => $value], true],
         'inside what the form has no field for' => [[], ['lines.*.pay.*.sum'], fn (): array => [], fn (string $value): array => ['pay' => [['sum' => $value]]], false],
     ]);
+
+    it('holds a field of a block to the name it is read by, under its data', function (string $as, bool $isEverywhere, bool $isOpen): void {
+        $form = fn (): array => [Builder::make('lines')->blocks([Block::make('staff')->schema([Hidden::make('key'), TextInput::make('name'), $isOpen ? TextInput::make('salary') : TextInput::make('salary')->disabled()->dehydrated()])])];
+        config()->set(...($isEverywhere ? ['mcp-bridge.security.withhold', [$as]] : ['mcp-bridge.sources.filament.resources', [ExpenseResource::class => ['withhold' => [$as]]]]));
+        ($this->serve)($form);
+
+        // A secret is asked for only where the entry accepts it.
+        expect(isset(app(ManifestCompiler::class)->compile()->refusals['filament:'.ExpenseResource::class.':edit:save']))->toBe($isEverywhere);
+        ($this->serve)($form, $isEverywhere ? ['accept_secrets' => ['lines.salary']] : []);
+        $block = fn (array $data): array => ['type' => 'staff', 'data' => $data];
+        $this->expense->update(['lines' => $lines = [$block(['key' => 'k1', 'name' => 'Ann', 'salary' => '5000']), $block(['key' => 'k2', 'name' => 'Bob', 'salary' => '6000'])]]);
+        $send = fn (array $ann): array => ($this->save)(['lines' => [$block($ann), $block(['key' => 'k2', 'name' => 'Bob'])]])->structured['errors'] ?? [];
+
+        // Right or wrong, with its key or without.
+        foreach ([[], ['key' => 'k1']] as $key) {
+            expect($send([...$key, 'name' => 'Ann', 'salary' => '5000']))->toBe($send([...$key, 'name' => 'Ann', 'salary' => '4000']))->not->toBe([])
+                ->and($this->expense->refresh()->lines)->toBe($lines);
+        }
+
+        // As it is read, changed: kept where nobody fills it, and refused where it would be emptied.
+        $errors = $send(['key' => 'k1', 'name' => 'Eve']);
+        expect($errors === [])->toBe(! $isOpen && ! $isEverywhere)
+            ->and(array_column(array_column($this->expense->refresh()->lines, 'data'), 'salary'))->toBe(['5000', '6000']);
+    })->with(['lines.*.data.salary', 'lines.data.salary'])->with(['by the resource' => false, 'everywhere' => true])->with(['open' => true, 'disabled' => false]);
 
     it('answers a right guess at a field outside a list that no tool shows as a wrong one', function (Closure $field, string $as): void {
         ($this->serve)(fn (): array => [TextInput::make('title'), $field()]);
