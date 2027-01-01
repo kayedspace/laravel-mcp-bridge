@@ -43,7 +43,7 @@
     },
     "require-dev": {
         "dedoc/scramble": "^0.13.25",
-        "filament/filament": "^5.12",
+        "filament/filament": "^5.12.4",
         "larastan/larastan": "^3.13",
         "laravel/doctor": "^0.1.0",
         "laravel/passport": "^13.0",

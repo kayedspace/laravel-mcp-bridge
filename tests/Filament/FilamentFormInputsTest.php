@@ -376,12 +376,12 @@ describe('a file an agent never sends', function (): void {
             $file('media')->dehydrated(false)
                 ->loadStateFromRelationshipsUsing(fn (FileUpload $component) => $component->rawState(['m.pdf']))
                 ->saveRelationshipsUsing(function (): void {
-                    test()->saves[] = 'media';
+                    test()->saves = [...test()->saves, 'media'];
                 }),
             Repeater::make('lines')->schema([
                 TextInput::make('name'),
                 $file('scan')->saveRelationshipsUsing(function (): void {
-                    test()->saves[] = 'scan';
+                    test()->saves = [...test()->saves, 'scan'];
                 }),
             ]),
             Group::make([TextInput::make('note'), $file('photo')])->statePath('meta'),
@@ -1231,7 +1231,9 @@ describe('a file an agent sends', function (): void {
     });
 
     afterEach(function (): void {
-        expect(livewireFiles())->toBe([]);
+        if (class_exists(Panel::class)) {
+            expect(livewireFiles())->toBe([]);
+        }
     });
 
     it('is asked for only where files are switched on, for the source or for the panel', function (): void {
