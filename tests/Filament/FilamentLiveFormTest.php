@@ -1391,7 +1391,26 @@ describe('a list a person changes in the panel', function (): void {
         // Left out, it stays where it was.
         expect(($this->save)(['lines' => [['name' => 'Pen']]])->isError)->toBeFalse()
             ->and($this->expense->refresh()->lines)->toEqual([$line('hunter2')]);
+
+        // Nor does it tell an item that is sent without its key, changed or not.
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name'), Hidden::make('key')])]);
+        $this->expense->update(['lines' => [['key' => 'k1'] + $line('hunter2')]]);
+        foreach (['Pen', 'Cap'] as $as) {
+            [$right, $wrong] = array_map(fn (string $secret): array => ($this->save)(['lines' => [['name' => $as] + $line($secret)]])->structured['errors'] ?? [], ['hunter2', 'hunter3']);
+            expect($right)->toBe($wrong)->not->toBe([]);
+        }
     })->with(['withheld' => [['withhold' => ['pin']], 'pin'], 'a secret' => [['redact' => ['api_token']], 'api_token']]);
+
+    it('is not sent back where a block in it holds a name no agent answers', function (): void {
+        config()->set('mcp-bridge.security.withhold', ['blocks.pin']);
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name'), Builder::make('blocks')->blocks([Block::make('fare')->schema([TextInput::make('label')])])])]);
+        $line = fn (string $pin): array => ['name' => 'Pen', 'blocks' => [['type' => 'fare', 'data' => ['label' => 'A', 'pin' => $pin]]]];
+        $this->expense->update(['lines' => [$line('hunter2')]]);
+        [$right, $wrong] = array_map(fn (string $pin): array => [($this->save)(['lines' => [$line($pin)]])->structured['errors'] ?? [], json_encode(($this->trail)())], ['hunter2', 'hunter3']);
+
+        expect($right[0])->toBe($wrong[0])->not->toBe([])
+            ->and($right[1].$wrong[1])->not->toContain('hunter');
+    });
 
     it('tells two items apart by what no field holds, whatever the rest of them reads as', function (): void {
         ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name'), Hidden::make('stamp')])]);

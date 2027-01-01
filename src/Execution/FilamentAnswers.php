@@ -688,10 +688,12 @@ class FilamentAnswers
         $ask = function (int|string $key, ?int $place) use ($list, $schemas, $name, $answers, $saved, &$asked): array {
             return $asked[$key][$place ?? 'new'] ??= $this->asked($list, $schemas[$key], $key, $name, $answers[$key], $place === null ? null : $saved[$place]);
         };
-        $matched = $this->matched($ask, $items, $answers, $saved, $kinds, $isEach, $isEach && ! $allowed['move'] && count($items) === count($saved));
+        // Whether a guess at what no agent is told is right is told by nothing.
+        $told = array_map(fn (array $answer): array => $this->unbarred([$name], $answer), $answers);
+        $matched = $this->matched($ask, $items, $told, $saved, $kinds, $isEach, $isEach && ! $allowed['move'] && count($items) === count($saved));
         // A new record's items are the form's own, and nobody's to lose.
         $isKept = $held !== null && ! $this->recordless;
-        $whys[] = $isKept ? $this->lost($ask, $name, $saved, $items, $answers, $matched, $isEach) : null;
+        $whys[] = $isKept ? $this->lost($ask, $name, $saved, $items, $told, $matched, $isEach) : null;
         $matched = $isEach ? $this->paired($ask, $items, $saved, $matched) : $matched;
 
         // Nobody moved one where the list has no button for it: they typed in
@@ -1778,13 +1780,35 @@ class FilamentAnswers
         return $refused;
     }
 
-    /** Whether anything in a value has a name no agent answers, an item of a list by the name its list has. */
+    /** Whether anything in a value has a name no agent answers. */
     protected function isBarredIn(string $name, mixed $value): bool
     {
-        $paths = is_array($value) ? array_keys(Arr::dot($value)) : [];
-        $names = array_unique(array_map(fn (int|string $path): string => Field::unstarred("{$name}.".preg_replace('/(^|\.)\d+(?=\.|$)/', '$1*', (string) $path)), $paths));
+        return is_array($value) && $this->unbarred([$name], $value) !== $value;
+    }
 
-        return array_filter($names, fn (string $one): bool => $this->barsName($one) !== null) !== [];
+    /**
+     * A value without what it holds under a name no agent answers: an item of
+     * a list by the name its list has, and so is what a block holds.
+     *
+     * @param  list<string>  $names  the names it is known by
+     * @param  array<array-key, mixed>  $value
+     * @return array<array-key, mixed>
+     */
+    protected function unbarred(array $names, array $value): array
+    {
+        $isBlock = is_string($value['type'] ?? null);
+
+        foreach ($value as $key => $one) {
+            $within = is_int($key) ? $names : [...array_map(fn (string $name): string => "{$name}.{$key}", $names), ...($isBlock && $key === 'data' ? $names : [])];
+
+            if (! is_int($key) && array_filter($within, fn (string $name): bool => ! in_array($name, $names, true) && $this->barsName($name) !== null) !== []) {
+                unset($value[$key]);
+            } elseif (is_array($one)) {
+                $value[$key] = $this->unbarred($within, $one);
+            }
+        }
+
+        return $value;
     }
 
     /**
