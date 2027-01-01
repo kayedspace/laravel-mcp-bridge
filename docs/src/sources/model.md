@@ -1,32 +1,12 @@
 # Models
 
-Eloquent models become tools, one per operation per model: `model_list_courses`, `model_get_course`, `model_create_course`, `model_update_course`, `model_delete_course`.
+An Eloquent model becomes up to five tools, one per operation: `model_list_courses`, `model_get_course`, `model_create_course`, `model_update_course` and `model_delete_course`.
 
-The `model_` prefix comes from `naming.source_prefixes`. Model tools mirror the resource routes in front of the same model, so without it a model's `get_course` and the route's `get_course` would want one name. See [source prefixes](/concepts/naming#source-prefixes).
+A model has the least to inherit and the most reach. So its tools exist only where the model opts in, names a scope and an ability, **and** has a policy method for the operation.
 
-This is the source with the least to inherit and the most reach, so it is the most constrained. A model tool exists only when the model opts in, declares its authority, **and** a policy exists with a method for the operation. The policy decides which operations exist at all, rather than being asked afterwards whether one was allowed.
+## Declare a model
 
-## What it exposes
-
-Models found under `sources.model.paths` (default `['app/Models']`), for the operations in `sources.model.operations`. The default is `['list', 'get']`: read-only. `create`, `update` and `delete` are opt-in on top of a policy. The source is off by default.
-
-## What it needs to be opted in
-
-1. `#[McpTool]` on the model class. That is the opt-in. A description there has no effect on a model, and a name does not rename its tools: a model names one tool per operation, so its names are generated and prefixed, `model_list_courses` and so on, whatever `name` says.
-2. `#[McpScope]` and `#[McpAbility]` on the model class.
-3. A registered policy for the model, with a method for each operation you enable:
-
-| Operation | Policy method |
-| --- | --- |
-| `list` | `viewAny` |
-| `get` | `view` |
-| `create` | `create` |
-| `update` | `update` |
-| `delete` | `delete` |
-
-A model with no policy produces no tools at all, however fully it opted in. A policy that is silent about an operation produces no tool for that operation, and `mcp-bridge:tools --refused` says which method is missing: "a policy that does not answer for an operation did not mean to allow it".
-
-## Example
+Put three attributes on the class:
 
 ```php
 use Illuminate\Database\Eloquent\Model;
@@ -34,7 +14,7 @@ use KayedSpace\McpBridge\Attributes\McpAbility;
 use KayedSpace\McpBridge\Attributes\McpScope;
 use KayedSpace\McpBridge\Attributes\McpTool;
 
-#[McpTool]
+#[McpTool(operations: ['list', 'get', 'create'])]
 #[McpScope('courses:write')]
 #[McpAbility('manage-catalogue')]
 class Course extends Model
@@ -48,6 +28,8 @@ class Course extends Model
 }
 ```
 
+Then switch the source on, with the operations any model may offer:
+
 ```php
 // config/mcp-bridge.php
 'sources' => [
@@ -58,33 +40,68 @@ class Course extends Model
 ],
 ```
 
-With a `CoursePolicy` that defines `viewAny`, `view`, `create` and `update`, this compiles to `model_list_courses`, `model_get_course`, `model_create_course` and `model_update_course`. There is no `model_delete_course`, because the policy is silent about `delete`.
+With a `CoursePolicy` that has `viewAny`, `view` and `create`, the agent now has `model_list_courses`, `model_get_course` and `model_create_course` on the `ops` server. There is no `model_update_course`: the attribute narrows the configuration's list for this model, and never widens it.
+
+The attributes are the only way to opt a model in. A package's model cannot carry them: extend it in a class of your own under `paths`.
+
+### What it needs to be opted in
+
+`#[McpTool]`, `#[McpScope]`, `#[McpAbility]` and a registered policy with a method for each operation:
+
+| Operation | Policy method |
+| --- | --- |
+| `list` | `viewAny` |
+| `get` | `view` |
+| `create` | `create` |
+| `update` | `update` |
+| `delete` | `delete` |
+
+A model with no policy has no tools. A policy without the method for an operation has no tool for it, and `mcp-bridge:tools --refused` names the method.
 
 ### One scope for every operation
 
-`#[McpScope]` and `#[McpAbility]` sit on the model class, so they cover every operation of that model. There are no per-operation scopes. In the example above, `courses:write` is needed for `model_list_courses` and `model_get_course` too, so a token issued with only `courses:read` cannot even list courses.
+The scope and the ability cover every operation of the model: there are no per-operation ones. In the example, a token with only `courses:read` cannot even list courses.
 
-Where reading and writing need to be told apart, put the read scope on the model (`#[McpScope('courses:read')]`) and let the policy decide the writes: `create`, `update` and `delete` are asked of the actor on every call, and an operation the policy does not define produces no tool at all. When a token must be able to read and never write, enable only `list` and `get` in `sources.model.operations`, or expose the writes as routes or actions with a scope of their own.
+- **To tell reading and writing apart by person**, put the read scope on the model and let the policy decide the writes. It is asked on every call.
+- **To give out tokens that only read**, enable `list` and `get` alone, and expose the writes as routes or actions with a scope of their own.
+
+### Settings, on the class or in configuration
+
+| Setting | On the model | In `sources.model` |
+| --- | --- | --- |
+| Operations | `#[McpTool(operations: ['list', 'get'])]`, which only narrows | `operations` |
+| Name | None: names are generated | None: the prefix is [`naming.source_prefixes`](/concepts/naming#source-prefixes) |
+| Title | `#[McpTool(title:)]` | None |
+| Who may call it | `#[McpScope]`, `#[McpAbility]`, and the policy | `require_policy` |
+| The rules of a write | `#[McpInput(CourseStoreRequest::class)]` | None |
+| Filters, sorts, page size | `#[AllowFilter]`, `#[AllowSort]`, `#[Paginate]` | None: `output.max_items` caps every list |
+| Relations | `#[AllowInclude]` | None |
+| Confirmation | `#[McpConfirm]`, for every operation of the model | None: `security.destructive` is for every tool |
+| Rate limit | `#[McpRateLimit(10)]` | `rate_limit`, one limit or `['read' => ..., 'write' => ...]` |
+| An input's description, or hiding one | `#[McpParam]` | None |
+| Server | `#[McpGroup('catalogue')]`, for a server whose `groups` claims it | `server` |
+| Keys left out of the answer | `$hidden`, `#[McpOutput(withhold:)]` | None: `security.withhold` is for every tool |
+| Never served | `#[McpIgnore]` | None |
+
+An attribute beats the source's setting. A `description` on `#[McpTool]` is not read, since each operation describes itself, and the lint says so.
 
 ## The schema comes from the model
 
 | Operation | Input |
 | --- | --- |
-| `list` | Filters, sorts, includes and paging, through the same [query layer](/guide/list-endpoints) a route list uses. Every exposed attribute is filterable, and sortable together with the key and the timestamps. A typed or enum-cast column is matched exactly; an untyped one is a partial text match. Includes are the relations the model declares with `#[AllowInclude]`. Page size is at most `output.max_items`. |
-| `get` | The model's key, required, and `include` when the model declares relations. |
-| `delete` | The model's key, required. |
-| `create` | The exposed attributes, typed from their casts. A backed enum cast becomes an enum of its values. |
-| `update` | The key, plus the exposed attributes. |
+| `list` | Filters, sorts, includes and paging, as a [route list](/guide/list-endpoints) takes them. Every exposed column is a filter, and a sort together with the key and the timestamps. A typed or enum column is matched exactly, an untyped one by part of its text. |
+| `get` | The model's key, and `include` when the model declares relations. |
+| `create` | The exposed columns, typed from their casts. A backed enum cast lists its values. |
+| `update` | The key, and the exposed columns. |
+| `delete` | The model's key. |
 
-The exposed attributes are the model's `$fillable` columns without a dot, less every column in `$hidden` and every column `security.redact` matches. The match is the one redaction uses: a column whose name contains a listed entry, ignoring case, so `api_token` goes with `token`. A column named exactly in `security.withhold`, or left out of a model's `$visible`, is left out of filters and sorts too, and stays writable. The timestamps are offered as sorts only where the model shows them.
-
-Only mass-assignable attributes are exposed. A model that guards an attribute from mass assignment is saying it is not for arbitrary callers, and an agent is the most arbitrary caller there is. An attribute the schema did not offer is never written.
+**The exposed columns** are the `$fillable` ones, less those in `$hidden` and those `security.redact` matches: a name that contains a listed entry, ignoring case, so `api_token` goes with `token`. A column `security.withhold` names, or that `$visible` leaves out, is no filter and no sort, and stays writable. A column that is not offered is never written.
 
 ::: warning Hidden and secret columns are left out of filters, sorts and writes
-The output never shows a hidden column, but a filter on it would still be a prefix oracle on its value, a sort would still order by it, and a write would still set it. Laravel's default `User` has `password` both fillable and hidden, so a `User` opted in offers no `filter[password]`, no sort by it and no write to it. A write to such a column is declared on purpose, through `#[McpInput]`, whose rules are taken as written.
+A filter or a sort on a hidden column would give its value away a row at a time. Laravel's default `User` has `password` both fillable and hidden, so a `User` opted in offers no filter on it, no sort by it and no write to it. To let an agent write such a column, name it in the rules of an `#[McpInput]`, which are taken as written.
 :::
 
-To describe a write with validation rules instead, name a FormRequest with `#[McpInput]` on the model; the rules then say what is required as well as what is allowed, and replace the attribute list for `create` and `update`:
+**With `#[McpInput]`**, the request's rules replace the columns for `create` and `update`, and say what is required:
 
 ```php
 #[McpTool]
@@ -94,11 +111,11 @@ To describe a write with validation rules instead, name a FormRequest with `#[Mc
 class Course extends Model { /* ... */ }
 ```
 
-A `$fillable` column named in `security.fill_from_auth` (default `user_id`, `created_by`) is hidden from the agent as on every source. On `create`, `ModelExecutor` writes the actor's id into it; on `update` it is left as it is, because the policy that allowed the update was asked "may update" and never "may reassign".
+**A column of the actor's**, one named in `security.fill_from_auth` (`user_id` and `created_by` by default), is no input. `create` writes the actor's id into it, and `update` leaves it alone.
 
 ### Relations are opt-in
 
-Nothing infers which relations are for agents, so a model tool loads none until the model says which. The same query attributes a controller carries for a route list work on the model class, and `#[AllowInclude]` is the one that reaches relations:
+A model tool loads no relation until the model names it with `#[AllowInclude]`:
 
 ```php
 #[McpTool]
@@ -107,39 +124,33 @@ Nothing infers which relations are for agents, so a model tool loads none until 
 #[AllowInclude(['courses', 'courses.lessons'])]
 #[AllowInclude('coursesCount', type: 'count')]
 #[AllowInclude('notes', ability: 'see-notes')]
-class Programme extends Model
-{
-    protected $hidden = ['secrets'];
-}
+class Programme extends Model { /* ... */ }
 ```
 
-- **`list`** gains `include` and loads what is asked with `with()`, counts and aggregates included.
-- **`get`** gains the same `include` and loads it onto the record with `load()`, after the policy has answered about that record, so nothing related is read for a record the actor may not see.
-- **A relation in `$hidden` is out.** It is dropped from the offer whatever the attribute says, because `toArray()` would drop it on the way out and an input that costs a query and changes nothing is worse than none. Hidden is the model's word, and it is final.
-- **A relation behind `ability` exists only for actors the Gate allows.** The Gate is where a condition lives in Laravel, so "practitioners see notes" is `Gate::define('see-notes', fn (User $user) => $user->isPractitioner())` and nothing else. For an actor it denies, the include is refused as not allowed and the message lists what they may have.
-- **Depth and count are capped** by `query.max_include_depth` and `query.max_includes`, as for a route.
+- `list` and `get` both gain an `include` input. `get` loads the relation after the policy has answered about the record.
+- A relation with an `ability` exists only for the actors the Gate allows. Anyone else is told which includes they may have.
+- A relation in the model's `$hidden` is never offered, whatever the attribute says.
+- `query.max_include_depth` and `query.max_includes` cap them, as on a route.
 
-Declared `#[AllowFilter]`, `#[AllowSort]` and `#[Paginate]` on the model layer over what the schema inferred, so a filter can be given a type or a description without restating the rest.
+`#[AllowFilter]`, `#[AllowSort]` and `#[Paginate]` add to what the columns gave, so one filter can get a type or a description without restating the rest.
 
-## How it runs
+## What a call does
 
-`ModelExecutor` runs the operation against Eloquent as the actor, asking the policy first every time, and about the record wherever one exists: "may this user update course 7" is the question your own code would ask, and a model tool that asked anything weaker would be a way around it.
+`ModelExecutor` asks the policy as the actor on every call, about the record wherever there is one, then runs the operation:
 
-| Operation | Result |
+| Operation | Answer |
 | --- | --- |
-| `list` | A paginated list, with the includes asked for on each row. |
+| `list` | A page of records, with the includes asked for. |
 | `get` | The record, with the includes asked for. A missing key is a not-found error. |
-| `create` | The new record. |
-| `update` | The updated record. |
+| `create`, `update` | The record. |
 | `delete` | `{ "deleted": true, "id": ... }`. |
 
-A write the application stops, with an observer or a listener that returns `false` from a model event such as `deleting`, answers `MCP_BRIDGE_CANCELLED` and says that the record was not changed.
+- **No API Resource runs.** The answer is the record's `toArray()`, so `$hidden`, `$visible`, `$appends` and the casts apply to it and to every relation loaded. It can therefore differ from what your REST route returns: hide a column on the model, or expose the route instead.
+- **A write your application stops**, with an observer or a listener that returns `false` from an event such as `deleting`, answers `MCP_BRIDGE_CANCELLED`, and the record is unchanged.
 
-No API Resource runs. A model tool answers with the record's `toArray()`, so `$hidden`, `$visible`, `$appends` and the casts apply to the record and to every relation loaded onto it, each related model keeping its own `$hidden`, and nothing else transforms it. This is the one place a tool's answer can differ from what a REST route returning a `JsonResource` would give; if a column must never reach an agent, hide it on the model or expose the route instead.
+## Safety
 
-## Safety is inferred from the operation
-
-The operation says exactly what the work is, which is the one case where safety can be inferred with confidence. `list` and `get` are read-only, `update` is idempotent, `delete` is destructive, and `create` is a plain write. `delete` therefore asks for [confirmation](/guide/security#destructive-calls-and-confirmation) by default.
+`list` and `get` only read, `update` is idempotent, `create` is a plain write, and `delete` is destructive, so it asks for [confirmation](/guide/security#destructive-calls-and-confirmation) by default.
 
 ## Configuration
 
@@ -149,9 +160,9 @@ The operation says exactly what the work is, which is the one case where safety 
 | `sources.model.operations` | `['list', 'get']` | Which operations become tools. An empty list is none. |
 | `sources.model.require_policy` | `true` | Require a policy method per operation, and ask it per record. |
 | `sources.model.paths` | `['app/Models']` | Where classes are scanned. |
+| `sources.model.server` | none | The server these tools are served from. Unset, it is `ops`, which [lists the source](/guide/servers-and-modules#where-a-tool-lands). |
+| `sources.model.rate_limit` | none | The limit of a model without `#[McpRateLimit]`, such as `30/minute`. Compile time. |
 
-::: danger Do not turn off `require_policy` casually
-With it off, no policy method is required and none is asked at run time. The scope and the Gate ability are then the only checks between an agent and the table. The setting exists for models that are deliberately open to any holder of the scope, and exposing a model that way should be a decision someone reviews.
+::: danger Leave `require_policy` on
+With it off, no policy is required or asked, and the scope and the ability are all that stands between an agent and the table.
 :::
-
-The shipped `ops` server lists `model` among its sources, so model tools land on `/mcp/ops`, behind `auth:mcp-bridge`. Set `sources.model.server` to place them elsewhere; the full order is in [where a tool lands](/guide/servers-and-modules#where-a-tool-lands).

@@ -14,9 +14,22 @@ A [source](/concepts/how-it-works#glossary) finds things your application alread
 | [`remote`](/sources/remote) | Tools from another MCP server | No | Configuration | `scopes` and `abilities` in config | `ops` |
 | [`openapi`](/sources/openapi) | Operations of an OpenAPI document, for an API this application calls | No | Configuration | `scopes` and `abilities` in config | `ops` |
 
-Only HTTP routes follow the `mode` setting. Every other source is opt-in per item in every mode, because it has no middleware or policy to inherit; the Filament source's `expose = all` is the one source-level opt-in, and each tool it serves still needs a scope and an ability answered by a policy method or the resource's own check. It can serve [several panels](/sources/filament#several-panels), each with its own settings; every tool is listed and called behind its panel's access checks. The reasoning is on the [security page](/guide/security).
+Only routes follow `mode`. Every other source is opted in per item, in every mode, because it has no middleware or policy to inherit. The one exception is the Filament source's `expose = all`, and each tool it serves still needs a scope, and an ability with an answer behind it. The reasoning is on the [security page](/guide/security).
 
-The table is in compile order, and third-party sources follow it by key. When two candidates want one tool name, the earlier source keeps it and the later candidate is refused, never the build: see [collisions](/concepts/naming#collisions). Model tools carry a `model_` prefix (`model_get_course`) and Filament tools a `filament_` prefix, so that they do not want the names of the routes in front of the same model: see [source prefixes](/concepts/naming#source-prefixes).
+The table is in compile order, with sources of your own after it. When two candidates want one tool name, the earlier source keeps it and the later one is refused: see [collisions](/concepts/naming#collisions). Model and Filament tools carry a [prefix](/concepts/naming#source-prefixes), `model_get_course` and `filament_get_course`, so they do not want the names of your routes.
+
+## Three ways to declare
+
+Attributes on the code come first, and configuration is there where the code cannot carry one:
+
+| Source | On the code | In `config/mcp-bridge.php` | From a service provider |
+| --- | --- | --- | --- |
+| Routes | Attributes on the controller action | `routes.<name>` | `McpBridge::routes()` |
+| Commands, jobs, actions, models | Attributes on the class | The source's own settings, which opt nothing in | None |
+| Filament | Attributes on the resource and on what shows related records | An entry under `resources`, `relations` or `actions` | None |
+| Application resources, remote servers, OpenAPI | None: there is no class of yours to put one on | Their own blocks | None |
+
+An attribute beats a source's default. A route's entry beats the attribute, since it changes one tool without touching its code. What holds a tool back, such as a withheld name or a confirmation, adds up wherever it is said.
 
 ## Which server a tool lands on
 
@@ -35,11 +48,11 @@ A few tools come from no source. The server adds them itself when they are neede
 
 ## Which attributes apply where
 
-Most [attributes](/reference/attributes) work on every source, because authority, safety, limits, output shaping and deprecation are read from the declaration by the compiler. A few are source-specific.
+[Attributes](/reference/attributes) for authority, safety, limits and output work on every source that reads classes. A few belong to one:
 
 | Attribute | Routes | Commands | Jobs | Actions | Models | Filament resources |
 | --- | --- | --- | --- | --- | --- | --- |
-| `#[McpTool]` name, title, description | Yes | Yes | Yes | Yes | Opt-in only; the name and description are generated | Opt-in only, on a resource of `sources.filament.panel` or one of its relation managers |
+| `#[McpTool]` | Yes | Yes | Yes | Yes | Yes: `title` and `operations`, since names and descriptions are generated | Opts in alone, also on a relation manager |
 | `#[McpScope]`, `#[McpAbility]` | Optional | Required | Required | Required | Required | Required, unless `expose = all` supplies them |
 | `#[McpConfirm]`, `#[McpRateLimit]`, `#[McpGroup]`, `#[McpIgnore]` | Yes | Yes | Yes | Yes | Yes | Yes |
 | `#[McpTimeout]`, `#[McpDeprecated]`, `#[McpExample]` | Yes | Yes | Yes | Yes | Yes | No |
@@ -48,9 +61,9 @@ Most [attributes](/reference/attributes) work on every source, because authority
 | `#[McpAction]` | No | No | No | No | No | Yes: one action entry each |
 | `#[McpInput]` | Yes | No | No | Yes | Yes, for create and update | No |
 | `#[McpQueue]` | No | No | Yes | No | No | No |
-| Query attributes (`#[QueryModel]`, `#[AllowFilter]`, ...) and `#[Paginate]` | Yes | No | No | No | No | No |
+| `#[QueryModel]`, `#[AllowFilter]`, `#[AllowSort]`, `#[AllowInclude]`, `#[AllowFields]`, `#[Paginate]` | Yes | No | No | No | Yes | No |
 
-Remote and OpenAPI tools carry no attributes: everything they declare is in their configuration block. A Filament resource's attributes are the forms of its configuration entries, listed under [declaring on the resource](/sources/filament#declaring-on-the-resource), and a relation manager takes those of [its own list](/sources/filament#on-the-class-that-shows-them). `mcp-bridge:lint` reports an attribute that nothing reads on a given source as `MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE`, so check this table when an attribute seems to do nothing.
+`mcp-bridge:lint` reports an attribute that nothing reads where it stands as `MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE`.
 
 ## Adding your own
 
