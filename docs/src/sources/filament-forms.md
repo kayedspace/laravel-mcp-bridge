@@ -93,7 +93,7 @@ A list carries no row ids, so which saved item one that is sent is has to be tol
 | An item sent | Is |
 | --- | --- |
 | With a value no new item could have, such as its key | The saved item that has it, renamed or moved as you like. It keeps its other values |
-| As it was read | That item, with those values or without them. One whose only such values are in a list of its own can have fewer items in that list, in a call that adds and renames no other |
+| As it was read | That item, with those values or without them. |
 | Where the list's buttons leave nothing else it could be | The one that is left: with no adding, deleting or moving, each is the one in its place |
 | With only a value a person could have typed | Not told by that |
 
@@ -101,7 +101,7 @@ So let the tool that reads the record **show** those fields, and have the agent 
 
 | Refused | Instead |
 | --- | --- |
-| A saved item with values of its own is missing, and one that was sent could be it or a new one | Send the item as it was read, or make the two changes in two calls: one that leaves the old item out, one that adds the new one |
+| A saved item with values of its own, in it or in a list it holds, is missing, and one that was sent could be it or a new one | Send the item as it was read, or make the two changes in two calls: one that leaves the old item out, one that adds the new one |
 | A value no saved item has, values of two items in one, or one item sent twice | Send each with its own |
 | A value under a name of `security.redact`, of `security.withhold` or of the resource's `withhold` | Leave it out. It stays with the item, and a right guess is answered as a wrong one |
 | An item sent without a key the page adds to each one and only the page needs | Work it out where the page shows it, and leave it out of the form's data |
