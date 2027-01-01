@@ -348,49 +348,30 @@ class FilamentActionRunner
      * none where nobody could choose, with the field or a list around it
      * hidden or closed, and null when the form has no such field.
      *
+     * @param  array{FormField, bool, string}|null  $found
      * @param  bool  $records  whether the tool offers a search of the records an attach or an associate takes
      * @return list<array{value: string, label: string}>|null
      */
-    protected function choices(Schema $schema, string $prefix, string $name, bool $perRecord = false, string $search = '', bool $records = false): ?array
+    protected function choices(?array $found, bool $perRecord, string $search = '', bool $records = false): ?array
     {
-        [$component, $isOpen] = FilamentAnswers::find($schema, $prefix, $name) ?? [null, false];
+        [$component, $isOpen] = $found ?? [null, false];
 
-        return match (true) {
+        $options = match (true) {
             $component === null => null,
-            $this->searchesOptions($component) || ($records && $this->selectsRecord($component)) => $isOpen ? $this->found($component, $search) : [],
-            $this->worksOutOptions($component, $perRecord) => $isOpen ? $this->offered($component) : [],
+            $this->searchesOptions($component) || ($records && $this->selectsRecord($component)) => $isOpen
+                ? array_slice($component->getSearchResults($search), 0, $component->getOptionsLimit(), true)
+                : [],
+            $this->worksOutOptions($component, $perRecord) => $isOpen ? $component->getEnabledOptions() : [],
             default => null,
         };
-    }
 
-    /**
-     * What the panel's search box shows for this text, as value and label,
-     * as many as the field's options limit allows.
-     *
-     * @return list<array{value: string, label: string}>
-     */
-    protected function found(Select $component, string $search): array
-    {
-        $choices = [];
-
-        foreach (array_slice($component->getSearchResults($search), 0, $component->getOptionsLimit(), true) as $value => $label) {
-            $choices[] = ['value' => (string) $value, 'label' => trim(strip_tags($label))];
+        if ($options === null) {
+            return null;
         }
 
-        return $choices;
-    }
-
-    /**
-     * What one field offers now, as value and label: its groups flattened,
-     * and an option disableOptionWhen() refuses left out.
-     *
-     * @return list<array{value: string, label: string}>
-     */
-    protected function offered(Select|Radio|CheckboxList|ToggleButtons $component): array
-    {
         $choices = [];
 
-        foreach ($component->getEnabledOptions() as $value => $label) {
+        foreach ($options as $value => $label) {
             $choices[] = ['value' => (string) $value, 'label' => trim(strip_tags($label))];
         }
 
@@ -404,7 +385,7 @@ class FilamentActionRunner
      *
      * @return list<array{path: string, options: list<array{value: string, label: string}>}>
      */
-    protected function itemChoices(Schema $schema, string $prefix, string $name, bool $perRecord, string $search, string $at = ''): array
+    protected function itemChoices(Schema $schema, string $prefix, string $name, bool $perRecord, string $search, string $at): array
     {
         [$name, $rest] = explode('.*.', $name, 2) + [1 => ''];
         [$list, $isOpen] = FilamentAnswers::find($schema, $prefix, $name) ?? [null, false];
@@ -416,7 +397,14 @@ class FilamentActionRunner
 
             if (str_contains($rest, '*')) {
                 $items = [...$items, ...$this->itemChoices($item, $item->getStatePath().'.', $rest, $perRecord, $search, $within)];
-            } elseif (($choices = $this->choices($item, $item->getStatePath().'.', $rest, $perRecord, $search)) !== null) {
+
+                continue;
+            }
+
+            $found = FilamentAnswers::find($item, $item->getStatePath().'.', $rest);
+            $choices = $this->choices($found, $perRecord, $search);
+
+            if ($choices !== null) {
                 $items[] = ['path' => $within.$rest, 'options' => $choices];
             }
         }
@@ -439,15 +427,13 @@ class FilamentActionRunner
         $field = $perRecord && str_starts_with($name, 'data.') ? substr($name, 5) : $name;
 
         $why = $answers?->barsName(Field::unstarred($field));
+        $offers = $this->offers($call, $name);
+        $missing = "This form has no field [{$name}] whose choices depend on other answers.";
 
         // A form that is the same for every record was read for what it
         // offers, less what nobody could choose in.
-        if ($why === null && ! $perRecord && ! $this->offers($call, $name)) {
-            $why = "This form has no field [{$name}] whose choices depend on other answers.";
-        }
-
-        if ($why !== null) {
-            return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => [ToolCall::OPTIONS_FOR => [$why]]]);
+        if ($why !== null || (! $perRecord && ! $offers)) {
+            return self::refusedInputs([ToolCall::OPTIONS_FOR => [$why ?? $missing]]);
         }
 
         $search = $call->argument(ToolCall::SEARCH);
@@ -457,12 +443,11 @@ class FilamentActionRunner
             return SourceResult::ok(['data' => ['options_for' => $name, 'items' => $this->itemChoices($schema, $prefix, $field, $perRecord, $search, $perRecord ? 'data.' : '')]]);
         }
 
-        $choices = $schema === null ? null : $this->choices($schema, $prefix, $field, $perRecord, $search, $this->offers($call, $name));
+        $found = $schema === null ? null : FilamentAnswers::find($schema, $prefix, $field);
+        $choices = $this->choices($found, $perRecord, $search, $offers);
 
         if ($choices === null) {
-            return SourceResult::failed(422, ['message' => 'The input was not valid.', 'errors' => [
-                ToolCall::OPTIONS_FOR => ["This form has no field [{$name}] whose choices depend on other answers."],
-            ]]);
+            return self::refusedInputs([ToolCall::OPTIONS_FOR => [$missing]]);
         }
 
         return SourceResult::ok(['data' => ['options_for' => $name, 'options' => $choices]]);
@@ -1181,7 +1166,7 @@ class FilamentActionRunner
      *
      * @param  class-string<Page>  $class
      */
-    protected function onForm(string $class, int|string|null $key, ToolCall $call, bool $preview = false): SourceResult
+    protected function onForm(string $class, int|string|null $key, ToolCall $call, bool $preview): SourceResult
     {
         $page = $this->mount($class, $key === null ? [] : ['record' => $key]);
 
@@ -1720,7 +1705,7 @@ class FilamentActionRunner
             $sent = ($perRecord && $name !== $path ? 'data.' : '').$this->placed($name, $state);
             // One no agent fills is not told what it could hold.
             $found = $schema === null ? null : FilamentAnswers::find($schema, $prefix, $name);
-            $choices = $schema === null || $found === null || $answers?->barsName($found[2]) !== null ? null : $this->choices($schema, $prefix, $name, $perRecord, records: $this->offers($call, $sent));
+            $choices = $found === null || $answers?->barsName($found[2]) !== null ? null : $this->choices($found, $perRecord, records: $this->offers($call, $sent));
 
             if (is_array($messages) && $choices !== null && $choices !== []) {
                 $shown = array_map(fn (array $choice): string => $choice['label'] === '' || $choice['label'] === $choice['value'] ? $choice['value'] : "{$choice['value']} ({$choice['label']})", array_slice($choices, 0, 50));

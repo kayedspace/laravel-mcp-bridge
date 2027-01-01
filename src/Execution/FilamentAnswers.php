@@ -22,7 +22,6 @@ use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
-use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\FilamentItem;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use ReflectionProperty;
@@ -161,7 +160,7 @@ class FilamentAnswers
         $held = self::values($this->schema);
         $fields = self::answerable($this->schema, $this->prefix);
         $open = array_keys(array_filter($fields, self::isFillable(...)));
-        $this->shut(array_intersect_key($fields, $this->sent($fields, $sent)), '');
+        $this->shut(array_intersect_key($fields, $this->opened($fields, $sent)), '');
 
         foreach ($fires ? [false, true] : [false] as $isFiring) {
             try {
@@ -209,8 +208,9 @@ class FilamentAnswers
             $name = self::name($within, (string) $path);
 
             foreach ($list instanceof Repeater || $list instanceof BlockList ? $list->getItems() : [] as $key => $item) {
-                $this->shut["{$name}.{$key}"] = array_map(strval(...), array_keys($this->closed($item)));
-                $this->shut(self::answerable($item, $item->getStatePath().'.'), "{$name}.");
+                $children = self::answerable($item, $item->getStatePath().'.');
+                $this->shut["{$name}.{$key}"] = array_map(strval(...), array_keys(array_filter($children, self::isClosed(...))));
+                $this->shut($children, "{$name}.");
             }
         }
     }
@@ -374,8 +374,7 @@ class FilamentAnswers
         do {
             $before = count($given);
             $fields = self::answerable($schema, $prefix);
-
-            $answers = array_diff_key(array_intersect_key($this->answers($fields, $sent, $within), $fields), $given);
+            $answers = array_diff_key($this->answers($fields, $sent, $within), $given);
 
             // With no hook to wait for, a list is last, so it need not be
             // looked into again for what is answered after it.
@@ -429,7 +428,7 @@ class FilamentAnswers
                     continue;
                 }
 
-                if ($field instanceof Repeater || $field instanceof BlockList) {
+                if ($isList) {
                     try {
                         $this->answerItems($field, $name, $value, $held === null ? null : Arr::wrap($was), $fires);
                     } catch (ValidationException $why) {
@@ -515,7 +514,6 @@ class FilamentAnswers
         }
     }
 
-    /** Whether a field, or what it is in, has a hook. */
     protected static function isListenedTo(FormField $field): bool
     {
         for ($node = $field; $node !== null; $node = $node->getContainer()->getParentComponent()) {
@@ -584,7 +582,6 @@ class FilamentAnswers
         $at = (string) $list->getStatePath();
         [$around, $state, $why] = $this->filled[$at] ?? [null, null, null];
 
-        // Nothing changed since it was filled without the hooks.
         if (! $fires || $around === null || $state !== $list->getRawState() || $around !== $this->near($list)) {
             $why = $this->fill($list, $name, $value, $held);
             $this->filled[$at] = [$this->near($list), $list->getRawState(), $why];
@@ -724,7 +721,7 @@ class FilamentAnswers
 
         $whys[] = $allowed === null ? null : $this->disallowed($allowed, $saved, $kinds, $items, $matched);
 
-        return array_values(array_filter($whys))[0] ?? null;
+        return Arr::first(array_filter($whys));
     }
 
     /**
@@ -757,7 +754,7 @@ class FilamentAnswers
 
             if ($isQuiet && $item['taken']) {
                 $fields = self::answerable($schema, $prefix);
-                $this->given[$prefix] = array_fill_keys(array_keys($this->sent($fields, $item['sent'])), true);
+                $this->given[$prefix] = array_fill_keys(array_keys($this->opened($fields, $item['sent'])), true);
 
                 foreach (array_intersect_key($fields, $this->given[$prefix]) as $path => $inner) {
                     if (($inner instanceof Repeater || $inner instanceof BlockList) && isset($this->filled[$prefix.$path])) {
@@ -922,14 +919,15 @@ class FilamentAnswers
             // the form has no field for, which a person's save keeps as well.
             $bare = is_array($data) ? array_map(strval(...), array_keys(array_diff_key($this->opened($fields, $data, isSaved: true), $fields))) : [];
             $paths = isset($schemas[$key]) ? array_values(array_unique([...$paths, ...$this->shut["{$name}.{$key}"] ?? [], ...$bare])) : [];
+            $fields = $closed + $open;
             $lists = [];
 
-            foreach ($closed + $open as $path => $field) {
+            foreach ($fields as $path => $field) {
                 $items = $field instanceof Repeater || $field instanceof BlockList ? Arr::wrap($field->getRawState()) : [];
                 $lists += $items === [] ? [] : [$path => $this->saved($field, self::name("{$name}.", (string) $path), $items)];
             }
 
-            $parts[$key] = [$type, is_array($data) ? $data : [], $closed + $open, $paths, $lists];
+            $parts[$key] = [$type, is_array($data) ? $data : [], $fields, $paths, $lists];
         }
 
         foreach (array_intersect_key($parts, $schemas) as $key => [$type]) {
@@ -1029,7 +1027,7 @@ class FilamentAnswers
 
         foreach (array_diff_key($one->lists, array_flip($losses)) as $path => $items) {
             $sent = self::at($answers, $path);
-            $rows = is_array($sent) ? $this->rows($one->fields[$path] ?? null, $sent) : [];
+            $rows = $this->rows($one->fields[$path], $sent);
             $lost = fn (FilamentItem $item, array $row, int $at): array => $this->losses($item, $row, $isDropped === null ? null : fn (string $inner): bool => $isDropped("{$path}.{$at}.{$inner}"));
             $counts = array_filter(array_map(fn (FilamentItem $item): int => count($this->losses($item, [])), $items));
             $gone = [];
@@ -1063,14 +1061,14 @@ class FilamentAnswers
      *
      * @return list<array{string|null, array<array-key, mixed>}>
      */
-    protected function rows(?FormField $list, mixed $value): array
+    protected function rows(FormField $list, mixed $value): array
     {
         return array_values(array_map(function (mixed $row) use ($list): array {
             $type = $list instanceof BlockList && is_array($row) ? $row['type'] ?? null : null;
             $data = $list instanceof BlockList && is_array($row) ? $row['data'] ?? [] : $row;
 
             return [is_string($type) ? $type : null, is_array($data) ? $data : []];
-        }, is_array($value) && $list !== null ? Arr::wrap($this->keyed($list, $value)) : []));
+        }, is_array($value) ? Arr::wrap($this->keyed($list, $value)) : []));
     }
 
     /**
@@ -1136,9 +1134,10 @@ class FilamentAnswers
         $isSign = fn (FilamentItem $item, string $path, mixed $sent): bool => ($item->fields[$path] ?? null) instanceof Hidden && ! $this->isSame(self::at($item->blank, $path), $sent);
 
         // Hidden ones first: where one is another's, the form need not be asked.
-        foreach ([...array_keys(array_filter($one->closed, fn (string $path): bool => ($one->fields[$path] ?? null) instanceof Hidden, ARRAY_FILTER_USE_KEY)), ...array_keys($one->closed)] as $path) {
+        $hidden = array_filter($one->closed, fn (string $path): bool => ($one->fields[$path] ?? null) instanceof Hidden, ARRAY_FILTER_USE_KEY);
+
+        foreach ($hidden + $one->closed as $path => $value) {
             $path = (string) $path;
-            $value = $one->closed[$path];
             $sent = self::at($answers, $path);
             $field = $one->fields[$path] ?? null;
 
@@ -1155,9 +1154,9 @@ class FilamentAnswers
             }
         }
 
-        foreach ($one->lists as $path => $items) {
-            foreach ($this->rows($one->fields[$path] ?? null, self::at($answers, $path)) as $place => [$type, $row]) {
-                $items = array_filter($one->lists[$path], fn (FilamentItem $item): bool => $item->type === $type);
+        foreach ($one->lists as $path => $saved) {
+            foreach ($this->rows($one->fields[$path], self::at($answers, $path)) as $place => [$type, $row]) {
+                $items = array_filter($saved, fn (FilamentItem $item): bool => $item->type === $type);
                 $fits = array_filter(array_map(fn (FilamentItem $item): ?array => $this->fit(
                     $item,
                     $row,
@@ -1192,7 +1191,7 @@ class FilamentAnswers
      * Two that could be the same one are neither, unless they say all of what
      * is its own.
      *
-     * @param  Closure(int|string, int|null): array{refused: list<string>, closed: list<string>}  $ask  how the form takes an item sent, as the saved one in a place or as a new one
+     * @param  Closure(int|string, int|null): array{refused: list<string>, shut: list<string>}  $ask  how the form takes an item sent, as the saved one in a place or as a new one
      * @param  array<array-key, array<array-key, mixed>>  $items  the items sent, each with its block's type
      * @param  array<array-key, array<array-key, mixed>>  $answers  what was sent for the fields of each
      * @param  list<FilamentItem>  $saved
@@ -1205,12 +1204,14 @@ class FilamentAnswers
     {
         $could = $read = $matched = $torn = [];
         $heres = array_flip(array_keys($items));
-        $losses = fn (int|string $key, int $place): array => $this->losses($saved[$place], $answers[$key], self::isDropped($ask, $key, $place));
+        $losses = fn (int|string $key, int $place): array => $this->losses($saved[$place], $answers[$key], $this->isDropped($ask, $key, $place));
+
         foreach ($heres as $key => $here) {
-            $isRefused = fn (string $path): bool => $isEach || self::isAt($ask($key, null)['refused'], $path);
+            $isRefused = fn (string $path): bool => $isEach || $this->runner->keptOut($ask($key, null)['refused'], $path);
+            $isShut = fn (string $path): bool => $this->runner->keptOut($ask($key, null)['shut'], $path);
 
             foreach (array_filter($saved, fn (FilamentItem $one): bool => $one->type === ($items[$key]['type'] ?? null)) as $place => $one) {
-                $fit = $this->fit($one, $answers[$key], $isRefused, self::isShut($ask, $key, null));
+                $fit = $this->fit($one, $answers[$key], $isRefused, $isShut);
 
                 if ($fit !== null && ($isEach || $fit['told'])) {
                     $could[$key][$place] = ($fit['told'] ? 0 : 1) + ($fit['wrong'] ? 2 : 0);
@@ -1326,7 +1327,7 @@ class FilamentAnswers
      * there, or null when nothing is lost without a word: one that is gone
      * while another is new is one nobody could tell.
      *
-     * @param  Closure(int|string, int|null): array{refused: list<string>, closed: list<string>}  $ask
+     * @param  Closure(int|string, int|null): array{refused: list<string>, shut: list<string>}  $ask
      * @param  list<FilamentItem>  $saved
      * @param  array<array-key, array<array-key, mixed>>  $items  the items sent, each with its block's type
      * @param  array<array-key, array<array-key, mixed>>  $answers
@@ -1338,7 +1339,7 @@ class FilamentAnswers
 
         foreach (array_keys($items) as $place => $key) {
             $losses = isset($matched[$key]) ? [] : array_merge(...array_map(
-                fn (FilamentItem $one, int $at): array => $one->type === ($items[$key]['type'] ?? null) ? $this->losses($one, $answers[$key], self::isDropped($ask, $key, $at)) : [],
+                fn (FilamentItem $one, int $at): array => $one->type === ($items[$key]['type'] ?? null) ? $this->losses($one, $answers[$key], $this->isDropped($ask, $key, $at)) : [],
                 $gone,
                 array_keys($gone),
             ));
@@ -1362,7 +1363,7 @@ class FilamentAnswers
      * can tell which, and nothing of any of them is left out, so each is one
      * the form takes it as, in their order.
      *
-     * @param  Closure(int|string, int|null): array{refused: list<string>, closed: list<string>}  $ask
+     * @param  Closure(int|string, int|null): array{refused: list<string>, shut: list<string>}  $ask
      * @param  array<array-key, array<array-key, mixed>>  $items  the items sent, each with its block's type
      * @param  list<FilamentItem>  $saved
      * @param  array<array-key, int>  $matched
@@ -1425,7 +1426,6 @@ class FilamentAnswers
             $now[] = isset($matched[$key]) ? $was[$matched[$key]] : 'any '.(is_string($type) ? $type : '');
         }
 
-        // Whether each of these is one of those, in the order they have.
         $isIn = function (array $these, array $those): bool {
             foreach ($those as $one) {
                 if ($these !== [] && $these[0] === $one) {
@@ -1475,7 +1475,7 @@ class FilamentAnswers
      * @param  FilamentItem|null  $one  the one it is, or null for a new one
      * @return array<string, string>
      */
-    protected function stage(Repeater|BlockList $list, Schema $schema, int|string $key, string $name, array $answers, ?FilamentItem $one = null): array
+    protected function stage(Repeater|BlockList $list, Schema $schema, int|string $key, string $name, array $answers, ?FilamentItem $one): array
     {
         $prefix = $schema->getStatePath().'.';
         $isElsewhere = fn (string $path): bool => ! str_starts_with($path, $prefix);
@@ -1499,8 +1499,10 @@ class FilamentAnswers
 
         // What it had closed is there first: a condition can ask for any of it.
         if ($one !== null) {
-            foreach (array_filter(array_map(strval(...), array_keys($one->closed)), fn (string $path): bool => self::holds($one->data, $path)) as $path) {
-                $state = self::put($state, self::steps($path), self::at($one->data, $path));
+            foreach ($one->closed as $path => $value) {
+                if (self::holds($one->data, (string) $path)) {
+                    $state = self::put($state, self::steps((string) $path), $value);
+                }
             }
 
             /** @var array<string, mixed> $state */
@@ -1517,9 +1519,9 @@ class FilamentAnswers
         }
 
         $before = array_replace($blank, $had ?? []);
-        $this->items[(string) $list->getStatePath()][$key] = ['sent' => $answers, 'had' => $had, 'before' => $before, 'set' => self::values($schema), 'taken' => false];
+        $set = self::values($schema);
         $refused = $this->refused($schema, $prefix, "{$name}.", $answers, $before, had: $had);
-        $this->items[(string) $list->getStatePath()][$key]['taken'] = $refused === [];
+        $this->items[(string) $list->getStatePath()][$key] = ['sent' => $answers, 'had' => $had, 'before' => $before, 'set' => $set, 'taken' => $refused === []];
 
         return $refused;
     }
@@ -1530,7 +1532,7 @@ class FilamentAnswers
      * of a list in it goes by its place.
      *
      * @param  array<array-key, mixed>  $answers
-     * @return array{refused: list<string>, closed: list<string>}
+     * @return array{refused: list<string>, shut: list<string>}
      */
     protected function asked(Repeater|BlockList $list, Schema $schema, int|string $key, string $name, array $answers, ?FilamentItem $one): array
     {
@@ -1559,19 +1561,9 @@ class FilamentAnswers
             return end($at).substr($path, strlen((string) array_key_last($at)));
         };
 
-        return ['refused' => array_map($named, $refused), 'closed' => $closed];
-    }
+        $refused = array_map($named, $refused);
 
-    /**
-     * Whether nobody fills what is at a path of an item sent, as the saved
-     * one in a place or as a new one, for all its answers.
-     *
-     * @param  Closure(int|string, int|null): array{refused: list<string>, closed: list<string>}  $ask
-     * @return Closure(string): bool
-     */
-    protected static function isShut(Closure $ask, int|string $key, ?int $place): Closure
-    {
-        return fn (string $path): bool => self::isAt([...$ask($key, $place)['closed'], ...$ask($key, $place)['refused']], $path);
+        return ['refused' => $refused, 'shut' => [...$closed, ...$refused]];
     }
 
     /**
@@ -1579,18 +1571,13 @@ class FilamentAnswers
      * a word for what was sent there: nobody could change it so on that one,
      * and a new one takes it.
      *
-     * @param  Closure(int|string, int|null): array{refused: list<string>, closed: list<string>}  $ask
+     * @param  Closure(int|string, int|null): array{refused: list<string>, shut: list<string>}  $ask
      * @return Closure(string): bool
      */
-    protected static function isDropped(Closure $ask, int|string $key, int $place): Closure
+    protected function isDropped(Closure $ask, int|string $key, int $place): Closure
     {
-        return fn (string $path): bool => ! self::isAt($ask($key, null)['refused'], $path) && self::isShut($ask, $key, $place)($path);
-    }
-
-    /** @param list<string> $paths */
-    protected static function isAt(array $paths, string $path): bool
-    {
-        return array_filter($paths, fn (string $at): bool => $at === $path || str_starts_with($at, "{$path}.") || str_starts_with($path, "{$at}.")) !== [];
+        return fn (string $path): bool => ! $this->runner->keptOut($ask($key, null)['refused'], $path)
+            && $this->runner->keptOut($ask($key, $place)['shut'], $path);
     }
 
     /**
@@ -1610,9 +1597,10 @@ class FilamentAnswers
     protected function refused(Schema $schema, string $prefix, string $within, array $sent, array $before, ?array $open = null, ?array $had = null): array
     {
         $fields = self::answerable($schema, $prefix);
+        $answers = $this->opened($fields, $sent);
         $refused = [];
 
-        foreach ($this->sent($fields, $sent) as $path => $value) {
+        foreach (array_replace(array_intersect_key($fields, $answers), $answers) as $path => $value) {
             $path = (string) $path;
             $name = self::name($within, $path);
             $field = $fields[$path] ?? null;
@@ -1771,12 +1759,12 @@ class FilamentAnswers
 
         $value = self::mapped($field, $value);
         $isInside = fn (string $one): bool => str_starts_with($one, "{$name}.");
-        $withheld = array_values(array_filter($this->withheld, $isInside))[0] ?? null;
+        $withheld = Arr::first($this->withheld, $isInside);
         // The items a list replaces are somebody's already, and the ones that
         // take their place would be the caller's or nobody's.
         $actors = match (true) {
             $isList => $this->recordless ? null : $this->runner->heldInItems($fields, array_values(array_filter($this->actors, $isInside)))[0] ?? null,
-            default => array_values(array_filter($this->actors, fn (string $one): bool => $isInside($one) && is_array($value) && Arr::has($value, substr($one, strlen($name) + 1))))[0] ?? null,
+            default => Arr::first($this->actors, fn (string $one): bool => $isInside($one) && is_array($value) && Arr::has($value, substr($one, strlen($name) + 1))),
         };
 
         return match (true) {
@@ -1936,37 +1924,25 @@ class FilamentAnswers
      */
     protected function answers(array $fields, array $sent, string $within): array
     {
-        $answers = $this->sent($fields, $sent);
+        $opened = $this->opened($fields, $sent);
+        $answers = [];
 
         foreach ($fields as $path => $field) {
-            if (in_array(self::name($within, (string) $path), $this->actors, true)) {
-                $answers[$path] = $this->actor;
+            $name = self::name($within, (string) $path);
 
-                if (! $this->recordless || $this->actor === null) {
-                    unset($answers[$path]);
+            if (in_array($name, $this->actors, true)) {
+                if ($this->recordless && $this->actor !== null) {
+                    $answers[$path] = $this->actor;
                 }
-            } elseif ($this->recordless && $field instanceof KeyValue && ! array_key_exists($path, $answers) && ($own = $this->actorsIn(self::name($within, (string) $path))) !== []) {
+            } elseif (array_key_exists($path, $opened)) {
+                $answers[$path] = $opened[$path];
+            } elseif ($this->recordless && $field instanceof KeyValue && ($own = $this->actorsIn($name)) !== []) {
                 // It has no field for whose the record is, only a key.
                 $answers[$path] = array_diff_key((array) self::mapped($field, $field->getRawState()), array_flip($own));
             }
         }
 
-        return array_replace(array_intersect_key($fields, $answers), $answers);
-    }
-
-    /**
-     * What was sent, by the path of the field it is for and in the form's
-     * order.
-     *
-     * @param  array<string, FormField>  $fields
-     * @param  array<array-key, mixed>  $sent
-     * @return array<array-key, mixed>
-     */
-    protected function sent(array $fields, array $sent): array
-    {
-        $answers = $this->opened($fields, $sent);
-
-        return array_replace(array_intersect_key($fields, $answers), $answers);
+        return $answers;
     }
 
     /**

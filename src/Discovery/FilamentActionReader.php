@@ -367,9 +367,9 @@ class FilamentActionReader
 
         if ($schema instanceof Schema && $livewire instanceof EditRecord) {
             $this->leaveUnsaid($schema);
+            $withheld = [...$withheld, ...$this->actorsLists($schema, 'data.')];
         }
 
-        $withheld = $schema instanceof Schema && $livewire instanceof EditRecord ? [...$withheld, ...$this->actorsLists($schema, 'data.')] : $withheld;
         $fields = $schema instanceof Schema ? $this->fields($schema, $problems, 'data.', withheld: $withheld) : [];
         [$fields, $unfillable] = $this->withholdInput($fields, $withheld, $page === 'create');
 
@@ -874,10 +874,9 @@ class FilamentActionReader
 
             if ($schema instanceof Schema && ! $recordless) {
                 $this->leaveUnsaid($schema);
+                $withheld = [...$withheld, ...$this->actorsLists($schema, self::PREFIX)];
             }
 
-            // An action with no record makes one, or works on none.
-            $withheld = $schema instanceof Schema && ! $recordless ? [...$withheld, ...$this->actorsLists($schema, self::PREFIX)] : $withheld;
             $fields = $schema instanceof Schema ? $this->fields($schema, $problems, perRecord: $perRecord, withheld: $withheld) : [];
             $secrets = $schema instanceof Schema ? $this->asSecrets($this->runner->secrets($schema, self::PREFIX), $withheld) : [];
 
@@ -885,7 +884,6 @@ class FilamentActionReader
                 $fields = $this->withRecordSearch($action, $schema, $fields, $perRecord, $searchable);
             }
 
-            // An action with no record fills its form from defaults alone.
             [$fields, $unfillable] = $this->withholdInput($fields, $withheld, $recordless);
 
             // Opened with the record's own values, as an edit page is, so a
@@ -1288,7 +1286,7 @@ class FilamentActionReader
 
             $described = $this->field($path, $component, $rules[$path] ?? [], $perRecord, $mapper);
 
-            if ($component instanceof BaseFileUpload && $isFile) {
+            if ($isFile) {
                 $described = $this->file($described[0], $component);
             }
 
@@ -1472,7 +1470,8 @@ class FilamentActionReader
      */
     protected function file(Field $field, BaseFileUpload $component): array
     {
-        $most = [$this->setting($component, 'maxSize')];
+        $maxSize = $this->setting($component, 'maxSize');
+        $most = [$maxSize];
         $rules = ['file'];
         $types = $this->setting($component, 'acceptedFileTypes');
         $types = $types instanceof Arrayable ? $types->toArray() : $types;
@@ -1492,7 +1491,7 @@ class FilamentActionReader
 
         $most = array_filter($most, is_int(...));
         $rules = [...$rules, ...(is_int($least) ? ["min:{$least}"] : []), ...($most === [] ? [] : ['max:'.min($most)])];
-        $says = array_filter([$types, $least, $this->setting($component, 'maxSize')], fn (mixed $limit): bool => $limit instanceof Closure) === []
+        $says = array_filter([$types, $least, $maxSize], fn (mixed $limit): bool => $limit instanceof Closure) === []
             ? []
             : ['its limits depend on the record or the other answers'];
         $file = $this->rules->map($field->path, $rules, WireIn::Body);
