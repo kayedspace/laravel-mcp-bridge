@@ -1377,6 +1377,23 @@ describe('a list a person changes in the panel', function (): void {
         'nor where one reads as the one that is gone' => [[['city' => 'Cairo'], ['city' => 'Cairo', 'ref' => 'c1']], [['city' => 'Cairo']], false],
     ]);
 
+    it('can go from one list in an item with the last one of another', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name'), Repeater::make('stops')->schema([TextInput::make('city')]), Repeater::make('fees')->schema([TextInput::make('fee')])])]);
+        $this->expense->update(['lines' => $lines = [['name' => 'Trip', 'stops' => [['city' => 'Giza'], ['city' => 'Cairo', 'ref' => 'c1']], 'fees' => [['fee' => '1']]]]]);
+
+        // One that is left out is not one with nothing in it.
+        expect(($this->save)(['lines' => [['name' => 'Trip', 'stops' => [['city' => 'Giza']]]]])->isError)->toBeTrue()
+            ->and($this->expense->refresh()->lines)->toBe($lines);
+
+        expect(($this->save)(['lines' => $sent = [['name' => 'Trip', 'stops' => [['city' => 'Giza']], 'fees' => []]]])->structured['errors'] ?? [])->toBe([])
+            ->and($this->expense->refresh()->lines)->toEqual($sent);
+
+        // With nothing left in any it says nothing of which one it is: that can be the new one.
+        $this->expense->update(['lines' => $lines]);
+        expect(($this->save)(['lines' => [['name' => 'Trip', 'stops' => [], 'fees' => []], ['name' => 'New', 'stops' => [['city' => 'Luxor']], 'fees' => []]]])->isError)->toBeTrue()
+            ->and($this->expense->refresh()->lines)->toBe($lines);
+    });
+
     it('takes a group of fields or a list back as the nothing it was', function (array $item): void {
         ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name'), TextInput::make('about.ar'), TextInput::make('about.en'), Repeater::make('stops')->simple(TextInput::make('city'))])]);
 

@@ -1169,10 +1169,12 @@ class FilamentAnswers
      * was, and none left out but what no agent fills.
      *
      * @param  array<array-key, mixed>  $answers
-     * @param  bool  $isRest  whether its lists may have fewer items, or those in another order, each as it was read
+     * @param  bool  $isRest  whether its lists may have fewer items, or those in another order, each as it was read: one at the least, or nothing says it is that one
      */
     protected function isAsRead(FilamentItem $one, array $answers, bool $isRest = false): bool
     {
+        $isLeft = ! $isRest || $one->lists === [];
+
         foreach (array_diff_key($this->opened($one->fields, $answers), $one->fields) as $path => $value) {
             // Nothing for a field the form does not show says nothing.
             if (! $this->isSame(self::at($one->data, (string) $path), $value) && (! $this->isNothing($value) || array_key_exists($path, $one->closed))) {
@@ -1186,10 +1188,11 @@ class FilamentAnswers
             if (isset($one->lists[$path]) && (self::holds($answers, $path) || ! array_key_exists($path, $one->closed))) {
                 $rows = $this->rows($field, self::at($answers, $path));
 
-                if ($isRest ? $rows === [] : count($rows) !== count($one->lists[$path])) {
+                if ($isRest ? ! self::holds($answers, $path) : count($rows) !== count($one->lists[$path])) {
                     return false;
                 }
 
+                $isLeft = $isLeft || $rows !== [];
                 $left = $one->lists[$path];
 
                 foreach ($rows as $at => [$type, $row]) {
@@ -1214,7 +1217,7 @@ class FilamentAnswers
             }
         }
 
-        return true;
+        return $isLeft;
     }
 
     /**
