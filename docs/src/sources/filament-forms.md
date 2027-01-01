@@ -72,7 +72,7 @@ A list is replaced whole: a multiple select, a `CheckboxList`, a `TagsInput`, a 
 
 - **Each item is sent whole.** A field left out of one is as on a new item: empty, or its default. One of a group in it too, so send `name.ar` with `name.en`.
 - **An item of a `simple()` repeater** is the value alone, or keyed by its field.
-- **`null` for a whole group, or for a `Repeater` or `Builder` that has items, is refused**, so nothing is emptied by the way. Leave it out instead. Inside an item send it as it was read, since what is left out of an item is emptied.
+- **`null` for a whole group is refused, and for a `Repeater` or `Builder` that has items or is in a new item**, so nothing is emptied by the way. Leave it out instead. Inside an item send it as it was read, since what is left out of an item is emptied.
 - **A `Repeater` with `relationship()`** makes the rows it is sent when the record has none. Once it has some, the list is refused: its items carry no key, and replacing them would delete the rows. Change those rows with the actions of a relation manager.
 
 **The list's buttons hold for an agent too.** With `addable(false)`, `deletable(false)` or `reorderable(false)`, a list with more items, with fewer or in another order is refused by name, and so is more of a block than its `maxItems()`. The items that are there can still be changed.
