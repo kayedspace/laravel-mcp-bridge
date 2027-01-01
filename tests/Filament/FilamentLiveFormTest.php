@@ -1360,6 +1360,7 @@ describe('a list a person changes in the panel', function (): void {
         expect(($this->save)(['lines' => [['name' => 'Cap', ...$empty]]])->structured['errors']['lines'][0] ?? '')->toContain('[ref]')
             // Nor does nothing sent for what is there take it away.
             ->and(($this->save)(['lines' => [['name' => 'Cap', 'ref' => []]]])->structured['errors']['lines'][0] ?? '')->toContain('[ref]')
+            ->and(($this->save)(['lines' => [['name' => 'Cap', 'ref' => ['x' => []]]]])->structured['errors']['lines'][0] ?? '')->toContain('[ref]')
             ->and($this->expense->refresh()->lines)->toBe($lines);
     })->with(['beside one with a key' => [['name' => 'Ink', 'ref' => 'i1']], 'beside one with nothing' => [['name' => 'Ink']]]);
 

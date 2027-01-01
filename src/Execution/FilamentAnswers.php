@@ -1037,7 +1037,7 @@ class FilamentAnswers
     {
         $losses = array_filter(array_map(strval(...), array_keys($one->own)), fn (string $path): bool => ! self::holds($answers, $path)
             || (! $this->isHeld($one->fields[$path] ?? null, $one->own[$path], self::at($answers, $path))
-                && ($isDropped === null || $isDropped($path) || (! isset($one->fields[$path]) && self::at($answers, $path) === []))));
+                && ($isDropped === null || $isDropped($path) || (! isset($one->fields[$path]) && is_array($sent = self::at($answers, $path)) && Arr::flatten($sent) === []))));
 
         foreach (array_diff_key($one->lists, array_flip($losses)) as $path => $items) {
             $sent = self::at($answers, $path);
