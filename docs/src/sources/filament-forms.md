@@ -56,7 +56,7 @@ A call changes the fields it sends and no other, as a person does who opens the 
 | --- | --- |
 | A group of fields | Opened at every level. The city changes, and the street stays as it is saved, or as its default on a create page |
 | A value | What the form shows, not what the database keeps: a price stored in cents and shown in pounds is sent in pounds |
-| The value a field has already | Nothing changes and its `afterStateUpdated()` does not run, as in a browser. So what was read can be sent back, hidden and disabled fields included. A field another answer of the same call hides or disables is the exception: it is refused, since what it held would be lost |
+| The value a field has already | Nothing changes and its `afterStateUpdated()` does not run, as in a browser. So what was read can be sent back, hidden and disabled fields included, but for what no tool shows. A field another answer of the same call hides or disables is the exception: it is refused, since what it held would be lost |
 | A field the form does not show for these answers | Refused by name. Send the answer that shows it in the same call, in any order. An empty one in a list's item is let through |
 | A name the form does not have, a `Hidden` field, or one that is disabled or read-only for this record | Refused by name |
 | A field that an answer brings into the form | Taken, and held to the same rules as any other |
@@ -103,9 +103,10 @@ So let the tool that reads the record **show** those fields, and have the agent 
 | --- | --- |
 | A saved item with values of its own is missing, and one that was sent could be it or a new one | Send the item as it was read, or make the two changes in two calls: one that leaves the old item out, one that adds the new one |
 | A value no saved item has, values of two items in one, or one item sent twice | Send each with its own |
-| A value under a name of `security.redact` or `security.withhold` | Leave it out. It stays with the item |
+| A value under a name of `security.redact`, of `security.withhold` or of the resource's `withhold` | Leave it out. It stays with the item, and a right guess is answered as a wrong one |
 | An item sent without a key the page adds to each one and only the page needs | Work it out where the page shows it, and leave it out of the form's data |
 | A list whose items hold a file, a secret or a field [no agent fills by setting](#fields-an-agent-never-fills) | Leave the list out |
+| A list whose saved items have a field an agent can fill and no tool shows, such as a secret `accept_secrets` takes | Leave the list out. An agent cannot send back what it was not shown, so it would be lost |
 
 A list whose items hold no such value is never refused for this, and nor is one of a new record. A total that a hook of the item works out is worked out again.
 
@@ -162,6 +163,8 @@ To serve the action anyway, name the field in `accept_secrets`, by its **whole p
     ],
 ],
 ```
+
+In a list's items a secret is taken on a create page, and while the record's list is empty.
 
 It is configuration only, because nothing lifts a refusal from the code it keeps out. It is checked again on every call, against the form as it then stands, so taking a name out takes effect at once. The [audit trail](/guide/audit-and-events) writes `[redacted]` for a field it names and for a secret the form refused. A call turned away before its form is built, by a scope or a rate limit, masks only what `accept_secrets` and `security.redact` name.
 

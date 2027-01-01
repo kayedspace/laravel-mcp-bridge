@@ -613,13 +613,48 @@ class FilamentActionRunner
         $resources = $this->container->make('config')->get('mcp-bridge.sources.filament.resources');
         $withheld = [...$this->names($this->settings($target)['withhold_input'] ?? null), ...$target->withholdInput];
 
-        // The resource's own, and on a relationship's form the related resource's.
-        foreach (array_filter([$target->resource, self::relatedResource($target->resource, $target->page, $target->relation, Filament::getPanels()[$target->panel] ?? null)]) as $resource) {
+        foreach ($this->resources($target) as $resource) {
             $settings = is_array($resources) && is_array($resources[$resource] ?? null) ? $resources[$resource] : [];
             $withheld = [...$withheld, ...$this->names($settings['withhold_input'] ?? null)];
         }
 
         return array_map(Field::unstarred(...), $withheld);
+    }
+
+    /**
+     * What the resource withholds from its own tools, as it names it:
+     * `withhold`, read when called, and what the attributes withhold, as
+     * compiled into the target.
+     *
+     * @return list<string>
+     */
+    public function unshown(FilamentActionTarget $target): array
+    {
+        $resources = $this->container->make('config')->get('mcp-bridge.sources.filament.resources');
+        $unshown = $target->withhold;
+
+        foreach ($this->resources($target) as $resource) {
+            $unshown = [...$unshown, ...$this->names(is_array($resources) && is_array($resources[$resource] ?? null) ? $resources[$resource]['withhold'] ?? null : null)];
+        }
+
+        return $unshown;
+    }
+
+    /**
+     * Whether no tool answers a field of this name, matched as an answer's
+     * own keys are: a secret, or what the resource withholds.
+     *
+     * @param  list<string>  $withheld
+     */
+    public function isUnshown(string $path, array $withheld): bool
+    {
+        return $this->secretName($path) !== null || $this->redactor->isFieldWithheld($path, $withheld, 'data');
+    }
+
+    /** @return array<string> the target's resource, and on a relationship's form the related one */
+    protected function resources(FilamentActionTarget $target): array
+    {
+        return array_filter([$target->resource, self::relatedResource($target->resource, $target->page, $target->relation, Filament::getPanels()[$target->panel] ?? null)]);
     }
 
     /** @return array<array-key, mixed> the target's own entry under `actions` */
@@ -1343,6 +1378,7 @@ class FilamentActionRunner
             files: $files,
             takesFiles: $this->filePaths($call),
             withheld: $target instanceof FilamentActionTarget ? $this->withheldInput($target) : [],
+            unshown: $target instanceof FilamentActionTarget ? $this->unshown($target) : [],
             accepted: $target instanceof FilamentActionTarget ? $this->acceptedSecrets($target) : [],
             actors: $this->actorsFields($call),
             actor: $call->filledFromActor(),

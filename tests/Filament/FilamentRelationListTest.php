@@ -469,6 +469,20 @@ describe('what is withheld', function (): void {
         expect($this->mcpTool('filament_list_project_related_members')->output?->fields)->toContain('id', 'name')->not->toContain('pivot.role')->not->toContain('salary');
     });
 
+    it('tells an action on a related record what its list keeps from agents', function (array $resources, array $entry): void {
+        serveRelations([OrderResource::class => ['edit:notes' => [...PROJECT_AUTHORITY, ...$entry]]]);
+        NotesRelationManager::$linkedResource = OrderNoteResource::class;
+        config()->set('mcp-bridge.sources.filament.resources', $resources);
+        config()->set('mcp-bridge.sources.filament.actions', [OrderResource::class => ['edit:notes:reword' => PROJECT_AUTHORITY]]);
+        $this->refreshMcpTools();
+
+        expect(collect($this->mcpTools()->definitions)->firstWhere('candidateId', 'filament:'.OrderResource::class.':edit:notes:reword')?->target->withhold)->toContain('body');
+    })->with([
+        'the entry' => [[], ['withhold' => ['body']]],
+        'the related resource' => [[OrderNoteResource::class => [...PROJECT_AUTHORITY, 'withhold' => ['body']]], []],
+        'the owner, through the relationship' => [[OrderResource::class => [...PROJECT_AUTHORITY, 'withhold' => ['notes.body']]], []],
+    ]);
+
     it('is refused for a relationship the owner withholds', function (): void {
         config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => [...PROJECT_AUTHORITY, 'withhold' => ['notes']]]);
         serveRelations([OrderResource::class => ['view:notes' => PROJECT_AUTHORITY]]);

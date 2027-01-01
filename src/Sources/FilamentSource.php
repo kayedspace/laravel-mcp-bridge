@@ -1273,7 +1273,11 @@ class FilamentSource implements PreviewsCalls, Source
                 $action,
                 $this->strings($settings['preview'] ?? null),
                 $relation,
-                $this->strings($this->declaredOn($resource)['settings']['withhold'] ?? null),
+                array_values(array_unique([
+                    ...$this->strings($this->declaredOn($resource)['settings']['withhold'] ?? null),
+                    // On a related record, what its list is kept from showing.
+                    ...($relationship === null ? [] : $this->withheldRelated($resource, $page, $relation ?? 'table', $relationship, $panel)),
+                ])),
                 array_values(array_unique($declaredInput)),
             ),
             suggestedName: match (true) {

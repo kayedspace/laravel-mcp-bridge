@@ -140,9 +140,14 @@ describe('a field another answer brings into the form', function (): void {
         expect(app(ManifestCompiler::class)->compile()->refusals['filament:'.ExpenseResource::class.':edit:save'][0]->message)->toContain('its form asks for a secret')->toContain('lines.value');
 
         ($this->serve)($blocks, ['accept_secrets' => ['lines.value']]);
-        $this->expense->update(['lines' => $lines = [['type' => 'text', 'data' => ['value' => 'open']], ['type' => 'code', 'data' => ['value' => 'hunter2']]]]);
-        expect(($this->save)(['title' => 'Bus', 'lines' => $lines])->isError)->toBeFalse()
-            ->and(json_encode(($this->trail)()))->not->toContain('hunter2');
+        $lines = [['type' => 'text', 'data' => ['value' => 'open']], ['type' => 'code', 'data' => ['value' => 'hunter2']]];
+
+        // Taken the first time, and no list takes the place of a secret that is there.
+        foreach ([false, true] as $isThere) {
+            expect(($this->save)(['title' => 'Bus', 'lines' => $lines])->isError)->toBe($isThere)
+                ->and(json_encode(($this->trail)()))->not->toContain('hunter2')
+                ->and($this->expense->refresh()->lines)->toEqual($lines);
+        }
 
         // Each item has the field its own answer brings.
         Storage::fake('receipts');
@@ -1496,6 +1501,15 @@ describe('a list a person changes in the panel', function (): void {
         expect($answers[0])->toBe($answers[1]);
     });
 
+    it('says what a group takes, and a name as it is', function (): void {
+        ($this->serve)(fn (): array => [Section::make()->statePath('meta')->schema([TextInput::make('note')]), Repeater::make('lines')->schema([TextInput::make('name')])]);
+        $this->expense->update(['lines' => [['name' => 'Pen', 'a.b' => 'p1']]]);
+
+        expect(($this->save)(['meta' => null])->structured['errors']['meta'][0] ?? '')->toBe('[meta] is a group of fields: send the ones to change inside it, such as [meta.note], or leave it out.')
+            ->and(($this->save)(['lines' => [['name' => 'Cap']]])->structured['errors']['lines'][0] ?? '')->toContain('[a.b]')
+            ->and(($this->save)(['lines' => [['name' => 'Pen', 'a.b' => 'p1', 'c.d' => 'x']]])->structured['errors'] ?? [])->toBe(['lines.0.c.d' => ['This form has no [c.d] field an agent can fill.']]);
+    });
+
     it('refuses nothing for a group with a list in it, whatever the items hold', function (?string $pin): void {
         config()->set('mcp-bridge.security.withhold', ['meta.rows.pin_code']);
         ($this->serve)(fn (): array => [Section::make()->statePath('meta')->schema([TextInput::make('note'), Repeater::make('rows')->schema([TextInput::make('label'), Hidden::make('pin_code')])])]);
@@ -1516,28 +1530,69 @@ describe('a list a person changes in the panel', function (): void {
         'a list' => [fn (): Repeater => Repeater::make('more')->schema([TextInput::make('name')]), [['name' => null]]],
     ]);
 
-    it('is read as it was where a group in it has the name of a secret, and the tool accepts what is in it', function (): void {
-        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([Hidden::make('key'), TextInput::make('name'), TextInput::make('token_info.label')])], ['accept_secrets' => ['lines.token_info.label']]);
-        $this->expense->update(['lines' => $lines = [['key' => 'k1', 'name' => 'Pen', 'token_info' => ['label' => 'prod']]]]);
+    it('answers a right guess at what no tool shows as a wrong one', function (array $settings, array $withhold, Closure $fields, Closure $line, bool $isWhole): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([Hidden::make('key'), TextInput::make('name'), ...$fields()])], $settings);
+        config()->set('mcp-bridge.sources.filament.resources', [ExpenseResource::class => ['withhold' => $withhold]]);
+        $answers = array_map(function (?string $guess) use ($line): array {
+            $this->expense->update(['lines' => $lines = [['key' => 'k1', 'name' => 'Pen', ...$line('hunter2')]]]);
+            $result = ($this->save)(['lines' => [['name' => 'Pen', ...($guess === null ? [] : $line($guess))]]]);
 
-        expect(($this->save)(['lines' => [Arr::except($lines[0], 'key')]])->structured['errors'] ?? [])->toBe([])
-            ->and($this->expense->refresh()->lines)->toEqual($lines);
+            return [$result->structured['errors'] ?? [], $this->expense->refresh()->lines == $lines, str_contains((string) json_encode(($this->trail)()), 'hunter')];
+        }, ['hunter2', 'hunter3', null]);
+
+        expect($answers[0])->toBe($answers[1])
+            ->and($answers[0][0])->not->toBe([])
+            ->and([$answers[0][1], $answers[0][2], $answers[2][1]])->toBe([true, false, true])
+            // Left out, it is lost with the list where an agent can fill it, and stays where none can.
+            ->and($answers[2][0] === [])->toBe(! $isWhole);
+    })->with([
+        'a secret the tool accepts' => [['accept_secrets' => ['lines.api_token']], [], fn (): array => [TextInput::make('api_token')], fn (string $value): array => ['api_token' => $value], true],
+        'a password it accepts' => [['accept_secrets' => ['lines.word']], [], fn (): array => [TextInput::make('word')->password()], fn (string $value): array => ['word' => $value], true],
+        'in a group' => [['accept_secrets' => ['lines.api_token.label']], [], fn (): array => [TextInput::make('api_token.label')], fn (string $value): array => ['api_token' => ['label' => $value]], true],
+        'in a block' => [['accept_secrets' => ['lines.blocks.api_token']], [], fn (): array => [Builder::make('blocks')->blocks([Block::make('fare')->schema([TextInput::make('api_token')])])], fn (string $value): array => ['blocks' => [['type' => 'fare', 'data' => ['api_token' => $value]]]], true],
+        'in a list' => [['accept_secrets' => ['lines.stops.api_token']], [], fn (): array => [Repeater::make('stops')->schema([TextInput::make('api_token')])], fn (string $value): array => ['stops' => [['api_token' => $value]]], true],
+        'one it accepts that is disabled' => [['accept_secrets' => ['lines.api_token']], [], fn (): array => [TextInput::make('api_token')->disabled()->dehydrated()], fn (string $value): array => ['api_token' => $value], false],
+        'what the resource withholds' => [[], ['lines.*.salary'], fn (): array => [TextInput::make('salary')], fn (string $value): array => ['salary' => $value], true],
+        'what it withholds and the form disables' => [[], ['lines.*.salary'], fn (): array => [TextInput::make('salary')->disabled()->dehydrated()], fn (string $value): array => ['salary' => $value], false],
+        'what it withholds and the form hides' => [[], ['lines.*.salary'], fn (): array => [Hidden::make('salary')], fn (string $value): array => ['salary' => $value], false],
+        'what it withholds and the form has no field for' => [[], ['lines.*.salary'], fn (): array => [], fn (string $value): array => ['salary' => $value], false],
+        'what it withholds by its name alone' => [[], ['salary'], fn (): array => [TextInput::make('salary')], fn (string $value): array => ['salary' => $value], true],
+        'inside what the form has no field for' => [[], ['lines.*.pay.*.sum'], fn (): array => [], fn (string $value): array => ['pay' => [['sum' => $value]]], false],
+    ]);
+
+    it('answers a right guess at a field outside a list that no tool shows as a wrong one', function (Closure $field, string $as): void {
+        ($this->serve)(fn (): array => [TextInput::make('title'), $field()]);
+        config()->set('mcp-bridge.sources.filament.resources', [ExpenseResource::class => ['withhold' => [$as]]]);
+        $this->expense->update(['answer' => 'hunter2']);
+        [$right, $wrong] = array_map(fn (string $guess): ToolResult => ($this->save)(['title' => 'Bus', 'answer' => $guess]), ['hunter2', 'hunter3']);
+
+        expect([$right->isError, $right->text])->toBe([true, $wrong->text])
+            ->and($this->expense->refresh()->title)->toBe('Taxi');
+    })->with([
+        'a disabled one' => [fn (): TextInput => TextInput::make('answer')->disabled()->dehydrated(), 'answer'],
+        'by its path in an answer' => [fn (): TextInput => TextInput::make('answer')->disabled()->dehydrated(), 'data.answer'],
+        'a Hidden one' => [fn (): Hidden => Hidden::make('answer'), 'answer'],
+    ]);
+
+    it('takes a list with a secret the tool accepts where the record has no items', function (): void {
+        ($this->serve)(fn (): array => [TextInput::make('title'), Repeater::make('lines')->schema([TextInput::make('name'), TextInput::make('api_token')])], ['accept_secrets' => ['lines.api_token']]);
+        $lines = [['name' => 'Pen', 'api_token' => 't1']];
+
+        expect(($this->save)(['lines' => $lines])->structured['errors'] ?? [])->toBe([])
+            ->and($this->expense->refresh()->lines)->toEqual($lines)
+            ->and(($this->create)(['title' => 'Bus', 'lines' => $lines])->structured['errors'] ?? [])->toBe([])
+            ->and(Expense::query()->latest('id')->firstOrFail()->lines)->toEqual($lines);
     });
 
-    it('tells a right guess from a wrong one by no secret of the same name that the tool accepts', function (): void {
-        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('type'), TextInput::make('token'), TextInput::make('price')->disabled()->dehydrated()])], ['accept_secrets' => ['lines.token']]);
-        $this->expense->update(['lines' => [['type' => 'card', 'token' => 't1', 'price' => '10', 'data' => ['token' => 'hunter2']]]]);
-        [$right, $wrong] = array_map(fn (string $guess): array => ($this->save)(['lines' => [['type' => 'other', 'token' => 't1', 'data' => ['token' => $guess]]]])->structured['errors'] ?? [], ['hunter2', 'hunter3']);
+    it('keeps what the resource withholds with an item an agent changes', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([Hidden::make('key'), TextInput::make('name'), TextInput::make('cost')->disabled()->dehydrated()])]);
+        config()->set('mcp-bridge.sources.filament.resources', [ExpenseResource::class => ['withhold' => ['lines.*.cost']]]);
+        $this->expense->update(['lines' => [['key' => 'k1', 'name' => 'Pen', 'cost' => '3'], ['key' => 'k2', 'name' => 'Ink', 'cost' => '5']]]);
 
-        expect($right)->toBe($wrong)->not->toBe([]);
-    });
-
-    it('is read as it was where a block in it holds a secret the tool accepts', function (): void {
-        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([Hidden::make('key'), TextInput::make('name'), Builder::make('blocks')->blocks([Block::make('fare')->schema([TextInput::make('token')])])])], ['accept_secrets' => ['lines.blocks.token']]);
-        $this->expense->update(['lines' => $lines = [['key' => 'k1', 'name' => 'Pen', 'blocks' => [['type' => 'fare', 'data' => ['token' => 't1']]]]]]);
-
-        expect(($this->save)(['lines' => [Arr::except($lines[0], 'key')]])->structured['errors'] ?? [])->toBe([])
-            ->and($this->expense->refresh()->lines)->toEqual($lines);
+        expect(($this->save)(['lines' => [['key' => 'k2', 'name' => 'Cap'], ['key' => 'k1', 'name' => 'Pen']]])->structured['errors'] ?? [])->toBe([])
+            ->and($this->expense->refresh()->lines)->toEqual([['key' => 'k2', 'name' => 'Cap', 'cost' => '5'], ['key' => 'k1', 'name' => 'Pen', 'cost' => '3']])
+            // And is not named where it would be lost.
+            ->and(($this->save)(['lines' => [['name' => 'Hat']]])->text)->not->toContain('cost');
     });
 
     it('is not sent back where a block in it holds a name no agent answers', function (): void {

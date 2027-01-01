@@ -85,6 +85,9 @@ class FilamentAnswers
     /** @var array<string, true> the names of the answers the audit trail keeps to itself */
     protected array $masked = [];
 
+    /** @var array<string, string> the name of a field an agent can fill in the saved items of a list and no tool shows, by the list's state path */
+    protected array $unseen = [];
+
     /** @var array<string, string> why a list sent is not one its field takes, by its state path, kept until every other answer is in and is asked about too */
     protected array $misshapen = [];
 
@@ -95,6 +98,7 @@ class FilamentAnswers
      * @param  array<string, list<TemporaryUploadedFile>>  $files  what was sent for each file field, by its name
      * @param  list<string>  $takesFiles  the names of the fields the tool takes files for
      * @param  list<string>  $withheld  the names no agent fills
+     * @param  list<string>  $unshown  the names the resource withholds from what its tools answer
      * @param  list<string>  $accepted  the names of the secrets the entry takes anyway
      * @param  list<string>  $actors  the names filled from the signed-in person
      * @param  bool  $recordless  whether the form makes a record rather than changing one
@@ -109,6 +113,7 @@ class FilamentAnswers
         protected array $files,
         protected array $takesFiles,
         protected array $withheld,
+        protected array $unshown,
         protected array $accepted,
         protected array $actors,
         protected int|string|null $actor,
@@ -180,7 +185,7 @@ class FilamentAnswers
             // One closed for now can be opened by a hook. One that is never
             // an agent's is refused before any hook runs.
             if ($refused !== [] && ($isFiring || $this->barred)) {
-                throw ValidationException::withMessages(array_map(fn (string $why): array => [$why], $refused));
+                throw ValidationException::withMessages(array_combine(array_map(self::plain(...), array_keys($refused)), array_map(fn (string $why): array => [$why], $refused)));
             }
         }
 
@@ -685,7 +690,7 @@ class FilamentAnswers
             return array_diff($is, $new) !== [] || array_diff($new, $is) !== [];
         };
         // Whether a guess at what no agent is told is right is told by nothing.
-        $told = array_map(fn (array $answer): array => $this->unbarred($name, $answer), $answers);
+        $told = array_map(fn (array $answer): array => $this->unbarred([$name], $answer), $answers);
         $matched = $this->matched($ask, $items, $told, $saved, $kinds, $isEach, $isEach && ! $allowed['move'] && count($items) === count($saved), $isLocking);
         // A new record's items are the form's own, and nobody's to lose.
         $isKept = $held !== null && ! $this->recordless;
@@ -949,7 +954,7 @@ class FilamentAnswers
 
             foreach (array_filter(array_diff_key($closed, $fields), $this->isNothing(...)) as $path => $was) {
                 // What no agent answers is never in a new one.
-                if ($this->barsName(self::name("{$name}.", (string) $path)) === null) {
+                if ($this->barsName($at = self::name("{$name}.", (string) $path)) === null && ! $this->isUnshown(null, $at)) {
                     $this->empties[$name][$type ?? ''][(string) $path] = true;
                 }
             }
@@ -1412,7 +1417,7 @@ class FilamentAnswers
             ));
 
             if ($losses !== []) {
-                $names = implode(', ', array_filter(array_unique($losses), fn (string $path): bool => $this->barsName(self::name("{$name}.", $path)) === null));
+                $names = implode(', ', array_map(self::plain(...), array_filter(array_unique($losses), fn (string $path): bool => $this->barsName($at = self::name("{$name}.", $path)) === null && ! $this->isUnshown($saved[0]->fields[$path] ?? null, $at))));
                 $names = $names === '' ? '' : " [{$names}]";
 
                 return "has items with values no agent fills{$names}, and nothing says which of them item ".($place + 1).' is, so those would be lost: send each item that is there as it was read, with these values and your changes to the others'.($isEach ? '.' : ', and add an item or take one out in a call of its own.');
@@ -1709,16 +1714,22 @@ class FilamentAnswers
                 continue;
             }
 
+            // What nobody could read is not sent back as it was read.
+            $isGuess = ($field === null || ! self::isFillable($field)) && $this->isUnshown($field, $name);
+
             // One that was there keeps it, and can be sent as it was read.
             // Nothing for a group that holds nothing says nothing.
-            if ($field === null && $this->barsName($name) === null && ! $this->isBarredIn($name, $value)
+            if ($field === null && ! $isGuess && $this->barsName($name) === null && ! $this->isBarredIn($name, $value)
                 && ((self::holds($kept, $path) && $this->isSame(self::at($kept, $path), $value)) || ($this->isNothing($value) && $this->isBlank($fields, $within, $path, $before)))) {
                 continue;
             }
 
             if ($field === null) {
                 $this->masked[$name] = true;
-                $refused[$prefix.$path] = "This form has no [{$path}] field an agent can fill.";
+                $inside = array_keys(array_filter($fields, fn (FormField $one, string $at): bool => str_starts_with($at, "{$path}.") && self::isFillable($one) && $this->barsName(self::name($within, $at)) === null, ARRAY_FILTER_USE_BOTH))[0] ?? null;
+                $refused[$prefix.$path] = $inside === null
+                    ? 'This form has no ['.self::plain($path).'] field an agent can fill.'
+                    : '['.self::plain($path).'] is a group of fields: send the ones to change inside it, such as ['.self::plain($inside).'], or leave it out.';
 
                 continue;
             }
@@ -1749,7 +1760,7 @@ class FilamentAnswers
             $isHidden = ! $field instanceof Hidden && ! self::isShown($field);
             $isSame = $this->isHeld($field, self::at($before, $path), $this->keyed($field, $value));
 
-            if (! $field instanceof BaseFileUpload && match (true) {
+            if (! $field instanceof BaseFileUpload && ! $isGuess && match (true) {
                 // Saved as the form holds it, such as a total it works out, but
                 // not what a person could fill until a hook emptied and closed it.
                 $field instanceof Hidden ? $field->isDehydrated() : self::isSaved($field) => $isSame && self::holds($before, $path)
@@ -1762,8 +1773,9 @@ class FilamentAnswers
                 continue;
             }
 
-            $this->masked += $unread;
+            $this->masked += $isGuess ? [$name => true] : $unread;
             $refused[$prefix.$path] = match (true) {
+                $isGuess => 'This form has no ['.self::plain($path).'] field an agent can fill.',
                 $isHidden => "This form does not show [{$path}] for these answers, so it would not be saved; send the answer that shows it as well, or leave it out.",
                 $field instanceof Hidden => "This form has no [{$path}] field an agent can fill.",
                 default => "[{$path}] is disabled in this form, so it cannot be changed here; ".($had === null ? 'leave it out.' : 'this item is one that was there, so send it as it was read.'),
@@ -1776,45 +1788,44 @@ class FilamentAnswers
     /** Whether anything in a value has a name no agent answers. */
     protected function isBarredIn(string $name, mixed $value): bool
     {
-        return is_array($value) && $this->unbarred($name, $value) !== $value;
+        return is_array($value) && $this->unbarred([$name], $value) !== $value;
     }
 
     /**
-     * A value without what it holds under a name no agent answers: an item of
-     * a list by the name its list has, and so is what a block holds.
+     * A value without what it holds under a name no agent answers or is
+     * shown: an item of a list by the name its list has, and so is what a
+     * block holds.
      *
-     * @param  string  $name  the name its field has, by which the tool accepts a secret
+     * @param  list<string>  $names  the names it is known by
      * @param  array<array-key, mixed>  $value
-     * @param  list<string>  $also  what else it can be known by
-     * @param  bool  $isItem  whether it is an item of a list, so it can be a block
      * @return array<array-key, mixed>
      */
-    protected function unbarred(string $name, array $value, array $also = [], bool $isItem = false): array
+    protected function unbarred(array $names, array $value): array
     {
         $isBlock = is_string($value['type'] ?? null);
-        $isOnlyBlock = $isBlock && $isItem && array_diff_key($value, ['type' => true, 'data' => true]) === [];
 
         foreach ($value as $key => $one) {
-            if (is_int($key)) {
-                $value[$key] = is_array($one) ? $this->unbarred($name, $one, $also, isItem: true) : $one;
+            $within = is_int($key) ? $names : [...array_map(fn (string $name): string => "{$name}.{$key}", $names), ...($isBlock && $key === 'data' ? $names : [])];
 
-                continue;
-            }
-
-            $within = array_map(fn (string $as): string => "{$as}.{$key}", [$name, ...$also]);
-            $within = $isBlock && $key === 'data' ? ($isOnlyBlock ? [$name, ...$also, ...$within] : [...$within, $name, ...$also]) : $within;
-            $asked = in_array($within[0], $this->accepted, true) ? [$within[0]] : $within;
-            // A group by the name of a secret can hold what the tool accepts.
-            $isOver = is_array($one) && array_filter($this->accepted, fn (string $as): bool => str_starts_with($as, "{$within[0]}.")) !== [];
-
-            if (! $isOver && array_filter(array_diff($asked, [$name, ...$also]), fn (string $as): bool => $this->barsName($as) !== null) !== []) {
+            if (! is_int($key) && array_filter(array_diff($within, $names), fn (string $name): bool => $this->barsName($name) !== null || $this->isUnshown(null, $name)) !== []) {
                 unset($value[$key]);
             } elseif (is_array($one)) {
-                $value[$key] = $this->unbarred($within[0], $one, array_slice($within, 1));
+                $value[$key] = $this->unbarred($within, $one);
             }
         }
 
         return $value;
+    }
+
+    /**
+     * Whether no tool shows what is under a name, so an agent that sends it
+     * has guessed it: a secret, whether the entry accepts one there or not,
+     * and what the resource withholds from its own tools. It tells nothing of
+     * an item, and a right guess is answered as a wrong one.
+     */
+    protected function isUnshown(?FormField $field, string $name): bool
+    {
+        return $this->runner->isUnshown($name, $this->unshown) || ($field !== null && $this->runner->secret($field, $name) !== null);
     }
 
     /**
@@ -1831,7 +1842,7 @@ class FilamentAnswers
         if ($inside === []) {
             $there = self::at($held, $path);
 
-            return self::holds($held, $path) && $this->isNothing(is_array($there) ? $this->unbarred(self::name($within, $path), $there) : $there);
+            return self::holds($held, $path) && $this->isNothing(is_array($there) ? $this->unbarred([self::name($within, $path)], $there) : $there);
         }
 
         return array_filter($inside, function (FormField $field, string $at) use ($within, $held): bool {
@@ -1840,7 +1851,7 @@ class FilamentAnswers
 
             // A list by its items, whatever is in them.
             return ! $field instanceof Hidden && self::isShown($field) && (is_array($there) ? $there !== [] : ! $this->isNothing($there))
-                && $this->runner->secret($field, $name) === null && $this->barsName($name) === null;
+                && ! $this->isUnshown($field, $name) && $this->barsName($name) === null;
         }, ARRAY_FILTER_USE_BOTH) === [];
     }
 
@@ -1860,7 +1871,7 @@ class FilamentAnswers
         foreach ($fields as $path => $one) {
             $reason = $this->runner->secret($one, $path);
             $this->masked += $reason === null ? [] : [$path => true];
-            $this->guarded += $one instanceof Hidden && $this->barsName($path) !== null ? [$name => true] : [];
+            $this->guarded += ($one instanceof Hidden && $this->barsName($path) !== null) || ($one instanceof FormField && $this->isUnshown($one, $path)) ? [$name => true] : [];
             $secret ??= in_array($path, $this->accepted, true) || $this->runner->keptOut($this->withheld, $path) ? null : $reason;
         }
 
@@ -1894,6 +1905,7 @@ class FilamentAnswers
                 ? null
                 : "[{$name}] holds a file, which no agent sends here; leave [{$name}] out.",
             $secret !== null => self::isSecret($name, $secret),
+            $isList && ($unseen = $this->unseen[(string) $field->getStatePath()] ?? null) !== null => "[{$name}] holds [{$unseen}] in its items, which no tool shows, and a list sent would lose the saved ones; leave [{$name}] out.",
             $isText => "[{$name}] takes an object of keys and values; send {} for none, or leave it out.",
             $actors !== null && $isList => "[{$name}] holds [{$actors}] in its items, which is filled from the signed-in user where a record is made, and a list sent would lose whose each item is; leave [{$name}] out.",
             $actors !== null => "[{$actors}] is filled from the signed-in user, never sent.",
@@ -1931,6 +1943,11 @@ class FilamentAnswers
             foreach (self::answerable($item, $item->getStatePath().'.') as $at => $field) {
                 $within = self::name("{$name}.", (string) $at);
                 $fields = $this->runner->beside($fields, $field instanceof Repeater || $field instanceof BlockList ? $this->listed($field, $within) : [$within => $field]);
+
+                // An agent cannot send back what it was not shown.
+                if (! $this->recordless && ! $this->isStarted && ($isSeen = $this->unseen[(string) $field->getStatePath()] ?? (self::isFillable($field) && $this->isUnshown($field, $within) ? $within : null)) !== null) {
+                    $this->unseen[$path] ??= $isSeen;
+                }
             }
         }
 

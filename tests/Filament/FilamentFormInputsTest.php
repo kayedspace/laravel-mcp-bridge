@@ -937,7 +937,7 @@ describe('an answer to one field of a form', function (): void {
             // The one that was there, as it was read, and a new one.
             $errors = ($this->send)('filament_save_expense', false, ['lines' => [...$saved, ...$as([['count' => 2, ...$extra]])]])->structured['errors'] ?? [];
 
-            expect(array_keys($errors)[0] ?? '')->toStartWith('lines.1.')->toEndWith(str_replace('.', '\\.', (string) key($extra)))
+            expect(array_keys($errors)[0] ?? '')->toStartWith('lines.1.')->toEndWith((string) key($extra))
                 ->and($this->expense->refresh()->lines)->toEqual($saved);
         }
 
