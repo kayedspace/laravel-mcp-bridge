@@ -4,7 +4,9 @@ Every release of `kayedspace/laravel-mcp-bridge`, newest first, in the shape of 
 
 Each entry says what it means for an application that upgrades and does nothing: a new setting keeps today's behaviour unless the entry says it fixes a bug or a security weakness.
 
-## [Unreleased]
+## [0.2.62] - 2027-01-01
+
+One fix, and nothing to do but `composer update`.
 
 ### Fixed
 
@@ -563,6 +565,7 @@ Filament resources and actions as tools, multi-tenant token binding, person-leve
 
 The first release: routes, Artisan commands, jobs, actions, models, resources, remote MCP servers and OpenAPI documents as MCP tools on top of `laravel/mcp`, with scopes and abilities checked at listing and at call, confirmation for destructive work, rate limits, an audit trail, package tokens, a token panel at `/mcp-bridge`, and the `mcp-bridge:*` commands.
 
+[0.2.62]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.61...v0.2.62
 [0.2.61]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.60...v0.2.61
 [0.2.60]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.59...v0.2.60
 [0.2.59]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.58...v0.2.59
