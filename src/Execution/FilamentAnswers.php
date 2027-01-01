@@ -57,7 +57,7 @@ class FilamentAnswers
      */
     protected array $items = [];
 
-    /** @var array<string, array<string, array<string, true>>> what is empty in the items a list had and no field holds, by the list's state path and the item's type */
+    /** @var array<string, array<string, array<string, true>>> what is empty in the items a list had and no field holds, by the list's name and the item's type */
     protected array $empties = [];
 
     /** @var array<string, array{list<string>, list<string>}> every name and value the record has under a name of its own, or none where nobody can tell, and all it has elsewhere */
@@ -655,15 +655,6 @@ class FilamentAnswers
         }
 
         $saved = $this->saved($list, $name, $held ?? []);
-
-        foreach ($saved as $one) {
-            foreach (array_diff_key($one->closed, $one->fields) as $path => $was) {
-                if ($this->isNothing($was)) {
-                    $this->empties[(string) $list->getStatePath()][$one->type ?? ''][(string) $path] = true;
-                }
-            }
-        }
-
         $allowed = $held === null ? null : $this->allowed($list, $saved, $items, $answers);
         $list->rawState($items);
         $schemas = $list->getItems();
@@ -963,6 +954,14 @@ class FilamentAnswers
             [$type, $data, $fields, $paths, $lists, $bare] = $part;
             $blank = $blanks[$type ?? ''] ?? [];
             $closed = array_map(fn (string $path): mixed => self::at($data, $path), array_combine($paths, $paths));
+
+            foreach (array_filter(array_diff_key($closed, $fields), $this->isNothing(...)) as $path => $was) {
+                // What no agent answers is never in a new one.
+                if ($this->barsName(self::name("{$name}.", (string) $path)) === null) {
+                    $this->empties[$name][$type ?? ''][(string) $path] = true;
+                }
+            }
+
             $own = array_filter($closed, fn (mixed $value, string|int $path): bool => ! $this->isLike($default = self::at($blank, (string) $path), $value)
                 && ($this->isSame($default, self::at($again[$type ?? ''] ?? [], (string) $path)) || $this->wasThere($value))
                 && ! (in_array((string) $path, $bare, true) && $this->isMadeUp($name, (string) $path, $value, $all((string) $path))), ARRAY_FILTER_USE_BOTH);
@@ -1640,7 +1639,7 @@ class FilamentAnswers
         $kept = $had ?? [];
 
         // What is empty is nobody's, and a new one is as it was sent.
-        foreach ($one === null ? $this->empties[(string) $list->getStatePath()][$this->typeOf($list, $key)] ?? [] : [] as $path => $isEmpty) {
+        foreach ($one === null ? $this->empties[$name][$this->typeOf($list, $key)] ?? [] : [] as $path => $isEmpty) {
             if (self::holds($answers, $path) && $this->isNothing(self::at($answers, $path))) {
                 [$state, $kept] = array_map(fn (array $of): array => self::put($of, self::steps($path), self::at($answers, $path)), [$state, $kept]);
                 /** @var array<string, mixed> $state */

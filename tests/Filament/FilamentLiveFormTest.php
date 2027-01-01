@@ -1394,6 +1394,19 @@ describe('a list a person changes in the panel', function (): void {
             ->and($this->expense->refresh()->lines)->toBe($lines);
     });
 
+    it('keeps what is empty in its own list wherever it goes, but for a name no agent answers', function (): void {
+        config()->set('mcp-bridge.security.withhold', ['permissions']);
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name'), Repeater::make('stops')->schema([TextInput::make('city')])])]);
+        $this->expense->update(['lines' => [$trip = ['name' => 'Trip', 'stops' => [['city' => 'Giza', 'tags' => []]]], $other = ['name' => 'Other', 'stops' => [['city' => 'Rome']], 'permissions' => []]]]);
+
+        expect(($this->save)(['lines' => $sent = [['name' => 'Other', 'stops' => [['city' => 'Rome']]], [...$trip, 'name' => 'Bus']]])->structured['errors'] ?? [])->toBe([])
+            ->and(array_map(fn (array $line): array => Arr::except($line, 'permissions'), $this->expense->refresh()->lines))->toEqual($sent);
+
+        $this->expense->update(['lines' => [$other]]);
+        ($this->save)(['lines' => [Arr::except($other, 'permissions'), ['name' => 'New', 'stops' => [], 'permissions' => []]]]);
+        expect($this->expense->refresh()->lines[1] ?? [])->not->toHaveKey('permissions');
+    });
+
     it('takes a group of fields or a list back as the nothing it was', function (array $item): void {
         ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name'), TextInput::make('about.ar'), TextInput::make('about.en'), Repeater::make('stops')->simple(TextInput::make('city'))])]);
 
