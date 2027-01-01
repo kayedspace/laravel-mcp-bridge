@@ -93,7 +93,7 @@ A list carries no row ids, so which saved item one that is sent is has to be tol
 | An item sent | Is |
 | --- | --- |
 | With a value no new item could have, such as its key | The saved item that has it, renamed or moved as you like. It keeps its other values |
-| As it was read | That item, with those values or without them. One whose only such values are in a list of its own can have fewer items in that list |
+| As it was read | That item, with those values or without them. One whose only such values are in a list of its own can have fewer items in that list, in a call that adds and renames no other |
 | Where the list's buttons leave nothing else it could be | The one that is left: with no adding, deleting or moving, each is the one in its place |
 | With only a value a person could have typed | Not told by that |
 
