@@ -1312,6 +1312,53 @@ describe('a list a person changes in the panel', function (): void {
         }
     })->with(['of a Repeater' => false, 'of a Builder' => true]);
 
+    it('is a saved item\'s own whatever it is: of a block with no field, empty, or under a name with a dot', function (): void {
+        ($this->serve)(fn (): array => [Builder::make('lines')->blocks([
+            Block::make('import')->schema([TextEntry::make('label')->state('Imported')]),
+            Block::make('fare')->schema([TextInput::make('name')]),
+        ])]);
+        $import = fn (array $data): array => ['type' => 'import', 'data' => $data];
+        $fare = fn (string $name, array $more = []): array => ['type' => 'fare', 'data' => ['name' => $name, ...$more]];
+        $more = ['ref' => 'r1', 'tags' => [], 'v1.2' => 'x', 'meta' => ['v1.2' => 'y', 'empty' => []]];
+
+        foreach ([$this->save, $this->adjust] as $call) {
+            foreach ([
+                [[$import(['ref' => 'r1']), $fare('Pen')], [$import([]), $fare('Cap')], [$import(['ref' => 'r1']), $fare('Cap')]],
+                [[$fare('Pen', $more)], [$fare('Cap', $more)], [$fare('Cap', $more)]],
+                [[$fare('Pen', $more), $fare('Ink')], [$fare('Ink'), $fare('Pen')], [$fare('Ink'), $fare('Pen', $more)]],
+            ] as [$lines, $sent, $kept]) {
+                $this->expense->refresh()->update(['lines' => $lines]);
+
+                expect($call(['lines' => $sent])->structured['errors'] ?? [])->toBe([])
+                    ->and($this->expense->refresh()->lines)->toEqual($kept);
+            }
+        }
+    });
+
+    it('is not sent back where it holds a name no agent answers, whether it was guessed or not', function (array $security, string $name): void {
+        config()->set('mcp-bridge.security', [...config('mcp-bridge.security'), ...$security]);
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name')])]);
+        $line = fn (string $secret): array => ['name' => 'Pen', 'history' => [['at' => 'x'], [$name => $secret]]];
+        $this->expense->update(['lines' => [$line('hunter2')]]);
+        $errors = array_map(fn (string $secret): array => array_values(($this->save)(['lines' => [$line($secret)]])->structured['errors'] ?? []), ['hunter2', 'hunter3']);
+
+        expect($errors[0])->toBe([['This form has no [history] field an agent can fill.']])
+            ->and($errors[1])->toBe($errors[0])
+            ->and(json_encode(($this->trail)()))->not->toContain('hunter');
+        // Left out, it stays where it was.
+        expect(($this->save)(['lines' => [['name' => 'Pen']]])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->lines)->toEqual([$line('hunter2')]);
+    })->with(['withheld' => [['withhold' => ['pin']], 'pin'], 'a secret' => [['redact' => ['api_token']], 'api_token']]);
+
+    it('tells two items apart by what no field holds, whatever the rest of them reads as', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name'), Hidden::make('stamp')])]);
+        $line = fn (string $name, int $of): array => ['name' => $name, 'ref' => "r{$of}", 'stamp' => "s{$of}"];
+        $this->expense->update(['lines' => [$line('Pen', 1), $line('Ink', 2)]]);
+
+        expect(($this->save)(['lines' => [['name' => 'Ink', 'ref' => 'r1'], ['name' => 'Pen', 'ref' => 'r2']]])->structured['errors'] ?? [])->toBe([])
+            ->and($this->expense->refresh()->lines)->toEqual([$line('Ink', 1), $line('Pen', 2)]);
+    });
+
     it('is what a hook had set, though no field holds it', function (): void {
         ($this->serve)(fn (): array => [Repeater::make('lines')->addable(false)->deletable(false)->reorderable(false)->schema([
             TextInput::make('note'), TextInput::make('memo')->disabled(fn (Get $get): bool => $get('open') !== true)->dehydrated(),

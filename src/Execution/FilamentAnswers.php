@@ -26,6 +26,7 @@ use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\FilamentItem;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use ReflectionProperty;
+use stdClass;
 
 /**
  * One call's answers, given to one form the way a person fills it in.
@@ -846,7 +847,7 @@ class FilamentAnswers
             $closed = [];
 
             foreach ($one->closed ?? [] as $path => $value) {
-                Arr::set($closed, $path, $value);
+                $closed = self::put($closed, self::steps((string) $path), $value);
             }
 
             $states[0][] = $row($one?->type, $one->data ?? []);
@@ -907,8 +908,8 @@ class FilamentAnswers
             $paths = array_map(strval(...), array_keys($closed));
             // And what an answer outside the list has opened since, and what
             // the form has no field for, which a person's save keeps as well.
-            $bare = $fields === [] || ! is_array($data) ? [] : array_map(strval(...), array_keys(array_diff_key($this->opened($fields, $data), $fields)));
-            $paths = $fields === [] ? $paths : array_values(array_unique([...$paths, ...$this->shut["{$name}.{$key}"] ?? [], ...$bare]));
+            $bare = is_array($data) ? array_map(strval(...), array_keys(array_diff_key($this->opened($fields, $data, isSaved: true), $fields))) : [];
+            $paths = isset($schemas[$key]) ? array_values(array_unique([...$paths, ...$this->shut["{$name}.{$key}"] ?? [], ...$bare])) : [];
             $lists = [];
 
             foreach ($closed + $open as $path => $field) {
@@ -929,7 +930,7 @@ class FilamentAnswers
         return array_map(function (array $part) use ($blanks, $again): FilamentItem {
             [$type, $data, $fields, $paths, $lists] = $part;
             $blank = $blanks[$type ?? ''] ?? [];
-            $closed = array_map(fn (string $path): mixed => Arr::get($data, $path), array_combine($paths, $paths));
+            $closed = array_map(fn (string $path): mixed => self::at($data, $path), array_combine($paths, $paths));
             $own = array_filter($closed, fn (mixed $value, string|int $path): bool => ! $this->isLike($default = Arr::get($blank, (string) $path), $value)
                 && ($this->isSame($default, Arr::get($again[$type ?? ''] ?? [], (string) $path)) || $this->wasThere($value)), ARRAY_FILTER_USE_BOTH);
 
@@ -1010,8 +1011,8 @@ class FilamentAnswers
      */
     protected function losses(FilamentItem $one, array $answers, ?Closure $isDropped = null): array
     {
-        $losses = array_filter(array_map(strval(...), array_keys($one->own)), fn (string $path): bool => ! Arr::has($answers, $path)
-            || (! $this->isHeld($one->fields[$path] ?? null, $one->own[$path], Arr::get($answers, $path)) && ($isDropped === null || $isDropped($path))));
+        $losses = array_filter(array_map(strval(...), array_keys($one->own)), fn (string $path): bool => ! self::holds($answers, $path)
+            || (! $this->isHeld($one->fields[$path] ?? null, $one->own[$path], self::at($answers, $path)) && ($isDropped === null || $isDropped($path))));
 
         foreach (array_diff_key($one->lists, array_flip($losses)) as $path => $items) {
             $sent = Arr::get($answers, $path);
@@ -1067,6 +1068,12 @@ class FilamentAnswers
      */
     protected function isAsRead(FilamentItem $one, array $answers): bool
     {
+        foreach (array_diff_key($this->opened($one->fields, $answers), $one->fields) as $path => $value) {
+            if (! $this->isSame(self::at($one->data, (string) $path), $value)) {
+                return false;
+            }
+        }
+
         foreach ($one->fields as $path => $field) {
             $path = (string) $path;
 
@@ -1118,10 +1125,10 @@ class FilamentAnswers
         foreach ([...array_keys(array_filter($one->closed, fn (string $path): bool => ($one->fields[$path] ?? null) instanceof Hidden, ARRAY_FILTER_USE_KEY)), ...array_keys($one->closed)] as $path) {
             $path = (string) $path;
             $value = $one->closed[$path];
-            $sent = Arr::get($answers, $path);
+            $sent = self::at($answers, $path);
             $field = $one->fields[$path] ?? null;
 
-            if (! Arr::has($answers, $path)) {
+            if (! self::holds($answers, $path)) {
                 continue;
             }
 
@@ -1490,8 +1497,8 @@ class FilamentAnswers
 
         // What it had closed is there first: a condition can ask for any of it.
         if ($one !== null) {
-            foreach (array_filter(array_map(strval(...), array_keys($one->closed)), fn (string $path): bool => Arr::has($one->data, $path)) as $path) {
-                Arr::set($state, $path, Arr::get($one->data, $path));
+            foreach (array_filter(array_map(strval(...), array_keys($one->closed)), fn (string $path): bool => self::holds($one->data, $path)) as $path) {
+                $state = self::put($state, self::steps($path), self::at($one->data, $path));
             }
 
             /** @var array<string, mixed> $state */
@@ -1616,7 +1623,7 @@ class FilamentAnswers
             }
 
             // One that was there keeps it, and can be sent as it was read.
-            if ($field === null && $had !== null && Arr::has($had, $path) && $this->barsName($name) === null && $this->isSame(Arr::get($had, $path), $value)) {
+            if ($field === null && $had !== null && self::holds($had, $path) && $this->barsName($name) === null && ! $this->isBarredIn($name, $value) && $this->isSame(self::at($had, $path), $value)) {
                 continue;
             }
 
@@ -1677,6 +1684,15 @@ class FilamentAnswers
         return $refused;
     }
 
+    /** Whether anything in a value has a name no agent answers, an item of a list by the name its list has. */
+    protected function isBarredIn(string $name, mixed $value): bool
+    {
+        $paths = is_array($value) ? array_keys(Arr::dot($value)) : [];
+        $names = array_unique(array_map(fn (int|string $path): string => Field::unstarred("{$name}.".preg_replace('/(^|\.)\d+(?=\.|$)/', '$1*', (string) $path)), $paths));
+
+        return array_filter($names, fn (string $one): bool => $this->barsName($one) !== null) !== [];
+    }
+
     /**
      * Why no agent answers a field, whatever the other answers are, or null
      * when one may. Asked of each field where the form has it, in a list's
@@ -1700,8 +1716,7 @@ class FilamentAnswers
         // Nor what an item holds under such a name though the form has no
         // field for it: a list sent back as it was would keep it.
         foreach ($isList ? $this->rows($field, $value) : [] as [, $row]) {
-            $names = array_unique(array_map(fn (int|string $path): string => Field::unstarred("{$name}.".preg_replace('/(^|\.)\d+(?=\.|$)/', '$1*', (string) $path)), array_keys(Arr::dot($row))));
-            $this->guarded += array_filter($names, fn (string $path): bool => $this->barsName($path) !== null) === [] ? [] : [$name => true];
+            $this->guarded += $this->isBarredIn($name, $row) ? [$name => true] : [];
         }
 
         $this->masked += $this->runner->secretName($name) === null ? [] : [$name => true];
@@ -1786,6 +1801,51 @@ class FilamentAnswers
     }
 
     /**
+     * What is at a path of an item. What no field holds can have a dot in its
+     * name, which is no way into a group.
+     *
+     * @param  array<array-key, mixed>  $data
+     */
+    protected static function at(array $data, string $path, mixed $default = null): mixed
+    {
+        foreach (self::steps($path) as $step) {
+            if (! is_array($data) || ! array_key_exists($step, $data)) {
+                return $default;
+            }
+
+            $data = $data[$step];
+        }
+
+        return $data;
+    }
+
+    /** @param  array<array-key, mixed>  $data */
+    protected static function holds(array $data, string $path): bool
+    {
+        return self::at($data, $path, $none = new stdClass) !== $none;
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $data
+     * @param  non-empty-list<string>  $steps
+     * @return array<array-key, mixed>
+     */
+    protected static function put(array $data, array $steps, mixed $value): array
+    {
+        $inner = $data[$steps[0]] ?? null;
+        $rest = array_slice($steps, 1);
+        $data[$steps[0]] = $rest === [] ? $value : self::put(is_array($inner) ? $inner : [], $rest, $value);
+
+        return $data;
+    }
+
+    /** @return non-empty-list<string> */
+    protected static function steps(string $path): array
+    {
+        return array_map(fn (string $step): string => str_replace('\\.', '.', $step), preg_split('/(?<!\\\\)\./', $path) ?: [$path]);
+    }
+
+    /**
      * An item with nothing but its defaults, as its button adds one.
      *
      * @return array<string, mixed>
@@ -1857,13 +1917,14 @@ class FilamentAnswers
     /**
      * What was sent by path, a group of fields opened at every level, so the
      * ones not sent keep what the form holds; the answer to one field, such
-     * as a list, is never opened.
+     * as a list, is never opened. An empty group says nothing, unless it is
+     * what was saved.
      *
      * @param  array<string, FormField>  $fields
      * @param  array<array-key, mixed>  $sent
      * @return array<array-key, mixed>
      */
-    protected function opened(array $fields, array $sent, string $at = ''): array
+    protected function opened(array $fields, array $sent, string $at = '', bool $isSaved = false): array
     {
         $answers = [];
 
@@ -1871,10 +1932,10 @@ class FilamentAnswers
             // A dot in a name is not a way into a group: what is withheld or
             // secret is looked for level by level.
             $path = $at.str_replace('.', '\\.', (string) $name);
-            $group = ! isset($fields[$path]) || array_filter(array_keys($fields), fn (int|string $field): bool => str_starts_with((string) $field, "{$path}.")) !== [];
+            $isOver = array_filter(array_keys($fields), fn (int|string $field): bool => str_starts_with((string) $field, "{$path}.")) !== [];
 
-            if ($group && is_array($value) && ($value === [] || ! array_is_list($value))) {
-                $answers += $this->opened($fields, $value, "{$path}.");
+            if (($isOver || ! isset($fields[$path])) && is_array($value) && ($value === [] ? $isOver || ! $isSaved : ! array_is_list($value))) {
+                $answers += $this->opened($fields, $value, "{$path}.", $isSaved);
             } else {
                 $answers[$path] = $value;
             }
