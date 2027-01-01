@@ -1287,6 +1287,41 @@ describe('a list a person changes in the panel', function (): void {
         'the only one' => [[['key' => 'k1', 'qty' => '1', 'active' => true]], [['qty' => '99', 'active' => false], ['qty' => '2', 'active' => true]]],
     ]);
 
+    it('is a saved item\'s own under a name the form has no field for, as the panel keeps it', function (bool $isBlocks): void {
+        [$list, $as] = [
+            fn (array $schema): Component => $isBlocks ? Builder::make('lines')->blocks([Block::make('fare')->schema($schema)]) : Repeater::make('lines')->schema($schema),
+            fn (array $line): array => $isBlocks ? ['type' => 'fare', 'data' => $line] : $line,
+        ];
+        ($this->serve)(fn (): array => [$list([TextInput::make('name'), Group::make([TextInput::make('note')])->statePath('more')])]);
+        $line = fn (string $name, string $ref): array => $as(['name' => $name, 'more' => ['note' => 'x', 'ref' => $ref], 'left' => null]);
+        $read = fn (string $name): array => $as(['name' => $name, 'more' => ['note' => 'x']]);
+
+        foreach ([$this->save, $this->adjust] as $call) {
+            $this->expense->refresh()->update(['lines' => $lines = [$line('Pen', 'r1'), $line('Ink', 'r2')]]);
+
+            foreach ([[$read('Pen'), $read('Ink')], [$read('Ink'), $read('Pen')], [$line('Cap', 'r1'), $read('Ink')]] as $at => $sent) {
+                expect($call(['lines' => $sent])->structured['errors'] ?? [])->toBe([])
+                    ->and($this->expense->refresh()->lines)->toEqual([$lines, array_reverse($lines), [$line('Cap', 'r1'), $line('Ink', 'r2')]][$at]);
+                $this->expense->update(['lines' => $lines]);
+            }
+
+            // Nothing says whose it was, nor does a name of nobody's.
+            expect(last($call(['lines' => [$read('Cap'), $read('Ink')]])->structured['errors'] ?? [['']])[0])->toContain('[more.ref]')
+                ->and(array_key_first($call(['lines' => [$line('Pen', 'r3'), $read('Ink')]])->structured['errors'] ?? []))->toEndWith('more.ref')
+                ->and($this->expense->refresh()->lines)->toEqual($lines);
+        }
+    })->with(['of a Repeater' => false, 'of a Builder' => true]);
+
+    it('is what a hook had set, though no field holds it', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->addable(false)->deletable(false)->reorderable(false)->schema([
+            TextInput::make('note'), TextInput::make('memo')->disabled(fn (Get $get): bool => $get('open') !== true)->dehydrated(),
+        ])]);
+        $this->expense->update(['lines' => [['note' => 'red', 'memo' => 'm', 'open' => true]]]);
+
+        expect(($this->save)(['lines' => [['note' => 'blue', 'memo' => 'n']]])->structured['errors'] ?? [])->toBe([])
+            ->and($this->expense->refresh()->lines)->toEqual([['note' => 'blue', 'memo' => 'n', 'open' => true]]);
+    });
+
     it('is nothing to lose where it was saved before its list had such a field', function (): void {
         ($this->serve)(fn (): array => [Repeater::make('lines')->schema([Hidden::make('key')->default(fn (): string => (string) Str::uuid()), TextInput::make('name')])]);
 

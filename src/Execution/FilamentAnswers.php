@@ -899,8 +899,10 @@ class FilamentAnswers
             $closed = array_filter($fields, self::isClosed(...));
             $open = array_filter(array_diff_key($fields, $closed), self::isFillable(...));
             $paths = array_map(strval(...), array_keys($closed));
-            // And what an answer outside the list has opened since.
-            $paths = $fields === [] ? $paths : array_values(array_unique([...$paths, ...$this->shut["{$name}.{$key}"] ?? []]));
+            // And what an answer outside the list has opened since, and what
+            // the form has no field for, which a person's save keeps as well.
+            $bare = $fields === [] || ! is_array($data) ? [] : array_map(strval(...), array_keys(array_diff_key($this->opened($fields, $data), $fields)));
+            $paths = $fields === [] ? $paths : array_values(array_unique([...$paths, ...$this->shut["{$name}.{$key}"] ?? [], ...$bare]));
             $lists = [];
 
             foreach ($closed + $open as $path => $field) {
@@ -1123,7 +1125,7 @@ class FilamentAnswers
             }
 
             if ($this->isHeld($field, $value, $sent)) {
-                $told = $told || $isSign($one, $path, $sent) || ($isRefused($path) && $isShut($path));
+                $told = $told || $isSign($one, $path, $sent) || ($isRefused($path) && ($field === null || $isShut($path)));
             } elseif ($field instanceof Hidden) {
                 return null;
             } else {
@@ -1604,6 +1606,11 @@ class FilamentAnswers
             // was sent, unless it is one no agent is even asked about, or the
             // tool could not say that it is not an input.
             if (! $this->perRecord && in_array($name, $this->actors, true) && ! $this->runner->keptOut($this->withheld, $name)) {
+                continue;
+            }
+
+            // One that was there keeps it, and can be sent as it was read.
+            if ($field === null && $had !== null && Arr::has($had, $path) && $this->barsName($name) === null && $this->isSame(Arr::get($had, $path), $value)) {
                 continue;
             }
 
