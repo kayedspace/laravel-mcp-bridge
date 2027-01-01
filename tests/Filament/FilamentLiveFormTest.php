@@ -1474,6 +1474,14 @@ describe('a list a person changes in the panel', function (): void {
         'a secret' => [[], ['redact' => ['pin_code']]],
     ]);
 
+    it('is read as it was where a block in it holds a secret the tool accepts', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([Hidden::make('key'), TextInput::make('name'), Builder::make('blocks')->blocks([Block::make('fare')->schema([TextInput::make('token')])])])], ['accept_secrets' => ['lines.blocks.token']]);
+        $this->expense->update(['lines' => $lines = [['key' => 'k1', 'name' => 'Pen', 'blocks' => [['type' => 'fare', 'data' => ['token' => 't1']]]]]]);
+
+        expect(($this->save)(['lines' => [Arr::except($lines[0], 'key')]])->structured['errors'] ?? [])->toBe([])
+            ->and($this->expense->refresh()->lines)->toEqual($lines);
+    });
+
     it('is not sent back where a block in it holds a name no agent answers', function (): void {
         config()->set('mcp-bridge.security.withhold', ['blocks.pin']);
         ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name'), Builder::make('blocks')->blocks([Block::make('fare')->schema([TextInput::make('label')])])])]);

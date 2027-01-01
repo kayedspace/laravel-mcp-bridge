@@ -1776,7 +1776,8 @@ class FilamentAnswers
         foreach ($value as $key => $one) {
             $within = is_int($key) ? $names : [...array_map(fn (string $name): string => "{$name}.{$key}", $names), ...($isBlock && $key === 'data' ? $names : [])];
 
-            if (! is_int($key) && array_filter($within, fn (string $name): bool => ! in_array($name, $names, true) && $this->barsName($name) !== null) !== []) {
+            // What the tool accepts is accepted by the one name its field has.
+            if (! is_int($key) && array_filter(array_intersect($within, $this->accepted) ?: $within, fn (string $name): bool => ! in_array($name, $names, true) && $this->barsName($name) !== null) !== []) {
                 unset($value[$key]);
             } elseif (is_array($one)) {
                 $value[$key] = $this->unbarred($within, $one);
