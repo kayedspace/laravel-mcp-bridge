@@ -1458,6 +1458,22 @@ describe('a list a person changes in the panel', function (): void {
         }
     })->with(['withheld' => [['withhold' => ['pin']], 'pin'], 'a secret' => [['redact' => ['api_token']], 'api_token']]);
 
+    it('takes nothing for a group whatever it holds under a name no agent answers', function (array $settings, array $security): void {
+        config()->set('mcp-bridge.security', [...config('mcp-bridge.security'), ...$security]);
+        ($this->serve)(fn (): array => [Section::make()->statePath('meta')->schema([TextInput::make('note'), $settings === [] ? Hidden::make('pin_code') : TextInput::make('pin_code')])], $settings);
+        $answers = array_map(function (?string $pin): array {
+            $this->expense->update(['meta' => ['note' => null, 'pin_code' => $pin]]);
+
+            return [($this->save)(['meta' => null])->isError, $this->expense->refresh()->meta['pin_code']];
+        }, [null, 'hunter2']);
+
+        expect($answers)->toBe([[false, null], [false, 'hunter2']]);
+    })->with([
+        'kept from the tool' => [['withhold_input' => ['meta.pin_code']], []],
+        'withheld' => [[], ['withhold' => ['pin_code']]],
+        'a secret' => [[], ['redact' => ['pin_code']]],
+    ]);
+
     it('is not sent back where a block in it holds a name no agent answers', function (): void {
         config()->set('mcp-bridge.security.withhold', ['blocks.pin']);
         ($this->serve)(fn (): array => [Repeater::make('lines')->schema([TextInput::make('name'), Builder::make('blocks')->blocks([Block::make('fare')->schema([TextInput::make('label')])])])]);

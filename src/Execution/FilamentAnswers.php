@@ -1688,10 +1688,13 @@ class FilamentAnswers
             }
 
             // One that was there keeps it, and can be sent as it was read.
-            // Nothing for a group that holds nothing says nothing.
+            // Nothing for a group that holds nothing says nothing, whatever
+            // it holds under a name no agent answers, which is not told.
+            $there = self::at($before, $path);
+
             if ($field === null && $this->barsName($name) === null && ! $this->isBarredIn($name, $value)
                 && ((self::holds($kept, $path) && $this->isSame(self::at($kept, $path), $value))
-                    || ($this->isNothing($value) && self::holds($before, $path) && $this->isNothing(self::at($before, $path))))) {
+                    || ($this->isNothing($value) && self::holds($before, $path) && $this->isNothing(is_array($there) ? $this->unbarred([$name], $there) : $there)))) {
                 continue;
             }
 
