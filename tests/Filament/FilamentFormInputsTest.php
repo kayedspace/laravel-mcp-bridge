@@ -723,6 +723,8 @@ describe('an answer to one field of a form', function (): void {
     });
 
     it('changes and clears choices kept in a relationship, and the fields of a related record', function (Closure $choices): void {
+        // Filament asks for distinct rows, and PostgreSQL compares no json.
+        Schema::dropColumns('expenses', ['lines', 'meta']);
         serveExpenseForm(fn (): array => [
             TextInput::make('title'),
             $choices(),

@@ -107,6 +107,11 @@ it('has no address and no tool until links are switched on', function (): void {
 });
 
 it('is a finding of doctor\'s while the table a file is staged in has not its columns', function (): void {
+    // It counts the rows of each, and PostgreSQL ends a test's transaction at a table that is not there.
+    foreach (['mcp_bridge_audit' => createAuditTable(...), 'mcp_bridge_kills' => createKillsTable(...), 'mcp_bridge_tokens' => createTokensTable(...)] as $table => $create) {
+        Schema::hasTable($table) || $create();
+    }
+
     $found = fn (): bool => collect(app(Checkup::class)->tables())->contains(fn (Check $check): bool => $check->label === 'Upload columns' && ! $check->ok);
 
     expect($found())->toBeFalse();
