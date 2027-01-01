@@ -1505,6 +1505,42 @@ describe('a list a person changes in the panel', function (): void {
             ->and($this->expense->refresh()->lines)->toBe([$block(true, 'Cap 2', '3'), $note('A'), $note('B'), $block(false, 'Pen 2', '9')]);
     });
 
+    it('is told by what one of them has locked, though an answer locks the one in its place as well', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->addable(false)->deletable(false)->schema([
+            Hidden::make('locked'), TextInput::make('category'), TextInput::make('name'),
+            TextInput::make('price')->disabled(fn (Get $get): bool => $get('locked') || $get('category') === 'trade')->dehydrated(),
+        ])]);
+        $of = fn (bool $locked, string $category, string $name, string $price): array => ['locked' => $locked, 'category' => $category, 'name' => $name, 'price' => $price];
+        $this->expense->update(['lines' => [$of(true, 'retail', 'Cap', '3'), $of(false, 'retail', 'Pen', '9'), $of(false, 'retail', 'Ink', '7')]]);
+        $lines = [$of(false, 'trade', 'Pen 2', '9'), $of(true, 'retail', 'Cap 2', '3'), $of(false, 'retail', 'Ink 2', '7')];
+
+        expect(($this->save)(['lines' => array_map(fn (array $line): array => array_diff_key($line, ['locked' => true]), $lines)])->structured['errors'] ?? [])->toBe([])
+            ->and($this->expense->refresh()->lines)->toBe($lines);
+    });
+
+    it('is told by what one of them has locked, though the one in its place does not show it', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->addable(false)->schema([
+            Hidden::make('locked'), TextInput::make('name'), Toggle::make('is_priced'),
+            TextInput::make('price')->visible(fn (Get $get): bool => (bool) $get('is_priced'))->disabled(fn (Get $get): bool => (bool) $get('locked'))->dehydrated(),
+        ])]);
+        $pen = ['name' => 'Pen', 'is_priced' => false];
+        $cap = fn (string $name): array => ['name' => $name, 'is_priced' => true, 'price' => '3'];
+        $this->expense->update(['lines' => [['locked' => false, ...$pen], ['locked' => false, 'name' => 'Ink', 'is_priced' => true, 'price' => '2'], ['locked' => true, ...$cap('Cap')]]]);
+
+        expect(($this->save)(['lines' => [$pen, $cap('Cap 2')]])->structured['errors'] ?? [])->toBe([])
+            ->and($this->expense->refresh()->lines)->toBe([['locked' => false, ...$pen], ['locked' => true, ...$cap('Cap 2')]]);
+    });
+
+    it('is read as it was with nothing for a field it does not show, whatever the record still has there', function (): void {
+        ($this->serve)(fn (): array => [Repeater::make('lines')->schema([
+            Hidden::make('key'), TextInput::make('name'), Toggle::make('is_noted'), TextInput::make('note')->visible(fn (Get $get): bool => (bool) $get('is_noted')),
+        ])]);
+        $this->expense->update(['lines' => [['key' => 'k1', 'name' => 'Pen', 'is_noted' => false, 'note' => 'stale']]]);
+
+        expect(($this->save)(['lines' => [['name' => 'Pen', 'is_noted' => false, 'note' => null]]])->structured['errors'] ?? [])->toBe([])
+            ->and($this->expense->refresh()->lines[0]['key'])->toBe('k1');
+    });
+
     it('is nobody\'s where the list in it is as the form started it', function (): void {
         ($this->serve)(fn (): array => [TextInput::make('title')]);
         ExpenseResource::$actions = fn (): array => [

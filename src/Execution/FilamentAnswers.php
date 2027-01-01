@@ -688,9 +688,15 @@ class FilamentAnswers
         $ask = function (int|string $key, ?int $place) use ($list, $schemas, $name, $answers, $saved, &$asked): array {
             return $asked[$key][$place ?? 'new'] ??= $this->asked($list, $schemas[$key], $key, $name, $answers[$key], $place === null ? null : $saved[$place]);
         };
+        $isLocking = function (int|string $key, int $place) use ($list, $schemas, $name, $saved): bool {
+            $one = $saved[$place];
+            [$is, $new] = array_map(fn (?FilamentItem $as): array => $this->asked($list, $schemas[$key], $key, $name, $one->data, $as)['closed'], [$one, null]);
+
+            return $one->closed !== [] && (array_diff($is, $new) !== [] || array_diff($new, $is) !== []);
+        };
         // Whether a guess at what no agent is told is right is told by nothing.
         $told = array_map(fn (array $answer): array => $this->unbarred([$name], $answer), $answers);
-        $matched = $this->matched($ask, $items, $told, $saved, $kinds, $isEach, $isEach && ! $allowed['move'] && count($items) === count($saved));
+        $matched = $this->matched($ask, $items, $told, $saved, $kinds, $isEach, $isEach && ! $allowed['move'] && count($items) === count($saved), $isLocking);
         // A new record's items are the form's own, and nobody's to lose.
         $isKept = $held !== null && ! $this->recordless;
         $whys[] = $isKept ? $this->lost($ask, $name, $saved, $items, $told, $matched, $isEach) : null;
@@ -1142,7 +1148,8 @@ class FilamentAnswers
     protected function isAsRead(FilamentItem $one, array $answers): bool
     {
         foreach (array_diff_key($this->opened($one->fields, $answers), $one->fields) as $path => $value) {
-            if (! $this->isSame(self::at($one->data, (string) $path), $value)) {
+            // Nothing for a field the form does not show says nothing.
+            if (! $this->isSame(self::at($one->data, (string) $path), $value) && (! $this->isNothing($value) || array_key_exists($path, $one->closed))) {
                 return false;
             }
         }
@@ -1258,9 +1265,10 @@ class FilamentAnswers
      * @param  list<int>  $kinds
      * @param  bool  $isEach  whether each is one that was there, since none could be added, or none was
      * @param  bool  $isPinned  whether each is the one in its place, since none could be moved either
+     * @param  Closure(int|string, int): bool  $isLocking  whether what no agent fills of the saved one in a place opens or closes a field of it, asked where an item sent is
      * @return array<array-key, int>
      */
-    protected function matched(Closure $ask, array $items, array $answers, array $saved, array $kinds, bool $isEach, bool $isPinned): array
+    protected function matched(Closure $ask, array $items, array $answers, array $saved, array $kinds, bool $isEach, bool $isPinned, Closure $isLocking): array
     {
         $could = $read = $matched = $torn = [];
         $heres = array_flip(array_keys($items));
@@ -1269,13 +1277,14 @@ class FilamentAnswers
         // is. Asking each item sent of each saved one takes long, and only
         // then does a new one not answer for them all.
         $shut = fn (int|string $key, ?int $place): array => [...$ask($key, $place)['closed'], ...$ask($key, $place)['refused']];
-        $isLocked = function () use (&$locked, $items, $saved, $shut): bool {
-            return $locked ??= array_filter($saved, function (FilamentItem $one, int $place) use ($items, $shut): bool {
-                // By the one in its place, or else any other that could be it.
+        $isLocked = function () use (&$locked, $items, $saved, $shut, $isLocking): bool {
+            return $locked ??= array_filter($saved, function (FilamentItem $one, int $place) use ($items, $shut, $isLocking): bool {
+                // By the one in its place, or else any other that could be it,
+                // and by what it held, where the answers of that one hide it.
                 $keys = array_keys(array_filter($items, fn (array $item): bool => ($item['type'] ?? null) === $one->type));
                 $key = in_array($here = array_keys($items)[$place] ?? null, $keys, true) ? $here : $keys[0] ?? null;
 
-                return $key !== null && (array_diff($shut($key, $place), $shut($key, null)) !== [] || array_diff($shut($key, null), $shut($key, $place)) !== []);
+                return $key !== null && (array_diff($shut($key, $place), $shut($key, null)) !== [] || array_diff($shut($key, null), $shut($key, $place)) !== [] || $isLocking($key, $place));
             }, ARRAY_FILTER_USE_BOTH) !== [];
         };
 
