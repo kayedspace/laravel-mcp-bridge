@@ -57,7 +57,7 @@ Each list needs a scope and an ability of its own. The resource's are never borr
 | Never serve it | `#[McpIgnore]` | `exclude` |
 
 - **The attributes serve the list for every resource that shows the class**, on a panel `sources.filament.panel` names. An entry adds to them for one resource, as it does for [a resource](/sources/filament#when-both-are-there).
-- **They are about the list alone.** What the relation manager's buttons do is declared on the resource, with [`#[McpAction]`](/sources/filament-actions#declare-an-action).
+- **They are about the list alone.** Each button is declared beside them, with an [`#[McpAction]`](/sources/filament-actions#declare-an-action) that has its own scopes and abilities.
 - **A relation manager on both pages** is served from the view page, unless an entry names the edit page. Two entries for one relationship want one name: one is served, the other refused as `MCP_BRIDGE_NAME_TAKEN`.
 - **An entry is refused** when it has neither of the two forms, when its page or relationship does not exist, or when no column can be read without a request.
 

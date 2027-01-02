@@ -76,14 +76,25 @@ The scope and the ability cover every operation of the model: there are no per-o
 | The rules of a write | `#[McpInput(CourseStoreRequest::class)]` | None |
 | Filters, sorts, page size | `#[AllowFilter]`, `#[AllowSort]`, `#[Paginate]` | None: `output.max_items` caps every list |
 | Relations | `#[AllowInclude]` | None |
-| Confirmation | `#[McpConfirm]`, for every operation of the model | None: `security.destructive` is for every tool |
-| Rate limit | `#[McpRateLimit(10)]` | `rate_limit`, one limit or `['read' => ..., 'write' => ...]` |
+| Confirmation | `#[McpConfirm]`, for every operation of the model | `confirm` in [its entry](/reference/configuration#classes). `security.destructive` is for every tool |
+| Rate limit | `#[McpRateLimit(10)]` | `rate_limit`, one limit or `['read' => ..., 'write' => ...]`, or one limit in [its entry](/reference/configuration#classes) |
 | An input's description, or hiding one | `#[McpParam]` | None |
 | Server | `#[McpGroup('catalogue')]`, for a server whose `groups` claims it | `server` |
 | Keys left out of the answer | `$hidden`, `#[McpOutput(withhold:)]` | None: `security.withhold` is for every tool |
-| Never served | `#[McpIgnore]` | None |
+| Never served | `#[McpIgnore]` | `exclude` in [its entry](/reference/configuration#classes) |
 
-An attribute beats the source's setting. A `description` on `#[McpTool]` is not read, since each operation describes itself, and the lint says so.
+A `description` on `#[McpTool]` is not read, since each operation describes itself, and the lint says so.
+
+An attribute beats the source's setting. An entry under [`classes`](/reference/configuration#classes) holds one class back without touching its code, and never serves one:
+
+```php
+// config/mcp-bridge.php
+'classes' => [
+    App\Models\Course::class => ['confirm' => true, 'rate_limit' => '30/minute'],
+],
+```
+
+What it says holds for every operation of the model.
 
 ## The schema comes from the model
 

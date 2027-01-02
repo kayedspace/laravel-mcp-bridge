@@ -7,7 +7,7 @@ An agent chooses a tool by its name and description, so names are compiled with 
 First match wins:
 
 1. For a route, the `name` of its [entry](/sources/route#three-places-to-declare-a-route) under `routes`.
-2. The explicit name: `#[McpTool(name: 'publish_course')]`.
+2. The explicit name: `#[McpTool(name: 'publish_course')]`, or for a Filament action the `name` of its [entry or `#[McpAction]`](/sources/filament-actions#what-the-tool-is-called).
 3. A name derived from the source.
 4. For anything without a derivable name, the candidate id with separators turned into underscores.
 
@@ -45,7 +45,7 @@ Snake case is what an MCP tool name conventionally looks like. The other two are
 | Rule | Effect |
 | --- | --- |
 | Style | The prefix is joined to the name and the result takes `naming.style`, so it reads as one name: `model_get_course`, `modelGetCourse` or `model-get-course`. |
-| Explicit names | A name given in `#[McpTool(name: ...)]` is never prefixed where the source takes it. A model names one tool per operation and takes no single name, so its tools stay prefixed. |
+| Explicit names | A name given in `#[McpTool(name: ...)]` or `#[McpAction(name: ...)]` is never prefixed where the source takes it. A model names one tool per operation and takes no single name, so its tools stay prefixed. |
 | Other sources | Only sources listed get a prefix. Route tools keep their names. Remote and OpenAPI tools carry their server or document key instead, as in the table above. |
 | Switching it off | Set the source's entry to an empty string, or remove it. |
 
@@ -53,7 +53,7 @@ Snake case is what an MCP tool name conventionally looks like. The other two are
 
 Sources compile in a fixed order: `route`, `command`, `job`, `action`, `model`, `filament`, `resource`, `remote`, `openapi`, then third-party sources by key (`SourceRegistry::PRECEDENCE`). The first candidate to claim a name keeps it. A later candidate that wants the same name is refused with `MCP_BRIDGE_NAME_TAKEN`, naming the candidate that holds it, rather than shadowing it.
 
-A collision costs that one tool, never the build. `mcp-bridge:cache` succeeds and every other tool is served, so a refused tool is easy to miss: `mcp-bridge:tools --refused` lists it with the fix in the message. `mcp-bridge:lint` reports a collision as the error `MCP_BRIDGE_LINT_COLLISION`, so CI catches it. Resolve it by giving one of them `#[McpTool(name: ...)]`, or for the tools of a Filament panel a `prefix` in the panel's [entry](/sources/filament-panels#settings-of-one-panel).
+A collision costs that one tool, never the build. `mcp-bridge:cache` succeeds and every other tool is served, so a refused tool is easy to miss: `mcp-bridge:tools --refused` lists it with the fix in the message. `mcp-bridge:lint` reports a collision as the error `MCP_BRIDGE_LINT_COLLISION`, so CI catches it. Resolve it by giving one of them `#[McpTool(name: ...)]`, a Filament action `#[McpAction(name: ...)]`, or for the tools of a Filament panel a `prefix` in the panel's [entry](/sources/filament-panels#settings-of-one-panel).
 
 ## Groups
 
@@ -63,6 +63,8 @@ A group is a label on a tool. Declare one with [`#[McpGroup]`](/reference/attrib
 #[McpGroup('reports')]
 class ReportController { /* ... */ }
 ```
+
+A route takes them from `groups` in its [`routes` entry](/sources/route#three-places-to-declare-a-route) as well.
 
 When a tool declares none, the group falls back, in order, to:
 

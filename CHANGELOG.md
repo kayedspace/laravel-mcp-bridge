@@ -4,6 +4,23 @@ Every release of `kayedspace/laravel-mcp-bridge`, newest first, in the shape of 
 
 Each entry says what it means for an application that upgrades and does nothing: a new setting keeps today's behaviour unless the entry says it fixes a bug or a security weakness.
 
+## [Unreleased]
+
+### Upgrading
+
+- Rebuild the manifest with `php artisan mcp-bridge:cache` (or `optimize`). One that v0.2.62 cached is still read, so nothing below holds until then, the exclusions included.
+
+### Added
+
+- **Breaking: `#[McpAction]` is also read on the class that has the button**: a page of the resource, or a relation manager. There its entry leaves out what the class says already: `#[McpAction('refund', ...)]` on the edit page is `edit:refund`, and `#[McpAction('close', ...)]` on a relation manager is its `close` button. The whole key works there too, and chooses the page. A relation manager several resources use serves the action on each of them, and one on the resource or in configuration adds to it. Such an attribute was ignored before, so one you already have there starts to serve a tool: run `php artisan mcp-bridge:tools` to see what was added. The scope and ability of a relation manager's list are not borrowed for its actions. `mcp-bridge:lint` reports any other attribute beside it on a page, which does nothing there.
+- **Breaking: an entry under `routes` takes `scopes` and `groups`**, in the file and in `McpBridge::routes()`, added to those `#[McpScope]` and `#[McpGroup]` declare. Before, an entry had no way to ask for a scope or to choose the server. **Check your entries for either key**: it was ignored, and is now read, so a caller whose token lacks that scope no longer sees the tool. A scope there is asked for **instead of** the one `security.default_scopes` gives, as with `#[McpScope]`, so a token that lacks the default one may now call the tool.
+- **An entry under `classes` holds one command, job, action or model back**, keyed by its class: `exclude`, `confirm` and `rate_limit`. It changes a tool without touching its code and never serves one, which still takes the attributes on the class. `mcp-bridge:lint` reports an entry that changes nothing as `MCP_BRIDGE_LINT_UNKNOWN_CLASS`.
+- **A Filament action's tool can be given a name**: `name` on `#[McpAction]` and in its entry under `actions`. Two actions that share a name, such as `archive` on the edit page and in the table, can now both be served; before, one was refused. A tool given no name keeps the one it has, and naming one serves no other.
+
+### Fixed
+
+- **Breaking: an excluded Filament resource serves no action and no list of related records**, one its own entry lists included, as the documentation says. Before, `exclude` or `#[McpIgnore]` on the resource took out its list and get tools, and what an entry under `actions` or `relations` names was still served. To keep such a tool, take the exclusion off: a resource nobody lists serves no list and no get anyway, except under `expose = all`. In every release that serves Filament actions.
+
 ## [0.2.62] - 2027-01-01
 
 One fix, and nothing to do but `composer update`.

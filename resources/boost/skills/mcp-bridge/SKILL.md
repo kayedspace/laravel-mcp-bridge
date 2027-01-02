@@ -76,6 +76,11 @@ class RecalculateStats extends Command { /* unchanged */ }
 Enable the source in `config/mcp-bridge.php` (`sources.command.enabled`), and
 a model additionally needs a policy with a method for each operation.
 
+An entry under `classes` in that file, keyed by the class, holds one back
+without touching its code: `exclude`, `confirm` and `rate_limit`. It never
+serves a class. A route's entry under `routes` can opt it in, and takes
+`scopes`, `abilities` and `groups` as well.
+
 An action or job that takes a user model has to say whose it is:
 `#[McpParam('actor', fromAuth: true)]` passes the caller, and
 `fromAuth: false` makes it an id the agent sends. Without one of them the
@@ -84,7 +89,8 @@ names the FormRequest that validates `$data` with `#[McpInput]`.
 
 A Filament resource becomes a list and a get tool, the table of a relation
 manager a read tool, and a button or a create or edit page a change tool.
-Declare them with attributes, the actions on the resource class:
+Declare them with attributes, an action on the resource class or on the page
+or relation manager that has its button:
 
 ```php
 #[McpTool]
@@ -98,6 +104,7 @@ class OrderResource extends Resource { /* unchanged */ }
 #[McpTool]
 #[McpScope('orders:read')]
 #[McpAbility('view-orders')]
+#[McpAction('create', scopes: ['notes:write'], abilities: ['write-notes'])]
 class NotesRelationManager extends RelationManager { /* unchanged */ }
 ```
 
@@ -106,10 +113,12 @@ Or in `sources.filament` of the config file, under `resources`, `relations`
 case. Attributes and entries add up. Turn on `sources.filament.enabled` and
 name the panel either way.
 
-- An action's key is where a person clicks: `index:`, `edit:`, `view:` or
+- On the resource and in configuration an action's key is where a person clicks: `index:`, `edit:`, `view:` or
   `table:<action>`, `create:create`, `edit:save`,
   `edit:<relationship>:<action>`, and `<page>:<action>` or
-  `<page>:table:<action>` on a `ManageRelatedRecords` page.
+  `<page>:table:<action>` on a `ManageRelatedRecords` page. Beside the button
+  it is what follows the page and the relationship: `refund`, `table:archive`.
+- `name:` gives an action's tool its own name, where two would share one.
 - The whole panel at once is `expose => 'all'` with `scopes.read` and
   `scopes.write`. The model policy then decides, or the resource's own
   `canAccess()` with `authority => 'resource'`. `#[McpIgnore]` or

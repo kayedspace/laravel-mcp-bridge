@@ -78,6 +78,8 @@ class Linter
         $exposed = 0;
         // The names the route source found, when it ran.
         $routes = null;
+        // The commands, jobs, actions and models that opt in.
+        $classes = [];
 
         foreach ($this->sources->enabled() as $key => $source) {
             if ($only !== null && $key !== $only) {
@@ -95,6 +97,17 @@ class Linter
             foreach ($source->discover() as $candidate) {
                 if ($routes !== null && $candidate->target instanceof RouteTarget && $candidate->target->routeName !== null) {
                     $routes[$candidate->target->routeName] = true;
+                }
+
+                if (in_array($key, ['command', 'job', 'action', 'model'], true) && ($candidate->meta['opted_in'] ?? false) === true) {
+                    $classes[] = $candidate->meta['command'] ?? $candidate->meta['class'] ?? null;
+                }
+
+                // Said once of the page, whose actions may all be refused.
+                foreach ($this->unreadOnPage($candidate) as $finding) {
+                    if (! in_array($finding, $findings)) {
+                        $findings[] = $finding;
+                    }
                 }
 
                 // The same two questions the compiler asks, in the same
@@ -140,9 +153,10 @@ class Linter
             }
         }
 
-        // One source holds only a part of what a server serves.
+        // One source holds only a part of what a server serves, and of the
+        // classes an entry may name.
         if ($only === null) {
-            $findings = [...$findings, ...$this->tooManyTools()];
+            $findings = [...$findings, ...$this->unknownClasses($classes), ...$this->tooManyTools()];
         }
 
         if ($exposed === 0) {
@@ -152,6 +166,38 @@ class Linter
                 'This application exposes no tools.',
                 'Add #[McpTool] to an action. mcp-bridge:tools --refused lists what was found and why it is not exposed.',
             );
+        }
+
+        return $findings;
+    }
+
+    /**
+     * An entry under `classes` that holds nothing back. Most are there to
+     * take a tool out, and one with a typo leaves it served.
+     *
+     * @param  list<mixed>  $found
+     * @return list<Finding>
+     */
+    protected function unknownClasses(array $found): array
+    {
+        $findings = [];
+
+        foreach ($this->config->array('mcp-bridge.classes', []) as $class => $entry) {
+            $unread = array_diff(array_keys(is_array($entry) ? $entry : []), ['exclude', 'confirm', 'rate_limit']);
+            $problem = match (true) {
+                ! in_array($class, $found, true) => "No command, job, action or model [{$class}] with #[McpTool] is found, so its entry changes nothing.",
+                $unread !== [] => "The entry of [{$class}] has [".implode(', ', $unread).'], which is not read there.',
+                default => null,
+            };
+
+            if ($problem !== null) {
+                $findings[] = Finding::warning(
+                    'MCP_BRIDGE_LINT_UNKNOWN_CLASS',
+                    "classes.{$class}",
+                    $problem,
+                    'An entry takes exclude, confirm and rate_limit, and never serves a class: #[McpTool], #[McpScope] and #[McpAbility] on the class do. Check its name, and that its source is enabled.',
+                );
+            }
         }
 
         return $findings;
@@ -534,9 +580,8 @@ class Linter
 
     /**
      * What the attributes of a relation manager, or of a page that manages
-     * related records, are read for: its list alone. That list takes no
-     * field an attribute shapes, and the actions beside it are declared on
-     * the resource.
+     * related records, are read for: its list, which takes no field an
+     * attribute shapes, and in #[McpAction], the buttons beside it.
      */
     protected const READ_ON_RELATED = [
         McpTool::class,
@@ -547,6 +592,7 @@ class Linter
         McpConfirm::class,
         McpRateLimit::class,
         McpGroup::class,
+        McpAction::class,
     ];
 
     /** @return list<Finding> */
@@ -642,7 +688,7 @@ class Linter
         $findings = [];
 
         foreach ($candidate->declarations as $attribute => $arguments) {
-            $ours = str_starts_with($attribute, 'KayedSpace\\McpBridge\\Attributes\\') || str_starts_with($attribute, 'Laravel\\Mcp\\Server\\Tools\\Annotations\\');
+            $ours = $this->isOurs($attribute);
             $unread = match (true) {
                 $ours && ! in_array($attribute, $read, true) => sprintf('#[%s] is not read on %s, so it changes nothing here.', class_basename($attribute), $on),
                 $attribute === McpTool::class && $arguments !== [] => $read === self::READ_ON_RESOURCE
@@ -663,6 +709,41 @@ class Linter
         }
 
         return $findings;
+    }
+
+    /**
+     * What a page of a resource says beside its #[McpAction], which is all
+     * that is read there, said of the page rather than of each action on it.
+     *
+     * @return list<Finding>
+     */
+    protected function unreadOnPage(ToolCandidate $candidate): array
+    {
+        ['beside' => $beside, 'class' => $class, 'page' => $page] = $candidate->meta + ['beside' => [], 'class' => null, 'page' => null];
+        $findings = [];
+
+        if (! is_array($beside) || ! is_string($class) || ! is_string($page)) {
+            return [];
+        }
+
+        foreach ($beside as $attribute) {
+            if (is_string($attribute) && $this->isOurs($attribute)) {
+                $findings[] = Finding::warning(
+                    'MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE',
+                    "filament:{$class}:{$page}",
+                    sprintf('#[%s] is not read on a page of a Filament resource, so it changes nothing here.', class_basename($attribute)),
+                    'Say it in the #[McpAction] it is about.',
+                );
+            }
+        }
+
+        return $findings;
+    }
+
+    /** One of this package's attributes, or an annotation it reads. */
+    protected function isOurs(string $attribute): bool
+    {
+        return str_starts_with($attribute, 'KayedSpace\\McpBridge\\Attributes\\') || str_starts_with($attribute, 'Laravel\\Mcp\\Server\\Tools\\Annotations\\');
     }
 
     /**

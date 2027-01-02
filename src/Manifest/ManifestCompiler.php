@@ -12,6 +12,7 @@ use KayedSpace\McpBridge\Data\Authority;
 use KayedSpace\McpBridge\Data\Declared;
 use KayedSpace\McpBridge\Data\Deprecation;
 use KayedSpace\McpBridge\Data\Field;
+use KayedSpace\McpBridge\Data\FilamentActionTarget;
 use KayedSpace\McpBridge\Data\InputSchema;
 use KayedSpace\McpBridge\Data\Limits;
 use KayedSpace\McpBridge\Data\OpenApiTarget;
@@ -101,22 +102,25 @@ class ManifestCompiler
     }
 
     /**
-     * The name a candidate compiles to: the route override, else the
-     * source's suggestion with the source prefix and the module prefix.
+     * The name a candidate compiles to: the one its route's or its action's
+     * entry gives, else the source's suggestion with the source prefix and
+     * the module prefix.
      *
      * Public because the lint asks the same question, and a lint that
      * named tools its own way reported collisions the compiler never made.
      */
     public function nameFor(Source $source, ToolCandidate $candidate, ?string $module = null): string
     {
-        $override = $this->override($candidate, 'name');
+        $override = $candidate->target instanceof FilamentActionTarget
+            ? $candidate->meta['name'] ?? null
+            : $this->override($candidate, 'name');
 
         // A configured name is still a tool name: sanitised and module
         // prefixed like one the code suggested, so the two layers differ in
         // where the name comes from and in nothing else.
-        $name = $override === null
-            ? $this->name($source, $candidate)
-            : $this->namer->sanitised($override);
+        $name = is_string($override)
+            ? $this->namer->sanitised($override)
+            : $this->name($source, $candidate);
 
         return $this->modules->prefix($name, $module ?? $this->module($candidate));
     }
@@ -214,6 +218,7 @@ class ManifestCompiler
             origin: [
                 'name' => match (true) {
                     $this->override($candidate, 'name') !== null => 'config',
+                    $candidate->target instanceof FilamentActionTarget && ($candidate->meta['name'] ?? null) !== null => 'attribute or entry',
                     $candidate->suggestedName === null => 'candidate-id',
                     default => 'source',
                 },
@@ -225,7 +230,8 @@ class ManifestCompiler
                 'safety' => $declared->safety === [] ? 'inferred' : 'attribute',
                 'rate_limit' => match (true) {
                     $this->override($candidate, 'rate_limit') !== null => 'config',
-                    $declared->rateLimit !== null => 'attribute',
+                    // Elsewhere the source has folded the two into one.
+                    $declared->rateLimit !== null => $candidate->target instanceof RouteTarget ? 'attribute' : 'attribute or entry',
                     default => 'source-default',
                 },
             ],
@@ -498,9 +504,14 @@ class ManifestCompiler
         }
 
         // A Filament tool's limit is its entry's or its resource's
-        // attribute's, folded into one by the source.
+        // attribute's, and a class's its entry's or its own attribute's,
+        // folded into one by the source.
         if ($declared->rateLimit !== null) {
-            return ['value' => $declared->rateLimit, 'setting' => $source->key() === 'filament' ? 'the sources.filament entry or the resource\'s attribute' : '#[McpRateLimit]'];
+            return ['value' => $declared->rateLimit, 'setting' => match (true) {
+                $source->key() === 'filament' => 'the sources.filament entry or the resource\'s attribute',
+                $candidate->target instanceof RouteTarget => '#[McpRateLimit]',
+                default => '#[McpRateLimit], or the class\'s entry under classes',
+            }];
         }
 
         $configured = $this->config->get("mcp-bridge.sources.{$source->key()}.rate_limit");

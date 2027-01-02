@@ -56,11 +56,11 @@ public function boot(): void
 | --- | --- | --- |
 | Served | `#[McpTool]` | `'tool' => true` |
 | Name, title, description | `#[McpTool(name:, title:, description:)]` | `name`, `title`, `description` |
-| Who may call it, beside the route's own checks | `#[McpScope]`, `#[McpAbility]` | `abilities` |
+| Who may call it, beside the route's own checks | `#[McpScope]`, `#[McpAbility]` | `scopes`, `abilities` |
 | Confirmation | `#[McpConfirm('Publish now?')]`, `#[IsDestructive]` | `confirm`: `true`, or the message |
 | Rate limit | `#[McpRateLimit(10)]` | `rate_limit`: `'10/minute'` |
 | How long to expect | `#[McpTimeout(120)]` | None: `sources.route.timeout` is for every route |
-| Server | `#[McpGroup('reports')]`, for a server whose `groups` claims it | None: `sources.route.server` is for every route |
+| Server | `#[McpGroup('reports')]`, for a server whose `groups` claims it | `groups` |
 | An input's description, example or values | `#[McpParam('note', description:, example:, enum:)]` | None |
 | Inputs no agent sends | `#[McpParam('discount', withhold: true)]` | `withhold_input` |
 | Keys left out of the answer | `#[McpOutput(withhold: ['margin'])]` | `withhold` |

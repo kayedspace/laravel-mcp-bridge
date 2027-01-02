@@ -53,6 +53,21 @@ final readonly class Declared
         return $this->deprecatedMessage !== null || $this->deprecatedUntil !== null;
     }
 
+    /**
+     * With what an entry in configuration asks: `true`, or the message to
+     * show. It never takes away a confirmation the code asks for.
+     */
+    public function withConfirm(mixed $asked): self
+    {
+        $message = is_string($asked) && $asked !== '' ? $asked : null;
+
+        return self::fromArray([
+            ...$this->toArray(),
+            'confirm' => $asked === true || $message !== null ? true : $this->confirm,
+            'confirm_message' => $message ?? $this->confirmMessage,
+        ]);
+    }
+
     /** @return DeclaredArray */
     public function toArray(): array
     {

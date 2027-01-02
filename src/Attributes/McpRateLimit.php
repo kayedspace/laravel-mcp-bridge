@@ -9,8 +9,9 @@ use Attribute;
 /**
  * A per-tool limit for agent traffic, separate from human API limits.
  *
- * Beats `sources.<key>.rate_limit`; a `routes.<name>.rate_limit` entry beats
- * it, because that entry exists to change a tool without touching its code.
+ * Beats `sources.<key>.rate_limit`; a `rate_limit` in the tool's own entry
+ * under `routes` or `classes` beats it, because that entry exists to change a
+ * tool without touching its code.
  */
 #[Attribute(Attribute::TARGET_CLASS | Attribute::TARGET_METHOD)]
 final readonly class McpRateLimit

@@ -23,6 +23,7 @@ use KayedSpace\McpBridge\Schema\ParameterMapper;
 use KayedSpace\McpBridge\Schema\ParameterSchema;
 use KayedSpace\McpBridge\Schema\RuleMapper;
 use KayedSpace\McpBridge\Sources\Concerns\RefusesCandidates;
+use KayedSpace\McpBridge\Sources\Concerns\TakesClassEntry;
 use ReflectionMethod;
 use Throwable;
 
@@ -46,6 +47,7 @@ use Throwable;
 class ActionSource implements Source
 {
     use RefusesCandidates;
+    use TakesClassEntry;
 
     /** The entry points an action class may offer, most specific first. */
     protected const METHODS = ['handle', '__invoke'];
@@ -164,6 +166,8 @@ class ActionSource implements Source
             ...$this->inputRefusals($class, $method, $signature, $declarations->input?->request),
         ];
 
+        $entry = $this->entry($class);
+
         return new ToolCandidate(
             source: $this->key(),
             id: "action:{$class}",
@@ -176,12 +180,12 @@ class ActionSource implements Source
             declarations: $declarations->raw,
             meta: [
                 'opted_in' => $declarations->optedIn(),
-                'ignored' => $declarations->ignored,
+                'ignored' => $declarations->ignored || ($entry['exclude'] ?? null) === true,
                 'class' => $class,
                 'action' => $method,
                 'unsupported' => $unsupported,
             ],
-            declared: $declarations->toDeclared(),
+            declared: $this->declared($declarations->toDeclared(), $entry),
         );
     }
 

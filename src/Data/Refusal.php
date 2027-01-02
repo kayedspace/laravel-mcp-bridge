@@ -63,11 +63,13 @@ final readonly class Refusal
         );
     }
 
-    public static function missingAuthority(string $id): self
+    public static function missingAuthority(string $id, bool $isAction = false): self
     {
         return new self(
             'MCP_BRIDGE_SOURCE_REFUSED',
-            "[{$id}] needs both #[McpScope] and #[McpAbility] because it is not an HTTP route.",
+            "[{$id}] needs both #[McpScope] and #[McpAbility] because it is not an HTTP route."
+                // Those of its class are the list's, and may well be there.
+                .($isAction ? ' An action takes its own: `scopes` and `abilities` in its #[McpAction], or in its entry.' : ''),
         );
     }
 
@@ -86,7 +88,7 @@ final readonly class Refusal
     {
         return new self(
             'MCP_BRIDGE_NAME_TAKEN',
-            "[{$id}] compiles to [{$name}], which [{$holder}] already claims. Give it #[McpTool(name: ...)], or a route override, to expose both.",
+            "[{$id}] compiles to [{$name}], which [{$holder}] already claims. Give it #[McpTool(name: ...)], or a `name` in its entry (a Filament action: #[McpAction(name: ...)]), to expose both.",
         );
     }
 
@@ -128,7 +130,7 @@ final readonly class Refusal
 
     public static function ignored(string $id): self
     {
-        return new self('MCP_BRIDGE_IGNORED', "[{$id}] is marked #[McpIgnore].");
+        return new self('MCP_BRIDGE_IGNORED', "[{$id}] is marked #[McpIgnore], or its entry excludes it.");
     }
 
     public static function notExposed(string $id, string $mode): self

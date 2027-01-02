@@ -63,14 +63,21 @@ The attributes are the only way to opt a job in. A package's job cannot carry th
 | Who may call it | `#[McpScope]`, `#[McpAbility]` | None |
 | Queue, connection, delay | `#[McpQueue(queue: 'reports', connection: 'redis', delay: 30)]` | `queue` |
 | Run inside the call | `#[McpQueue(sync: true)]` | None |
-| Confirmation | `#[McpConfirm('Send it now?')]`, `#[IsDestructive]` | None |
-| Rate limit | `#[McpRateLimit(10)]` | `rate_limit` |
+| Confirmation | `#[McpConfirm('Send it now?')]`, `#[IsDestructive]` | `confirm` in [its entry](/reference/configuration#classes) |
+| Rate limit | `#[McpRateLimit(10)]` | `rate_limit`, or in [its entry](/reference/configuration#classes) |
 | How long to expect | `#[McpTimeout(120)]` | `timeout` |
 | Server | `#[McpGroup('reports')]`, for a server whose `groups` claims it | `server` |
 | An input's description, or hiding one | `#[McpParam]` | None |
-| Never served | `#[McpIgnore]` | None |
+| Never served | `#[McpIgnore]` | `exclude` in [its entry](/reference/configuration#classes) |
 
-An attribute beats the source's setting.
+An attribute beats the source's setting. An entry under [`classes`](/reference/configuration#classes) holds one class back without touching its code, and never serves one:
+
+```php
+// config/mcp-bridge.php
+'classes' => [
+    App\Jobs\SendInvoices::class => ['confirm' => 'Send them now?', 'rate_limit' => '2/hour'],
+],
+```
 
 ## Inputs
 

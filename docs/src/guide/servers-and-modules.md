@@ -50,7 +50,7 @@ Each server has a catalog of its own: an agent connected to `/mcp` never sees `r
 
 Every tool is placed on exactly one server when the manifest compiles. `ManifestCompiler` asks these in order, and the first that answers wins:
 
-1. **A server whose `groups` claims one of the tool's groups.** A tool's groups come from `#[McpGroup]` or the documentation's group (Scramble `#[Group]`, Scribe `@group`), for a Filament panel's tools also from the `group` of its [own entry](/sources/filament-panels#settings-of-one-panel), and for a remote or OpenAPI tool from its server or document key. `*` claims nothing. The code names a concept and the configuration maps it to an endpoint, so one route or one command moves without moving the rest.
+1. **A server whose `groups` claims one of the tool's groups.** A tool's groups come from `#[McpGroup]`, a route's `routes.<name>.groups`, or the documentation's group (Scramble `#[Group]`, Scribe `@group`), for a Filament panel's tools also from the `group` of its [own entry](/sources/filament-panels#settings-of-one-panel), and for a remote or OpenAPI tool from its server or document key. `*` claims nothing. The code names a concept and the configuration maps it to an endpoint, so one route or one command moves without moving the rest.
 2. **The module's server**, when `modules.per_module_servers` is on and the tool lives in a module: the server named after the lower-cased module (`ModuleRegistry::server()`).
 3. **`sources.<key>.server`**, when set. The shipped configuration sets it for `command` and `job`, both to `ops`.
 4. **The first server whose `sources` lists the tool's source.**

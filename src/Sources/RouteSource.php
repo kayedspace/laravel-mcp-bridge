@@ -315,7 +315,7 @@ class RouteSource implements Source
             // safe here even though #[McpTool] may be absent.
             title: $title ?? $declarations->tool->title ?? $documented?->title,
             description: $description ?? $declarations->tool->description ?? $documented?->description,
-            groups: $this->groups($declarations, $documented),
+            groups: $this->groups($declarations, $documented, $entry),
             safety: $this->safety($method)->with($declarations->safety),
             declarations: $declarations->raw,
             meta: [
@@ -344,23 +344,31 @@ class RouteSource implements Source
 
     /**
      * The attributes with the route's entry over them: the entry's message,
-     * a confirmation when either asks for one, the abilities of both. An
-     * entry adds to what the code asks and never takes any of it away.
+     * a confirmation when either asks for one, the scopes and abilities of
+     * both. An entry adds to what the code asks and never takes any of it
+     * away.
      *
      * @param  array<array-key, mixed>  $entry
      */
     protected function declared(Declared $declared, array $entry): Declared
     {
-        $confirm = $entry['confirm'] ?? null;
-        $message = is_string($confirm) && $confirm !== '' ? $confirm : null;
-        $abilities = array_filter((array) ($entry['abilities'] ?? []), 'is_string');
-
         return Declared::fromArray([
-            ...$declared->toArray(),
-            'confirm' => $confirm === true || $message !== null ? true : $declared->confirm,
-            'confirm_message' => $message ?? $declared->confirmMessage,
-            'abilities' => array_values(array_unique([...$declared->abilities, ...$abilities])),
+            ...$declared->withConfirm($entry['confirm'] ?? null)->toArray(),
+            'scopes' => $this->added($declared->scopes, $entry, 'scopes'),
+            'abilities' => $this->added($declared->abilities, $entry, 'abilities'),
         ]);
+    }
+
+    /**
+     * What the code declares, with the names one list of the entry adds.
+     *
+     * @param  list<string>  $declared
+     * @param  array<array-key, mixed>  $entry
+     * @return list<string>
+     */
+    protected function added(array $declared, array $entry, string $list): array
+    {
+        return array_values(array_unique([...$declared, ...array_filter((array) ($entry[$list] ?? []), 'is_string')]));
     }
 
     /**
@@ -368,12 +376,15 @@ class RouteSource implements Source
      * grouping does not, so an app that already organises its docs gets the
      * same organisation for its tools.
      *
+     * @param  array<array-key, mixed>  $entry
      * @return list<string>
      */
-    protected function groups(Declarations $declarations, ?Documented $documented): array
+    protected function groups(Declarations $declarations, ?Documented $documented, array $entry): array
     {
-        if ($declarations->groups !== []) {
-            return $declarations->groups;
+        $groups = $this->added($declarations->groups, $entry, 'groups');
+
+        if ($groups !== []) {
+            return $groups;
         }
 
         return $documented?->group === null ? [] : [$documented->group];

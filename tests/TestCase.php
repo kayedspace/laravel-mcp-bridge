@@ -95,7 +95,8 @@ abstract class TestCase extends Orchestra
     protected function defineEnvironment($app): void
     {
         if (getenv('TEST_TOKEN') !== false && getenv('TEST_TOKEN') !== '') {
-            $app->singleton(ManifestRepository::class, ParallelManifestRepository::class);
+            // Extended rather than bound, which a test that registers the provider again would undo.
+            $app->extend(ManifestRepository::class, fn (ManifestRepository $manifest, Application $app): ManifestRepository => $app->make(ParallelManifestRepository::class));
         }
 
         /** @var Application $app */

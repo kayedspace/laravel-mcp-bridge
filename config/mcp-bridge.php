@@ -184,12 +184,14 @@ return [
             'actions' => [
                 // App\Filament\Resources\OrderResource::class => [
                 //     'edit:refund' => ['scopes' => ['orders:write'], 'abilities' => ['refund-orders']],
-                //     'table:archive' => ['scopes' => ['orders:write'], 'abilities' => ['archive-orders'], 'preview' => ['status']],
+                //     'table:archive' => ['scopes' => ['orders:write'], 'abilities' => ['archive-orders'], 'preview' => ['status'],
+                //         'name' => 'archive_listed_order'], // what the tool is called, where another action has its name
                 //     'edit:save' => ['scopes' => ['orders:write'], 'abilities' => ['edit-orders'], 'withhold_input' => ['status']],
                 //     'edit:delete' => ['exclude' => true], // under `all`
                 // ],
                 // Or on the resource class, one entry or several per attribute, combined with
-                // these as a resource's attributes are:
+                // these as a resource's attributes are; or on the page or the relation manager
+                // that has the button, as #[McpAction('refund', ...)]:
                 // #[McpAction('edit:refund', scopes: ['orders:write'], abilities: ['refund-orders'])]
                 // #[McpAction(['edit:delete', 'table:delete'], exclude: true)]
                 // #[McpAction('edit:save', withholdInput: ['status'], confirm: true, rateLimit: '10/minute', preview: ['status'])]
@@ -435,13 +437,26 @@ return [
         // 'api.v1.courses.store' => [
         //     'tool' => true,                     // opt the route in, as #[McpTool]
         //     'confirm' => true,                  // or the message to show, as #[McpConfirm]
+        //     'scopes' => ['courses:write'],      // what the token must hold, as #[McpScope]
         //     'abilities' => ['create-course'],   // Gate abilities, as #[McpAbility]
+        //     'groups' => ['back-office'],        // which server serves it, as #[McpGroup]
         //     'name' => 'create_course',
         //     'description' => 'Create a draft course.', // and 'title', as #[McpTool]
         //     'rate_limit' => '10/minute',
         //     'withhold' => ['internal_notes'],   // keys removed from its answer
         //     'withhold_input' => ['owner_id'],   // fields it never takes from an agent
         //     'audit_mask' => ['answers.*.note'], // arguments masked in the audit trail only
+        // ],
+    ],
+
+    // Per-class settings of commands, jobs, actions and models, keyed by class.
+    // They hold a tool back without touching its code and never serve one: that
+    // takes #[McpTool], #[McpScope] and #[McpAbility] on the class.
+    'classes' => [
+        // App\Jobs\SendInvoices::class => [
+        //     'exclude' => true,            // never served, as #[McpIgnore]
+        //     'confirm' => true,            // or the message to show, as #[McpConfirm]
+        //     'rate_limit' => '5/minute',   // in place of #[McpRateLimit]
         // ],
     ],
 

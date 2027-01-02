@@ -155,7 +155,7 @@ See [Filament resources](/sources/filament). Each resource entry takes `scopes`,
 | `scopes` | `['read' => null, 'write' => null]` | Under `expose = all`, the scope a read (`read`) or an action (`write`) takes when it names none. Unset, those tools are refused and `mcp-bridge:lint` reports `MCP_BRIDGE_LINT_FILAMENT_SCOPE`. Not read under `listed`. Compile time. |
 | `resources` | `[]` | Resource classes, each keyed to `scopes` and `abilities` and, as needed, `panel`, `confirm`, `rate_limit`, `preview`, `withhold`, `withhold_input` and `exclude`. Without both `scopes` and `abilities` it is refused, unless `expose` is `all`. Compile time, except `withhold`, which is also read when a preview is. See [Filament](/sources/filament#settings-of-a-resource). |
 | `relations` | `[]` | Resource classes, each keyed to `'view:<relationship>'`, `'edit:<relationship>'` or `'<page>:table'`, with `scopes`, `abilities` and, as needed, `withhold`, `confirm`, `rate_limit` and `exclude`. Each is a tool that lists one record's related records. Compile time. See [related records](/sources/filament-related-records). |
-| `actions` | `[]` | Resource classes, each keyed to `'<page>:<action>'` or `'create:create'` and the [other names of an action](/sources/filament-actions#the-key-names-where-a-person-clicks), with `scopes`, `abilities` and, as needed, `confirm`, `rate_limit`, `preview`, `accept_secrets`, `withhold_input` and `exclude`. Its authority is its own, never the resource's. Compile time. |
+| `actions` | `[]` | Resource classes, each keyed to `'<page>:<action>'` or `'create:create'` and the [other names of an action](/sources/filament-actions#the-key-names-where-a-person-clicks), with `scopes`, `abilities` and, as needed, `name`, `confirm`, `rate_limit`, `preview`, `accept_secrets`, `withhold_input` and `exclude`. Its authority is its own, never the resource's. Compile time. |
 | `actions.<Resource>.<entry>.accept_secrets` | `[]` | Form fields this action may take although they are [secrets](/sources/filament-forms#secret-fields). Without it such an action is refused. What an agent sends for one is masked in the audit trail. Compile time and call time. |
 | `resources.<Resource>.withhold_input`, `actions.<Resource>.<entry>.withhold_input` | `[]` | Form fields an agent never fills, by path (`meeting_url`, or `slots.*.room` for a field of a list's items): left out of the input, refused when sent, and left at the form's own value. The resource's names reach every action of it. Compile time and call time. See [fields an agent never fills](/sources/filament-forms#fields-an-agent-never-fills). |
 | `rate_limit` | `null` | A limit such as `30/minute` for every Filament tool that sets none, or `['read' => ..., 'write' => ...]`. Compiled per tool, applied at call time. |
@@ -388,10 +388,30 @@ Entries keyed by route name, which `McpBridge::routes([...])` in a service provi
 | `routes` | `[]` | One entry per route, with the keys below. |
 | `routes.<name>.tool` | unset | `true` opts the route in, as `#[McpTool]` does. `#[McpIgnore]` still keeps it out. |
 | `routes.<name>.confirm` | unset | `true`, or the message to show, asks for confirmation as `#[McpConfirm]` does. Never removes a confirmation the code or `security.destructive` asks for. |
+| `routes.<name>.scopes` | `[]` | Scopes the token must hold, added to those `#[McpScope]` declares and asked for instead of `security.default_scopes`. |
 | `routes.<name>.abilities` | `[]` | Gate abilities the caller needs, added to those `#[McpAbility]` declares. |
+| `routes.<name>.groups` | `[]` | Groups, added to those `#[McpGroup]` declares. A server whose `groups` claims one [serves the tool](/guide/servers-and-modules#where-a-tool-lands). |
 | `routes.<name>.description`, `routes.<name>.title` | unset | What the agent reads about the tool. Beat `#[McpTool(description:, title:)]` and API documentation. |
 | `routes.<name>.name` | unset | Renames the tool, sanitised and module-prefixed like a name from the code. Beats `#[McpTool(name:)]`. |
 | `routes.<name>.rate_limit` | unset | Replaces the tool's limit. Beats `#[McpRateLimit]`. |
 | `routes.<name>.withhold` | `[]` | Keys removed from this route's answer, added to `sources.route.withhold`. Call time. |
 | `routes.<name>.withhold_input` | `[]` | Input fields this route never takes from an agent, added to `sources.route.withhold_input`. Compile time and call time. |
 | `routes.<name>.audit_mask` | `[]` | Arguments this route's calls have masked in the audit trail, by exact path (`answers`, `answers.*.note`), added to `#[McpParam(auditMask: true)]`. Output is untouched. See [masking one tool's arguments](/guide/audit-and-events#masking-one-tool-s-arguments). Call time. |
+
+## classes
+
+Entries keyed by class, for a command, a job, an action or a model. Each holds one class back without a change to its code, and none serves one: that takes `#[McpTool]`, `#[McpScope]` and `#[McpAbility]` on the class. Compile time. `mcp-bridge:lint` reports an entry that changes nothing, such as one with a typo, as `MCP_BRIDGE_LINT_UNKNOWN_CLASS`.
+
+```php
+'classes' => [
+    App\Jobs\SendInvoices::class => ['confirm' => 'Send them now?', 'rate_limit' => '2/hour'],
+    App\Models\Course::class => ['exclude' => true],
+],
+```
+
+| Key | Default | Effect |
+| --- | --- | --- |
+| `classes` | `[]` | One entry per class, with the keys below. |
+| `classes.<class>.exclude` | unset | `true` serves none of the class's tools, as `#[McpIgnore]` does. |
+| `classes.<class>.confirm` | unset | `true`, or the message to show, asks for confirmation as `#[McpConfirm]` does. Never removes a confirmation the code or `security.destructive` asks for. |
+| `classes.<class>.rate_limit` | unset | Replaces the tool's limit, such as `5/minute`. Beats `#[McpRateLimit]`. One that is not a rate refuses the tool. |

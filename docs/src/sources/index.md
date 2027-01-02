@@ -25,11 +25,11 @@ Attributes on the code come first, and configuration is there where the code can
 | Source | On the code | In `config/mcp-bridge.php` | From a service provider |
 | --- | --- | --- | --- |
 | Routes | Attributes on the controller action | `routes.<name>` | `McpBridge::routes()` |
-| Commands, jobs, actions, models | Attributes on the class | The source's own settings, which opt nothing in | None |
-| Filament | Attributes on the resource and on what shows related records | An entry under `resources`, `relations` or `actions` | None |
+| Commands, jobs, actions, models | Attributes on the class | The source's own settings, and one class's entry under [`classes`](/reference/configuration#classes). Neither opts anything in | None |
+| Filament | Attributes on the resource, its pages and its relation managers | An entry under `resources`, `relations` or `actions` | None |
 | Application resources, remote servers, OpenAPI | None: there is no class of yours to put one on | Their own blocks | None |
 
-An attribute beats a source's default. A route's entry beats the attribute, since it changes one tool without touching its code. What holds a tool back, such as a withheld name or a confirmation, adds up wherever it is said.
+An attribute beats a source's default. A route's or a class's entry beats the attribute, since it changes one tool without touching its code. What holds a tool back, such as a withheld name or a confirmation, adds up wherever it is said.
 
 ## Which server a tool lands on
 
@@ -58,7 +58,7 @@ A few tools come from no source. The server adds them itself when they are neede
 | `#[McpTimeout]`, `#[McpDeprecated]`, `#[McpExample]` | Yes | Yes | Yes | Yes | Yes | No |
 | `#[McpOutput]` | Yes | Yes | Yes | Yes | Yes | `withhold` only |
 | `#[McpParam]` | Yes, and it can add a field | Yes | Yes | Yes | Yes | `withhold` only, for every action of the resource |
-| `#[McpAction]` | No | No | No | No | No | Yes: one action entry each |
+| `#[McpAction]` | No | No | No | No | No | Yes: one action each, also on a page or a relation manager |
 | `#[McpInput]` | Yes | No | No | Yes | Yes, for create and update | No |
 | `#[McpQueue]` | No | No | Yes | No | No | No |
 | `#[QueryModel]`, `#[AllowFilter]`, `#[AllowSort]`, `#[AllowInclude]`, `#[AllowFields]`, `#[Paginate]` | Yes | No | No | No | Yes | No |

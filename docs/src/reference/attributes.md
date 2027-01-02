@@ -57,7 +57,7 @@ Read by: `AttributeReader`, then every source's `validate()` (an opted-in item p
 
 Targets: class, method. Excludes from discovery in any mode. Wins over every opt-in. The configured exclusions work the same way from the other side: a route `discovery.exclude` matches, or a command on `sources.command.deny`, is gone before `#[McpTool]` is read, because an allowlist is not liftable from the code it keeps out.
 
-Read by: each source's `validate()`, which refuses the candidate with `MCP_BRIDGE_IGNORED`. Also what to use on a command that prompts. On a Filament resource it is its entry's `'exclude' => true`, read by `FilamentSource`: the resource serves no tool, whatever lists it, also under `expose = all`.
+Read by: each source's `validate()`, which refuses the candidate with `MCP_BRIDGE_IGNORED`. Also what to use on a command that prompts. `'exclude' => true` in a class's [entry](/reference/configuration#classes) does the same from configuration. On a Filament resource it is its entry's `'exclude' => true`, read by `FilamentSource`: the resource serves no tool, whatever lists it, also under `expose = all`.
 
 ### McpGroup
 
@@ -67,7 +67,7 @@ Read by: each source's `validate()`, which refuses the candidate with `MCP_BRIDG
 
 Targets: class, method; repeatable. Assigns the tool to a group. On a Filament resource, every tool of the resource, its actions included.
 
-Read by: `ManifestCompiler`, which records it on the `ToolDefinition` and uses it to pick the server: a tool whose group is listed in a server's `groups` is served from that endpoint before `sources.<key>.server` and `modules.per_module_servers` are consulted, so one route or one command can move without moving every route or command. The code names a concept; `servers.<key>.groups` maps it to an endpoint. `*` in a server's `groups` claims nothing. See [where a tool lands](/guide/servers-and-modules#where-a-tool-lands) for the full order.
+Read by: `ManifestCompiler`, which records it on the `ToolDefinition` and uses it to pick the server: a tool whose group is listed in a server's `groups` is served from that endpoint before `sources.<key>.server` and `modules.per_module_servers` are consulted, so one route or one command can move without moving every route or command. The code names a concept; `servers.<key>.groups` maps it to an endpoint. `*` in a server's `groups` claims nothing. See [where a tool lands](/guide/servers-and-modules#where-a-tool-lands) for the full order. On a route, `routes.<name>.groups` adds to the groups declared here.
 
 ## Authority
 
@@ -91,7 +91,7 @@ Read by: `AuthorityRequirement` at compile time (refuses a non-route candidate w
 
 Targets: class, method; repeatable. Requires a Gate ability of the resolved actor, so your application's own Gate answers "who may", not this package.
 
-Read by: `AuthorityRequirement` and `ScopeGate` (`Gate::forUser($actor)->allows($ability)`), on listing and on every call. For jobs, `ReauthorizesJob` asks the Gate again when the queued job runs. On a route, `routes.<name>.abilities` adds to the abilities declared here.
+Read by: `AuthorityRequirement` and `ScopeGate` (`Gate::forUser($actor)->allows($ability)`), on listing and on every call. For jobs, `ReauthorizesJob` asks the Gate again when the queued job runs. On a route, `routes.<name>.abilities` adds to the abilities declared here, as `routes.<name>.scopes` does to the scopes.
 
 On a Filament resource, `#[McpScope]` and `#[McpAbility]` are its entry's `scopes` and `abilities`, for its list and get tools only: an action takes its own from `#[McpAction]` or its entry. An entry adds to them.
 
@@ -115,7 +115,7 @@ Read by: `AuthorityRequirement::authority()`, which turns confirmation on regard
 
 Targets: class, method. A per-tool limit for agent traffic, separate from human API limits. `#[McpRateLimit(10)]` is `10/minute`; `#[McpRateLimit(100, 60)]` is `100/60minutes`; `#[McpRateLimit(5, perSeconds: 10)]` is `5/10seconds`.
 
-Read by: `ManifestCompiler` into the tool's `Limits`, and `ScopeGate`, which counts per tool per actor. Overrides `sources.<key>.rate_limit`; a `routes.<name>.rate_limit` entry overrides it. On a Filament resource it is its entry's `rate_limit`, for its list and get tools, and an entry's own beats it.
+Read by: `ManifestCompiler` into the tool's `Limits`, and `ScopeGate`, which counts per tool per actor. Overrides `sources.<key>.rate_limit`; a `routes.<name>.rate_limit` or `classes.<class>.rate_limit` entry overrides it. On a Filament resource it is its entry's `rate_limit`, for its list and get tools, and an entry's own beats it.
 
 ### McpTimeout
 
@@ -216,18 +216,21 @@ Read by: `ManifestCompiler`, which appends the deprecation notice to the descrip
 ### McpAction
 
 ```php
-#[McpAction(string|array $entry, bool $exclude = false, array $scopes = [], array $abilities = [], ?bool $confirm = null, array $withholdInput = [], ?string $rateLimit = null, array $preview = [])]
+#[McpAction(string|array $entry, bool $exclude = false, array $scopes = [], array $abilities = [], ?bool $confirm = null, array $withholdInput = [], ?string $rateLimit = null, array $preview = [], ?string $name = null)]
 ```
 
-Targets: class; repeatable. Goes on the Filament **resource class**, one per action, wherever the button is:
+Targets: class; repeatable. One per action, on the class that has the button, a page or a relation manager, or on the resource class for any of them:
 
 ```php
+#[McpAction('refund', scopes: ['orders:write'], abilities: ['refund-orders'], confirm: true)]
+class EditOrder extends EditRecord
+
 #[McpAction('edit:refund', scopes: ['orders:write'], abilities: ['refund-orders'], confirm: true)]
 #[McpAction(['view:approve', 'notes:table:detach'], exclude: true)]
 class OrderResource extends Resource
 ```
 
-`entry` is [where a person clicks](/sources/filament-actions#the-key-names-where-a-person-clicks), and a list of them shares the settings. An action is usually a closure with no class of its own to carry an attribute.
+`entry` is [where a person clicks](/sources/filament-actions#the-key-names-where-a-person-clicks), and a list of them shares the settings. Beside the button it can [leave out](/sources/filament-actions#declare-an-action) the page and the relationship. An action is usually a closure with no class of its own to carry an attribute.
 
 | Parameter | Entry key |
 | --- | --- |
@@ -237,14 +240,15 @@ class OrderResource extends Resource
 | `withholdInput` | `withhold_input`: fields of its form an agent never fills |
 | `rateLimit` | `rate_limit`, such as `'10/minute'` |
 | `preview` | `preview`: fields a confirmation names beside the record's title |
+| `name` | `name`: [what the tool is called](/sources/filament-actions#what-the-tool-is-called), for an action whose own name another one has |
 
-An entry in configuration for the same action adds to it: either one excludes, either one asks for a confirmation, the lists add up and the entry's rate limit wins. `accept_secrets` exists in configuration only. See [declaring an action](/sources/filament-actions#declare-an-action).
+An entry in configuration for the same action adds to it: either one excludes, either one asks for a confirmation, the lists add up, and the entry's rate limit and name win. `accept_secrets` exists in configuration only. See [declaring an action](/sources/filament-actions#declare-an-action).
 
-Read by: `FilamentSource`, from the resource class alone, never a parent or trait. On any other source it is not read, and `mcp-bridge:lint` reports it as `MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE`.
+Read by: `FilamentSource`, from the class it is written on alone, never a parent or trait. On any other source it is not read, and `mcp-bridge:lint` reports it as `MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE`.
 
 ### On a relation manager
 
-A relation manager, or a page that extends `ManageRelatedRecords`, takes the attributes of the [list of the records it shows](/sources/filament-related-records), and of that list alone. Each is the form of one setting of its `sources.filament.relations.<Resource>` entry:
+A relation manager, or a page that extends `ManageRelatedRecords`, takes the attributes of the [list of the records it shows](/sources/filament-related-records), and an `#[McpAction]` for each of its buttons. Each of the others is the form of one setting of its `sources.filament.relations.<Resource>` entry:
 
 | Attribute | Entry |
 | --- | --- |
@@ -255,7 +259,7 @@ A relation manager, or a page that extends `ManageRelatedRecords`, takes the att
 | `#[McpConfirm]`, `#[McpRateLimit]` | `confirm => true`, `rate_limit` |
 | `#[McpGroup]` | None: the list's group, beside those of the resource |
 
-Read by: `FilamentSource`. An entry adds to them as it does to a resource's. `mcp-bridge:lint` reports any other attribute of this package there, `#[McpAction]` and `#[McpParam]` included, once the list is served.
+Read by: `FilamentSource`. An entry adds to them as it does to a resource's. `mcp-bridge:lint` reports any other attribute of this package there, `#[McpParam]` included, once the list is served.
 
 ## List queries
 

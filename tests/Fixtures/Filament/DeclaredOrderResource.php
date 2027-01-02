@@ -13,7 +13,7 @@ use KayedSpace\McpBridge\Attributes\McpParam;
  */
 #[McpAction(['edit:publish', 'table:rename'], scopes: ['orders:write'], abilities: ['change-orders'])]
 #[McpAction('edit:archive', scopes: ['orders:write'], abilities: ['change-orders'], confirm: false, rateLimit: '5/minute')]
-#[McpAction('view:flag', scopes: ['orders:write'], abilities: ['change-orders'], confirm: true, preview: ['status'])]
+#[McpAction('view:flag', scopes: ['orders:write'], abilities: ['change-orders'], confirm: true, preview: ['status'], name: 'mark_order')]
 #[McpAction('create:create', scopes: ['orders:write'], abilities: ['change-orders'], withholdInput: ['status'])]
 #[McpAction(['edit:delete', 'table:delete'], exclude: true)]
 #[McpAction('edit:save', confirm: true)]

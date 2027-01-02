@@ -4,9 +4,27 @@ Serve a button, a create page or an edit page as a tool. `filament_refund_order`
 
 ## Declare an action
 
-On the **resource class**, with one attribute per action, or in configuration:
+With one `#[McpAction]` per action, on the **class that has the button** or on the **resource class**, or in configuration:
 
 ::: code-group
+
+```php [Beside the button]
+use KayedSpace\McpBridge\Attributes\McpAction;
+
+#[McpAction('refund', scopes: ['orders:write'], abilities: ['refund-orders'], confirm: true)]
+#[McpAction('save', scopes: ['orders:write'], abilities: ['edit-orders'])]
+class EditOrder extends EditRecord
+{
+    // ...
+}
+
+#[McpAction('create', scopes: ['notes:write'], abilities: ['write-notes'])]
+#[McpAction('detach', exclude: true)]
+class NotesRelationManager extends RelationManager
+{
+    // ...
+}
+```
 
 ```php [On the resource]
 use KayedSpace\McpBridge\Attributes\McpAction;
@@ -40,9 +58,23 @@ class OrderResource extends Resource
 
 :::
 
-The attribute sits on the resource wherever the button is: on a page, a relation manager, a related page, or in an action class several tables share. An action is usually a closure with no class of its own, and one shared class may be served in one place and not in another. Its key names the place.
+On the resource, and in configuration, the key names [where a person clicks](#the-key-names-where-a-person-clicks). Beside the button it leaves out what the class says already:
 
-An action's authority is never the resource's: each needs scopes and abilities of its own. The resource need not be served for its actions to be. Under [`expose = all`](/sources/filament-panels#serve-the-whole-panel) the actions are found for you, and an entry only changes or excludes one.
+| On | Write | For |
+| --- | --- | --- |
+| A page | `refund`, `save`, `create` | `edit:refund`, `edit:save`, `create:create` |
+| The list page | `table:archive` | `table:archive`, a record action of its table |
+| A page that manages related records | `table:attach` | `<page>:table:attach`, an action of its table |
+| A relation manager | `close` | `edit:<relationship>:close`, or `view:` where the resource has no edit page |
+
+- **A shared relation manager serves the action on every resource that uses it**, on a panel `sources.filament.panel` names. To leave one out, exclude it on that resource: `#[McpAction('edit:notes:create', exclude: true)]`. A resource that is itself excluded serves none.
+- **Where two relation managers show one relationship**, the first one's actions are served, and run only for a person the page shows that one to.
+- **A relation manager's action is served from the edit page** where the resource has one. Write the whole key, `view:notes:close`, to serve it from the view page, as for a manager the edit page does not show. The whole key works on a page too.
+- **Any other attribute on a list, create, view or edit page does nothing.** Say it in the `#[McpAction]`; `mcp-bridge:lint` reports one that stands beside it.
+- **Its `#[McpScope]` and `#[McpAbility]` are its [list's](/sources/filament-related-records)**, never an action's.
+- **An action class several tables share takes no attribute**: one place may serve it and another not. Declare it where it is used.
+
+An action's authority is never the resource's: each needs scopes and abilities of its own. The resource need not be served for its actions to be, but one that is excluded serves none. Under [`expose = all`](/sources/filament-panels#serve-the-whole-panel) the actions are found for you, and an entry only changes or excludes one.
 
 ### The key names where a person clicks
 
@@ -63,7 +95,15 @@ Filament makes a relation manager read-only on a view page unless its `isReadOnl
 
 `filament_<action>_<model>`: `filament_refund_order`, `filament_create_order`, `filament_save_order`. An action on related records adds the relationship: `filament_create_order_notes`. The action's own name is kept as it is; [`naming.verbs`](/concepts/naming) maps route names only.
 
-`edit:archive` and `table:archive` want the same name. One is served and the other refused as `MCP_BRIDGE_NAME_TAKEN`, so declare the one you mean.
+`edit:archive` and `table:archive` want the same name. One is served and the other refused as `MCP_BRIDGE_NAME_TAKEN`, so declare the one you mean, or give one a name of its own:
+
+```php
+#[McpAction('edit:archive', scopes: ['orders:write'], abilities: ['archive-orders'])]
+#[McpAction('table:archive', scopes: ['orders:write'], abilities: ['archive-orders'], name: 'archive_listed_order')]
+```
+
+- **The name is used as written**, without the `filament_` prefix. On a second panel that shows the same resource it starts with [that panel's word](/sources/filament-panels#settings-of-one-panel), or its id where it has none: `support_archive_listed_order`.
+- **A name opens nothing.** Under `expose = all`, where one action is served for each name, renaming `edit:archive` does not bring in `table:archive`. Declare both to serve both.
 
 ### Settings of an action
 
@@ -73,11 +113,12 @@ Filament makes a relation manager read-only on a view page unless its `isReadOnl
 | `confirm` | `confirm` | `true` asks for a confirmation, `false` never does, unset [infers it](#what-asks-for-a-confirmation) |
 | `preview` | `preview` | Fields a confirmation shows, of the record or of the form: what the agent will write |
 | `rateLimit` | `rate_limit` | A limit such as `10/minute` |
+| `name` | `name` | [What the tool is called](#what-the-tool-is-called) |
 | `withholdInput` | `withhold_input` | Form fields [an agent never fills](/sources/filament-forms#fields-an-agent-never-fills) |
 | `exclude` | `exclude` | Never served |
 | None | `accept_secrets` | Form fields taken [although they are secrets](/sources/filament-forms#secret-fields). In configuration only, since nothing lifts a refusal from the code it keeps out |
 
-The first argument may be a list of keys that share the settings. With both places set, lists add up, either one excludes or asks for a confirmation, and the entry's rate limit wins.
+The first argument may be a list of keys that share the settings. Set in more than one place, the lists add up, any one excludes or asks for a confirmation, and one value, such as the rate limit or the name, comes from configuration, then the resource, then the class that has the button.
 
 ## The row a table action acts on
 

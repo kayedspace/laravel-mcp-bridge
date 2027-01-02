@@ -216,6 +216,13 @@ describe('discovery', function (): void {
         'one on the rows of another relationship' => [['view:members:detach' => PROJECT_AUTHORITY], false],
     ]);
 
+    it('serves no list of an excluded resource, one its entry names included', function (): void {
+        config()->set('mcp-bridge.sources.filament.resources', [ProjectResource::class => ['exclude' => true]]);
+        serveRelations([ProjectResource::class => ['view:tasks' => PROJECT_AUTHORITY]]);
+
+        $this->assertToolMissing('filament_list_project_related_tasks');
+    });
+
     it('names it for a relationship of two words, as the action takes it', function (): void {
         $relationship = new ReflectionProperty(TasksRelationManager::class, 'relationship');
         $relationship->setValue(null, 'openTasks');
@@ -642,6 +649,17 @@ describe('declared on what shows the records', function (): void {
         serveRelations([DeclaredProjectResource::class => ['view:tasks' => PROJECT_AUTHORITY]]);
 
         $this->assertToolMissing('filament_list_project_related_tasks');
+    });
+
+    it('serves an action from the page its whole entry names', function (): void {
+        $project = project('Ours', ['Ada' => 'lead']);
+        Task::query()->create(['title' => 'Paint', 'project_id' => $project->id]);
+
+        $released = $this->confirmMcpTool('filament_dissociate_project_tasks', ['id' => $project->id, 'task_id' => 1], projectAgent(scopes: ['projects:write']));
+
+        expect($this->mcpTool('filament_dissociate_project_tasks')->target->toArray()['page'])->toBe('view')
+            ->and($released->isError)->toBeFalse()
+            ->and(Task::query()->find(1)?->project_id)->toBeNull();
     });
 
     it('reports an attribute the list does not read', function (): void {

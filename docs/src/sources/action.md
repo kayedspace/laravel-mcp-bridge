@@ -61,14 +61,21 @@ The attributes are the only way to opt an action in. A package's class cannot ca
 | Who may call it | `#[McpScope]`, `#[McpAbility]`, and its own `authorize()` | None |
 | The rules of its input | `rules()`, or `#[McpInput(UpdateCourseRequest::class)]` | None |
 | Whose user a parameter is | `#[McpParam('actor', fromAuth: true)]` | `security.fill_from_auth`, by name, for every tool |
-| Confirmation | `#[IsDestructive]`, `#[McpConfirm('Archive it?')]` | None |
-| Rate limit | `#[McpRateLimit(10)]` | `sources.action.rate_limit` |
+| Confirmation | `#[IsDestructive]`, `#[McpConfirm('Archive it?')]` | `confirm` in [its entry](/reference/configuration#classes) |
+| Rate limit | `#[McpRateLimit(10)]` | `sources.action.rate_limit`, or `rate_limit` in [its entry](/reference/configuration#classes) |
 | How long to expect | `#[McpTimeout(120)]` | `sources.action.timeout` |
 | Server | `#[McpGroup('catalogue')]`, for a server whose `groups` claims it | `sources.action.server` |
 | Keys left out of the answer | `#[McpOutput(withhold:)]` | `security.withhold`, for every tool |
-| Never served | `#[McpIgnore]` | None |
+| Never served | `#[McpIgnore]` | `exclude` in [its entry](/reference/configuration#classes) |
 
-An attribute beats the source's setting.
+An attribute beats the source's setting. An entry under [`classes`](/reference/configuration#classes) holds one class back without touching its code, and never serves one:
+
+```php
+// config/mcp-bridge.php
+'classes' => [
+    App\Actions\ArchiveCourse::class => ['confirm' => 'Archive it?', 'rate_limit' => '10/hour'],
+],
+```
 
 ## Inputs
 

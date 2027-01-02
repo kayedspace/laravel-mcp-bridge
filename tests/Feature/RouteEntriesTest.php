@@ -69,6 +69,30 @@ it('never takes away a confirmation or an ability the code asks for', function (
         ->and(routeTool('route:api.v1.reports.index:GET', $result)->authority->abilities)->toBe(['run-reports', 'export-reports']);
 });
 
+it('adds the scopes and groups of an entry, from the file and from a provider, to those the code declares', function (): void {
+    config([
+        'mcp-bridge.servers.ops' => ['path' => '/mcp/ops', 'groups' => ['back-office']],
+        'mcp-bridge.routes' => [
+            'api.v1.reports.index' => ['scopes' => ['reports:export'], 'groups' => ['back-office']],
+            'api.v1.courses.internal' => ['tool' => true, 'scopes' => ['courses:internal']],
+        ],
+    ]);
+
+    McpBridge::routes(['api.v1.courses.internal' => ['scopes' => ['staff'], 'groups' => ['back-office']]]);
+
+    $before = routeTool('route:api.v1.courses.index:GET', $result = compileFixtures());
+    $reports = routeTool('route:api.v1.reports.index:GET', $result);
+    $internal = routeTool('route:api.v1.courses.internal:GET', $result);
+
+    expect($reports->authority->scopes)->toBe(['reports:read', 'reports:export'])
+        ->and($reports->groups)->toBe(['reports', 'back-office'])
+        ->and($reports->server)->toBe('ops')
+        ->and($internal->authority->scopes)->toBe(['courses:internal', 'staff'])
+        ->and($internal->server)->toBe('ops')
+        ->and($before->authority->scopes)->toBe([])
+        ->and($before->server)->toBe('default');
+});
+
 it('takes entries from a service provider over the file, adding to its lists', function (): void {
     config(['mcp-bridge.routes' => [
         'api.v1.courses.internal' => ['tool' => true, 'name' => 'from_file', 'confirm' => 'From the file?', 'abilities' => ['a']],

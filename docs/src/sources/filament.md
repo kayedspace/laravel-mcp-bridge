@@ -85,7 +85,7 @@ A record the query hides, a missing one and a malformed key all get the same ans
 | Ask for a [confirmation](/guide/security#destructive-calls-and-confirmation) | `#[McpConfirm]` | `confirm`, `true` or `false` |
 | Limit its calls | `#[McpRateLimit(30)]`, or `#[McpRateLimit(10, perMinutes: 5)]` | `rate_limit`, such as `30/minute` |
 | Put its tools in a [group](/guide/servers-and-modules#where-a-tool-lands) | `#[McpGroup('support')]` | None: a [panel's entry](/sources/filament-panels#settings-of-one-panel) has `group` |
-| Never serve it | `#[McpIgnore]` | `exclude`, `true` |
+| Never serve it, its actions or its [related records](/sources/filament-related-records) | `#[McpIgnore]` | `exclude`, `true` |
 | Serve an action of it | `#[McpAction('edit:refund', ...)]` | An entry under [`actions`](/sources/filament-actions#declare-an-action) |
 | Choose its panel | None | `panel`, an id or a list of them |
 | Name record fields in a confirmation | None | `preview`: fields `get` shows and nothing withholds |
@@ -216,7 +216,7 @@ The table of a relation manager is a tool of its own, declared on the relation m
 
 ## Actions
 
-A button, a create page or an edit page is a tool of its own, declared on the resource with `#[McpAction]`. See [actions](/sources/filament-actions).
+A button, a create page or an edit page is a tool of its own, declared with `#[McpAction]`, on the resource or on the class that has the button. See [actions](/sources/filament-actions).
 
 ## Configuration
 
