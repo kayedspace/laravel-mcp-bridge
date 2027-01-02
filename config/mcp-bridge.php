@@ -124,6 +124,7 @@ return [
             //     'rate_limit' => '30/minute',
             //     'confirm_changes' => true,
             //     'files' => true,       // agents may send files to its forms
+            //     'read_forms' => true,  // agents may read what its forms hold
             //     'prefix' => 'desk',    // the word its tool names carry: filament_list_desk_orders
             //     'group' => 'support',  // a group a server's `groups` can claim
             //     'tenancy' => true,     // serve a panel with tenancy, inside the tenant ResolvesTenant names
@@ -194,7 +195,7 @@ return [
                 // that has the button, as #[McpAction('refund', ...)]:
                 // #[McpAction('edit:refund', scopes: ['orders:write'], abilities: ['refund-orders'])]
                 // #[McpAction(['edit:delete', 'table:delete'], exclude: true)]
-                // #[McpAction('edit:save', withholdInput: ['status'], confirm: true, rateLimit: '10/minute', preview: ['status'])]
+                // #[McpAction('edit:save', withholdInput: ['status'], confirm: true, rateLimit: '10/minute', preview: ['status'], readForm: true)]
             ],
             'rate_limit' => null, // for every Filament tool whose entry sets none; or ['read' => '60/minute', 'write' => '10/minute']
             // Every create, edit and action asks for a confirmation, not only a destructive
@@ -203,6 +204,9 @@ return [
             // The file fields of a form take the id of a file sent first, through upload_file or
             // an upload link. Off, a form that asks for one is served only when withhold_input names it.
             'files' => false,
+            // A tool with a form also answers what it holds for each field an agent can change, as the
+            // tool takes it back, and runs nothing; an entry's `read_form` says so for one action.
+            'read_forms' => false,
             // A confirmation also states the action's own modalHeading() and
             // modalDescription(), worked out for the record. Off by default:
             // they are the application's sentences, which withhold and redact

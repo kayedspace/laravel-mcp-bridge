@@ -13,6 +13,7 @@ use Filament\Forms\Components\Field as FormField;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\KeyValue;
 use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\RichEditor;
 use Filament\Resources\Pages\Page;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Schemas\Components\Component;
@@ -83,6 +84,8 @@ class FilamentAnswers
 
     /** What keeps all of an item, which is sent whole: nothing left out of it stays as it was. */
     protected const WHOLE = 'the whole of it as it was read, with your changes in it, since what is left out of an item is emptied';
+
+    protected const OF_RECORDS = 'lists saved records, which carry no key here, so a list sent would delete them and make new ones; leave it out.';
 
     /** @var array<string, string> the name of a field in the saved items of a list that is a secret, or that an agent can fill and no tool shows, by the list's state path */
     protected array $unseen = [];
@@ -230,6 +233,120 @@ class FilamentAnswers
     }
 
     /**
+     * What the form holds for each field a person could fill as it stands,
+     * as the tool takes it back, and why each of the rest is not told. One
+     * is told whole or not at all, since a list with something
+     * missing would lose it once it is sent back.
+     *
+     * @param  int  $budget  the tokens an answer may have, or 0 for any number
+     * @return array{array<array-key, mixed>, list<string>}
+     */
+    public function held(int $budget): array
+    {
+        $told = $leftOut = $form = [];
+
+        foreach (self::answerable($this->schema, $this->prefix) as $path => $field) {
+            $name = self::plain((string) $path);
+
+            if (! self::isFillable($field) || in_array($name, $this->actors, true)) {
+                continue;
+            }
+
+            $why = self::isOfRecords($field) ? "[{$name}] ".self::OF_RECORDS : $this->bars($field, $name, '', $field->getRawState());
+            $value = $why === null ? $this->told($field, $name) : null;
+
+            if ($value === null) {
+                $leftOut[] = $why ?? "[{$name}] holds what no tool shows; leave it out to keep that.";
+            } else {
+                $told[$path] = $value[0];
+            }
+        }
+
+        $sizes = array_map(fn (mixed $value): int => strlen((string) json_encode($value)), $told);
+        arsort($sizes);
+
+        // Four bytes to the token, as every answer is measured.
+        while ($budget > 0 && array_sum($sizes) > $budget * 4) {
+            $name = self::plain((string) array_key_first($sizes));
+            $leftOut[] = "[{$name}] is too long for an answer here; leave it out, since a part of it would take the place of it all.";
+            $sizes = array_slice($sizes, 1, preserve_keys: true);
+        }
+
+        foreach (array_intersect_key($told, $sizes) as $path => $value) {
+            $form = self::put($form, self::steps((string) $path), $value);
+        }
+
+        return [$form, $leftOut];
+    }
+
+    /**
+     * What a field holds as the tool takes it, in a list of one, or null
+     * where an agent cannot be told all of it. An item of a list has the
+     * fields that say which one it is beside those an agent fills, but none
+     * the form hides: an item is known without.
+     *
+     * @return array{mixed}|null
+     */
+    protected function told(FormField $field, string $name): ?array
+    {
+        if ($field instanceof BaseFileUpload || self::isOfBrowser($field) || $this->isUnshown($field, $name)) {
+            return null;
+        }
+
+        if (! $field instanceof Repeater && ! $field instanceof BlockList) {
+            $value = $field instanceof RichEditor ? self::html($field, $field->getRawState()) : self::mapped($field, $field->getRawState());
+
+            return $this->isBarredIn($name, $value) ? null : [$value];
+        }
+
+        $items = [];
+        $state = Arr::wrap($field->getRawState());
+        $schemas = $field->getItems();
+        $only = $field instanceof Repeater ? $field->getSimpleField()?->getName() : null;
+
+        // A block the form no longer has is none of its items. And Filament
+        // opens a list of single values wrong where its field is a toggle, a
+        // rich text or keys and values: each is put under its name twice.
+        if (count($schemas) !== count($state) || ($only !== null && array_filter($state, fn (mixed $item): bool => Arr::has(Arr::wrap($item), "{$only}.{$only}")) !== [])) {
+            return null;
+        }
+
+        foreach ($schemas as $key => $item) {
+            $data = [];
+
+            foreach (self::answerable($item, $item->getStatePath().'.') as $path => $inner) {
+                $isOpen = self::isFillable($inner);
+                $within = self::name("{$name}.", (string) $path);
+
+                if (in_array($within, $this->actors, true) || (! $isOpen && (! self::isSaved($inner) || ! ($inner instanceof Hidden || self::isShown($inner))))) {
+                    continue;
+                }
+
+                $value = $this->told($inner, $within);
+
+                if ($value !== null) {
+                    $data = self::put($data, self::steps((string) $path), $value[0]);
+                } elseif ($isOpen) {
+                    return null;
+                }
+            }
+
+            // A single value that is not told leaves nothing to say of its item.
+            if ($only !== null && $data === []) {
+                return null;
+            }
+
+            $items[] = match (true) {
+                $field instanceof BlockList => ['type' => data_get($state, [$key, 'type']), 'data' => $data],
+                $only !== null => reset($data),
+                default => $data,
+            };
+        }
+
+        return [$items];
+    }
+
+    /**
      * Why no agent answers a field of this name, whatever the field is, or
      * null when the name keeps it from nobody. Asked before what it holds:
      * whether a guess at a Hidden secret is right is not told either.
@@ -338,6 +455,18 @@ class FilamentAnswers
         return true;
     }
 
+    /** Whether JavaScript shows or hides a field, or a layout around it, so that only a browser knows if a person sees it. */
+    protected static function isOfBrowser(FormField $field): bool
+    {
+        for ($node = $field; $node !== null && ($node === $field || ! ($node instanceof Repeater || $node instanceof BlockList)); $node = $node->getContainer()->getParentComponent()) {
+            if ($node->getHiddenJs() !== null || $node->getVisibleJs() !== null) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /**
      * Whether the form saves what a field holds as it stands. A layout that
      * is not saved takes the fields in it along, and Filament asks a
@@ -406,12 +535,16 @@ class FilamentAnswers
 
                 $given[$path] = true;
                 $was = self::at($held ?? [], $path);
+                $now = $field->getRawState();
                 $isList = $field instanceof Repeater || $field instanceof BlockList;
                 $value = $this->keyed($field, $isList ? $value : $this->withActors($field, $name, self::mapped($field, $value), self::mapped($field, $was)));
 
+                // The text it was read from, which the HTML of it can leave a space out of.
+                $value = $field instanceof RichEditor && self::holds($held ?? [], $path) && $this->isHeld($field, $was, $value) ? $was : $value;
+
                 // Not a list with a Hidden secret, which is refused by name in
                 // an item, right or not.
-                if ($held !== null && ! isset($this->guarded[$name]) && self::holds($held, $path) && $this->isSame($was, $value) && $this->isSame($field->getRawState(), $value)) {
+                if ($held !== null && ! isset($this->guarded[$name]) && self::holds($held, $path) && $this->isSame($was, $value) && $this->isSame($now, $value)) {
                     $same[$path] = true;
                     $stood += $isList ? [] : [$path => $field->getRawState()];
 
@@ -462,7 +595,11 @@ class FilamentAnswers
                     $field->rawState($value);
                 }
 
-                if ($fires) {
+                // A list sent without what no agent fills in it has it again by
+                // now, and is no change either where that is all there was to it.
+                $isBack = $isList && $held !== null && ! isset($this->guarded[$name]) && $this->isSame($was, $field->getRawState()) && $this->isSame($now, $field->getRawState());
+
+                if ($fires && ! $isBack) {
                     $this->changed($field, $prefix.$path);
                 }
 
@@ -595,6 +732,16 @@ class FilamentAnswers
         }
     }
 
+    /**
+     * Whether a list is rows of the database: replacing them would delete
+     * each one, with its key and what the form does not show of it, and make
+     * another.
+     */
+    protected static function isOfRecords(FormField $field): bool
+    {
+        return $field instanceof Repeater && $field->hasRelationship() && $field->getCachedExistingRecords()->isNotEmpty();
+    }
+
     protected function isInItem(Repeater|BlockList $list): bool
     {
         return array_filter(array_keys($this->items), fn (string $at): bool => str_starts_with((string) $list->getStatePath(), "{$at}.")) !== [];
@@ -621,10 +768,8 @@ class FilamentAnswers
     {
         $refuse = fn (string $why): never => $this->refuse($list, $name, $why);
 
-        // Rows of the database: replacing them would delete each one, with
-        // its key and what the form does not show of it, and make another.
-        if ($list instanceof Repeater && $list->hasRelationship() && $list->getCachedExistingRecords()->isNotEmpty()) {
-            $refuse("lists saved records, which carry no key here, so a list sent would delete them and make new ones; leave [{$list->getName()}] out.");
+        if (self::isOfRecords($list)) {
+            $refuse(self::OF_RECORDS);
         }
 
         $shape = $list instanceof BlockList ? 'takes a list of blocks, each an object with its type and its data' : 'takes a list of objects, each keyed by field';
@@ -773,7 +918,7 @@ class FilamentAnswers
                 $this->answer($schema, $prefix, "{$name}.", $item['sent'], $item['had'], true);
             }
 
-            foreach (array_diff_key($this->closed($schema), $this->given[$prefix]) as $path => $field) {
+            foreach (array_diff_key($this->closed($schema, "{$name}."), $this->given[$prefix]) as $path => $field) {
                 if (self::holds($item['had'] ?? [], (string) $path) && $field->getRawState() === self::at($item['set'], (string) $path)) {
                     $field->rawState(self::at($item['had'] ?? [], (string) $path));
                 }
@@ -1463,15 +1608,19 @@ class FilamentAnswers
     }
 
     /**
-     * The fields of an item that no agent fills and the form saves, by path.
+     * The fields of an item that no agent fills and the form saves, by path,
+     * but for whose a new record is, which is the signed-in person's.
      *
      * @return array<string, FormField>
      */
-    protected function closed(Schema $item): array
+    protected function closed(Schema $item, string $within): array
     {
+        $isActors = fn (string $path): bool => $this->recordless && $this->actor !== null && in_array(self::name($within, $path), $this->actors, true);
+
         return array_filter(
             self::answerable($item, $item->getStatePath().'.'),
-            self::isClosed(...),
+            fn (FormField $field, int|string $path): bool => self::isClosed($field) && ! $isActors((string) $path),
+            ARRAY_FILTER_USE_BOTH,
         );
     }
 
@@ -1526,7 +1675,7 @@ class FilamentAnswers
         $this->answer($schema, $prefix, "{$name}.", $answers, $had, false);
 
         // And what the answers close.
-        foreach ($this->closed($schema) as $path => $field) {
+        foreach ($this->closed($schema, "{$name}.") as $path => $field) {
             if (self::holds($had ?? [], (string) $path)) {
                 $field->rawState(self::at($had ?? [], (string) $path));
             }
@@ -2003,6 +2152,19 @@ class FilamentAnswers
         return $field instanceof KeyValue ? (new KeyValueStateCast)->get($value) : $value;
     }
 
+    /**
+     * What a rich editor holds as HTML, which is how the tool takes it: the
+     * editor works on a tree, and can be told to save that.
+     */
+    protected static function html(RichEditor $field, mixed $state): mixed
+    {
+        foreach ((clone $field)->json(false)->getStateCasts() as $cast) {
+            $state = $cast->get($state);
+        }
+
+        return $state;
+    }
+
     /** Whether a KeyValue takes a value: keys and values, the text of them, or nothing. */
     protected static function isKeyed(mixed $value): bool
     {
@@ -2093,12 +2255,14 @@ class FilamentAnswers
         };
     }
 
-    /** Whether a value sent is the one a field holds. Keys and values are, in whatever order an object has them. */
+    /** Whether a value sent is the one a field holds: keys and values in whatever order an object has them, and a rich text by its HTML. */
     protected function isHeld(?FormField $field, mixed $held, mixed $sent): bool
     {
-        return $field instanceof KeyValue && self::isKeyed($sent)
-            ? $this->isSame(self::mapped($field, $held), self::mapped($field, $sent))
-            : $this->isSame($held, $sent);
+        return match (true) {
+            $field instanceof KeyValue && self::isKeyed($sent) => $this->isSame(self::mapped($field, $held), self::mapped($field, $sent)),
+            $field instanceof RichEditor && is_string($sent) => $held === $sent || $this->isSame(self::html($field, $held), $sent),
+            default => $this->isSame($held, $sent),
+        };
     }
 
     /**

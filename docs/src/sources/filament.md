@@ -134,6 +134,7 @@ Fields are read from the table and the infolist when the manifest compiles, and 
 | Hidden outright: `hidden()`, `visible(false)`, or inside a layout that is | Left out |
 | Shown or hidden by JavaScript: `hiddenJs()`, `visibleJs()`, or inside such a layout | Left out: only a browser can decide it |
 | Computed: `state(fn () => ...)`, `getStateUsing()` | Left out |
+| Built for the record: inside a section or a `RepeatableEntry` with `schema(fn (Order $record) => [...])` | Left out: there is no record when the manifest compiles |
 | An aggregate: `counts()`, `exists()`, `avg()`, `max()`, `min()`, `sum()` | Left out |
 | Inside an infolist layout with a `statePath()` of its own | Left out: its names are no longer paths on this record |
 | An image: `ImageColumn`, `ImageEntry` and what is built on them | Left out, so an image's address never reaches an agent |
@@ -232,6 +233,7 @@ A button, a create page or an edit page is a tool of its own, declared with `#[M
 | `sources.filament.rate_limit` | `null` | A limit for every Filament tool with none of its own: `30/minute`, or `['read' => '60/minute', 'write' => '10/minute']`. |
 | `sources.filament.confirm_changes` | `false` | [Every change asks first](/sources/filament-actions#every-change-asks-first). |
 | `sources.filament.files` | `false` | [File fields](/sources/filament-forms#files) take a file sent first. |
+| `sources.filament.read_forms` | `false` | Agents may [read what a form holds](/sources/filament-forms#read-a-form), by the tool that changes it. |
 | `sources.filament.modal_in_confirmation` | `false` | A confirmation also says [what the modal says](/sources/filament-actions#what-the-confirmation-shows). |
 | `sources.filament.server` | None | The server these tools land on. The shipped `ops` server takes them otherwise: see [where a tool lands](/guide/servers-and-modules#where-a-tool-lands). |
 

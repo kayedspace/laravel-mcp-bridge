@@ -29,6 +29,7 @@ final readonly class McpAction
      * @param  string|null  $rateLimit  the entry's `rate_limit`, such as '10/minute'
      * @param  list<string>  $preview  the entry's `preview`
      * @param  string|null  $name  the entry's `name`: what the tool is called, for an action whose own name another one has
+     * @param  bool|null  $readForm  the entry's `read_form`: whether the tool also answers what its form holds; null leaves it to the panel or the source
      */
     public function __construct(
         public string|array $entry,
@@ -40,5 +41,6 @@ final readonly class McpAction
         public ?string $rateLimit = null,
         public array $preview = [],
         public ?string $name = null,
+        public ?bool $readForm = null,
     ) {}
 }

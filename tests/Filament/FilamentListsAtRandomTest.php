@@ -22,7 +22,7 @@ use Random\Randomizer;
  */
 beforeEach(function (): void {
     serveExpensesPanel();
-    config()->set('mcp-bridge.sources.filament.actions', [ExpenseResource::class => ['edit:save' => ['scopes' => ['expenses:write'], 'abilities' => ['change-expenses']]]]);
+    config()->set('mcp-bridge.sources.filament.actions', [ExpenseResource::class => ['edit:save' => ['scopes' => ['expenses:write'], 'abilities' => ['change-expenses'], 'read_form' => true]]]);
 });
 
 afterEach(function (): void {
@@ -94,6 +94,7 @@ it('gives each item of a list what is its own, or is refused', function (int $se
     $isReplaced = fn (array $now, array $was): bool => array_filter($was, fn (array $one): bool => $refs($one) !== [] && array_intersect($refs($one), array_merge(...array_map($refs, $now))) === []) !== []
         && array_filter($now, fn (array $one): bool => $refs($one) === []) !== [];
 
+    $state = fn (Expense $expense): array => array_map(fn (array $one): array => $as(['ref' => null, 'stops' => [], 'fees' => [], ...$one, ...['stops' => array_map(fn (array $stop): array => ['ref' => null, ...$stop], $one['stops'] ?? [])]], fn (): bool => true), $expense->refresh()->lines);
     $agent = expenseAgent();
     $expense = Expense::query()->create(['title' => 'Taxi', 'lines' => []]);
     $all = ['add' => true, 'delete' => true, 'move' => true];
@@ -115,8 +116,26 @@ it('gives each item of a list what is its own, or is refused', function (int $se
         $with = $pick([0, 50, 100]);
         $sent = array_map(fn (array $one): array => $as($one, fn (): bool => $is($with)), $now);
         $expense->update(['lines' => $kept = array_map(fn (array $one): array => $as($one, fn (): bool => true), $was)]);
+
+        // What the form is read as goes back as it is, and with each item
+        // renamed it keeps its own. What the form has no field for is not
+        // told, so an item that has some is refused once it is renamed.
+        if ($round % 4 === 0) {
+            $told = $this->callMcpTool('filament_save_expense', ['id' => $expense->id, 'read_form' => true], $agent)->structured['data']['form']['lines'] ?? [];
+            $back = fn (array $lines): bool => $this->callMcpTool('filament_save_expense', ['id' => $expense->id, 'lines' => $lines], $agent)->isError;
+            $renamed = fn (array $lines): array => array_map(fn (array $one): array => [...$one, 'name' => "{$one['name']} too", 'stops' => array_map(fn (array $stop): array => [...$stop, 'name' => "{$stop['name']} too"], $one['stops'])], $lines);
+            $say = json_encode(['seed' => $seed, 'round' => $round, 'form' => [$kinds, $buttons], 'was' => $kept, 'told' => $told], JSON_PRETTY_PRINT);
+
+            expect($back($told))->toBeFalse($say)->and($state($expense))->toEqual($kept, $say);
+
+            $isRefused = $back($renamed($told));
+            expect($isRefused && ! in_array('bare', $kinds, true))->toBeFalse($say)
+                ->and($state($expense))->toEqual($isRefused ? $kept : $renamed($kept), $say);
+            $expense->update(['lines' => $kept]);
+        }
+
         $result = $this->callMcpTool('filament_save_expense', ['id' => $expense->id, 'lines' => $sent], $agent);
-        $left = array_map(fn (array $one): array => $as(['ref' => null, 'stops' => [], 'fees' => [], ...$one, ...['stops' => array_map(fn (array $stop): array => ['ref' => null, ...$stop], $one['stops'] ?? [])]], fn (): bool => true), $expense->refresh()->lines);
+        $left = $state($expense);
         $say = json_encode(['seed' => $seed, 'round' => $round, 'form' => [$kinds, $buttons], 'was' => $kept, 'sent' => $sent, 'left' => $left, 'why' => $result->isError ? $result->text : null], JSON_PRETTY_PRINT);
 
         $stops = array_column($was, 'stops', 'id');

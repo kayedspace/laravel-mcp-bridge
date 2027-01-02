@@ -243,6 +243,10 @@ class FilamentFieldReader
 
             $children = $this->children($component);
 
+            if ($children === null) {
+                continue;
+            }
+
             if ($component instanceof Entry && $children === []) {
                 $found = in_array($component->getName(), $fields, true) ? [$component->getName() => true] : [];
             } else {
@@ -425,6 +429,14 @@ class FilamentFieldReader
             $isAsked = $asked || $this->isAsked($component);
             $children = $this->children($component);
 
+            if ($children === null) {
+                $heading = $this->setting($component, 'heading');
+                $name = $component instanceof Entry ? $component->getName() : class_basename($component).(is_string($heading) ? " \"{$heading}\"" : '');
+                $read['omitted'][$prefix.$name] = $reason ?? 'its entries are built for the record or the person, and there is neither when the manifest is built';
+
+                continue;
+            }
+
             if ($component instanceof Entry && $children === []) {
                 $path = $prefix.$component->getName();
 
@@ -456,14 +468,13 @@ class FilamentFieldReader
         return $read;
     }
 
-    /** @return array<mixed> */
-    protected function children(Component $component): array
+    /** @return array<mixed>|null null where a closure that needs a record builds them, so there is nothing to read */
+    protected function children(Component $component): ?array
     {
         try {
             $children = $component->getDefaultChildComponents();
         } catch (Throwable) {
-            // Children built by a closure that needs a record; nothing to read.
-            return [];
+            return null;
         }
 
         return $children instanceof Schema ? $children->getComponents(withHidden: true) : $children;

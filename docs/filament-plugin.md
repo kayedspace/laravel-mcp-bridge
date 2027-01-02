@@ -158,7 +158,7 @@ A panel can have settings of its own, written as its id keyed to an array:
 ],
 ```
 
-Here the support panel serves everything it shows, as `filament_list_desk_orders`, and the admin panel only what you declare. A panel's entry also takes `rate_limit`, `files`, `confirm_changes` and a `group`.
+Here the support panel serves everything it shows, as `filament_list_desk_orders`, and the admin panel only what you declare. A panel's entry also takes `rate_limit`, `files`, `read_forms`, `confirm_changes` and a `group`.
 
 ### A panel with tenancy
 
@@ -232,13 +232,14 @@ The tool is `filament_<action>_<model>`, such as `filament_refund_order`. It tak
 - **Secrets.** A form with a `password()` field is refused until the action's entry in configuration names the field in `accept_secrets`.
 - **Fields agents never fill.** `withholdInput` on the attribute, or `withhold_input` in the entry, keeps one out while the action is still served.
 - **Dependent choices.** A select whose options follow earlier answers is asked through `options_for`, which returns the choices and runs nothing.
+- **Reading the form.** With `readForm: true` on the attribute, or `'read_form' => true` in the entry, `read_form` answers what the form holds, as the tool takes it back, and runs nothing. Secrets, withheld fields and files are left out.
 - **Files.** With `'files' => true`, a `FileUpload` or a `SpatieMediaLibraryFileUpload` takes a file the agent sent first, or one its user sent through an [upload link](https://laravel-mcp-bridge.kayed.dev/guide/uploads#an-upload-link). An agent never removes a file.
 
 ### What a save changes
 
 An edit changes the fields the agent sends and no other, as a person's does who opens the form, changes a field and saves. What nobody can fill in the panel no agent fills: a `Hidden` field, a disabled or read-only one, or one the form does not show for these answers is refused by name.
 
-A list is the exception. A `Repeater`, a `Builder`, tags or several choices are replaced whole, so an agent reads the record first and sends everything that is to stay. Its tool says so.
+A list is the exception. A `Repeater`, a `Builder`, tags or several choices are replaced whole, so an agent reads the form or the record first and sends everything that is to stay. Its tool says so.
 
 An item of a list can hold what the form lets nobody fill, such as a key or a price it works out. It stays with its own item, and a save that would lose it is refused and says why. Give the items a key and let the page that reads the record show it, and an agent can change them, move them and add new ones:
 

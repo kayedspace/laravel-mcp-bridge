@@ -115,6 +115,7 @@ Filament makes a relation manager read-only on a view page unless its `isReadOnl
 | `rateLimit` | `rate_limit` | A limit such as `10/minute` |
 | `name` | `name` | [What the tool is called](#what-the-tool-is-called) |
 | `withholdInput` | `withhold_input` | Form fields [an agent never fills](/sources/filament-forms#fields-an-agent-never-fills) |
+| `readForm` | `read_form` | `true` also answers [what its form holds](/sources/filament-forms#read-a-form), `false` never does, unset follows `read_forms` |
 | `exclude` | `exclude` | Never served |
 | None | `accept_secrets` | Form fields taken [although they are secrets](/sources/filament-forms#secret-fields). In configuration only, since nothing lifts a refusal from the code it keeps out |
 

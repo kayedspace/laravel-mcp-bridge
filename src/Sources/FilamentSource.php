@@ -697,6 +697,15 @@ class FilamentSource implements PreviewsCalls, Source
             ));
         }
 
+        if (($candidate->meta['read_form'] ?? false) === true) {
+            $schema = $schema->with(new Field(
+                path: ToolCall::READ_FORM,
+                type: FieldType::Boolean,
+                description: 'Send true with '.(($candidate->meta['record'] ?? true) === false ? 'nothing else' : 'nothing but what names the record').', instead of running the action, to be answered with what its form holds now for each field you can change, as this tool takes it back. Nothing runs and nothing is saved. Read it before you change a list, which is replaced whole.',
+                origin: ['filament:read_form'],
+            ));
+        }
+
         if ($searching) {
             $schema = $schema->with(new Field(
                 path: ToolCall::SEARCH,
@@ -1264,6 +1273,7 @@ class FilamentSource implements PreviewsCalls, Source
                 'rate_limit' => $action->rateLimit,
                 'preview' => $action->preview,
                 'name' => $action->name,
+                'read_form' => $action->readForm,
             ], fn (mixed $value): bool => $value !== null && $value !== []);
 
             foreach ((array) $action->entry as $entry) {
@@ -1442,6 +1452,11 @@ class FilamentSource implements PreviewsCalls, Source
                 'label' => $label,
                 'fields' => $read['fields'],
                 'options' => $read['options'],
+                // Only a tool with a form an agent fills. One that has a field
+                // of this name keeps it, since it was served before this was.
+                'read_form' => ($settings['read_form'] ?? $this->executor->setting($panel, 'read_forms')) === true
+                    && array_filter($read['fields'], fn (array $field): bool => ! $field['hidden']) !== []
+                    && array_filter($read['fields'], fn (array $field): bool => explode('.', $field['path'], 2)[0] === ToolCall::READ_FORM) === [],
                 'record' => $read['record'],
                 'related' => $read['related'],
                 'relation' => $related,

@@ -121,9 +121,9 @@ class ToolRunner
         //
         // The cost is that a retry spends a rate-limit slot. That is the
         // cheaper of the two mistakes by a wide margin.
-        // A call that only asks a field's choices runs nothing, so it never
+        // A call that only asks about the form runs nothing, so it never
         // spends or answers from a key meant for the call that does.
-        $key = $call->asksOptions() ? null : $this->idempotency->key($call);
+        $key = $call->onlyAsks() ? null : $this->idempotency->key($call);
         $replayed = $key === null ? null : $this->idempotency->claim($key, $call);
 
         if ($replayed !== null) {
@@ -254,11 +254,11 @@ class ToolRunner
     /**
      * An upload the call names that it cannot use: one that is not there
      * for this caller, or a link its file has not arrived through. A call
-     * that only asks a field's choices uses none.
+     * that only asks about the form uses none.
      */
     protected function missingFiles(ToolCall $call): ?ToolResult
     {
-        if ($call->asksOptions()) {
+        if ($call->onlyAsks()) {
             return null;
         }
 

@@ -31,6 +31,8 @@ and the text is a summary line, "Returned 2 of 2 items.", followed on the next l
 
 A JSON:API document's `included` records come back under `included`, keeping only those a row still shown points at through its `relationships`, so they shrink with the list. They are redacted and compacted like the rows, and counted with them against the token budget.
 
+What a Filament form holds is answered [whole](/sources/filament-forms#read-a-form): steps 4 to 6 do not apply, and a field too long for the budget is left out and named.
+
 When a list is trimmed, the result carries `truncated` in its metadata. For nested lists the summary states the item cap. For the top-level list it gives the number of rows returned and points to filters or paging.
 
 ### JSON:API

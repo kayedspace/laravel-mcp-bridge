@@ -8,7 +8,7 @@ Each entry says what it means for an application that upgrades and does nothing:
 
 ### Upgrading
 
-- Rebuild the manifest with `php artisan mcp-bridge:cache` (or `optimize`). One that v0.2.62 cached is still read, so nothing below holds until then, the exclusions included.
+- Rebuild the manifest with `php artisan mcp-bridge:cache` (or `optimize`). One that v0.2.62 cached is still read, so which tools are served, the exclusions included, and what they take changes only then.
 
 ### Added
 
@@ -16,10 +16,15 @@ Each entry says what it means for an application that upgrades and does nothing:
 - **Breaking: an entry under `routes` takes `scopes` and `groups`**, in the file and in `McpBridge::routes()`, added to those `#[McpScope]` and `#[McpGroup]` declare. Before, an entry had no way to ask for a scope or to choose the server. **Check your entries for either key**: it was ignored, and is now read, so a caller whose token lacks that scope no longer sees the tool. A scope there is asked for **instead of** the one `security.default_scopes` gives, as with `#[McpScope]`, so a token that lacks the default one may now call the tool.
 - **An entry under `classes` holds one command, job, action or model back**, keyed by its class: `exclude`, `confirm` and `rate_limit`. It changes a tool without touching its code and never serves one, which still takes the attributes on the class. `mcp-bridge:lint` reports an entry that changes nothing as `MCP_BRIDGE_LINT_UNKNOWN_CLASS`.
 - **A Filament action's tool can be given a name**: `name` on `#[McpAction]` and in its entry under `actions`. Two actions that share a name, such as `archive` on the edit page and in the table, can now both be served; before, one was refused. A tool given no name keeps the one it has, and naming one serves no other.
+- **An agent can read what a Filament form holds**, where you switch it on: `readForm: true` on `#[McpAction]`, `read_form` in an action's entry, or `read_forms` for a whole panel or every form. The tool that changes the record then takes `read_form: true` and answers each field the agent can change, as the tool takes it back, so a price in cents, a yes or no shown as a word and a list kept in another shape can be changed and sent back. The items of a list carry their hidden keys. Nothing runs and nothing is saved, and the tool's own scopes, abilities and limits hold. Secrets, withheld fields and files are never in it. Off by default, so an upgrade shows nothing new.
 
 ### Fixed
 
 - **Breaking: an excluded Filament resource serves no action and no list of related records**, one its own entry lists included, as the documentation says. Before, `exclude` or `#[McpIgnore]` on the resource took out its list and get tools, and what an entry under `actions` or `relations` names was still served. To keep such a tool, take the exclusion off: a resource nobody lists serves no list and no get anyway, except under `expose = all`. In every release that serves Filament actions.
+- **A rich text or a list an agent sends back as it was read counts as unchanged.** Before, a `RichEditor` always counted as changed, and so did a list with a value the form hides or has no field for. Its `afterStateUpdated()` ran, which can write over another field. A list's item with a disabled `RichEditor`, or with a rich text beside a value no agent fills, was refused when it was sent as read, and is now taken.
+- **The items a new record starts with get the signed-in person** in a `Hidden` field that `security.fill_from_auth` names, also when the agent sends those items. Before, they kept the field's own default.
+- **A list of blocks with a field that `security.withhold` names as an answer does**, such as `data.lines.data.margin`, is refused when an agent sends it, as one named `withhold` on the resource is. Before, it was taken, and the saved values of that field were lost.
+- **Entries a section or a `RepeatableEntry` builds for the record are named by `mcp-bridge:lint`**, as the computed ones are. Before, those of a section were left out without a word, and a `RepeatableEntry` was listed as a field that `get` never answered. Nothing else is served, and nothing less.
 
 ## [0.2.62] - 2027-01-01
 

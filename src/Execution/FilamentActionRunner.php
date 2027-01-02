@@ -29,6 +29,7 @@ use Filament\Forms\Components\Field as FormField;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\RichEditor;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Slider;
 use Filament\Forms\Components\TextInput;
@@ -189,7 +190,7 @@ class FilamentActionRunner
         FormField::class => ['$hint', '$hintIcon', '$helperTextSchema', 'helperText'],
         Section::class => ['$heading'],
         HasLabel::class => ['$label'],
-        Component::class => ['$childComponents', 'evaluate', 'getStatePath', 'getRawState', 'getContainer', 'isDehydrated', 'isDisabled', '$isDisabled', 'getChildSchema', 'getChildSchemas', 'getDefaultChildComponents', 'getDefaultState', 'isHidden', '$isHidden', '$isVisible', '$hiddenJs', '$visibleJs', '$afterStateHydrated', 'state', 'rawState', 'saveRelationshipsUsing', 'saveRelationshipsBeforeChildrenUsing', 'loadStateFromRelationshipsUsing', '$loadStateFromRelationshipsUsing', 'dehydrateStateUsing', 'dehydrated'],
+        Component::class => ['$childComponents', 'evaluate', 'getStatePath', 'getRawState', 'getContainer', 'isDehydrated', 'isDisabled', '$isDisabled', 'getChildSchema', 'getChildSchemas', 'getDefaultChildComponents', 'getDefaultState', 'isHidden', '$isHidden', '$isVisible', '$hiddenJs', '$visibleJs', 'getHiddenJs', 'getVisibleJs', '$afterStateHydrated', 'state', 'rawState', 'saveRelationshipsUsing', 'saveRelationshipsBeforeChildrenUsing', 'loadStateFromRelationshipsUsing', '$loadStateFromRelationshipsUsing', 'dehydrateStateUsing', 'dehydrated'],
         // What a form does to a file nobody sends, so a run can leave it be,
         // and what it asks of one that is.
         BaseFileUpload::class => ['configureUsing', 'fetchFileInformation', 'reorderUploadedFilesUsing', 'isMultiple', '$acceptedFileTypes', '$maxSize', '$minSize'],
@@ -212,6 +213,8 @@ class FilamentActionRunner
         Schema::class => ['fill', 'rawState', 'getRawState', 'getComponents', 'getValidationRules', 'getFlatFields', 'getStatePath', 'isHidden', 'isDirectlyHidden', 'getParentComponent', 'operation', 'record', 'clearCachedChildSchemas'],
         // Each item's form, to answer its fields and for the choices they offer.
         Repeater::class => ['getItems', 'generateUuid', 'getSimpleField', '$relationship', 'hasRelationship', 'getCachedExistingRecords', 'isAddable', 'isDeletable', 'isReorderable'],
+        // Read as the HTML the tool takes, whatever the record keeps.
+        RichEditor::class => ['json', 'getStateCasts'],
         BlockList::class => ['getItems', 'generateUuid', 'getBlocks', 'isAddable', 'isDeletable', 'isReorderable'],
         Block::class => ['getMaxItems'],
         KeyValueStateCast::class => ['get', 'set'],
@@ -456,6 +459,32 @@ class FilamentActionRunner
     }
 
     /**
+     * What the form holds as it opens for this person and record, for each
+     * field they can change, as the tool takes it back. Answers are refused
+     * beside it: what one of them changes is for the call that runs to say.
+     *
+     * @param  array<array-key, mixed>  $sent
+     */
+    protected function answerForm(?Schema $schema, string $prefix, array $sent, ToolCall $call, ?FilamentAnswers $answers): SourceResult
+    {
+        if ($sent !== [] || $call->asksOptions()) {
+            return self::refusedInputs([ToolCall::READ_FORM => ['The form is read with no answers beside it: send only what names the record, or leave this out to run the tool.']]);
+        }
+
+        $budget = $this->container->make('config')->get('mcp-bridge.output.token_budget');
+        [$form, $leftOut] = $answers?->held(is_int($budget) ? $budget : 0) ?? [[], []];
+        $isPerRecord = in_array('filament:data', $call->definition->input->get('data')->origin ?? [], true);
+        $zones = $this->zones($schema, $prefix, $isPerRecord ? 'data.' : '');
+
+        // Whole, since a part sent back would take the place of it all.
+        return SourceResult::ok(['data' => [
+            'form' => $isPerRecord ? ['data' => $form] : $form,
+            ...($leftOut === [] ? [] : ['left_out' => $leftOut]),
+            ...($zones === [] ? [] : ['time_zones' => $zones]),
+        ]], meta: ['whole' => true]);
+    }
+
+    /**
      * Whether the tool was compiled to answer a field's choices. The search
      * an attach finds its record with is left out where its labels would
      * show a withheld field, and an error must not list them either.
@@ -635,7 +664,11 @@ class FilamentActionRunner
      */
     public function isUnshown(string $path, array $withheld): bool
     {
-        return $this->secretName($path) !== null || $this->redactor->isFieldWithheld($path, [...$withheld, ...self::ofBlocks($withheld)], 'data');
+        $names = [...$withheld, ...self::ofBlocks([...$withheld, ...$this->names($this->container->make('config')->get('mcp-bridge.security.withhold'))])];
+        // Where an answer has a field: a record's, and what a form holds.
+        $isWithheld = fn (string $at): bool => $this->redactor->isFieldWithheld($path, $names, $at);
+
+        return $this->secretName($path) !== null || $isWithheld('data') || $isWithheld('data.form') || $isWithheld('data.form.data');
     }
 
     /**
@@ -1220,6 +1253,11 @@ class FilamentActionRunner
         try {
             $schema = $page->getSchema('form');
             $schema = $schema instanceof Schema ? $schema : null;
+
+            if ($call->asksForm()) {
+                return $this->answerForm($schema, 'data.', $this->data($call), $call, $schema === null ? null : $this->answers($page, $schema, 'data.', $call, [], $key === null, isStarted: $key === null));
+            }
+
             if ($schema !== null) {
                 $files = $preview ? [] : $this->files($call);
                 $answers = $this->answers($page, $schema, 'data.', $call, $files, $key === null, isStarted: $key === null);
@@ -1437,9 +1475,14 @@ class FilamentActionRunner
                 $action->callAfterFormFilled();
             }
 
+            $isStarted = (new ReflectionProperty($action, 'mountUsing'))->getValue($action) === null;
+
+            if ($call->asksForm()) {
+                return $this->answerForm($schema, $prefix, $data, $call, $schema === null ? null : $this->answers($page, $schema, $prefix, $call, [], $recordless, $isStarted));
+            }
+
             if ($schema !== null) {
                 $files = $preview ? [] : $this->files($call);
-                $isStarted = (new ReflectionProperty($action, 'mountUsing'))->getValue($action) === null;
                 $answers = $this->answers($page, $schema, $prefix, $call, $files, $recordless, $isStarted);
                 // An action's own code is handed what a person's click hands
                 // it where there is no file. Only an edit saves it.
