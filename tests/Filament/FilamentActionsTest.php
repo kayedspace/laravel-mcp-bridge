@@ -2422,15 +2422,23 @@ describe('declared on the class that has the button', function (): void {
             ->toContain('An action takes its own: `scopes` and `abilities`');
     });
 
-    it('runs no button of another table the page shows this person for the relationship', function (): void {
+    it('runs no button of another table the page shows this person for the relationship, nor shows what its rows say', function (): void {
         $clerk = orderAgent(admin: false);
         $order = order($clerk);
         $note = OrderNote::query()->create(['order_id' => $order->id, 'body' => 'Call first']);
 
-        $refused = $this->callMcpTool('reword_note', ['id' => $order->id, 'note_id' => $note->id, 'data' => ['body' => 'Later']], $clerk);
+        $arguments = ['id' => $order->id, 'note_id' => $note->id, 'data' => ['body' => 'Later']];
+        $refused = $this->callMcpTool('reword_note', $arguments, $clerk);
+
+        config()->set('mcp-bridge.sources.filament.actions', [BesideOrderResource::class => ['edit:notes:reword' => ['confirm' => true]]]);
+        $this->refreshMcpTools();
+        $asked = $this->callMcpTool('reword_note', $arguments, $clerk);
+        $agreed = $this->confirmMcpTool('reword_note', $arguments, $clerk);
 
         expect($refused->isError)->toBeTrue()
             ->and($refused->text)->toContain('another table')
+            ->and($asked->text)->toContain('Ask the user to confirm')->not->toContain('Call first')
+            ->and($agreed->text)->toContain('another table')
             ->and($note->fresh()?->body)->toBe('Call first');
     });
 

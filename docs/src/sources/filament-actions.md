@@ -67,7 +67,7 @@ On the resource, and in configuration, the key names [where a person clicks](#th
 | A page that manages related records | `table:attach` | `<page>:table:attach`, an action of its table |
 | A relation manager | `close` | `edit:<relationship>:close`, or `view:` where the resource has no edit page |
 
-- **A shared relation manager or page serves the action on every resource that uses it**, on a panel `sources.filament.panel` names. To leave one out, exclude it on that resource: `#[McpAction('edit:notes:create', exclude: true)]`. A resource that is itself excluded serves none.
+- **A shared relation manager serves the action on every resource that uses it**, on a panel `sources.filament.panel` names. To leave one out, exclude it on that resource: `#[McpAction('edit:notes:create', exclude: true)]`. A resource that is itself excluded serves none.
 - **Where two relation managers show one relationship**, the first one's actions are served, and run only for a person the page shows that one to.
 - **A relation manager's action is served from the edit page** where the resource has one. Write the whole key, `view:notes:close`, to serve it from the view page, as for a manager the edit page does not show. The whole key works on a page too.
 - **Any other attribute on a list, create, view or edit page does nothing.** Say it in the `#[McpAction]`; `mcp-bridge:lint` reports one that stands beside it.
