@@ -4,10 +4,13 @@ Every release of `kayedspace/laravel-mcp-bridge`, newest first, in the shape of 
 
 Each entry says what it means for an application that upgrades and does nothing: a new setting keeps today's behaviour unless the entry says it fixes a bug or a security weakness.
 
-## [Unreleased]
+## [0.2.63] - 2027-01-02
+
+More places to declare a tool: beside a Filament button, and in configuration for a route, a command, a job, an action or a model. An agent can also read what a Filament form holds, where you switch that on.
 
 ### Upgrading
 
+- Three entries below are marked **Breaking**. Read them before `composer update`: one starts to serve actions whose attribute was ignored, one reads two keys of a route's entry that were ignored, and one takes away the tools of an excluded Filament resource.
 - Rebuild the manifest with `php artisan mcp-bridge:cache` (or `optimize`). One that v0.2.62 cached is still read, so which tools are served, the exclusions included, and what they take changes only then.
 
 ### Added
@@ -587,6 +590,7 @@ Filament resources and actions as tools, multi-tenant token binding, person-leve
 
 The first release: routes, Artisan commands, jobs, actions, models, resources, remote MCP servers and OpenAPI documents as MCP tools on top of `laravel/mcp`, with scopes and abilities checked at listing and at call, confirmation for destructive work, rate limits, an audit trail, package tokens, a token panel at `/mcp-bridge`, and the `mcp-bridge:*` commands.
 
+[0.2.63]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.62...v0.2.63
 [0.2.62]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.61...v0.2.62
 [0.2.61]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.60...v0.2.61
 [0.2.60]: https://github.com/kayedspace/laravel-mcp-bridge/compare/v0.2.59...v0.2.60
