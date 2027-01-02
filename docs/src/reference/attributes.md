@@ -230,7 +230,7 @@ class EditOrder extends EditRecord
 class OrderResource extends Resource
 ```
 
-`entry` is [where a person clicks](/sources/filament-actions#the-key-names-where-a-person-clicks), and a list of them shares the settings. Beside the button it [leaves out](/sources/filament-actions#declare-an-action) the page and the relationship. An action is usually a closure with no class of its own to carry an attribute.
+`entry` is [where a person clicks](/sources/filament-actions#the-key-names-where-a-person-clicks), and a list of them shares the settings. Beside the button it can [leave out](/sources/filament-actions#declare-an-action) the page and the relationship. An action is usually a closure with no class of its own to carry an attribute.
 
 | Parameter | Entry key |
 | --- | --- |

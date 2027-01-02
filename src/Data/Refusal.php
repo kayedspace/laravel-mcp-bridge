@@ -63,11 +63,13 @@ final readonly class Refusal
         );
     }
 
-    public static function missingAuthority(string $id): self
+    public static function missingAuthority(string $id, bool $isAction = false): self
     {
         return new self(
             'MCP_BRIDGE_SOURCE_REFUSED',
-            "[{$id}] needs both #[McpScope] and #[McpAbility] because it is not an HTTP route.",
+            "[{$id}] needs both #[McpScope] and #[McpAbility] because it is not an HTTP route."
+                // Those of its class are the list's, and may well be there.
+                .($isAction ? ' An action takes its own: `scopes` and `abilities` in its #[McpAction], or in its entry.' : ''),
         );
     }
 

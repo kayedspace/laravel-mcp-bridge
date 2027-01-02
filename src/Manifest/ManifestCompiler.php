@@ -12,6 +12,7 @@ use KayedSpace\McpBridge\Data\Authority;
 use KayedSpace\McpBridge\Data\Declared;
 use KayedSpace\McpBridge\Data\Deprecation;
 use KayedSpace\McpBridge\Data\Field;
+use KayedSpace\McpBridge\Data\FilamentActionTarget;
 use KayedSpace\McpBridge\Data\InputSchema;
 use KayedSpace\McpBridge\Data\Limits;
 use KayedSpace\McpBridge\Data\OpenApiTarget;
@@ -110,7 +111,9 @@ class ManifestCompiler
      */
     public function nameFor(Source $source, ToolCandidate $candidate, ?string $module = null): string
     {
-        $override = $this->override($candidate, 'name') ?? $candidate->meta['name'] ?? null;
+        $override = $candidate->target instanceof FilamentActionTarget
+            ? $candidate->meta['name'] ?? null
+            : $this->override($candidate, 'name');
 
         // A configured name is still a tool name: sanitised and module
         // prefixed like one the code suggested, so the two layers differ in

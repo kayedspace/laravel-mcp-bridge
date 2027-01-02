@@ -2399,7 +2399,17 @@ describe('declared on the class that has the button', function (): void {
     });
 
     it('takes no authority for an action from what its relation manager declares for its list', function (): void {
-        expect(refusalsOf(BesideOrderResource::class, 'edit:notes:create'))->toContain('needs both #[McpScope] and #[McpAbility]');
+        expect(refusalsOf(BesideOrderResource::class, 'edit:notes:create'))
+            ->toContain('needs both #[McpScope] and #[McpAbility]')
+            ->toContain('An action takes its own: `scopes` and `abilities`');
+    });
+
+    it('reports once what a page says beside its actions', function (): void {
+        $unread = collect(app(Linter::class)->lint(only: 'filament'))->where('code', 'MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE');
+
+        expect($unread->pluck('message', 'subject')->all())->toBe([
+            'filament:'.BesideOrderResource::class.':edit' => '#[McpRateLimit] is not read on a page of a Filament resource, so it changes nothing here.',
+        ])->and($unread)->toHaveCount(1);
     });
 
     it('refuses by name a field it withholds when an agent sends it', function (): void {
@@ -2450,6 +2460,6 @@ describe('declared on the class that has the button', function (): void {
             ->and($this->mcpTool('filament_rename_order')->authority->scopes)->toBe(['orders:write'])
             ->and($this->mcpTool('filament_archive_order')->authority->scopes)->toBe(['panel:write'])
             ->and($names)->toContain('filament_list_order_related_notes')
-            ->and(collect(app(Linter::class)->lint(only: 'filament'))->where('code', 'MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE')->pluck('message')->all())->toBe([]);
+            ->and(collect(app(Linter::class)->lint(only: 'filament'))->where('code', 'MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE')->pluck('subject')->all())->toBe(['filament:'.BesideOrderResource::class.':edit']);
     });
 });

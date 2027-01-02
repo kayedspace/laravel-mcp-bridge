@@ -20,7 +20,7 @@ use Attribute;
 final readonly class McpAction
 {
     /**
-     * @param  string|list<string>  $entry  on the resource `<page>:<action>` or `<page>:<relationship>:<action>`, beside the button what follows the page and the relationship: `<action>`, or `table:<action>` on a page for its table's; or several that share these settings
+     * @param  string|list<string>  $entry  on the resource `<page>:<action>` or `<page>:<relationship>:<action>`, beside the button the same, or what follows the page and the relationship: `<action>`, or `table:<action>` on a page for its table's; or several that share these settings
      * @param  bool  $exclude  the entry's `exclude`: never served
      * @param  list<string>  $scopes
      * @param  list<string>  $abilities

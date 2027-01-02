@@ -960,8 +960,10 @@ class FilamentSource implements PreviewsCalls, Source
 
         foreach ($this->buttonClasses($resource) as [$class, $places]) {
             foreach ($this->declaredOn($class)['actions'] as $action => $declared) {
-                // The list page's table has a word of its own in an entry.
-                $entries = array_map(fn (string $place): string => $place === 'index' && str_starts_with($action, 'table:') ? $action : "{$place}:{$action}", $places);
+                // One that begins as an entry of this class does is whole, and
+                // names the page it means. The list page has two beginnings.
+                $begins = array_map(fn (string $place): string => "{$place}:", $places === ['index'] ? ['index', 'table'] : $places);
+                $entries = Str::startsWith($action, $begins) ? [$action] : array_map(fn (string $place): string => "{$place}:{$action}", $places);
 
                 foreach ($entries as $entry) {
                     $settings[$entry] = $this->merged($declared, $settings[$entry] ?? []);
@@ -1013,6 +1015,26 @@ class FilamentSource implements PreviewsCalls, Source
         }
 
         return $classes;
+    }
+
+    /**
+     * The attributes a page has beside its #[McpAction], which nothing reads
+     * there, for the lint to name. A page that manages related records has a
+     * list of its own to read them.
+     *
+     * @return list<string>
+     */
+    protected function besideActions(string $resource, string $page): array
+    {
+        try {
+            $class = is_subclass_of($resource, Resource::class) ? FilamentActionRunner::pageClass($resource, $page) : null;
+        } catch (Throwable) {
+            return [];
+        }
+
+        return $class === null || is_subclass_of($class, ManageRelatedRecords::class)
+            ? []
+            : array_values(array_diff(array_keys($this->declaredOn($class)['declarations']->raw), [McpAction::class]));
     }
 
     /**
@@ -1415,6 +1437,7 @@ class FilamentSource implements PreviewsCalls, Source
                 'unfillable' => $unfillable,
                 'unreadable' => $unreadable,
                 'problems' => $problems,
+                'beside' => $this->besideActions($resource, $page),
             ],
             // Any value that is not empty asks, so a typo never runs unasked.
             declared: $this->declared($settings, confirmMessage: $this->asking($does), fallback: is_string($limit) ? $limit : null, asks: (bool) $this->executor->setting($panel, 'confirm_changes')),

@@ -7,6 +7,7 @@ namespace KayedSpace\McpBridge\Security;
 use Illuminate\Config\Repository;
 use KayedSpace\McpBridge\Data\Authority;
 use KayedSpace\McpBridge\Data\Declared;
+use KayedSpace\McpBridge\Data\FilamentActionTarget;
 use KayedSpace\McpBridge\Data\Refusal;
 use KayedSpace\McpBridge\Data\Safety;
 use KayedSpace\McpBridge\Data\ToolCandidate;
@@ -46,7 +47,7 @@ class AuthorityRequirement
         // that hands every tool a scope is not the code saying so.
         return $this->authority($candidate)->isDeclared()
             ? []
-            : [Refusal::missingAuthority($candidate->id)];
+            : [Refusal::missingAuthority($candidate->id, $candidate->target instanceof FilamentActionTarget)];
     }
 
     /**

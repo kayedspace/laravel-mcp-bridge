@@ -127,7 +127,8 @@ class Linter
 
                 $exposed++;
                 $findings = [...$findings, ...$this->claim($source, $candidate, $claimed)];
-                $findings = [...$findings, ...$this->exposed($source, $candidate)];
+                // A page's own finding comes with each of its actions.
+                $findings = [...$findings, ...array_filter($this->exposed($source, $candidate), fn (Finding $finding): bool => ! in_array($finding, $findings))];
             }
         }
 
@@ -668,6 +669,10 @@ class Linter
      */
     protected function unreadOnResource(ToolCandidate $candidate): array
     {
+        if (($candidate->meta['operation'] ?? null) === 'action') {
+            return $this->unreadOnPage($candidate);
+        }
+
         [$on, $read] = match ($candidate->meta['operation'] ?? null) {
             'list' => ['a Filament resource', self::READ_ON_RESOURCE],
             'relation' => ['what shows related records', self::READ_ON_RELATED],
@@ -681,7 +686,7 @@ class Linter
         $findings = [];
 
         foreach ($candidate->declarations as $attribute => $arguments) {
-            $ours = str_starts_with($attribute, 'KayedSpace\\McpBridge\\Attributes\\') || str_starts_with($attribute, 'Laravel\\Mcp\\Server\\Tools\\Annotations\\');
+            $ours = $this->isOurs($attribute);
             $unread = match (true) {
                 $ours && ! in_array($attribute, $read, true) => sprintf('#[%s] is not read on %s, so it changes nothing here.', class_basename($attribute), $on),
                 $attribute === McpTool::class && $arguments !== [] => $read === self::READ_ON_RESOURCE
@@ -702,6 +707,41 @@ class Linter
         }
 
         return $findings;
+    }
+
+    /**
+     * What a page of a resource says beside its #[McpAction], which is all
+     * that is read there, said of the page rather than of each action on it.
+     *
+     * @return list<Finding>
+     */
+    protected function unreadOnPage(ToolCandidate $candidate): array
+    {
+        ['beside' => $beside, 'class' => $class, 'page' => $page] = $candidate->meta + ['beside' => [], 'class' => null, 'page' => null];
+        $findings = [];
+
+        if (! is_array($beside) || ! is_string($class) || ! is_string($page)) {
+            return [];
+        }
+
+        foreach ($beside as $attribute) {
+            if (is_string($attribute) && $this->isOurs($attribute)) {
+                $findings[] = Finding::warning(
+                    'MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE',
+                    "filament:{$class}:{$page}",
+                    sprintf('#[%s] is not read on a page of a Filament resource, so it changes nothing here.', class_basename($attribute)),
+                    'Say it in the #[McpAction] it is about.',
+                );
+            }
+        }
+
+        return $findings;
+    }
+
+    /** One of this package's attributes, or an annotation it reads. */
+    protected function isOurs(string $attribute): bool
+    {
+        return str_starts_with($attribute, 'KayedSpace\\McpBridge\\Attributes\\') || str_starts_with($attribute, 'Laravel\\Mcp\\Server\\Tools\\Annotations\\');
     }
 
     /**

@@ -644,6 +644,17 @@ describe('declared on what shows the records', function (): void {
         $this->assertToolMissing('filament_list_project_related_tasks');
     });
 
+    it('serves an action from the page its whole entry names', function (): void {
+        $project = project('Ours', ['Ada' => 'lead']);
+        Task::query()->create(['title' => 'Paint', 'project_id' => $project->id]);
+
+        $released = $this->confirmMcpTool('filament_dissociate_project_tasks', ['id' => $project->id, 'task_id' => 1], projectAgent(scopes: ['projects:write']));
+
+        expect($this->mcpTool('filament_dissociate_project_tasks')->target->toArray()['page'])->toBe('view')
+            ->and($released->isError)->toBeFalse()
+            ->and(Task::query()->find(1)?->project_id)->toBeNull();
+    });
+
     it('reports an attribute the list does not read', function (): void {
         $findings = array_filter(
             app(Linter::class)->lint(only: 'filament'),
