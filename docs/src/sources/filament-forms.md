@@ -164,8 +164,10 @@ The agent changes what should change and sends the fields back to the same tool.
 | --- | --- |
 | A [secret](#secret-fields), one in `accept_secrets` included | Yes |
 | A field of the resource's `withhold`, of `security.withhold` or of [`withhold_input`](#fields-an-agent-never-fills) | Yes |
-| A file | Yes |
+| A file. The images of a rich text stay in it by their id on the disk, which keeps them there when it is sent back | Yes |
+| A field that JavaScript shows or hides: `hiddenJs()`, `visibleJs()`, or inside such a layout | Yes |
 | A list whose items have a field like those | Yes, the whole list |
+| A `simple()` list of toggles, rich texts or keys and values, which Filament itself opens wrong | Yes |
 | A `Repeater` with `relationship()` that has rows, which [no call replaces](#lists) | Yes |
 | What would take the answer over `output.token_budget`, the longest field first | Yes |
 | A field that is hidden, disabled or read-only for this person and record, or a `Hidden` one outside a list | No |

@@ -21,6 +21,9 @@ Each entry says what it means for an application that upgrades and does nothing:
 ### Fixed
 
 - **Breaking: an excluded Filament resource serves no action and no list of related records**, one its own entry lists included, as the documentation says. Before, `exclude` or `#[McpIgnore]` on the resource took out its list and get tools, and what an entry under `actions` or `relations` names was still served. To keep such a tool, take the exclusion off: a resource nobody lists serves no list and no get anyway, except under `expose = all`. In every release that serves Filament actions.
+- **A rich text or a list an agent sends back as it was read counts as unchanged.** Before, a `RichEditor` always counted as changed, and so did a list with a value the form hides or has no field for. Its `afterStateUpdated()` ran, which can write over another field. A list's item with a disabled `RichEditor`, or with a rich text beside a value no agent fills, was refused when it was sent as read, and is now taken.
+- **The items a new record starts with get the signed-in person** in a `Hidden` field that `security.fill_from_auth` names, also when the agent sends those items. Before, they kept the field's own default.
+- **A list of blocks with a field that `security.withhold` names as an answer does**, such as `data.lines.data.margin`, is refused when an agent sends it, as one named `withhold` on the resource is. Before, it was taken, and the saved values of that field were lost.
 - **Entries a section or a `RepeatableEntry` builds for the record are named by `mcp-bridge:lint`**, as the computed ones are. Before, those of a section were left out without a word, and a `RepeatableEntry` was listed as a field that `get` never answered. Nothing else is served, and nothing less.
 
 ## [0.2.62] - 2027-01-01

@@ -190,7 +190,7 @@ class FilamentActionRunner
         FormField::class => ['$hint', '$hintIcon', '$helperTextSchema', 'helperText'],
         Section::class => ['$heading'],
         HasLabel::class => ['$label'],
-        Component::class => ['$childComponents', 'evaluate', 'getStatePath', 'getRawState', 'getContainer', 'isDehydrated', 'isDisabled', '$isDisabled', 'getChildSchema', 'getChildSchemas', 'getDefaultChildComponents', 'getDefaultState', 'isHidden', '$isHidden', '$isVisible', '$hiddenJs', '$visibleJs', '$afterStateHydrated', 'state', 'rawState', 'saveRelationshipsUsing', 'saveRelationshipsBeforeChildrenUsing', 'loadStateFromRelationshipsUsing', '$loadStateFromRelationshipsUsing', 'dehydrateStateUsing', 'dehydrated'],
+        Component::class => ['$childComponents', 'evaluate', 'getStatePath', 'getRawState', 'getContainer', 'isDehydrated', 'isDisabled', '$isDisabled', 'getChildSchema', 'getChildSchemas', 'getDefaultChildComponents', 'getDefaultState', 'isHidden', '$isHidden', '$isVisible', '$hiddenJs', '$visibleJs', 'getHiddenJs', 'getVisibleJs', '$afterStateHydrated', 'state', 'rawState', 'saveRelationshipsUsing', 'saveRelationshipsBeforeChildrenUsing', 'loadStateFromRelationshipsUsing', '$loadStateFromRelationshipsUsing', 'dehydrateStateUsing', 'dehydrated'],
         // What a form does to a file nobody sends, so a run can leave it be,
         // and what it asks of one that is.
         BaseFileUpload::class => ['configureUsing', 'fetchFileInformation', 'reorderUploadedFilesUsing', 'isMultiple', '$acceptedFileTypes', '$maxSize', '$minSize'],
@@ -214,7 +214,7 @@ class FilamentActionRunner
         // Each item's form, to answer its fields and for the choices they offer.
         Repeater::class => ['getItems', 'generateUuid', 'getSimpleField', '$relationship', 'hasRelationship', 'getCachedExistingRecords', 'isAddable', 'isDeletable', 'isReorderable'],
         // Read as the HTML the tool takes, whatever the record keeps.
-        RichEditor::class => ['json', 'getState'],
+        RichEditor::class => ['json', 'getStateCasts'],
         BlockList::class => ['getItems', 'generateUuid', 'getBlocks', 'isAddable', 'isDeletable', 'isReorderable'],
         Block::class => ['getMaxItems'],
         KeyValueStateCast::class => ['get', 'set'],
@@ -664,7 +664,11 @@ class FilamentActionRunner
      */
     public function isUnshown(string $path, array $withheld): bool
     {
-        return $this->secretName($path) !== null || $this->redactor->isFieldWithheld($path, [...$withheld, ...self::ofBlocks($withheld)], 'data');
+        $names = [...$withheld, ...self::ofBlocks([...$withheld, ...$this->names($this->container->make('config')->get('mcp-bridge.security.withhold'))])];
+        // Where an answer has a field: a record's, and what a form holds.
+        $isWithheld = fn (string $at): bool => $this->redactor->isFieldWithheld($path, $names, $at);
+
+        return $this->secretName($path) !== null || $isWithheld('data') || $isWithheld('data.form') || $isWithheld('data.form.data');
     }
 
     /**

@@ -22,8 +22,10 @@ use Filament\Forms\Components\TimePicker;
 use Filament\Forms\Components\Toggle;
 use Filament\Panel;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Set;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Defer\DeferredCallbackCollection;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use KayedSpace\McpBridge\Data\ToolResult;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
@@ -191,25 +193,60 @@ describe('reading a form', function (): void {
         expect($saved($form))->toEqual($expected);
     })->with(['the edit page\'s' => 'save', 'an action\'s' => 'settle', 'one built for the record' => 'adjust']);
 
-    it('is taken back where a field saves through a relationship, or as a document', function (): void {
-        ($this->serve)(fn (): array => [
-            TextInput::make('title'),
-            RichEditor::make('meta.text')->json(),
-            Select::make('related')->multiple()->relationship('related', 'title'),
-            Section::make()->relationship('parent')->schema([TextInput::make('title')]),
-        ]);
-        $this->expense->parent()->associate(Expense::query()->create(['title' => 'Trip']))->save();
-        $this->expense->related()->attach($bus = Expense::query()->create(['title' => 'Bus']));
+    it('is taken back where a field saves as a document', function (): void {
+        ($this->serve)(fn (): array => [TextInput::make('title'), RichEditor::make('meta.text')->json()]);
         // As the form saves it, so that what is read can only change it.
         ($this->call)('save', ['meta' => ['text' => '<p>To <strong>Giza</strong></p>']]);
         $saved = $this->expense->refresh()->meta;
         $form = ($this->read)()['form'];
 
-        expect($form)->toBe(['title' => 'Taxi', 'meta' => ['text' => '<p>To <strong>Giza</strong></p>'], 'related' => [(string) $bus->getKey()], 'parent' => ['title' => 'Trip']])
+        expect($form)->toBe(['title' => 'Taxi', 'meta' => ['text' => '<p>To <strong>Giza</strong></p>']])
             ->and(($this->call)('save', $form)->isError)->toBeFalse()
-            ->and($this->expense->refresh()->meta)->toBe($saved)
+            ->and($this->expense->refresh()->meta)->toBe($saved);
+    });
+
+    it('is taken back where a field saves through a relationship', function (): void {
+        // Filament asks for distinct rows, and PostgreSQL compares no json.
+        Schema::dropColumns('expenses', ['lines', 'meta']);
+        ($this->serve)(fn (): array => [
+            TextInput::make('title'),
+            Select::make('related')->multiple()->relationship('related', 'title'),
+            Section::make()->relationship('parent')->schema([TextInput::make('title')]),
+        ]);
+        $this->expense->parent()->associate(Expense::query()->create(['title' => 'Trip']))->save();
+        $this->expense->related()->attach($bus = Expense::query()->create(['title' => 'Bus']));
+        $form = ($this->read)()['form'];
+
+        expect($form)->toBe(['title' => 'Taxi', 'related' => [(string) $bus->getKey()], 'parent' => ['title' => 'Trip']])
+            ->and(($this->call)('save', $form)->isError)->toBeFalse()
             ->and($this->expense->related()->pluck('title')->all())->toBe(['Bus'])
-            ->and($this->expense->parent?->title)->toBe('Trip');
+            ->and($this->expense->refresh()->parent?->title)->toBe('Trip');
+    });
+
+    it('runs no hook once it is sent back, since nothing changed', function (Closure $field, array $held): void {
+        ($this->serve)(fn (): array => [TextInput::make('title'), $field()->afterStateUpdated(fn (Set $set) => $set('title', 'Lost'))]);
+        $this->expense->update($held);
+        $form = ($this->read)()['form'];
+
+        expect(($this->call)('save', $form)->isError)->toBeFalse()
+            ->and($this->expense->refresh()->only(['title', ...array_keys($held)]))->toEqual(['title' => 'Taxi', ...$held]);
+    })->with([
+        'a rich text' => [fn (): RichEditor => RichEditor::make('answer'), ['answer' => '<p>To <strong>Giza</strong></p>']],
+        'a list with a value the form hides' => [fn (): Repeater => Repeater::make('lines')->schema([TextInput::make('name'), TextInput::make('cost')->hidden()->dehydratedWhenHidden()]), ['lines' => [['name' => 'Pen', 'cost' => '5']]]],
+        'a list with one it has no field for' => [fn (): Repeater => Repeater::make('lines')->schema([TextInput::make('name')]), ['lines' => [['name' => 'Pen', 'cost' => '5']]]],
+        'a list with a rich text in it' => [fn (): Repeater => Repeater::make('lines')->schema([TextInput::make('name'), RichEditor::make('text'), RichEditor::make('note')->disabled()->dehydrated()]), ['lines' => [['name' => 'Pen', 'text' => '<p>Blue</p>', 'note' => '<p>Kept</p>', 'bare' => 'Kept']]]],
+    ]);
+
+    it('runs the hook of a list that is sent as it was read once another answer emptied it', function (): void {
+        ($this->serve)(fn (): array => [
+            TextInput::make('title')->afterStateUpdated(fn (Set $set) => $set('lines', [])),
+            Repeater::make('lines')->schema([TextInput::make('name')])->afterStateUpdated(fn (Set $set, array $state) => $set('answer', count($state).' left')),
+            TextInput::make('answer'),
+        ]);
+        $this->expense->update(['lines' => $lines = [['name' => 'Pen', 'cost' => '5']]]);
+
+        expect(($this->call)('save', ['title' => 'Bus', 'lines' => [['name' => 'Pen']]])->isError)->toBeFalse()
+            ->and($this->expense->refresh()->only(['lines', 'answer']))->toEqual(['lines' => $lines, 'answer' => '1 left']);
     });
 
     it('runs nothing, asks for no confirmation and never answers from an idempotency key', function (): void {
@@ -262,7 +299,7 @@ describe('reading a form', function (): void {
 
 describe('a form that is read', function (): void {
     it('tells no secret, nothing withheld and nothing the form does not let this person fill', function (string $tool): void {
-        config()->set('mcp-bridge.security.withhold', ['meta.internal', 'data.meta.cost']);
+        config()->set('mcp-bridge.security.withhold', ['meta.internal', 'data.meta.cost', $tool === 'adjust' ? 'form.data.meta.path' : 'form.meta.path']);
         config()->set('mcp-bridge.sources.filament.resources', [ExpenseResource::class => ['withhold' => ['meta.margin'], 'withhold_input' => ['meta.status']]]);
         ($this->serve)(fn (): array => [
             TextInput::make('title'), Hidden::make('receipt'),
@@ -270,9 +307,10 @@ describe('a form that is read', function (): void {
                 TextInput::make('note'), TextInput::make('code')->password(), TextInput::make('api_token'), TextInput::make('internal'), TextInput::make('cost'),
                 TextInput::make('margin'), TextInput::make('status'), FileUpload::make('scan'),
                 TextInput::make('mine')->hidden(fn (): bool => true), TextInput::make('shut')->disabled(fn (): bool => true), KeyValue::make('pairs'),
+                TextInput::make('script')->hiddenJs('true'), Section::make()->visibleJs('false')->schema([TextInput::make('inner')]), TextInput::make('path'),
             ]),
         ], ['read_form' => true, 'accept_secrets' => ['meta.code', 'meta.api_token', 'meta.internal', 'meta.cost'], 'withhold_input' => ['meta.scan']]);
-        $names = ['code', 'api_token', 'internal', 'cost', 'margin', 'status', 'scan', 'mine', 'shut'];
+        $names = ['code', 'api_token', 'internal', 'cost', 'margin', 'status', 'scan', 'mine', 'shut', 'script', 'inner', 'path'];
         $this->expense->update(['receipt' => 'worth-receipt', 'meta' => ['note' => 'Late', 'pairs' => ['a' => '1', 'api_token' => 'worth-pairs'], ...array_combine($names, array_map(fn (string $name): string => "worth-{$name}", $names))]]);
         $result = ($this->call)($tool, ['read_form' => true]);
         $form = $tool === 'adjust' ? $result->structured['data']['form']['data'] : $result->structured['data']['form'];
@@ -280,8 +318,19 @@ describe('a form that is read', function (): void {
         expect($form)->toBe(['title' => 'Taxi', 'meta' => ['note' => 'Late']])
             ->and($result->text)->not->toContain('worth-')
             // Each names its field, whose own name can be a secret's.
-            ->and(array_map(fn (string $why): string => Str::between($why, '[meta.', ']'), $result->structured['data']['left_out']))->toBe(['code', 'api_token', 'internal', 'cost', 'margin', 'status', 'scan', 'pairs']);
+            ->and(array_map(fn (string $why): string => Str::between($why, '[meta.', ']'), $result->structured['data']['left_out']))->toBe(['code', 'api_token', 'internal', 'cost', 'margin', 'status', 'scan', 'pairs', 'script', 'inner', 'path']);
     })->with(['the edit page\'s' => 'save', 'one built for the record' => 'adjust']);
+
+    it('leaves a list of blocks out with a field that is withheld as an answer names it', function (string $name): void {
+        config()->set('mcp-bridge.security.withhold', [$name]);
+        ($this->serve)(fn (): array => [TextInput::make('title'), Builder::make('lines')->blocks([Block::make('fare')->schema([TextInput::make('margin'), TextInput::make('km')])])]);
+        $this->expense->update(['lines' => [['type' => 'fare', 'data' => ['margin' => 'worth-it', 'km' => '5']]]]);
+        $result = ($this->call)('save', ['read_form' => true]);
+
+        expect($result->text)->not->toContain('worth-it')
+            ->and($result->structured['data']['form'])->toBe(['title' => 'Taxi'])
+            ->and($result->structured['data']['left_out'])->toHaveCount(1);
+    })->with(['data.lines.data.margin', 'data.lines.*.data.margin', 'form.lines.data.margin']);
 
     it('leaves a list out whose items hold what no tool shows, and a key of theirs that is withheld', function (Closure $field, bool $isTold): void {
         config()->set('mcp-bridge.sources.filament.resources', [ExpenseResource::class => ['withhold' => ['lines.margin']]]);
@@ -296,6 +345,7 @@ describe('a form that is read', function (): void {
     })->with([
         'a secret' => [fn (): TextInput => TextInput::make('pin')->password(), false],
         'one withheld' => [fn (): TextInput => TextInput::make('margin'), false],
+        'one the browser shows or hides' => [fn (): TextInput => TextInput::make('bare')->visibleJs('true'), false],
         'keys and values with a secret' => [fn (): KeyValue => KeyValue::make('pairs'), false],
         'a hidden one withheld' => [fn (): Hidden => Hidden::make('margin'), true],
         'one the form has no field for' => [fn (): TextInput => TextInput::make('name'), true],
@@ -324,6 +374,30 @@ describe('a form that is read', function (): void {
         ($this->serve)(fn (): array => [TextInput::make('title')->default('Taxi'), Repeater::make('lines')->schema([TextInput::make('name')->default('Pen')])->defaultItems(2)]);
 
         expect(($this->read)('create'))->toBe(['form' => ['title' => 'Taxi', 'lines' => [['name' => 'Pen'], ['name' => 'Pen']]]]);
+    });
+
+    it('has a list of single values left out where one of them cannot be told, or Filament itself opens it wrong', function (Closure $field, mixed $value): void {
+        ($this->serve)(fn (): array => [TextInput::make('title'), Repeater::make('lines')->simple($field())]);
+        $this->expense->update(['lines' => [$value]]);
+        $read = ($this->read)();
+
+        expect($read['form'])->toBe(['title' => 'Taxi'])->and($read['left_out'][0])->toStartWith('[lines]');
+    })->with([
+        'texts one of which is closed' => [fn (): TextInput => TextInput::make('tag')->disabled(fn (mixed $state): bool => $state === 'shut'), 'shut'],
+        'switches' => [fn (): Toggle => Toggle::make('on'), true],
+        'keys and values' => [fn (): KeyValue => KeyValue::make('pairs'), ['a' => '1']],
+        'rich texts' => [fn (): RichEditor => RichEditor::make('text'), '<p>Blue</p>'],
+    ]);
+
+    it('tells no one whose a new record is to be, and takes the signed-in person for it', function (): void {
+        config()->set('mcp-bridge.security.fill_from_auth', ['lines.*.owner']);
+        ($this->serve)(fn (): array => [TextInput::make('title'), Repeater::make('lines')->schema([TextInput::make('name')->default('Pen'), Hidden::make('owner')->default('worth-it')])]);
+        $form = ($this->read)('create')['form'];
+        $result = ($this->call)('create', [...$form, 'title' => 'Bus']);
+
+        expect($form)->toBe(['title' => null, 'lines' => [['name' => 'Pen']]])
+            ->and($result->isError)->toBeFalse($result->text)
+            ->and(Expense::query()->where('title', 'Bus')->sole()->lines)->toEqual([['name' => 'Pen', 'owner' => $this->agent->getKey()]]);
     });
 
     it('has the rows of a relationship left out, which no call changes', function (): void {
