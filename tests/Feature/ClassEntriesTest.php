@@ -53,6 +53,7 @@ it('asks for a confirmation and limits a class\'s tool from its entry', function
         ->and($after->authority->confirm)->toBeTrue()
         ->and($after->authority->confirmMessage)->toBe('Sure?')
         ->and($after->limits->rateLimit)->toBe('3/hour')
+        ->and($after->origin['rate_limit'])->toBe('attribute or entry')
         ->and($after->authority->scopes)->toBe($before->authority->scopes);
 })->with(CLASS_TOOLS);
 

@@ -103,6 +103,13 @@ class Linter
                     $classes[] = $candidate->meta['command'] ?? $candidate->meta['class'] ?? null;
                 }
 
+                // Said once of the page, whose actions may all be refused.
+                foreach ($this->unreadOnPage($candidate) as $finding) {
+                    if (! in_array($finding, $findings)) {
+                        $findings[] = $finding;
+                    }
+                }
+
                 // The same two questions the compiler asks, in the same
                 // order, so the lint can never say a tool is fine when the
                 // compiler would refuse it.
@@ -127,8 +134,7 @@ class Linter
 
                 $exposed++;
                 $findings = [...$findings, ...$this->claim($source, $candidate, $claimed)];
-                // A page's own finding comes with each of its actions.
-                $findings = [...$findings, ...array_filter($this->exposed($source, $candidate), fn (Finding $finding): bool => ! in_array($finding, $findings))];
+                $findings = [...$findings, ...$this->exposed($source, $candidate)];
             }
         }
 
@@ -669,10 +675,6 @@ class Linter
      */
     protected function unreadOnResource(ToolCandidate $candidate): array
     {
-        if (($candidate->meta['operation'] ?? null) === 'action') {
-            return $this->unreadOnPage($candidate);
-        }
-
         [$on, $read] = match ($candidate->meta['operation'] ?? null) {
             'list' => ['a Filament resource', self::READ_ON_RESOURCE],
             'relation' => ['what shows related records', self::READ_ON_RELATED],

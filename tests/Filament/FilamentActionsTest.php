@@ -2353,7 +2353,8 @@ describe('declared on the resource', function (): void {
         expect($archive->authority->abilities)->toBe(['change-orders', 'audit-orders'])
             ->and($archive->authority->confirm)->toBeTrue()
             ->and($archive->limits->rateLimit)->toBe('9/minute')
-            ->and($this->mcpTool('mark_order')->authority->confirm)->toBeTrue();
+            ->and($this->mcpTool('mark_order')->authority->confirm)->toBeTrue()
+            ->and($this->mcpTool('mark_order')->origin['name'])->toBe('attribute or entry');
 
         $this->assertToolMissing('filament_delete_order');
     });
@@ -2404,13 +2405,30 @@ describe('declared on the class that has the button', function (): void {
             ->toContain('An action takes its own: `scopes` and `abilities`');
     });
 
-    it('reports once what a page says beside its actions', function (): void {
+    it('runs no button of another table the page shows this person for the relationship', function (): void {
+        $clerk = orderAgent(admin: false);
+        $order = order($clerk);
+        $note = OrderNote::query()->create(['order_id' => $order->id, 'body' => 'Call first']);
+
+        $refused = $this->callMcpTool('reword_note', ['id' => $order->id, 'note_id' => $note->id, 'data' => ['body' => 'Later']], $clerk);
+
+        expect($refused->isError)->toBeTrue()
+            ->and($refused->text)->toContain('another table')
+            ->and($note->fresh()?->body)->toBe('Call first');
+    });
+
+    it('reports once what a page says beside its actions', function (array $entries): void {
+        config()->set('mcp-bridge.sources.filament.actions', [BesideOrderResource::class => $entries]);
+
         $unread = collect(app(Linter::class)->lint(only: 'filament'))->where('code', 'MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE');
 
         expect($unread->pluck('message', 'subject')->all())->toBe([
             'filament:'.BesideOrderResource::class.':edit' => '#[McpRateLimit] is not read on a page of a Filament resource, so it changes nothing here.',
         ])->and($unread)->toHaveCount(1);
-    });
+    })->with([
+        'served' => [[]],
+        'each refused' => [array_fill_keys(['edit:save', 'edit:publish', 'edit:notes:reword'], ['rate_limit' => 'never'])],
+    ]);
 
     it('refuses by name a field it withholds when an agent sends it', function (): void {
         $owner = orderAgent();

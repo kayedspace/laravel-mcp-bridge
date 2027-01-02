@@ -218,6 +218,7 @@ class ManifestCompiler
             origin: [
                 'name' => match (true) {
                     $this->override($candidate, 'name') !== null => 'config',
+                    $candidate->target instanceof FilamentActionTarget && ($candidate->meta['name'] ?? null) !== null => 'attribute or entry',
                     $candidate->suggestedName === null => 'candidate-id',
                     default => 'source',
                 },
@@ -229,7 +230,8 @@ class ManifestCompiler
                 'safety' => $declared->safety === [] ? 'inferred' : 'attribute',
                 'rate_limit' => match (true) {
                     $this->override($candidate, 'rate_limit') !== null => 'config',
-                    $declared->rateLimit !== null => 'attribute',
+                    // Elsewhere the source has folded the two into one.
+                    $declared->rateLimit !== null => $candidate->target instanceof RouteTarget ? 'attribute' : 'attribute or entry',
                     default => 'source-default',
                 },
             ],

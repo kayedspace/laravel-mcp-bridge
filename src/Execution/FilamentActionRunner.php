@@ -86,6 +86,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use KayedSpace\McpBridge\Attributes\McpAction;
 use KayedSpace\McpBridge\Audit\Redactor;
 use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\FilamentActionTarget;
@@ -104,6 +105,7 @@ use Livewire\Mechanisms\DataStore;
 use function Livewire\trigger;
 
 use LogicException;
+use ReflectionClass;
 use ReflectionMethod;
 use ReflectionProperty;
 use RuntimeException;
@@ -947,6 +949,16 @@ class FilamentActionRunner
 
         if ($livewire instanceof SourceResult) {
             return $livewire;
+        }
+
+        // Two managers can show one relationship, each to other people. The
+        // tool is the first one's, and what #[McpAction] says on either is
+        // about its own buttons.
+        $classes = array_unique([(string) self::relationManager($resource, (string) $target->relation), $livewire::class]);
+        $declaring = array_filter($classes, fn (string $class): bool => class_exists($class) && (new ReflectionClass($class))->getAttributes(McpAction::class) !== []);
+
+        if (count($classes) > 1 && $declaring !== []) {
+            return SourceResult::failed(403, ['message' => 'The panel shows this user these related records in another table, which this tool is not for. Do not retry.']);
         }
 
         $context = $this->relatedContext($livewire, $call);
