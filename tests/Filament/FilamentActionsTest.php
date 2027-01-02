@@ -40,6 +40,7 @@ use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Schema\JsonSchemaCompiler;
 use KayedSpace\McpBridge\Sources\SourceRegistry;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\AccountResource;
+use KayedSpace\McpBridge\Tests\Fixtures\Filament\BesideOrderResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\DeclaredOrderResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\LedgerResource;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Order;
@@ -2368,5 +2369,87 @@ describe('declared on the resource', function (): void {
             ->and($this->mcpTool('filament_publish_declared_order')->authority->scopes)->toBe(['orders:write'])
             ->and($this->mcpTool('filament_save_declared_order')->authority->scopes)->toBe(['panel:write'])
             ->and($this->mcpTool('filament_save_declared_order')->authority->confirm)->toBeTrue();
+    });
+});
+
+describe('declared on the class that has the button', function (): void {
+    beforeEach(function (): void {
+        app(PanelRegistry::class)->register(Panel::make()->id('desk')->path('desk')->resources([OrderResource::class, BesideOrderResource::class]));
+        config()->set('mcp-bridge.sources.filament.actions', []);
+        Auth::shouldUse('mcp-bridge');
+    });
+
+    it('compiles each as the same entry under actions would', function (): void {
+        $names = ['filament_archive_drafts_order', 'filament_rename_order', 'filament_create_order', 'filament_save_order', 'filament_publish_order', 'filament_stamp_order_notes', 'filament_pin_order_notes', 'reword_note'];
+        $declared = array_map(fn (string $name): array => asServedBy($this->mcpTool($name), OrderResource::class), $names);
+
+        expect(array_keys($this->mcpTools()->refusals))->toBe(['filament:'.BesideOrderResource::class.':edit:notes:create'])
+            ->and($this->mcpTools()->names())->toHaveCount(count($names));
+
+        configureOrderActions([
+            ...array_fill_keys(['index:archiveDrafts', 'edit:save', 'edit:publish', 'notes:stamp', 'notes:table:pin'], ORDER_AUTHORITY),
+            'table:rename' => [...ORDER_AUTHORITY, 'confirm' => true],
+            'create:create' => [...ORDER_AUTHORITY, 'withhold_input' => ['status']],
+            'edit:notes:reword' => [...ORDER_AUTHORITY, 'withhold_input' => ['reason'], 'name' => 'reword_note'],
+        ]);
+        app(PanelRegistry::class)->register(Panel::make()->id('desk')->path('desk')->resources([OrderResource::class]));
+        $this->refreshMcpTools();
+
+        expect($declared)->toBe(array_map(fn (string $name): array => asServedBy($this->mcpTool($name), OrderResource::class), $names));
+    });
+
+    it('takes no authority for an action from what its relation manager declares for its list', function (): void {
+        expect(refusalsOf(BesideOrderResource::class, 'edit:notes:create'))->toContain('needs both #[McpScope] and #[McpAbility]');
+    });
+
+    it('refuses by name a field it withholds when an agent sends it', function (): void {
+        $owner = orderAgent();
+        $owner->forceFill(['is_admin' => true])->save();
+        $order = order($owner);
+        $note = OrderNote::query()->create(['order_id' => $order->id, 'body' => 'Call first']);
+
+        $refused = $this->callMcpTool('reword_note', ['id' => $order->id, 'note_id' => $note->id, 'data' => ['body' => 'Later', 'reason' => 'Mine']], $owner);
+
+        expect(array_keys($refused->structured['errors'] ?? []))->toBe(['data.reason'])
+            ->and($note->fresh()?->body)->toBe('Call first');
+    });
+
+    it('serves a relation manager\'s action on the page an entry names, and adds the entry', function (): void {
+        config()->set('mcp-bridge.sources.filament.actions', [BesideOrderResource::class => ['view:notes:reword' => ['abilities' => ['audit-orders']]]]);
+        Gate::define('audit-orders', fn (Authenticatable $user): bool => true);
+
+        $ids = collect($this->mcpTools()->definitions)->pluck('candidateId')->merge(array_keys($this->mcpTools()->refusals));
+
+        expect($ids)->toContain('filament:'.BesideOrderResource::class.':view:notes:reword')
+            ->and($ids)->not->toContain('filament:'.BesideOrderResource::class.':edit:notes:reword');
+    });
+
+    it('lets one resource leave out what a shared class declares', function (array $resource, array $actions): void {
+        config()->set('mcp-bridge.sources.filament.resources', $resource);
+        config()->set('mcp-bridge.sources.filament.actions', $actions);
+
+        $this->assertToolMissing('reword_note');
+    })->with([
+        'the action' => [[], [BesideOrderResource::class => ['edit:notes:reword' => ['exclude' => true]]]],
+        'the whole resource' => [[BesideOrderResource::class => ['exclude' => true]], []],
+    ]);
+
+    it('keeps what it declares on each page expose = all finds it on', function (): void {
+        config()->set('mcp-bridge.sources.filament.expose', 'all');
+        config()->set('mcp-bridge.sources.filament.scopes', ['read' => 'panel:read', 'write' => 'panel:write']);
+        app(PanelRegistry::class)->register(Panel::make()->id('desk')->path('desk')->resources([BesideOrderResource::class]));
+        // Taken off the view page by name, so the edit page's is one that nobody named.
+        config()->set('mcp-bridge.sources.filament.actions', [BesideOrderResource::class => ['view:notes:reword' => ['exclude' => true]]]);
+
+        $names = $this->mcpTools()->names();
+
+        expect($names)->toContain('filament_archive_order', 'filament_create_order')
+            ->and($names)->not->toContain('filament_reword_order_notes', 'filament_delete_order_notes')
+            ->and($this->mcpTool('reword_note')->authority->scopes)->toBe(['orders:write'])
+            ->and($this->mcpTool('reword_note')->target->toArray())->toMatchArray(['page' => 'edit', 'withhold_input' => ['reason']])
+            ->and($this->mcpTool('filament_rename_order')->authority->scopes)->toBe(['orders:write'])
+            ->and($this->mcpTool('filament_archive_order')->authority->scopes)->toBe(['panel:write'])
+            ->and($names)->toContain('filament_list_order_related_notes')
+            ->and(collect(app(Linter::class)->lint(only: 'filament'))->where('code', 'MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE')->pluck('message')->all())->toBe([]);
     });
 });

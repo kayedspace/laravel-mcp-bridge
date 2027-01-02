@@ -219,15 +219,18 @@ Read by: `ManifestCompiler`, which appends the deprecation notice to the descrip
 #[McpAction(string|array $entry, bool $exclude = false, array $scopes = [], array $abilities = [], ?bool $confirm = null, array $withholdInput = [], ?string $rateLimit = null, array $preview = [], ?string $name = null)]
 ```
 
-Targets: class; repeatable. Goes on the Filament **resource class**, one per action, wherever the button is:
+Targets: class; repeatable. One per action, on the class that has the button, a page or a relation manager, or on the resource class for any of them:
 
 ```php
+#[McpAction('refund', scopes: ['orders:write'], abilities: ['refund-orders'], confirm: true)]
+class EditOrder extends EditRecord
+
 #[McpAction('edit:refund', scopes: ['orders:write'], abilities: ['refund-orders'], confirm: true)]
 #[McpAction(['view:approve', 'notes:table:detach'], exclude: true)]
 class OrderResource extends Resource
 ```
 
-`entry` is [where a person clicks](/sources/filament-actions#the-key-names-where-a-person-clicks), and a list of them shares the settings. An action is usually a closure with no class of its own to carry an attribute.
+`entry` is [where a person clicks](/sources/filament-actions#the-key-names-where-a-person-clicks), and a list of them shares the settings. Beside the button it [leaves out](/sources/filament-actions#declare-an-action) the page and the relationship. An action is usually a closure with no class of its own to carry an attribute.
 
 | Parameter | Entry key |
 | --- | --- |
@@ -241,11 +244,11 @@ class OrderResource extends Resource
 
 An entry in configuration for the same action adds to it: either one excludes, either one asks for a confirmation, the lists add up, and the entry's rate limit and name win. `accept_secrets` exists in configuration only. See [declaring an action](/sources/filament-actions#declare-an-action).
 
-Read by: `FilamentSource`, from the resource class alone, never a parent or trait. On any other source it is not read, and `mcp-bridge:lint` reports it as `MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE`.
+Read by: `FilamentSource`, from the class it is written on alone, never a parent or trait. On any other source it is not read, and `mcp-bridge:lint` reports it as `MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE`.
 
 ### On a relation manager
 
-A relation manager, or a page that extends `ManageRelatedRecords`, takes the attributes of the [list of the records it shows](/sources/filament-related-records), and of that list alone. Each is the form of one setting of its `sources.filament.relations.<Resource>` entry:
+A relation manager, or a page that extends `ManageRelatedRecords`, takes the attributes of the [list of the records it shows](/sources/filament-related-records), and an `#[McpAction]` for each of its buttons. Each of the others is the form of one setting of its `sources.filament.relations.<Resource>` entry:
 
 | Attribute | Entry |
 | --- | --- |
@@ -256,7 +259,7 @@ A relation manager, or a page that extends `ManageRelatedRecords`, takes the att
 | `#[McpConfirm]`, `#[McpRateLimit]` | `confirm => true`, `rate_limit` |
 | `#[McpGroup]` | None: the list's group, beside those of the resource |
 
-Read by: `FilamentSource`. An entry adds to them as it does to a resource's. `mcp-bridge:lint` reports any other attribute of this package there, `#[McpAction]` and `#[McpParam]` included, once the list is served.
+Read by: `FilamentSource`. An entry adds to them as it does to a resource's. `mcp-bridge:lint` reports any other attribute of this package there, `#[McpParam]` included, once the list is served.
 
 ## List queries
 

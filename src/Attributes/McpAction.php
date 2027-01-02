@@ -7,9 +7,10 @@ namespace KayedSpace\McpBridge\Attributes;
 use Attribute;
 
 /**
- * One action of a Filament resource, written on the resource class: the
- * attribute form of a `sources.filament.actions.<Resource>.<entry>` entry,
- * keyed as that entry is, with the same settings.
+ * One action of a Filament resource: the attribute form of a
+ * `sources.filament.actions.<Resource>.<entry>` entry, with the same
+ * settings. Written on the class that has the button, a page or a relation
+ * manager, or on the resource class, keyed there as that entry is.
  *
  * Its own attribute because an action is usually a closure, with no class
  * or method of its own to carry #[McpIgnore], #[McpScope] or #[McpConfirm].
@@ -19,7 +20,7 @@ use Attribute;
 final readonly class McpAction
 {
     /**
-     * @param  string|list<string>  $entry  `<page>:<action>` or `<page>:<relationship>:<action>`, or several that share these settings
+     * @param  string|list<string>  $entry  on the resource `<page>:<action>` or `<page>:<relationship>:<action>`, beside the button what follows the page and the relationship: `<action>`, or `table:<action>` on a page for its table's; or several that share these settings
      * @param  bool  $exclude  the entry's `exclude`: never served
      * @param  list<string>  $scopes
      * @param  list<string>  $abilities

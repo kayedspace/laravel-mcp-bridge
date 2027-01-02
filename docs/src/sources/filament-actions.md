@@ -4,9 +4,27 @@ Serve a button, a create page or an edit page as a tool. `filament_refund_order`
 
 ## Declare an action
 
-On the **resource class**, with one attribute per action, or in configuration:
+With one `#[McpAction]` per action, on the **class that has the button** or on the **resource class**, or in configuration:
 
 ::: code-group
+
+```php [Beside the button]
+use KayedSpace\McpBridge\Attributes\McpAction;
+
+#[McpAction('refund', scopes: ['orders:write'], abilities: ['refund-orders'], confirm: true)]
+#[McpAction('save', scopes: ['orders:write'], abilities: ['edit-orders'])]
+class EditOrder extends EditRecord
+{
+    // ...
+}
+
+#[McpAction('create', scopes: ['notes:write'], abilities: ['write-notes'])]
+#[McpAction('detach', exclude: true)]
+class NotesRelationManager extends RelationManager
+{
+    // ...
+}
+```
 
 ```php [On the resource]
 use KayedSpace\McpBridge\Attributes\McpAction;
@@ -40,7 +58,19 @@ class OrderResource extends Resource
 
 :::
 
-The attribute sits on the resource wherever the button is: on a page, a relation manager, a related page, or in an action class several tables share. An action is usually a closure with no class of its own, and one shared class may be served in one place and not in another. Its key names the place.
+On the resource, and in configuration, the key names [where a person clicks](#the-key-names-where-a-person-clicks). Beside the button it leaves out what the class says already:
+
+| On | Write | For |
+| --- | --- | --- |
+| A page | `refund`, `save`, `create` | `edit:refund`, `edit:save`, `create:create` |
+| The list page | `table:archive` | `table:archive`, a record action of its table |
+| A page that manages related records | `table:attach` | `<page>:table:attach`, an action of its table |
+| A relation manager | `close` | `edit:<relationship>:close`, or `view:` where the resource has no edit page |
+
+- **A shared relation manager or page serves the action on every resource that uses it**, on a panel `sources.filament.panel` names. To leave one out, exclude it on that resource: `#[McpAction('edit:notes:create', exclude: true)]`. A resource that is itself excluded takes none.
+- **A relation manager on both pages** is served from the edit page. Name the other on the resource or in configuration, `view:notes:close`, and it is served there instead.
+- **Its `#[McpScope]` and `#[McpAbility]` are its [list's](/sources/filament-related-records)**, never an action's.
+- **An action class several tables share takes no attribute**: one place may serve it and another not. Declare it where it is used.
 
 An action's authority is never the resource's: each needs scopes and abilities of its own. The resource need not be served for its actions to be. Under [`expose = all`](/sources/filament-panels#serve-the-whole-panel) the actions are found for you, and an entry only changes or excludes one.
 
@@ -86,7 +116,7 @@ Filament makes a relation manager read-only on a view page unless its `isReadOnl
 | `exclude` | `exclude` | Never served |
 | None | `accept_secrets` | Form fields taken [although they are secrets](/sources/filament-forms#secret-fields). In configuration only, since nothing lifts a refusal from the code it keeps out |
 
-The first argument may be a list of keys that share the settings. With both places set, lists add up, either one excludes or asks for a confirmation, and the entry's rate limit and name win.
+The first argument may be a list of keys that share the settings. Set in more than one place, the lists add up, any one excludes or asks for a confirmation, and one value, such as the rate limit or the name, comes from configuration, then the resource, then the class that has the button.
 
 ## The row a table action acts on
 

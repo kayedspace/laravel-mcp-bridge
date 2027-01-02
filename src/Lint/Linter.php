@@ -534,9 +534,8 @@ class Linter
 
     /**
      * What the attributes of a relation manager, or of a page that manages
-     * related records, are read for: its list alone. That list takes no
-     * field an attribute shapes, and the actions beside it are declared on
-     * the resource.
+     * related records, are read for: its list, which takes no field an
+     * attribute shapes, and in #[McpAction], the buttons beside it.
      */
     protected const READ_ON_RELATED = [
         McpTool::class,
@@ -547,6 +546,7 @@ class Linter
         McpConfirm::class,
         McpRateLimit::class,
         McpGroup::class,
+        McpAction::class,
     ];
 
     /** @return list<Finding> */

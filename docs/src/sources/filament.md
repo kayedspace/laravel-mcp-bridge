@@ -216,7 +216,7 @@ The table of a relation manager is a tool of its own, declared on the relation m
 
 ## Actions
 
-A button, a create page or an edit page is a tool of its own, declared on the resource with `#[McpAction]`. See [actions](/sources/filament-actions).
+A button, a create page or an edit page is a tool of its own, declared with `#[McpAction]`, on the resource or on the class that has the button. See [actions](/sources/filament-actions).
 
 ## Configuration
 

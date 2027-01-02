@@ -193,7 +193,7 @@ The agent now has `filament_list_order_related_notes`. It takes the order's key 
 
 ## Serving actions
 
-A button, a create page or an edit page becomes a tool that changes something. Declare each on the resource class, keyed by where a person clicks:
+A button, a create page or an edit page becomes a tool that changes something. Declare each on the resource class, keyed by where a person clicks, or on the page or relation manager that has the button, as `#[McpAction('refund', ...)]`:
 
 ```php
 use KayedSpace\McpBridge\Attributes\McpAction;

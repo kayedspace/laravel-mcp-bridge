@@ -85,6 +85,9 @@ class FilamentSource implements PreviewsCalls, Source
     /** @var array<string, array{declarations: Declarations, settings: array<array-key, mixed>, actions: array<string, array<array-key, mixed>>}> each resource's attributes, read once */
     protected array $resourceAttributes = [];
 
+    /** @var array<string, array{settings: array<string, array<array-key, mixed>>, beside: list<non-empty-list<string>>}> what the attributes say of each resource's actions, read once */
+    protected array $declaredActions = [];
+
     public function __construct(
         protected ToolNamer $namer,
         protected QuerySchema $queries,
@@ -157,7 +160,7 @@ class FilamentSource implements PreviewsCalls, Source
             $offered = $this->actions->offered($resource, $excluded, $serving['panel']);
 
             foreach ($offered['entries'] as $entry) {
-                $entries[$key][$entry] ??= [[], false];
+                $entries[$key][$entry] ??= [$this->declaredActions($resource)['settings'][$entry] ?? [], false];
             }
 
             // A page whose actions cannot be listed serves none of
@@ -904,8 +907,8 @@ class FilamentSource implements PreviewsCalls, Source
     /**
      * The actions that are tools, per resource class, each as
      * `<page>:<action>` with its own authority: those `actions` lists, and
-     * those a resource of the panel or of `resources` declares with
-     * #[McpAction]. A resource's read authority is never an action's: a
+     * those #[McpAction] declares for a resource of the panel or of
+     * `resources`. A resource's read authority is never an action's: a
      * token that may read tickets has not been given leave to close them.
      *
      * @return array<string, array<string, array<array-key, mixed>>>
@@ -916,12 +919,100 @@ class FilamentSource implements PreviewsCalls, Source
         $resources = [...$this->panelResources(), ...array_keys($this->resourceEntries()), ...array_keys($actions)];
 
         foreach (array_unique($resources) as $resource) {
-            foreach ($this->declaredOn($resource)['actions'] as $entry => $settings) {
-                $actions[$resource][$entry] = $this->merged($settings, $actions[$resource][$entry] ?? []);
+            ['settings' => $declared, 'beside' => $beside] = $this->declaredActions($resource);
+            $named = [...array_keys($actions[$resource] ?? []), ...array_keys($this->declaredOn($resource)['actions'])];
+
+            // The class that has a button may be shared, so a resource that
+            // is switched off takes no action from one. The rest are served
+            // on one page, the first, unless an entry names another.
+            foreach ($this->excluded($this->settings($resource)) ? [] : $beside as $entries) {
+                if (array_intersect($entries, $named) === []) {
+                    $named[] = $entries[0];
+                }
+            }
+
+            foreach ($named as $entry) {
+                $actions[$resource][$entry] = $this->merged($declared[$entry] ?? [], $actions[$resource][$entry] ?? []);
             }
         }
 
         return $actions;
+    }
+
+    /**
+     * What #[McpAction] says of a resource's actions: on the resource, over
+     * what it says on the class that has the button, whose entry leaves out
+     * what that class already says. `settings` is by full entry, for every
+     * page that shows the button, so what was declared holds on whichever
+     * page serves it. `beside` is each action such a class declares, as the
+     * entries it may be served under.
+     *
+     * @return array{settings: array<string, array<array-key, mixed>>, beside: list<non-empty-list<string>>}
+     */
+    protected function declaredActions(string $resource): array
+    {
+        if (isset($this->declaredActions[$resource])) {
+            return $this->declaredActions[$resource];
+        }
+
+        $settings = $this->declaredOn($resource)['actions'];
+        $beside = [];
+
+        foreach ($this->buttonClasses($resource) as [$class, $places]) {
+            foreach ($this->declaredOn($class)['actions'] as $action => $declared) {
+                // The list page's table has a word of its own in an entry.
+                $entries = array_map(fn (string $place): string => $place === 'index' && str_starts_with($action, 'table:') ? $action : "{$place}:{$action}", $places);
+
+                foreach ($entries as $entry) {
+                    $settings[$entry] = $this->merged($declared, $settings[$entry] ?? []);
+                }
+
+                // A relation manager no page shows has none.
+                if ($entries !== []) {
+                    $beside[] = $entries;
+                }
+            }
+        }
+
+        return $this->declaredActions[$resource] = ['settings' => $settings, 'beside' => $beside];
+    }
+
+    /**
+     * The classes that have a resource's buttons, each with where its
+     * entries begin: its pages, and its relation managers on the edit page
+     * before the view page, where Filament shows them read-only.
+     *
+     * @return list<array{class-string, list<string>}>
+     */
+    protected function buttonClasses(string $resource): array
+    {
+        if (! is_subclass_of($resource, Resource::class)) {
+            return [];
+        }
+
+        $classes = [];
+
+        try {
+            $pages = array_map(strval(...), array_keys($resource::getPages()));
+
+            foreach ($pages as $page) {
+                $class = FilamentActionRunner::pageClass($resource, $page);
+
+                if ($class !== null) {
+                    $classes[] = [$class, [$page]];
+                }
+            }
+
+            $shown = array_values(array_intersect(['edit', 'view'], $pages));
+
+            foreach (FilamentActionRunner::relationManagers($resource) as $relationship => $manager) {
+                $classes[] = [FilamentActionRunner::managerClass($manager), array_map(fn (string $page): string => "{$page}:{$relationship}", $shown)];
+            }
+        } catch (Throwable) {
+            // A resource whose pages cannot be listed is refused by its own tools.
+        }
+
+        return $classes;
     }
 
     /**
@@ -1097,8 +1188,8 @@ class FilamentSource implements PreviewsCalls, Source
     }
 
     /**
-     * What a resource class declares, in the keys of its entries: on the
-     * class, what its `resources` entry says, and in #[McpAction], what an
+     * What a class declares, in the keys of its entries: on a resource,
+     * what its `resources` entry says, and in #[McpAction], what an
      * `actions` entry says. Read through the reader every source shares, so
      * a parent or trait passes on only what it withholds.
      *
@@ -1171,7 +1262,7 @@ class FilamentSource implements PreviewsCalls, Source
         $unreadable = false;
         // What the attributes alone withhold, which the call is given in
         // its target, since it reads no attributes.
-        $declaredInput = $this->strings($this->declaredOn($resource)['actions'][$entry]['withhold_input'] ?? null);
+        $declaredInput = $this->strings($this->declaredActions($resource)['settings'][$entry]['withhold_input'] ?? null);
         // The relationship of a page that manages related records.
         $managed = null;
         $table = [];

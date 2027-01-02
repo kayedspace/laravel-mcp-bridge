@@ -136,11 +136,13 @@ the source's server or the module's does.
 A Filament resource's entries are the one place an entry adds to its
 attributes rather than beating them, as a route's lists and `confirm` do:
 the lists add up, either one excludes or asks for a confirmation, and the
-entry's rate limit wins. Its actions are declared with `#[McpAction]` on the
-resource class, keyed as their entry is, because an action is usually a
-closure with no class of its own to carry an attribute. A relation manager, or
-a page that manages related records, is a class, so the list of what it shows
-is declared on it, with the attributes a resource takes.
+entry's rate limit wins. An action is usually a closure with no class of its
+own to carry an attribute, so it is declared with `#[McpAction]` on the class
+that has its button, a page or a relation manager, or on the resource class,
+keyed there as its entry is. A relation manager, or a page that manages
+related records, is a class, so the list of what it shows is declared on it,
+with the attributes a resource takes; an action never borrows the authority
+they give the list.
 
 Exempt, on purpose: remote and OpenAPI settings (no PHP code to carry an
 attribute), a Filament panel's own entry under `sources.filament.panel`

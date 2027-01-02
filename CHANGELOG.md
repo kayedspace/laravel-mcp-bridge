@@ -8,6 +8,7 @@ Each entry says what it means for an application that upgrades and does nothing:
 
 ### Added
 
+- **Breaking: `#[McpAction]` is also read on the class that has the button**: a page of the resource, or a relation manager. There its entry leaves out what the class says already: `#[McpAction('refund', ...)]` on the edit page is `edit:refund`, and `#[McpAction('close', ...)]` on a relation manager is its `close` button. A class several resources use serves the action on each of them, and one on the resource or in configuration adds to it. Such an attribute was ignored before, so one you already have there starts to serve a tool: run `php artisan mcp-bridge:tools` to see what was added. The scope and ability of a relation manager's list are not borrowed for its actions.
 - **An entry under `routes` takes `scopes` and `groups`**, in the file and in `McpBridge::routes()`, added to those `#[McpScope]` and `#[McpGroup]` declare. Before, an entry had no way to ask for a scope or to choose the server. **Check your entries for either key**: it was ignored, and is now read, so a caller whose token lacks that scope no longer sees the tool.
 - **A Filament action's tool can be given a name**: `name` on `#[McpAction]` and in its entry under `actions`. Two actions that share a name, such as `archive` on the edit page and in the table, can now both be served; before, one was refused. A tool given no name keeps the one it has, and naming one serves no other.
 

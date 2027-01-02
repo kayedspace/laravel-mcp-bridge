@@ -190,7 +190,8 @@ return [
                 //     'edit:delete' => ['exclude' => true], // under `all`
                 // ],
                 // Or on the resource class, one entry or several per attribute, combined with
-                // these as a resource's attributes are:
+                // these as a resource's attributes are; or on the page or the relation manager
+                // that has the button, as #[McpAction('refund', ...)]:
                 // #[McpAction('edit:refund', scopes: ['orders:write'], abilities: ['refund-orders'])]
                 // #[McpAction(['edit:delete', 'table:delete'], exclude: true)]
                 // #[McpAction('edit:save', withholdInput: ['status'], confirm: true, rateLimit: '10/minute', preview: ['status'])]
