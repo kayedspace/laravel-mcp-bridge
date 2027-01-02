@@ -67,7 +67,7 @@ Read by: each source's `validate()`, which refuses the candidate with `MCP_BRIDG
 
 Targets: class, method; repeatable. Assigns the tool to a group. On a Filament resource, every tool of the resource, its actions included.
 
-Read by: `ManifestCompiler`, which records it on the `ToolDefinition` and uses it to pick the server: a tool whose group is listed in a server's `groups` is served from that endpoint before `sources.<key>.server` and `modules.per_module_servers` are consulted, so one route or one command can move without moving every route or command. The code names a concept; `servers.<key>.groups` maps it to an endpoint. `*` in a server's `groups` claims nothing. See [where a tool lands](/guide/servers-and-modules#where-a-tool-lands) for the full order.
+Read by: `ManifestCompiler`, which records it on the `ToolDefinition` and uses it to pick the server: a tool whose group is listed in a server's `groups` is served from that endpoint before `sources.<key>.server` and `modules.per_module_servers` are consulted, so one route or one command can move without moving every route or command. The code names a concept; `servers.<key>.groups` maps it to an endpoint. `*` in a server's `groups` claims nothing. See [where a tool lands](/guide/servers-and-modules#where-a-tool-lands) for the full order. On a route, `routes.<name>.groups` adds to the groups declared here.
 
 ## Authority
 
@@ -91,7 +91,7 @@ Read by: `AuthorityRequirement` at compile time (refuses a non-route candidate w
 
 Targets: class, method; repeatable. Requires a Gate ability of the resolved actor, so your application's own Gate answers "who may", not this package.
 
-Read by: `AuthorityRequirement` and `ScopeGate` (`Gate::forUser($actor)->allows($ability)`), on listing and on every call. For jobs, `ReauthorizesJob` asks the Gate again when the queued job runs. On a route, `routes.<name>.abilities` adds to the abilities declared here.
+Read by: `AuthorityRequirement` and `ScopeGate` (`Gate::forUser($actor)->allows($ability)`), on listing and on every call. For jobs, `ReauthorizesJob` asks the Gate again when the queued job runs. On a route, `routes.<name>.abilities` adds to the abilities declared here, as `routes.<name>.scopes` does to the scopes.
 
 On a Filament resource, `#[McpScope]` and `#[McpAbility]` are its entry's `scopes` and `abilities`, for its list and get tools only: an action takes its own from `#[McpAction]` or its entry. An entry adds to them.
 

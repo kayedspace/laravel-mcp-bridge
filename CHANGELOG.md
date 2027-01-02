@@ -4,6 +4,12 @@ Every release of `kayedspace/laravel-mcp-bridge`, newest first, in the shape of 
 
 Each entry says what it means for an application that upgrades and does nothing: a new setting keeps today's behaviour unless the entry says it fixes a bug or a security weakness.
 
+## [Unreleased]
+
+### Added
+
+- **An entry under `routes` takes `scopes` and `groups`**, in the file and in `McpBridge::routes()`, added to those `#[McpScope]` and `#[McpGroup]` declare. Before, an entry had no way to ask for a scope or to choose the server. **Check your entries for either key**: it was ignored, and is now read, so a caller whose token lacks that scope no longer sees the tool.
+
 ## [0.2.62] - 2027-01-01
 
 One fix, and nothing to do but `composer update`.

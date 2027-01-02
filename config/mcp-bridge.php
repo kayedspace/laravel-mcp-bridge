@@ -435,7 +435,9 @@ return [
         // 'api.v1.courses.store' => [
         //     'tool' => true,                     // opt the route in, as #[McpTool]
         //     'confirm' => true,                  // or the message to show, as #[McpConfirm]
+        //     'scopes' => ['courses:write'],      // what the token must hold, as #[McpScope]
         //     'abilities' => ['create-course'],   // Gate abilities, as #[McpAbility]
+        //     'groups' => ['back-office'],        // which server serves it, as #[McpGroup]
         //     'name' => 'create_course',
         //     'description' => 'Create a draft course.', // and 'title', as #[McpTool]
         //     'rate_limit' => '10/minute',

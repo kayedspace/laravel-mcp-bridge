@@ -64,6 +64,8 @@ A group is a label on a tool. Declare one with [`#[McpGroup]`](/reference/attrib
 class ReportController { /* ... */ }
 ```
 
+A route takes them from `groups` in its [`routes` entry](/sources/route#three-places-to-declare-a-route) as well.
+
 When a tool declares none, the group falls back, in order, to:
 
 1. the group your documentation already declares: Scramble's `#[Group]` or Scribe's controller `@group`;

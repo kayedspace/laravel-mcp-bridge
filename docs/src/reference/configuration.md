@@ -388,7 +388,9 @@ Entries keyed by route name, which `McpBridge::routes([...])` in a service provi
 | `routes` | `[]` | One entry per route, with the keys below. |
 | `routes.<name>.tool` | unset | `true` opts the route in, as `#[McpTool]` does. `#[McpIgnore]` still keeps it out. |
 | `routes.<name>.confirm` | unset | `true`, or the message to show, asks for confirmation as `#[McpConfirm]` does. Never removes a confirmation the code or `security.destructive` asks for. |
+| `routes.<name>.scopes` | `[]` | Scopes the token must hold, added to those `#[McpScope]` declares. |
 | `routes.<name>.abilities` | `[]` | Gate abilities the caller needs, added to those `#[McpAbility]` declares. |
+| `routes.<name>.groups` | `[]` | Groups, added to those `#[McpGroup]` declares. A server whose `groups` claims one [serves the tool](/guide/servers-and-modules#where-a-tool-lands). |
 | `routes.<name>.description`, `routes.<name>.title` | unset | What the agent reads about the tool. Beat `#[McpTool(description:, title:)]` and API documentation. |
 | `routes.<name>.name` | unset | Renames the tool, sanitised and module-prefixed like a name from the code. Beats `#[McpTool(name:)]`. |
 | `routes.<name>.rate_limit` | unset | Replaces the tool's limit. Beats `#[McpRateLimit]`. |
