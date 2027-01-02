@@ -1414,11 +1414,12 @@ class FilamentSource implements PreviewsCalls, Source
                 // Beside the suggested name, which still decides which of the
                 // actions that share it are served: giving one another name
                 // brings in no other page's. Taken as written, but for the
-                // panels after the first a resource is on, whose word it needs.
+                // panels after the first a resource is on, whose word it needs,
+                // or whose id where the panel's own tools carry no word.
                 'name' => match (true) {
                     ! is_string($settings['name'] ?? null) || $settings['name'] === '' => null,
                     $serving === $resource => $settings['name'],
-                    default => $this->word($panel).'_'.$settings['name'],
+                    default => ($this->word($panel) ?: $panel?->getId()).'_'.$settings['name'],
                 },
                 'page' => $page,
                 'action' => $action,

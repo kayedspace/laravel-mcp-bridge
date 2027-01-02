@@ -102,7 +102,7 @@ Filament makes a relation manager read-only on a view page unless its `isReadOnl
 #[McpAction('table:archive', scopes: ['orders:write'], abilities: ['archive-orders'], name: 'archive_listed_order')]
 ```
 
-- **The name is used as written**, without the `filament_` prefix. On a second panel that shows the same resource it starts with [that panel's word](/sources/filament-panels#settings-of-one-panel): `support_archive_listed_order`.
+- **The name is used as written**, without the `filament_` prefix. On a second panel that shows the same resource it starts with [that panel's word](/sources/filament-panels#settings-of-one-panel), or its id where it has none: `support_archive_listed_order`.
 - **A name opens nothing.** Under `expose = all`, where one action is served for each name, renaming `edit:archive` does not bring in `table:archive`. Declare both to serve both.
 
 ### Settings of an action

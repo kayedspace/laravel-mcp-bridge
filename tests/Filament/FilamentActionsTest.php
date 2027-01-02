@@ -326,6 +326,16 @@ describe('discovery', function (): void {
             ->and($pages('support_delete_order_from_list'))->toBe(['panel' => 'support', 'page' => 'table']);
     });
 
+    it('names an action apart on each panel whichever a resource lists first', function (): void {
+        app(PanelRegistry::class)->register(Panel::make()->id('support')->path('support')->resources([OrderResource::class]));
+        configureOrderActions(['table:delete' => [...ORDER_AUTHORITY, 'name' => 'remove_order']]);
+        config()->set('mcp-bridge.sources.filament.panel', ['desk', 'support']);
+        config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => [...ORDER_AUTHORITY, 'panel' => ['support', 'desk']]]);
+
+        expect($this->mcpTool('remove_order')->target->toArray()['panel'])->toBe('support')
+            ->and($this->mcpTool('desk_remove_order')->target->toArray()['panel'])->toBe('desk');
+    });
+
     it('serves no other page\'s action in place of the one an entry names, or names and excludes', function (array $entry, array $served): void {
         configureOrderActions(['edit:delete' => $entry]);
         config()->set('mcp-bridge.sources.filament.expose', 'all');
