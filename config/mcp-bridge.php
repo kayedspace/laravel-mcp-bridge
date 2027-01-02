@@ -449,4 +449,15 @@ return [
         // ],
     ],
 
+    // Per-class settings of commands, jobs, actions and models, keyed by class.
+    // They hold a tool back without touching its code and never serve one: that
+    // takes #[McpTool], #[McpScope] and #[McpAbility] on the class.
+    'classes' => [
+        // App\Jobs\SendInvoices::class => [
+        //     'exclude' => true,            // never served, as #[McpIgnore]
+        //     'confirm' => true,            // or the message to show, as #[McpConfirm]
+        //     'rate_limit' => '5/minute',   // in place of #[McpRateLimit]
+        // ],
+    ],
+
 ];

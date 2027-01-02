@@ -499,9 +499,14 @@ class ManifestCompiler
         }
 
         // A Filament tool's limit is its entry's or its resource's
-        // attribute's, folded into one by the source.
+        // attribute's, and a class's its entry's or its own attribute's,
+        // folded into one by the source.
         if ($declared->rateLimit !== null) {
-            return ['value' => $declared->rateLimit, 'setting' => $source->key() === 'filament' ? 'the sources.filament entry or the resource\'s attribute' : '#[McpRateLimit]'];
+            return ['value' => $declared->rateLimit, 'setting' => match (true) {
+                $source->key() === 'filament' => 'the sources.filament entry or the resource\'s attribute',
+                $candidate->target instanceof RouteTarget => '#[McpRateLimit]',
+                default => '#[McpRateLimit], or the class\'s entry under classes',
+            }];
         }
 
         $configured = $this->config->get("mcp-bridge.sources.{$source->key()}.rate_limit");

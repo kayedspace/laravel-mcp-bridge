@@ -130,8 +130,11 @@ code it concerns, and every attribute is read by something; the lint reports
 one that is not (`MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE`). Precedence is one rule:
 an attribute beats a source-level or global default in configuration, and a
 per-route entry under `routes` beats both, because it exists to change one
-tool without touching its code. A group a server claims places a tool before
-the source's server or the module's does.
+tool without touching its code. So does a class's entry under `classes`, for a
+command, a job, an action or a model, which takes only `exclude`, `confirm`
+and `rate_limit`: what opts such a class in, and its authority, stay on the
+class. A group a server claims places a tool before the source's server or
+the module's does.
 
 A Filament resource's entries are the one place an entry adds to its
 attributes rather than beating them, as a route's lists and `confirm` do:

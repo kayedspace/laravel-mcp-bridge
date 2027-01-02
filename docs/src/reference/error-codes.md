@@ -11,7 +11,7 @@ These explain why a candidate was found and not exposed. They show in `mcp-bridg
 | Code | Meaning |
 | --- | --- |
 | `MCP_BRIDGE_NOT_EXPOSED` | Not opted in. "Add #[McpTool] to opt it in." Deliberate, and only shown by the lint with `--all`. |
-| `MCP_BRIDGE_IGNORED` | The candidate carries `#[McpIgnore]`, or your documentation excludes it. |
+| `MCP_BRIDGE_IGNORED` | The candidate carries `#[McpIgnore]`, its entry under `classes` excludes it, or your documentation does. |
 | `MCP_BRIDGE_SOURCE_REFUSED` | A source or the authority rule refused it. The message names the cause: a missing scope or ability, a denied command, a command outside the allowed namespaces, a model with no policy or a silent policy, a signature that cannot be built from JSON, or a Filament action whose shape an agent cannot drive, whose form asks for a secret its entry does not accept, or whose Filament lacks a member running it relies on, or a list of related records whose page or relationship does not exist. [The lint](#lint-findings) says whether it is an error, a warning or a note. |
 | `MCP_BRIDGE_NAME_TAKEN` | An earlier candidate already holds the tool name this one compiles to. The message names the holder and the fix: give it `#[McpTool(name: ...)]`, or a `name` in its entry, for a Filament action also `#[McpAction(name: ...)]`. The build succeeds and every other tool is served. The lint reports the collision as `MCP_BRIDGE_LINT_COLLISION`. See [collisions](/concepts/naming#collisions). |
 | `MCP_BRIDGE_INVALID_DEFAULT_SCOPES` | The tool declares no scope and `security.default_scopes`, which would give it one, is set without a non-empty `read` and `write`. Not served, because served it would ask for no scope at all. The lint reports it as an error. |
@@ -83,6 +83,7 @@ Returned after a source ran, mapped by `ErrorMapper`.
 | `MCP_BRIDGE_LINT_DIVERGENCE` | warning | A documentation attribute and an MCP attribute describe the same field differently. |
 | `MCP_BRIDGE_LINT_TOO_MANY_TOOLS` | error | A server holds more tools than its `max_tools`, or the limit is not a whole number. Every tool is still served. The subject is `servers.<key>.max_tools`. |
 | `MCP_BRIDGE_LINT_UNKNOWN_ROUTE` | warning | An entry under `routes`, from the file or `McpBridge::routes()`, names a route discovery never finds, so it changes nothing. The subject is `routes.<name>`. |
+| `MCP_BRIDGE_LINT_UNKNOWN_CLASS` | warning | An entry under `classes` changes nothing: no command, job, action or model of that name carries `#[McpTool]`, or the entry has a key other than `exclude`, `confirm` and `rate_limit`. The subject is `classes.<class>`. |
 | `MCP_BRIDGE_LINT_EMPTY` | warning | The application exposes no tools. The hint: "Add #[McpTool] to an action. mcp-bridge:tools --refused lists what was found and why it is not exposed." |
 | `MCP_BRIDGE_LINT_NO_RULES` | warning | A model `create` or `update` tool with no `#[McpInput]` rules, so the database is its only validator. |
 | `MCP_BRIDGE_LINT_HIDDEN_DOC` | note | A documented parameter the agent never sees. |

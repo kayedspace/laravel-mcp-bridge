@@ -20,6 +20,7 @@ use KayedSpace\McpBridge\Discovery\CommandFilter;
 use KayedSpace\McpBridge\Discovery\ToolNamer;
 use KayedSpace\McpBridge\Execution\CommandExecutor;
 use KayedSpace\McpBridge\Schema\SignatureMapper;
+use KayedSpace\McpBridge\Sources\Concerns\TakesClassEntry;
 
 /**
  * Artisan commands as tools.
@@ -35,6 +36,8 @@ use KayedSpace\McpBridge\Schema\SignatureMapper;
  */
 class CommandSource implements Source
 {
+    use TakesClassEntry;
+
     public function __construct(
         protected Kernel $kernel,
         protected CommandFilter $filter,
@@ -129,6 +132,8 @@ class CommandSource implements Source
         $declarations = $this->attributes->read($command::class);
         $definition = $command->getDefinition();
 
+        $entry = $this->entry($command::class);
+
         return new ToolCandidate(
             source: $this->key(),
             id: "command:{$name}",
@@ -145,10 +150,10 @@ class CommandSource implements Source
             declarations: $declarations->raw,
             meta: [
                 'opted_in' => $declarations->optedIn(),
-                'ignored' => $declarations->ignored,
+                'ignored' => $declarations->ignored || ($entry['exclude'] ?? null) === true,
                 'command' => $command::class,
             ],
-            declared: $declarations->toDeclared(),
+            declared: $this->declared($declarations->toDeclared(), $entry),
         );
     }
 

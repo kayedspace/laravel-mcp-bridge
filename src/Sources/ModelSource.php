@@ -22,6 +22,7 @@ use KayedSpace\McpBridge\Execution\ModelExecutor;
 use KayedSpace\McpBridge\Schema\ModelSchema;
 use KayedSpace\McpBridge\Security\PolicyRequirement;
 use KayedSpace\McpBridge\Sources\Concerns\RefusesCandidates;
+use KayedSpace\McpBridge\Sources\Concerns\TakesClassEntry;
 
 /**
  * Eloquent models as tools: one per operation, per model.
@@ -40,6 +41,7 @@ use KayedSpace\McpBridge\Sources\Concerns\RefusesCandidates;
 class ModelSource implements Source
 {
     use RefusesCandidates;
+    use TakesClassEntry;
 
     /** Each operation and the policy method that decides it. */
     public const ABILITIES = [
@@ -218,6 +220,8 @@ class ModelSource implements Source
     {
         $declarations = $this->attributes->read($model);
 
+        $entry = $this->entry($model);
+
         return new ToolCandidate(
             source: $this->key(),
             id: "model:{$model}:{$operation}",
@@ -230,12 +234,12 @@ class ModelSource implements Source
             declarations: $declarations->raw,
             meta: [
                 'opted_in' => $declarations->optedIn(),
-                'ignored' => $declarations->ignored,
+                'ignored' => $declarations->ignored || ($entry['exclude'] ?? null) === true,
                 'class' => $model,
                 'operation' => $operation,
                 'rules' => $declarations->input?->request,
             ],
-            declared: $declarations->toDeclared(),
+            declared: $this->declared($declarations->toDeclared(), $entry),
             consequence: $operation === 'delete' ? ToolCandidate::DELETES : null,
         );
     }

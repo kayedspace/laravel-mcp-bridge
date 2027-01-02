@@ -57,15 +57,22 @@ The attributes are the only way to opt a command in, and they are read from the 
 | --- | --- | --- |
 | Name, title, description | `#[McpTool(name:, title:, description:)]` | None. Left out, they come from the signature and `$description` |
 | Who may call it | `#[McpScope]`, `#[McpAbility]` | None |
-| Confirmation | `#[McpConfirm('Recalculate now?')]`, `#[IsReadOnly]`, `#[IsDestructive(false)]` | `destructive_by_default` |
-| Rate limit | `#[McpRateLimit(10)]` | `rate_limit` |
+| Confirmation | `#[McpConfirm('Recalculate now?')]`, `#[IsReadOnly]`, `#[IsDestructive(false)]` | `destructive_by_default`, or `confirm` in [its entry](/reference/configuration#classes) |
+| Rate limit | `#[McpRateLimit(10)]` | `rate_limit`, or in [its entry](/reference/configuration#classes) |
 | How long to expect | `#[McpTimeout(120)]` | `timeout` |
 | Server | `#[McpGroup('reports')]`, for a server whose `groups` claims it | `server` |
 | An input's description, or hiding one | `#[McpParam]` | None |
 | Keys left out of the answer | `#[McpOutput(withhold:)]` | None: `security.withhold` is for every tool |
-| Never served | `#[McpIgnore]` | `deny` |
+| Never served | `#[McpIgnore]` | `deny`, or `exclude` in [its entry](/reference/configuration#classes) |
 
-An attribute beats the source's setting.
+An attribute beats the source's setting. An entry under [`classes`](/reference/configuration#classes) holds one class back without touching its code, and never serves one:
+
+```php
+// config/mcp-bridge.php
+'classes' => [
+    App\Console\Commands\RecalculateStats::class => ['confirm' => 'Recalculate now?', 'rate_limit' => '2/hour'],
+],
+```
 
 ## Inputs
 

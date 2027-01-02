@@ -352,13 +352,8 @@ class RouteSource implements Source
      */
     protected function declared(Declared $declared, array $entry): Declared
     {
-        $confirm = $entry['confirm'] ?? null;
-        $message = is_string($confirm) && $confirm !== '' ? $confirm : null;
-
         return Declared::fromArray([
-            ...$declared->toArray(),
-            'confirm' => $confirm === true || $message !== null ? true : $declared->confirm,
-            'confirm_message' => $message ?? $declared->confirmMessage,
+            ...$declared->withConfirm($entry['confirm'] ?? null)->toArray(),
             'scopes' => $this->added($declared->scopes, $entry, 'scopes'),
             'abilities' => $this->added($declared->abilities, $entry, 'abilities'),
         ]);

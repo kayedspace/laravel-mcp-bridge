@@ -57,7 +57,7 @@ Read by: `AttributeReader`, then every source's `validate()` (an opted-in item p
 
 Targets: class, method. Excludes from discovery in any mode. Wins over every opt-in. The configured exclusions work the same way from the other side: a route `discovery.exclude` matches, or a command on `sources.command.deny`, is gone before `#[McpTool]` is read, because an allowlist is not liftable from the code it keeps out.
 
-Read by: each source's `validate()`, which refuses the candidate with `MCP_BRIDGE_IGNORED`. Also what to use on a command that prompts. On a Filament resource it is its entry's `'exclude' => true`, read by `FilamentSource`: the resource serves no tool, whatever lists it, also under `expose = all`.
+Read by: each source's `validate()`, which refuses the candidate with `MCP_BRIDGE_IGNORED`. Also what to use on a command that prompts. `'exclude' => true` in a class's [entry](/reference/configuration#classes) does the same from configuration. On a Filament resource it is its entry's `'exclude' => true`, read by `FilamentSource`: the resource serves no tool, whatever lists it, also under `expose = all`.
 
 ### McpGroup
 
@@ -115,7 +115,7 @@ Read by: `AuthorityRequirement::authority()`, which turns confirmation on regard
 
 Targets: class, method. A per-tool limit for agent traffic, separate from human API limits. `#[McpRateLimit(10)]` is `10/minute`; `#[McpRateLimit(100, 60)]` is `100/60minutes`; `#[McpRateLimit(5, perSeconds: 10)]` is `5/10seconds`.
 
-Read by: `ManifestCompiler` into the tool's `Limits`, and `ScopeGate`, which counts per tool per actor. Overrides `sources.<key>.rate_limit`; a `routes.<name>.rate_limit` entry overrides it. On a Filament resource it is its entry's `rate_limit`, for its list and get tools, and an entry's own beats it.
+Read by: `ManifestCompiler` into the tool's `Limits`, and `ScopeGate`, which counts per tool per actor. Overrides `sources.<key>.rate_limit`; a `routes.<name>.rate_limit` or `classes.<class>.rate_limit` entry overrides it. On a Filament resource it is its entry's `rate_limit`, for its list and get tools, and an entry's own beats it.
 
 ### McpTimeout
 

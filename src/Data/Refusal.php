@@ -128,7 +128,7 @@ final readonly class Refusal
 
     public static function ignored(string $id): self
     {
-        return new self('MCP_BRIDGE_IGNORED', "[{$id}] is marked #[McpIgnore].");
+        return new self('MCP_BRIDGE_IGNORED', "[{$id}] is marked #[McpIgnore], or its entry excludes it.");
     }
 
     public static function notExposed(string $id, string $mode): self

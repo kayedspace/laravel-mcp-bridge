@@ -78,6 +78,8 @@ class Linter
         $exposed = 0;
         // The names the route source found, when it ran.
         $routes = null;
+        // The commands, jobs, actions and models that opt in.
+        $classes = [];
 
         foreach ($this->sources->enabled() as $key => $source) {
             if ($only !== null && $key !== $only) {
@@ -95,6 +97,10 @@ class Linter
             foreach ($source->discover() as $candidate) {
                 if ($routes !== null && $candidate->target instanceof RouteTarget && $candidate->target->routeName !== null) {
                     $routes[$candidate->target->routeName] = true;
+                }
+
+                if (in_array($key, ['command', 'job', 'action', 'model'], true) && ($candidate->meta['opted_in'] ?? false) === true) {
+                    $classes[] = $candidate->meta['command'] ?? $candidate->meta['class'] ?? null;
                 }
 
                 // The same two questions the compiler asks, in the same
@@ -140,9 +146,10 @@ class Linter
             }
         }
 
-        // One source holds only a part of what a server serves.
+        // One source holds only a part of what a server serves, and of the
+        // classes an entry may name.
         if ($only === null) {
-            $findings = [...$findings, ...$this->tooManyTools()];
+            $findings = [...$findings, ...$this->unknownClasses($classes), ...$this->tooManyTools()];
         }
 
         if ($exposed === 0) {
@@ -152,6 +159,38 @@ class Linter
                 'This application exposes no tools.',
                 'Add #[McpTool] to an action. mcp-bridge:tools --refused lists what was found and why it is not exposed.',
             );
+        }
+
+        return $findings;
+    }
+
+    /**
+     * An entry under `classes` that holds nothing back. Most are there to
+     * take a tool out, and one with a typo leaves it served.
+     *
+     * @param  list<mixed>  $found
+     * @return list<Finding>
+     */
+    protected function unknownClasses(array $found): array
+    {
+        $findings = [];
+
+        foreach ($this->config->array('mcp-bridge.classes', []) as $class => $entry) {
+            $unread = array_diff(array_keys(is_array($entry) ? $entry : []), ['exclude', 'confirm', 'rate_limit']);
+            $problem = match (true) {
+                ! in_array($class, $found, true) => "No command, job, action or model [{$class}] with #[McpTool] is found, so its entry changes nothing.",
+                $unread !== [] => "The entry of [{$class}] has [".implode(', ', $unread).'], which is not read there.',
+                default => null,
+            };
+
+            if ($problem !== null) {
+                $findings[] = Finding::warning(
+                    'MCP_BRIDGE_LINT_UNKNOWN_CLASS',
+                    "classes.{$class}",
+                    $problem,
+                    'An entry takes exclude, confirm and rate_limit, and never serves a class: #[McpTool], #[McpScope] and #[McpAbility] on the class do. Check its name, and that its source is enabled.',
+                );
+            }
         }
 
         return $findings;

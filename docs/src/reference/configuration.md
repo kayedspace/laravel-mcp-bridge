@@ -397,3 +397,21 @@ Entries keyed by route name, which `McpBridge::routes([...])` in a service provi
 | `routes.<name>.withhold` | `[]` | Keys removed from this route's answer, added to `sources.route.withhold`. Call time. |
 | `routes.<name>.withhold_input` | `[]` | Input fields this route never takes from an agent, added to `sources.route.withhold_input`. Compile time and call time. |
 | `routes.<name>.audit_mask` | `[]` | Arguments this route's calls have masked in the audit trail, by exact path (`answers`, `answers.*.note`), added to `#[McpParam(auditMask: true)]`. Output is untouched. See [masking one tool's arguments](/guide/audit-and-events#masking-one-tool-s-arguments). Call time. |
+
+## classes
+
+Entries keyed by class, for a command, a job, an action or a model. Each holds one class back without a change to its code, and none serves one: that takes `#[McpTool]`, `#[McpScope]` and `#[McpAbility]` on the class. Compile time. `mcp-bridge:lint` reports an entry that changes nothing, such as one with a typo, as `MCP_BRIDGE_LINT_UNKNOWN_CLASS`.
+
+```php
+'classes' => [
+    App\Jobs\SendInvoices::class => ['confirm' => 'Send them now?', 'rate_limit' => '2/hour'],
+    App\Models\Course::class => ['exclude' => true],
+],
+```
+
+| Key | Default | Effect |
+| --- | --- | --- |
+| `classes` | `[]` | One entry per class, with the keys below. |
+| `classes.<class>.exclude` | unset | `true` serves none of the class's tools, as `#[McpIgnore]` does. |
+| `classes.<class>.confirm` | unset | `true`, or the message to show, asks for confirmation as `#[McpConfirm]` does. Never removes a confirmation the code or `security.destructive` asks for. |
+| `classes.<class>.rate_limit` | unset | Replaces the tool's limit, such as `5/minute`. Beats `#[McpRateLimit]`. One that is not a rate refuses the tool. |

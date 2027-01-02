@@ -76,6 +76,11 @@ class RecalculateStats extends Command { /* unchanged */ }
 Enable the source in `config/mcp-bridge.php` (`sources.command.enabled`), and
 a model additionally needs a policy with a method for each operation.
 
+An entry under `classes` in that file, keyed by the class, holds one back
+without touching its code: `exclude`, `confirm` and `rate_limit`. It never
+serves a class. A route's entry under `routes` can opt it in, and takes
+`scopes`, `abilities` and `groups` as well.
+
 An action or job that takes a user model has to say whose it is:
 `#[McpParam('actor', fromAuth: true)]` passes the caller, and
 `fromAuth: false` makes it an id the agent sends. Without one of them the

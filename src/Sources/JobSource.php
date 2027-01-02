@@ -19,6 +19,7 @@ use KayedSpace\McpBridge\Discovery\ToolNamer;
 use KayedSpace\McpBridge\Execution\JobExecutor;
 use KayedSpace\McpBridge\Schema\ParameterMapper;
 use KayedSpace\McpBridge\Sources\Concerns\RefusesCandidates;
+use KayedSpace\McpBridge\Sources\Concerns\TakesClassEntry;
 
 /**
  * Queued jobs as tools.
@@ -35,6 +36,7 @@ use KayedSpace\McpBridge\Sources\Concerns\RefusesCandidates;
 class JobSource implements Source
 {
     use RefusesCandidates;
+    use TakesClassEntry;
 
     public function __construct(
         protected ClassScanner $scanner,
@@ -101,6 +103,8 @@ class JobSource implements Source
         $declarations = $this->attributes->read($class);
         $constructor = $this->parameters->forClass($class);
 
+        $entry = $this->entry($class);
+
         return new ToolCandidate(
             source: $this->key(),
             id: "job:{$class}",
@@ -113,14 +117,14 @@ class JobSource implements Source
             declarations: $declarations->raw,
             meta: [
                 'opted_in' => $declarations->optedIn(),
-                'ignored' => $declarations->ignored,
+                'ignored' => $declarations->ignored || ($entry['exclude'] ?? null) === true,
                 'class' => $class,
                 'unsupported' => [
                     ...$constructor->unsupported,
                     ...$this->undeclaredUsers($constructor->users, $declarations->params),
                 ],
             ],
-            declared: $declarations->toDeclared(),
+            declared: $this->declared($declarations->toDeclared(), $entry),
         );
     }
 
