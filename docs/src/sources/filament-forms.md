@@ -2,12 +2,13 @@
 
 An [action](/sources/filament-actions) that is served takes one input per field of its form, and so do a create page and an edit page. This page says what each field takes, what a call changes, and what an agent can never send.
 
-Three settings decide what of a form an agent fills:
+These settings decide what of a form an agent fills, and whether it can read the rest of what the form holds:
 
 | To | On the resource | In configuration |
 | --- | --- | --- |
 | Keep a field from every form of the resource | `#[McpParam('status', withhold: true)]` | `withhold_input` of the resource's entry |
 | Keep a field from one action's form | `#[McpAction('edit:save', withholdInput: ['status'], ...)]` | `withhold_input` of the action's entry |
+| Let an agent [read the form](#read-a-form) | `#[McpAction('edit:save', readForm: true, ...)]` | `read_form` of the action's entry, or `read_forms` for every form |
 | Take a field although it is a secret | None | `accept_secrets` of the action's entry |
 | Take files | None | `sources.filament.files`, or the [panel's](/sources/filament-panels#settings-of-one-panel) |
 
@@ -55,7 +56,7 @@ A call changes the fields it sends and no other, as a person does who opens the 
 | Sent | Result |
 | --- | --- |
 | A group of fields | Opened at every level. The city changes, and the street stays as it is saved, or as its default on a create page |
-| A value | What the form shows, not what the database keeps: a price stored in cents and shown in pounds is sent in pounds |
+| A value | What the form shows, not what the database keeps: a price stored in cents and shown in pounds is sent in pounds. An agent can [read the form](#read-a-form) to see it |
 | The value a field has already | Nothing changes and its `afterStateUpdated()` does not run, as in a browser. So what was read can be sent back, hidden and disabled fields included, but for what no tool shows. A field another answer of the same call hides or disables is the exception: it is refused, since what it held would be lost |
 | A field the form does not show for these answers | Refused by name. Send the answer that shows it in the same call, in any order. An empty one in a list's item is let through |
 | A name the form does not have, a `Hidden` field, or one that is disabled or read-only for this record | Refused by name |
@@ -64,7 +65,7 @@ A call changes the fields it sends and no other, as a person does who opens the 
 
 ### Lists
 
-A list is replaced whole: a multiple select, a `CheckboxList`, a `TagsInput`, a `KeyValue`, a `Repeater` or a `Builder`. `[]` empties it. So read the record first, change what should change, and send every item.
+A list is replaced whole: a multiple select, a `CheckboxList`, a `TagsInput`, a `KeyValue`, a `Repeater` or a `Builder`. `[]` empties it. So [read the form](#read-a-form), or the record, first, change what should change, and send every item.
 
 ```json
 {"id": 7, "lines": [{"name": "Taxi", "price": "120"}, {"name": "Parking", "price": "30"}]}
@@ -97,7 +98,7 @@ A list carries no row ids, so which saved item one that is sent is has to be tol
 | Where the list's buttons leave nothing else it could be | The one that is left: with no adding, deleting or moving, each is the one in its place |
 | With only a value a person could have typed | Not told by that |
 
-So let the tool that reads the record **show** those fields, and have the agent send every item as it read it, with its changes to the other fields. An item without a key whose own value no tool shows can be sent back as it was read, and not changed.
+So let the agent [read the form](#read-a-form), which gives each item with those fields, or have the tool that reads the record **show** them. The agent then sends every item as it read it, with its changes to the other fields. An item without a key whose own value no tool shows can be sent back as it was read, and not changed.
 
 | Refused | Instead |
 | --- | --- |
@@ -110,6 +111,66 @@ So let the tool that reads the record **show** those fields, and have the agent 
 | A list whose saved items have a field an agent can fill and no tool shows, such as a secret `accept_secrets` takes | Leave the list out. An agent cannot send back what it was not shown, so it would be lost |
 
 A list whose items hold no such value is never refused for this, and nor is one of a new record. A total that a hook of the item works out is worked out again.
+
+## Read a form
+
+The tool that reads a record answers what the database keeps, which can differ from what the form takes: a price in cents, a yes or no the form shows as a word, a list kept in another shape. With `read_form` on, the tool that changes the record also answers what its form holds:
+
+::: code-group
+
+```php [Beside the button]
+#[McpAction('save', scopes: ['orders:write'], abilities: ['edit-orders'], readForm: true)]
+class EditOrder extends EditRecord
+```
+
+```php [On the resource]
+#[McpAction('edit:save', scopes: ['orders:write'], abilities: ['edit-orders'], readForm: true)]
+class OrderResource extends Resource
+```
+
+```php [In configuration]
+'actions' => [
+    OrderResource::class => [
+        'edit:save' => ['scopes' => ['orders:write'], 'abilities' => ['edit-orders'], 'read_form' => true],
+    ],
+],
+```
+
+```php [Every form]
+'filament' => ['read_forms' => true],
+```
+
+:::
+
+`read_forms` also goes in [one panel's entry](/sources/filament-panels#settings-of-one-panel), and `readForm: false` takes one action out. The tool then has one more input, `read_form`:
+
+```json
+{"id": 7, "read_form": true}
+```
+
+```json
+{"form": {"title": "Taxi", "price": "12.50", "lines": [{"key": "k1", "name": "Ride", "billable": "false"}]}}
+```
+
+The agent changes what should change and sends the fields back to the same tool.
+
+- **Nothing runs and nothing is saved.** The form opens as its modal or page does, with the hooks that fill it, and no `afterStateUpdated()` runs.
+- **Who may read it is who may call the tool.** The scopes, abilities, `authorize()`, `visible()`, rate limit, kill switch and audit trail hold as for any call. It asks for no confirmation and never spends an `idempotency_key`.
+- **It is sent with what names the record and no more**, and alone on a create page, which answers its defaults. An answer or `options_for` beside it is refused.
+- **An item of a list has its `Hidden` and disabled values too**, so it can be [told from the others](#what-no-agent-fills-in-an-item).
+- **A value is never cut short**: `output.max_items` and `output.max_string` do not apply, and a `null` is kept.
+
+| Not in the answer | Named in `left_out` |
+| --- | --- |
+| A [secret](#secret-fields), one in `accept_secrets` included | Yes |
+| A field of the resource's `withhold`, of `security.withhold` or of [`withhold_input`](#fields-an-agent-never-fills) | Yes |
+| A file | Yes |
+| A list whose items have a field like those | Yes, the whole list |
+| A `Repeater` with `relationship()` that has rows, which [no call replaces](#lists) | Yes |
+| What would take the answer over `output.token_budget`, the longest field first | Yes |
+| A field that is hidden, disabled or read-only for this person and record, or a `Hidden` one outside a list | No |
+
+A tool with no field to fill has no `read_form`. Nor has one whose form has a field of that name, which stays the form's.
 
 ## Ask for the choices of a field
 

@@ -757,7 +757,7 @@ describe('an answer to one field of a form', function (): void {
         $saved = $this->expense->parts()->pluck('id')->all();
 
         foreach ([[['title' => 'Other']], []] as $rows) {
-            expect($send(['parts' => $rows])->structured['errors']['parts'][0] ?? '')->toContain('leave [parts] out');
+            expect($send(['parts' => $rows])->structured['errors']['parts'][0] ?? '')->toStartWith('[parts] lists saved records')->toContain('leave it out');
         }
 
         expect($send(['title' => 'Cab'])->isError)->toBeFalse()

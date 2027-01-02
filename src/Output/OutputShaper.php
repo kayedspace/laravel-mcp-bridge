@@ -53,10 +53,13 @@ class OutputShaper
         // against the budget with it and are compacted like it.
         $related = fn (mixed $rows, bool &$truncated = false): mixed => $this->compact($this->included($payload, $rows, $withheld), $maxItems, $truncated);
 
-        $trimmed = $this->fit($this->trim(
-            $this->select($this->redactor->remove($this->unwrap($payload), $withheld, 'data'), $definition),
-            $maxItems,
-        ), $related);
+        $shown = $this->select($this->redactor->remove($this->unwrap($payload), $withheld, 'data'), $definition);
+
+        // What a form holds is meant to be sent back to it, where a list cut
+        // short would take the rest out, and a null left out is a default.
+        $trimmed = ($result->meta['whole'] ?? false) === true
+            ? ['value' => $shown, 'count' => null, 'truncated' => false, 'nestedTruncated' => false]
+            : $this->fit($this->trim($shown, $maxItems), $related);
 
         $structured = ['data' => $trimmed['value']];
 

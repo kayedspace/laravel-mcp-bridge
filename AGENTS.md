@@ -106,6 +106,12 @@ exposure is opt-in and authority is explicit:
 - A form filled for its confirmation runs no `afterStateUpdated()`: a hook is
   the application's code and can write, and nobody has agreed yet. It refuses
   only what no agent may send, and what else it holds is judged by the call.
+- What a Filament form holds is answered only where `read_form` says so, by
+  the tool that changes it, to who may call that tool, and for the fields an
+  agent may fill there. A secret is not in it, whatever `accept_secrets`
+  takes, nor is a withheld field or a file, and a list with one in its items
+  is left out whole. No value is cut: one sent back short would take the
+  rest out.
 - A Filament column or entry a `hidden()` or `visible()` closure decides is a
   field, asked on every call as the actor, of the record and on the page
   Filament would ask it on. What the closure hides, or fails to answer, is
@@ -150,7 +156,7 @@ they give the list.
 Exempt, on purpose: remote and OpenAPI settings (no PHP code to carry an
 attribute), a Filament panel's own entry under `sources.filament.panel`
 (`expose`, `authority`, `scopes`, `rate_limit`, `confirm_changes`, `files`,
-`prefix`, `group` and `tenancy` are the source's defaults said for one
+`read_forms`, `prefix`, `group` and `tenancy` are the source's defaults said for one
 panel, and a tool's attribute or entry still beats them), a Filament resource's `panel` (the
 panel is where the resource is found) and `preview`, `allow_denied`, `accept_secrets`,
 `discovery.include`, `discovery.exclude` and `sources.command.deny`

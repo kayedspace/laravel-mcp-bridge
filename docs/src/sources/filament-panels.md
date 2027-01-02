@@ -156,6 +156,7 @@ Here the admin panel serves only what you declare, and the support panel everyth
 | `rate_limit` | One limit, or one for `read` and one for `write`. A tool's own entry or `#[McpRateLimit]` beats it. Anything else refuses the panel's tools |
 | `confirm_changes` | [Every change asks first](/sources/filament-actions#every-change-asks-first), for this panel |
 | `files` | [File fields](/sources/filament-forms#files) take files, for this panel |
+| `read_forms` | Agents may [read what a form holds](/sources/filament-forms#read-a-form), for this panel |
 | `prefix` | The word its tool names carry. An empty string names them bare. Unset, it is the panel's id for every panel after the first |
 | `group` | A group or a list of them, beside what a resource declares with `#[McpGroup]`. A server whose `groups` names it [serves the panel](/guide/servers-and-modules#where-a-tool-lands) |
 | `tenancy` | `true` serves [a panel with tenancy](#a-panel-with-tenancy). Read from the panel's own entry only |

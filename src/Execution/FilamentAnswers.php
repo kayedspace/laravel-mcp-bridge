@@ -13,6 +13,7 @@ use Filament\Forms\Components\Field as FormField;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\KeyValue;
 use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\RichEditor;
 use Filament\Resources\Pages\Page;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Schemas\Components\Component;
@@ -83,6 +84,8 @@ class FilamentAnswers
 
     /** What keeps all of an item, which is sent whole: nothing left out of it stays as it was. */
     protected const WHOLE = 'the whole of it as it was read, with your changes in it, since what is left out of an item is emptied';
+
+    protected const OF_RECORDS = 'lists saved records, which carry no key here, so a list sent would delete them and make new ones; leave it out.';
 
     /** @var array<string, string> the name of a field in the saved items of a list that is a secret, or that an agent can fill and no tool shows, by the list's state path */
     protected array $unseen = [];
@@ -227,6 +230,112 @@ class FilamentAnswers
     public function masked(): array
     {
         return array_keys($this->masked);
+    }
+
+    /**
+     * What the form holds for each field a person could fill as it stands,
+     * as the tool takes it back, and why each of the rest is not told. One
+     * is told whole or not at all, since a list with something
+     * missing would lose it once it is sent back.
+     *
+     * @param  int  $budget  the tokens an answer may have, or 0 for any number
+     * @return array{array<array-key, mixed>, list<string>}
+     */
+    public function held(int $budget): array
+    {
+        $told = $leftOut = $form = [];
+
+        foreach (self::answerable($this->schema, $this->prefix) as $path => $field) {
+            $name = self::plain((string) $path);
+
+            if (! self::isFillable($field) || in_array($name, $this->actors, true)) {
+                continue;
+            }
+
+            $why = self::isOfRecords($field) ? "[{$name}] ".self::OF_RECORDS : $this->bars($field, $name, '', $field->getRawState());
+            $value = $why === null ? $this->told($field, $name) : null;
+
+            if ($value === null) {
+                $leftOut[] = $why ?? "[{$name}] holds what no tool shows; leave it out to keep that.";
+            } else {
+                $told[$path] = $value[0];
+            }
+        }
+
+        $sizes = array_map(fn (mixed $value): int => strlen((string) json_encode($value)), $told);
+        arsort($sizes);
+
+        // Four bytes to the token, as every answer is measured.
+        while ($budget > 0 && array_sum($sizes) > $budget * 4) {
+            $name = self::plain((string) array_key_first($sizes));
+            $leftOut[] = "[{$name}] is too long for an answer here; leave it out, since a part of it would take the place of it all.";
+            $sizes = array_slice($sizes, 1, preserve_keys: true);
+        }
+
+        foreach (array_intersect_key($told, $sizes) as $path => $value) {
+            $form = self::put($form, self::steps((string) $path), $value);
+        }
+
+        return [$form, $leftOut];
+    }
+
+    /**
+     * What a field holds as the tool takes it, in a list of one, or null
+     * where an agent cannot be told all of it. An item of a list has the
+     * fields that say which one it is beside those an agent fills, but none
+     * the form hides: an item is known without.
+     *
+     * @return array{mixed}|null
+     */
+    protected function told(FormField $field, string $name): ?array
+    {
+        if ($field instanceof BaseFileUpload || $this->isUnshown($field, $name)) {
+            return null;
+        }
+
+        if (! $field instanceof Repeater && ! $field instanceof BlockList) {
+            // Edited as a tree in the browser, and taken as HTML, which one that saves the tree reads as well.
+            $value = $field instanceof RichEditor ? (clone $field)->json(false)->getState() : self::mapped($field, $field->getRawState());
+
+            return $this->isBarredIn($name, $value) ? null : [$value];
+        }
+
+        $items = [];
+        $state = Arr::wrap($field->getRawState());
+        $schemas = $field->getItems();
+
+        // A block the form no longer has is none of its items.
+        if (count($schemas) !== count($state)) {
+            return null;
+        }
+
+        foreach ($schemas as $key => $item) {
+            $data = [];
+
+            foreach (self::answerable($item, $item->getStatePath().'.') as $path => $inner) {
+                $isOpen = self::isFillable($inner);
+
+                if (! $isOpen && (! self::isSaved($inner) || ! ($inner instanceof Hidden || self::isShown($inner)))) {
+                    continue;
+                }
+
+                $value = $this->told($inner, self::name("{$name}.", (string) $path));
+
+                if ($value !== null) {
+                    $data = self::put($data, self::steps((string) $path), $value[0]);
+                } elseif ($isOpen) {
+                    return null;
+                }
+            }
+
+            $items[] = match (true) {
+                $field instanceof BlockList => ['type' => data_get($state, [$key, 'type']), 'data' => $data],
+                $field->getSimpleField() !== null => reset($data),
+                default => $data,
+            };
+        }
+
+        return [$items];
     }
 
     /**
@@ -595,6 +704,16 @@ class FilamentAnswers
         }
     }
 
+    /**
+     * Whether a list is rows of the database: replacing them would delete
+     * each one, with its key and what the form does not show of it, and make
+     * another.
+     */
+    protected static function isOfRecords(FormField $field): bool
+    {
+        return $field instanceof Repeater && $field->hasRelationship() && $field->getCachedExistingRecords()->isNotEmpty();
+    }
+
     protected function isInItem(Repeater|BlockList $list): bool
     {
         return array_filter(array_keys($this->items), fn (string $at): bool => str_starts_with((string) $list->getStatePath(), "{$at}.")) !== [];
@@ -621,10 +740,8 @@ class FilamentAnswers
     {
         $refuse = fn (string $why): never => $this->refuse($list, $name, $why);
 
-        // Rows of the database: replacing them would delete each one, with
-        // its key and what the form does not show of it, and make another.
-        if ($list instanceof Repeater && $list->hasRelationship() && $list->getCachedExistingRecords()->isNotEmpty()) {
-            $refuse("lists saved records, which carry no key here, so a list sent would delete them and make new ones; leave [{$list->getName()}] out.");
+        if (self::isOfRecords($list)) {
+            $refuse(self::OF_RECORDS);
         }
 
         $shape = $list instanceof BlockList ? 'takes a list of blocks, each an object with its type and its data' : 'takes a list of objects, each keyed by field';

@@ -134,6 +134,10 @@ name the panel either way.
 - A `Repeater` or `Builder` is sent whole: each item that is there as it was
   read, its `Hidden` and disabled values included. Add or take out an item in
   a call of its own. A call that would lose such a value is refused.
+- `readForm: true` on `#[McpAction]` (`read_form` in the entry, `read_forms`
+  for every form) lets the tool also answer what its form holds, as it takes
+  it back: switch it on where the form shows a value in another shape than
+  the record stores.
 - A tool with `options_for` answers the choices of a field for the other
   answers given, and runs nothing: `slots.*.time` in a list's items,
   `data.time` in a form built per record, `recordId` with `search` for the

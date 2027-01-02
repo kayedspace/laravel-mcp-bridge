@@ -233,6 +233,7 @@ A button, a create page or an edit page is a tool of its own, declared with `#[M
 | `sources.filament.rate_limit` | `null` | A limit for every Filament tool with none of its own: `30/minute`, or `['read' => '60/minute', 'write' => '10/minute']`. |
 | `sources.filament.confirm_changes` | `false` | [Every change asks first](/sources/filament-actions#every-change-asks-first). |
 | `sources.filament.files` | `false` | [File fields](/sources/filament-forms#files) take a file sent first. |
+| `sources.filament.read_forms` | `false` | Agents may [read what a form holds](/sources/filament-forms#read-a-form), by the tool that changes it. |
 | `sources.filament.modal_in_confirmation` | `false` | A confirmation also says [what the modal says](/sources/filament-actions#what-the-confirmation-shows). |
 | `sources.filament.server` | None | The server these tools land on. The shipped `ops` server takes them otherwise: see [where a tool lands](/guide/servers-and-modules#where-a-tool-lands). |
 

@@ -2326,7 +2326,7 @@ describe('declared on the resource', function (): void {
             'table:rename' => ORDER_AUTHORITY,
             'edit:archive' => [...ORDER_AUTHORITY, 'confirm' => false, 'rate_limit' => '5/minute'],
             'view:flag' => [...ORDER_AUTHORITY, 'confirm' => true, 'preview' => ['status'], 'name' => 'mark_order'],
-            'create:create' => [...ORDER_AUTHORITY, 'withhold_input' => ['status']],
+            'create:create' => [...ORDER_AUTHORITY, 'withhold_input' => ['status'], 'read_form' => true],
             'edit:delete' => ['exclude' => true],
             'table:delete' => ['exclude' => true],
             'edit:save' => ['confirm' => true],
@@ -2363,6 +2363,7 @@ describe('declared on the resource', function (): void {
             'edit:archive' => ['abilities' => ['audit-orders'], 'rate_limit' => '9/minute', 'confirm' => true],
             'view:flag' => ['confirm' => false],
             'edit:delete' => ORDER_AUTHORITY,
+            'create:create' => ['read_form' => false],
         ]]);
 
         $archive = $this->mcpTool('filament_archive_order');
@@ -2370,6 +2371,7 @@ describe('declared on the resource', function (): void {
         expect($archive->authority->abilities)->toBe(['change-orders', 'audit-orders'])
             ->and($archive->authority->confirm)->toBeTrue()
             ->and($archive->limits->rateLimit)->toBe('9/minute')
+            ->and($this->mcpTool('filament_create_order')->input->get('read_form'))->toBeNull()
             ->and($this->mcpTool('mark_order')->authority->confirm)->toBeTrue()
             ->and($this->mcpTool('mark_order')->origin['name'])->toBe('attribute or entry');
 

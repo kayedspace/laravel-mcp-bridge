@@ -18,6 +18,9 @@ final readonly class ToolCall
 
     public const SEARCH = 'search';
 
+    /** The input that asks what the form holds, where reading it is switched on. */
+    public const READ_FORM = 'read_form';
+
     /** @param array<string, mixed> $arguments */
     public function __construct(
         public ToolDefinition $definition,
@@ -35,15 +38,29 @@ final readonly class ToolCall
     }
 
     /**
-     * Whether the call asks which choices a field offers rather than running
-     * the tool. It runs nothing, so it is neither confirmed nor answered
-     * from an idempotency key; every other check holds.
+     * Whether the call asks about the form rather than running the tool. It
+     * runs nothing, so it is neither confirmed nor answered from an
+     * idempotency key; every other check holds.
      */
+    public function onlyAsks(): bool
+    {
+        return $this->asksOptions() || $this->asksForm();
+    }
+
+    /** Whether the call asks which choices a field offers. */
     public function asksOptions(): bool
     {
         // Any value at all, so a malformed one is refused, never run.
         return ($this->arguments[self::OPTIONS_FOR] ?? null) !== null
             && in_array('options', $this->definition->input->get(self::OPTIONS_FOR)->origin ?? [], true);
+    }
+
+    /** Whether the call asks what the form holds. */
+    public function asksForm(): bool
+    {
+        // Anything but a no, so a malformed yes never runs the tool.
+        return ! in_array($this->arguments[self::READ_FORM] ?? null, [null, false], true)
+            && in_array('filament:read_form', $this->definition->input->get(self::READ_FORM)->origin ?? [], true);
     }
 
     /**
