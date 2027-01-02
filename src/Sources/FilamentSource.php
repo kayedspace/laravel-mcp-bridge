@@ -1137,6 +1137,7 @@ class FilamentSource implements PreviewsCalls, Source
                 'withhold_input' => $action->withholdInput,
                 'rate_limit' => $action->rateLimit,
                 'preview' => $action->preview,
+                'name' => $action->name,
             ], fn (mixed $value): bool => $value !== null && $value !== []);
 
             foreach ((array) $action->entry as $entry) {
@@ -1297,6 +1298,15 @@ class FilamentSource implements PreviewsCalls, Source
                 'listed' => $listed,
                 'class' => $resource,
                 'operation' => 'action',
+                // Beside the suggested name, which still decides which of the
+                // actions that share it are served: giving one another name
+                // brings in no other page's. Taken as written, but for the
+                // panels after the first a resource is on, whose word it needs.
+                'name' => match (true) {
+                    ! is_string($settings['name'] ?? null) || $settings['name'] === '' => null,
+                    $serving === $resource => $settings['name'],
+                    default => $this->word($panel).'_'.$settings['name'],
+                },
                 'page' => $page,
                 'action' => $action,
                 'panel' => $panel?->getId(),

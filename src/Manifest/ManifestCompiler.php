@@ -101,22 +101,23 @@ class ManifestCompiler
     }
 
     /**
-     * The name a candidate compiles to: the route override, else the
-     * source's suggestion with the source prefix and the module prefix.
+     * The name a candidate compiles to: the one its route's or its action's
+     * entry gives, else the source's suggestion with the source prefix and
+     * the module prefix.
      *
      * Public because the lint asks the same question, and a lint that
      * named tools its own way reported collisions the compiler never made.
      */
     public function nameFor(Source $source, ToolCandidate $candidate, ?string $module = null): string
     {
-        $override = $this->override($candidate, 'name');
+        $override = $this->override($candidate, 'name') ?? $candidate->meta['name'] ?? null;
 
         // A configured name is still a tool name: sanitised and module
         // prefixed like one the code suggested, so the two layers differ in
         // where the name comes from and in nothing else.
-        $name = $override === null
-            ? $this->name($source, $candidate)
-            : $this->namer->sanitised($override);
+        $name = is_string($override)
+            ? $this->namer->sanitised($override)
+            : $this->name($source, $candidate);
 
         return $this->modules->prefix($name, $module ?? $this->module($candidate));
     }

@@ -86,7 +86,7 @@ final readonly class Refusal
     {
         return new self(
             'MCP_BRIDGE_NAME_TAKEN',
-            "[{$id}] compiles to [{$name}], which [{$holder}] already claims. Give it #[McpTool(name: ...)], or a route override, to expose both.",
+            "[{$id}] compiles to [{$name}], which [{$holder}] already claims. Give it #[McpTool(name: ...)], or a `name` in its entry (a Filament action: #[McpAction(name: ...)]), to expose both.",
         );
     }
 

@@ -27,6 +27,7 @@ final readonly class McpAction
      * @param  list<string>  $withholdInput  the entry's `withhold_input`
      * @param  string|null  $rateLimit  the entry's `rate_limit`, such as '10/minute'
      * @param  list<string>  $preview  the entry's `preview`
+     * @param  string|null  $name  the entry's `name`: what the tool is called, for an action whose own name another one has
      */
     public function __construct(
         public string|array $entry,
@@ -37,5 +38,6 @@ final readonly class McpAction
         public array $withholdInput = [],
         public ?string $rateLimit = null,
         public array $preview = [],
+        public ?string $name = null,
     ) {}
 }

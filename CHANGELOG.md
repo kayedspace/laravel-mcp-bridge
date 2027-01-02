@@ -9,6 +9,7 @@ Each entry says what it means for an application that upgrades and does nothing:
 ### Added
 
 - **An entry under `routes` takes `scopes` and `groups`**, in the file and in `McpBridge::routes()`, added to those `#[McpScope]` and `#[McpGroup]` declare. Before, an entry had no way to ask for a scope or to choose the server. **Check your entries for either key**: it was ignored, and is now read, so a caller whose token lacks that scope no longer sees the tool.
+- **A Filament action's tool can be given a name**: `name` on `#[McpAction]` and in its entry under `actions`. Two actions that share a name, such as `archive` on the edit page and in the table, can now both be served; before, one was refused. A tool given no name keeps the one it has, and naming one serves no other.
 
 ## [0.2.62] - 2027-01-01
 

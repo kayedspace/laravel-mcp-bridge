@@ -63,7 +63,15 @@ Filament makes a relation manager read-only on a view page unless its `isReadOnl
 
 `filament_<action>_<model>`: `filament_refund_order`, `filament_create_order`, `filament_save_order`. An action on related records adds the relationship: `filament_create_order_notes`. The action's own name is kept as it is; [`naming.verbs`](/concepts/naming) maps route names only.
 
-`edit:archive` and `table:archive` want the same name. One is served and the other refused as `MCP_BRIDGE_NAME_TAKEN`, so declare the one you mean.
+`edit:archive` and `table:archive` want the same name. One is served and the other refused as `MCP_BRIDGE_NAME_TAKEN`, so declare the one you mean, or give one a name of its own:
+
+```php
+#[McpAction('edit:archive', scopes: ['orders:write'], abilities: ['archive-orders'])]
+#[McpAction('table:archive', scopes: ['orders:write'], abilities: ['archive-orders'], name: 'archive_listed_order')]
+```
+
+- **The name is used as written**, without the `filament_` prefix. On a second panel that shows the same resource it starts with [that panel's word](/sources/filament-panels#settings-of-one-panel): `support_archive_listed_order`.
+- **A name opens nothing.** Under `expose = all`, where one action is served for each name, renaming `edit:archive` does not bring in `table:archive`. Declare both to serve both.
 
 ### Settings of an action
 
@@ -73,11 +81,12 @@ Filament makes a relation manager read-only on a view page unless its `isReadOnl
 | `confirm` | `confirm` | `true` asks for a confirmation, `false` never does, unset [infers it](#what-asks-for-a-confirmation) |
 | `preview` | `preview` | Fields a confirmation shows, of the record or of the form: what the agent will write |
 | `rateLimit` | `rate_limit` | A limit such as `10/minute` |
+| `name` | `name` | [What the tool is called](#what-the-tool-is-called) |
 | `withholdInput` | `withhold_input` | Form fields [an agent never fills](/sources/filament-forms#fields-an-agent-never-fills) |
 | `exclude` | `exclude` | Never served |
 | None | `accept_secrets` | Form fields taken [although they are secrets](/sources/filament-forms#secret-fields). In configuration only, since nothing lifts a refusal from the code it keeps out |
 
-The first argument may be a list of keys that share the settings. With both places set, lists add up, either one excludes or asks for a confirmation, and the entry's rate limit wins.
+The first argument may be a list of keys that share the settings. With both places set, lists add up, either one excludes or asks for a confirmation, and the entry's rate limit and name win.
 
 ## The row a table action acts on
 

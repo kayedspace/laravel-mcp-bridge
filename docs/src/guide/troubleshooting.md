@@ -47,7 +47,7 @@ A Filament tool also needs the actor to pass the panel's guard, `canAccessPanel(
 
 **7. The list was replaced by search.** Past `tool_search_threshold` tools (default 40) a client sees `search_tools` and `execute_tools` instead of the flat list. Raise the threshold, set it to `0`, or search through the tool.
 
-**8. Another tool holds its name.** A collision refuses the later candidate and builds everything else, so `mcp-bridge:cache` succeeds. `mcp-bridge:tools --refused` shows `MCP_BRIDGE_NAME_TAKEN` with the candidate that holds the name. Give one `#[McpTool(name: '...')]`. See [collisions](/concepts/naming#collisions).
+**8. Another tool holds its name.** A collision refuses the later candidate and builds everything else, so `mcp-bridge:cache` succeeds. `mcp-bridge:tools --refused` shows `MCP_BRIDGE_NAME_TAKEN` with the candidate that holds the name. Give one `#[McpTool(name: '...')]`, or a Filament action `#[McpAction(name: '...')]`. See [collisions](/concepts/naming#collisions).
 
 ## The client cannot connect
 

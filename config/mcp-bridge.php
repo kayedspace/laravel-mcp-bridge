@@ -184,7 +184,8 @@ return [
             'actions' => [
                 // App\Filament\Resources\OrderResource::class => [
                 //     'edit:refund' => ['scopes' => ['orders:write'], 'abilities' => ['refund-orders']],
-                //     'table:archive' => ['scopes' => ['orders:write'], 'abilities' => ['archive-orders'], 'preview' => ['status']],
+                //     'table:archive' => ['scopes' => ['orders:write'], 'abilities' => ['archive-orders'], 'preview' => ['status'],
+                //         'name' => 'archive_listed_order'], // what the tool is called, where another action has its name
                 //     'edit:save' => ['scopes' => ['orders:write'], 'abilities' => ['edit-orders'], 'withhold_input' => ['status']],
                 //     'edit:delete' => ['exclude' => true], // under `all`
                 // ],

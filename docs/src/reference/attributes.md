@@ -216,7 +216,7 @@ Read by: `ManifestCompiler`, which appends the deprecation notice to the descrip
 ### McpAction
 
 ```php
-#[McpAction(string|array $entry, bool $exclude = false, array $scopes = [], array $abilities = [], ?bool $confirm = null, array $withholdInput = [], ?string $rateLimit = null, array $preview = [])]
+#[McpAction(string|array $entry, bool $exclude = false, array $scopes = [], array $abilities = [], ?bool $confirm = null, array $withholdInput = [], ?string $rateLimit = null, array $preview = [], ?string $name = null)]
 ```
 
 Targets: class; repeatable. Goes on the Filament **resource class**, one per action, wherever the button is:
@@ -237,8 +237,9 @@ class OrderResource extends Resource
 | `withholdInput` | `withhold_input`: fields of its form an agent never fills |
 | `rateLimit` | `rate_limit`, such as `'10/minute'` |
 | `preview` | `preview`: fields a confirmation names beside the record's title |
+| `name` | `name`: [what the tool is called](/sources/filament-actions#what-the-tool-is-called), for an action whose own name another one has |
 
-An entry in configuration for the same action adds to it: either one excludes, either one asks for a confirmation, the lists add up and the entry's rate limit wins. `accept_secrets` exists in configuration only. See [declaring an action](/sources/filament-actions#declare-an-action).
+An entry in configuration for the same action adds to it: either one excludes, either one asks for a confirmation, the lists add up, and the entry's rate limit and name win. `accept_secrets` exists in configuration only. See [declaring an action](/sources/filament-actions#declare-an-action).
 
 Read by: `FilamentSource`, from the resource class alone, never a parent or trait. On any other source it is not read, and `mcp-bridge:lint` reports it as `MCP_BRIDGE_LINT_UNREAD_ATTRIBUTE`.
 
