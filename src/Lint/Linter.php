@@ -539,7 +539,7 @@ class Linter
             $candidate->id,
             implode(' ', $sentences),
             implode(' ', array_filter([
-                count($inputs) === count($omitted) ? null : 'A field hidden from everyone, hidden by JavaScript, or computed by a closure never reaches an agent. Give it a plain attribute, and a hidden() or visible() closure where only some people may see it, which is asked on every call.',
+                count($inputs) === count($omitted) ? null : 'A field hidden from everyone, hidden by JavaScript, computed by a closure or built for the record never reaches an agent. Give it a plain attribute, in a schema every record has, and a hidden() or visible() closure where only some people may see it, which is asked on every call.',
                 $inputs === [] ? null : 'A list takes a filter that has a form field an agent can fill, and a search, sort or filter only on what an agent may read. Without it the list answers all the same, not narrowed by it.',
             ])),
         )];

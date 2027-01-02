@@ -134,6 +134,7 @@ Fields are read from the table and the infolist when the manifest compiles, and 
 | Hidden outright: `hidden()`, `visible(false)`, or inside a layout that is | Left out |
 | Shown or hidden by JavaScript: `hiddenJs()`, `visibleJs()`, or inside such a layout | Left out: only a browser can decide it |
 | Computed: `state(fn () => ...)`, `getStateUsing()` | Left out |
+| Built for the record: inside a section or a `RepeatableEntry` with `schema(fn (Order $record) => [...])` | Left out: there is no record when the manifest compiles |
 | An aggregate: `counts()`, `exists()`, `avg()`, `max()`, `min()`, `sum()` | Left out |
 | Inside an infolist layout with a `statePath()` of its own | Left out: its names are no longer paths on this record |
 | An image: `ImageColumn`, `ImageEntry` and what is built on them | Left out, so an image's address never reaches an agent |

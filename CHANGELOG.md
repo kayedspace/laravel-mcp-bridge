@@ -20,6 +20,7 @@ Each entry says what it means for an application that upgrades and does nothing:
 ### Fixed
 
 - **Breaking: an excluded Filament resource serves no action and no list of related records**, one its own entry lists included, as the documentation says. Before, `exclude` or `#[McpIgnore]` on the resource took out its list and get tools, and what an entry under `actions` or `relations` names was still served. To keep such a tool, take the exclusion off: a resource nobody lists serves no list and no get anyway, except under `expose = all`. In every release that serves Filament actions.
+- **Entries a section or a `RepeatableEntry` builds for the record are named by `mcp-bridge:lint`**, as the computed ones are. Before, those of a section were left out without a word, and a `RepeatableEntry` was listed as a field that `get` never answered. Nothing else is served, and nothing less.
 
 ## [0.2.62] - 2027-01-01
 

@@ -30,6 +30,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use KayedSpace\McpBridge\Data\Field;
 use KayedSpace\McpBridge\Data\ToolResult;
+use KayedSpace\McpBridge\Lint\Linter;
 use KayedSpace\McpBridge\Manifest\ManifestCompiler;
 use KayedSpace\McpBridge\Models\McpAuditEntry;
 use KayedSpace\McpBridge\Tests\Fixtures\Filament\Expense;
@@ -2031,6 +2032,22 @@ describe('a list a person changes in the panel', function (): void {
         $this->expense->update(['lines' => []]);
 
         expect($get())->toMatchArray(['lines.name' => []]);
+    });
+
+    it('is no field where its entries are built for the record, and the lint says so', function (): void {
+        ExpenseResource::$infolist = fn (): array => [
+            TextEntry::make('title'),
+            RepeatableEntry::make('lines')->schema(fn (Expense $record): array => [TextEntry::make($record->title === 'Taxi' ? 'name' : 'price')]),
+            Section::make('Terms')->schema(fn (Expense $record): array => [TextEntry::make('answer')]),
+            Group::make(fn (Expense $record): array => [TextEntry::make('receipt')]),
+        ];
+        config()->set('mcp-bridge.sources.filament.resources', [ExpenseResource::class => ['operations' => ['get'], 'scopes' => ['expenses:write'], 'abilities' => ['change-expenses']]]);
+        $this->refreshMcpTools();
+        $note = collect(app(Linter::class)->lint(only: 'filament'))->firstWhere('code', 'MCP_BRIDGE_LINT_FIELDS_OMITTED');
+
+        expect($this->mcpTool('filament_get_expense')->output->fields)->toBe(['id', 'title'])
+            ->and($note?->message)->toContain('because their entries are built for the record or the person, and there is neither when the manifest is built: lines, Section "Terms", Group.')
+            ->and($this->callMcpTool('filament_get_expense', ['id' => $this->expense->id], $this->agent)->structured['data'])->toBe(['id' => $this->expense->id, 'title' => 'Taxi']);
     });
 
     it('is read without what a name that holds it withholds, and names none of it in a confirmation', function (array $settings, array $security): void {
