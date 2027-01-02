@@ -170,7 +170,7 @@ The agent changes what should change and sends the fields back to the same tool.
 | A `simple()` list of toggles, rich texts or keys and values, which Filament itself opens wrong | Yes |
 | A `Repeater` with `relationship()` that has rows, which [no call replaces](#lists) | Yes |
 | What would take the answer over `output.token_budget`, the longest field first | Yes |
-| A field that is hidden, disabled or read-only for this person and record, or a `Hidden` one outside a list | No |
+| A field that is hidden, disabled or read-only for this person and record, a `Hidden` one outside a list, or one filled from the signed-in person | No |
 
 A tool with no field to fill has no `read_form`. Nor has one whose form has a field of that name, which stays the form's.
 

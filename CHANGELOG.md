@@ -8,7 +8,7 @@ Each entry says what it means for an application that upgrades and does nothing:
 
 ### Upgrading
 
-- Rebuild the manifest with `php artisan mcp-bridge:cache` (or `optimize`). One that v0.2.62 cached is still read, so nothing below holds until then, the exclusions included.
+- Rebuild the manifest with `php artisan mcp-bridge:cache` (or `optimize`). One that v0.2.62 cached is still read, so which tools are served, the exclusions included, and what they take changes only then.
 
 ### Added
 
