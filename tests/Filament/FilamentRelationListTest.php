@@ -216,6 +216,13 @@ describe('discovery', function (): void {
         'one on the rows of another relationship' => [['view:members:detach' => PROJECT_AUTHORITY], false],
     ]);
 
+    it('serves no list of an excluded resource, one its entry names included', function (): void {
+        config()->set('mcp-bridge.sources.filament.resources', [ProjectResource::class => ['exclude' => true]]);
+        serveRelations([ProjectResource::class => ['view:tasks' => PROJECT_AUTHORITY]]);
+
+        $this->assertToolMissing('filament_list_project_related_tasks');
+    });
+
     it('names it for a relationship of two words, as the action takes it', function (): void {
         $relationship = new ReflectionProperty(TasksRelationManager::class, 'relationship');
         $relationship->setValue(null, 'openTasks');

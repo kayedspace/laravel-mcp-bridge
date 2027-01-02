@@ -13,6 +13,10 @@ Each entry says what it means for an application that upgrades and does nothing:
 - **An entry under `classes` holds one command, job, action or model back**, keyed by its class: `exclude`, `confirm` and `rate_limit`. It changes a tool without touching its code and never serves one, which still takes the attributes on the class. `mcp-bridge:lint` reports an entry that changes nothing as `MCP_BRIDGE_LINT_UNKNOWN_CLASS`.
 - **A Filament action's tool can be given a name**: `name` on `#[McpAction]` and in its entry under `actions`. Two actions that share a name, such as `archive` on the edit page and in the table, can now both be served; before, one was refused. A tool given no name keeps the one it has, and naming one serves no other.
 
+### Fixed
+
+- **Breaking: an excluded Filament resource serves no action and no list of related records**, one its own entry lists included, as the documentation says. Before, `exclude` or `#[McpIgnore]` on the resource took out its list and get tools, and what an entry under `actions` or `relations` names was still served. To keep such a tool, take the exclusion off: a resource nobody lists serves no list and no get anyway, except under `expose = all`. In every release that serves Filament actions.
+
 ## [0.2.62] - 2027-01-01
 
 One fix, and nothing to do but `composer update`.

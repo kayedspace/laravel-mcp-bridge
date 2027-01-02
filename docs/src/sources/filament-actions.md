@@ -67,14 +67,14 @@ On the resource, and in configuration, the key names [where a person clicks](#th
 | A page that manages related records | `table:attach` | `<page>:table:attach`, an action of its table |
 | A relation manager | `close` | `edit:<relationship>:close`, or `view:` where the resource has no edit page |
 
-- **A shared relation manager or page serves the action on every resource that uses it**, on a panel `sources.filament.panel` names. To leave one out, exclude it on that resource: `#[McpAction('edit:notes:create', exclude: true)]`. A resource that is itself excluded serves only those an entry of its own names.
+- **A shared relation manager or page serves the action on every resource that uses it**, on a panel `sources.filament.panel` names. To leave one out, exclude it on that resource: `#[McpAction('edit:notes:create', exclude: true)]`. A resource that is itself excluded serves none.
 - **Where two relation managers show one relationship**, the first one's actions are served, and run only for a person the page shows that one to.
 - **A relation manager's action is served from the edit page** where the resource has one. Write the whole key, `view:notes:close`, to serve it from the view page, as for a manager the edit page does not show. The whole key works on a page too.
 - **Any other attribute on a list, create, view or edit page does nothing.** Say it in the `#[McpAction]`; `mcp-bridge:lint` reports one that stands beside it.
 - **Its `#[McpScope]` and `#[McpAbility]` are its [list's](/sources/filament-related-records)**, never an action's.
 - **An action class several tables share takes no attribute**: one place may serve it and another not. Declare it where it is used.
 
-An action's authority is never the resource's: each needs scopes and abilities of its own. The resource need not be served for its actions to be. Under [`expose = all`](/sources/filament-panels#serve-the-whole-panel) the actions are found for you, and an entry only changes or excludes one.
+An action's authority is never the resource's: each needs scopes and abilities of its own. The resource need not be served for its actions to be, but one that is excluded serves none. Under [`expose = all`](/sources/filament-panels#serve-the-whole-panel) the actions are found for you, and an entry only changes or excludes one.
 
 ### The key names where a person clicks
 

@@ -336,6 +336,13 @@ describe('discovery', function (): void {
             ->and($this->mcpTool('desk_remove_order')->target->toArray()['panel'])->toBe('desk');
     });
 
+    it('serves no action of an excluded resource, one its entry lists included', function (): void {
+        configureOrderActions(['edit:publish' => ORDER_AUTHORITY]);
+        config()->set('mcp-bridge.sources.filament.resources', [OrderResource::class => ['exclude' => true]]);
+
+        $this->assertToolMissing('filament_publish_order');
+    });
+
     it('serves no other page\'s action in place of the one an entry names, or names and excludes', function (array $entry, array $served): void {
         configureOrderActions(['edit:delete' => $entry]);
         config()->set('mcp-bridge.sources.filament.expose', 'all');
@@ -2470,6 +2477,7 @@ describe('declared on the class that has the button', function (): void {
     })->with([
         'the action' => [[], [BesideOrderResource::class => ['edit:notes:reword' => ['exclude' => true]]]],
         'the whole resource' => [[BesideOrderResource::class => ['exclude' => true]], []],
+        'the whole resource, with an entry for the action' => [[BesideOrderResource::class => ['exclude' => true]], [BesideOrderResource::class => ['edit:notes:reword' => ['confirm' => true]]]],
     ]);
 
     it('keeps what it declares on each page expose = all finds it on', function (): void {

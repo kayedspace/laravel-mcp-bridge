@@ -922,10 +922,8 @@ class FilamentSource implements PreviewsCalls, Source
             ['settings' => $declared, 'beside' => $beside] = $this->declaredActions($resource);
             $named = [...array_keys($actions[$resource] ?? []), ...array_keys($this->declaredOn($resource)['actions'])];
 
-            // The class that has a button may be shared, so a resource that
-            // is switched off takes no action from one. The rest are served
-            // on one page, the first, unless an entry names another.
-            foreach ($this->excluded($this->settings($resource)) ? [] : $beside as $entries) {
+            // Served on one page, the first, unless an entry names another.
+            foreach ($beside as $entries) {
                 if (array_intersect($entries, $named) === []) {
                     $named[] = $entries[0];
                 }
@@ -936,7 +934,7 @@ class FilamentSource implements PreviewsCalls, Source
             }
         }
 
-        return $actions;
+        return $this->notExcluded($actions);
     }
 
     /**
@@ -1088,7 +1086,22 @@ class FilamentSource implements PreviewsCalls, Source
             }
         }
 
-        return $relations;
+        return $this->notExcluded($relations);
+    }
+
+    /**
+     * Those of a resource that is not excluded, which serves no tool,
+     * whatever lists one. Left out before any is read, so that none of them
+     * takes a name another resource's tool has.
+     *
+     * @template TEntries of array
+     *
+     * @param  array<string, TEntries>  $entries
+     * @return array<string, TEntries>
+     */
+    protected function notExcluded(array $entries): array
+    {
+        return array_filter($entries, fn (string $resource): bool => ! $this->excluded($this->settings($resource)), ARRAY_FILTER_USE_KEY);
     }
 
     /**
